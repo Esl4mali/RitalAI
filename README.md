@@ -4,14 +4,14 @@
   <p><strong>مساعد ترجمة وكتابة عائم فائق السرعة لنظامي macOS و Windows</strong></p>
 
   <p>
-    <a href="https://github.com/Esl4mali/RitalAI/releases/latest"><img src="https://img.shields.io/badge/%D8%A7%D9%84%D8%AA%D8%AD%D9%85%D9%8A%D9%84-%D8%A3%D8%AD%D8%AF%D8%AB%20%D8%A5%D8%B5%D8%AF%D8%A7%D8%B1-22D3EE?style=for-the-badge&logo=github" alt="تحميل أحدث إصدار" /></a>
-    <a href="https://github.com/Esl4mali/RitalAI/releases"><img src="https://img.shields.io/github/downloads/Esl4mali/RitalAI/total?style=for-the-badge&color=10B981&label=%D8%A7%D9%84%D8%AA%D8%AD%D9%85%D9%8A%D9%84%D8%A7%D8%AA" alt="عدد التحميلات" /></a>
+    <a href="https://github.com/Esl4mali/RitalAI/releases/latest"><img src="https://img.shields.io/badge/Download-Latest%20Release-22D3EE?style=for-the-badge&logo=github" alt="Download Latest Release" /></a>
+    <a href="https://github.com/Esl4mali/RitalAI/releases"><img src="https://img.shields.io/github/downloads/Esl4mali/RitalAI/total?style=for-the-badge&color=10B981&label=Downloads" alt="Total Downloads" /></a>
     <a href="#english"><img src="https://img.shields.io/badge/%F0%9F%8C%90-English-1E293B?style=for-the-badge" alt="English Translation" /></a>
   </p>
   <p>
     <img src="https://img.shields.io/badge/macOS-14%2B%20Universal-0E1420?style=flat-square&logo=apple" alt="macOS Universal" />
     <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-0E1420?style=flat-square&logo=windows" alt="Windows x64" />
-    <img src="https://img.shields.io/badge/%D8%A7%D9%84%D8%AA%D8%B1%D8%AE%D9%8A%D8%B5-MIT-6366F1?style=flat-square" alt="رخصة MIT" />
+    <img src="https://img.shields.io/badge/License-MIT-6366F1?style=flat-square" alt="MIT License" />
   </p>
 </div>
 
