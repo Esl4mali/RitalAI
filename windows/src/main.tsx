@@ -1,0 +1,48 @@
+import React from "react";
+import ReactDOM from "react-dom/client";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import "./index.css";
+import { FloatingBubbleWindow } from "./windows/FloatingBubbleWindow";
+import { RadialOrbitWindow } from "./windows/RadialOrbitWindow";
+import { QuickPanelWindow } from "./windows/QuickPanelWindow";
+import { SettingsWindow } from "./windows/SettingsWindow";
+import { isTauriRuntime } from "./lib/tauri";
+
+function resolveWindowName(): string {
+  const params = new URLSearchParams(window.location.search);
+  const fromQuery = params.get("window");
+  if (fromQuery) return fromQuery;
+  if (isTauriRuntime()) {
+    try {
+      return getCurrentWebviewWindow().label;
+    } catch {
+      return "settings";
+    }
+  }
+  return "settings";
+}
+
+function renderRoot() {
+  const label = resolveWindowName();
+  let element: React.ReactElement;
+  switch (label) {
+    case "bubble":
+      element = <FloatingBubbleWindow />;
+      break;
+    case "radial":
+      element = <RadialOrbitWindow />;
+      break;
+    case "quick":
+      element = <QuickPanelWindow />;
+      break;
+    default:
+      element = <SettingsWindow />;
+      break;
+  }
+
+  ReactDOM.createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>{element}</React.StrictMode>
+  );
+}
+
+renderRoot();

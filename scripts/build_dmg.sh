@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+APP_NAME="RitalAI"
+VERSION="1.0.0"
+if [[ -f "$ROOT_DIR/VERSION" ]]; then
+  VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION")"
+fi
+BUILD_DIR="$ROOT_DIR/build"
+APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
+STAGING_DIR="$BUILD_DIR/dmg_staging"
+DMG_PATH="$BUILD_DIR/${APP_NAME}-${VERSION}.dmg"
+
+if [[ "${1:-}" != "--skip-build" ]]; then
+  "$ROOT_DIR/scripts/build_app.sh"
+fi
+
+if [[ ! -d "$APP_BUNDLE" ]]; then
+  echo "Error: $APP_BUNDLE not found." >&2
+  exit 1
+fi
+
+echo "Preparing DMG staging directory..."
+rm -rf "$STAGING_DIR" "$DMG_PATH"
+mkdir -p "$STAGING_DIR"
+
+ditto "$APP_BUNDLE" "$STAGING_DIR/${APP_NAME}.app"
+ln -s /Applications "$STAGING_DIR/Applications"
+
+cat > "$STAGING_DIR/ReadMe - اقرأني.txt" <<TXT
+RitalAI for macOS — v${VERSION}
+==========================
+
+[العربية]
+1. اسحب RitalAI.app إلى مجلد Applications للتثبيت.
+2. عند الفتح لأول مرة على جهاز آخر: اضغط بزر الفأرة الأيمن (Right-Click) على التطبيق ثم اختر "فتح" (Open)
+   — أو من إعدادات النظام ← الخصوصية والأمان ← اضغط "الفتح على أي حال" (Open Anyway).
+3. لتفعيل التحديد التلقائي واستبدال النصوص والبحث البصري:
+   فعّل صلاحية «إمكانية الوصول» و«تسجيل الشاشة» لـ RitalAI من إعدادات النظام.
+
+[English]
+1. Drag RitalAI.app into the Applications folder.
+2. First launch on another Mac (ad-hoc signed): Right-click RitalAI.app -> Open,
+   or open System Settings -> Privacy & Security -> click "Open Anyway".
+3. Grant Accessibility and Screen Recording permissions in System Settings
+   to enable drag-to-select, text replacement, and Circle to Search.
+TXT
+
+echo "Creating compressed DMG: $DMG_PATH..."
+hdiutil create \
+  -volname "$APP_NAME" \
+  -srcfolder "$STAGING_DIR" \
+  -ov \
+  -format UDZO \
+  -imagekey zlib-level=9 \
+  "$DMG_PATH"
+
+echo "Verifying DMG..."
+hdiutil verify "$DMG_PATH"
+
+rm -rf "$STAGING_DIR"
+echo "DMG created successfully: $DMG_PATH"

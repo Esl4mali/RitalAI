@@ -1,0 +1,61 @@
+import AppKit
+import AuraAICore
+import SwiftUI
+
+@MainActor
+public final class SettingsWindowController {
+    private let settings: SettingsStore
+    private let permissions: PermissionsManager
+    private let onHotKeysChanged: () -> Void
+    private let viewModel = SettingsViewModel()
+    private var window: NSWindow?
+
+    public init(
+        settings: SettingsStore,
+        permissions: PermissionsManager,
+        onHotKeysChanged: @escaping () -> Void
+    ) {
+        self.settings = settings
+        self.permissions = permissions
+        self.onHotKeysChanged = onHotKeysChanged
+    }
+
+    public func show(tab: Int? = nil) {
+        permissions.refresh()
+        viewModel.apiKeyDraft = settings.apiKey(for: settings.selectedProvider)
+        if let tab {
+            viewModel.selectedTab = tab
+        }
+
+        if window == nil {
+            let view = SettingsView(
+                settings: settings,
+                permissions: permissions,
+                vm: viewModel,
+                onHotKeysChanged: onHotKeysChanged
+            )
+            let win = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 760, height: 580),
+                styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                backing: .buffered,
+                defer: false
+            )
+            win.title = "RitalAI — \(settings.l10n.settings)"
+            win.titlebarAppearsTransparent = true
+            win.titleVisibility = .hidden
+            win.isMovableByWindowBackground = true
+            win.backgroundColor = .clear
+            win.isOpaque = false
+            win.center()
+            win.isReleasedWhenClosed = false
+            win.contentViewController = NSHostingController(rootView: view)
+            self.window = win
+        } else {
+            window?.title = "RitalAI — \(settings.l10n.settings)"
+        }
+        window?.appearance = settings.appearanceMode.nsAppearance
+        window?.orderFrontRegardless()
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}

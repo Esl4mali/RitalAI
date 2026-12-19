@@ -1,0 +1,499 @@
+import AppKit
+import AuraAICore
+import SwiftUI
+
+public final class FloatingBubblePanel: NSPanel {
+    public override var canBecomeKey: Bool { false }
+    public override var canBecomeMain: Bool { false }
+}
+
+@MainActor
+public final class FloatingBubbleController {
+    private let settings: SettingsStore
+    private let viewModel = FloatingBubbleViewModel()
+    private let hoverHighlight = HoverHighlightOverlayController()
+    private let panel: FloatingBubblePanel
+    private let panelSize = CGSize(width: 76, height: 76)
+
+    private var preDragSelection: String?
+    private var preDragApp: NSRunningApplication?
+    private var lastProbeTimestamp: TimeInterval = 0
+    private var lastValidHoverTime: CFAbsoluteTime = 0
+    private var activeDragScope: TextScope = .paragraph
+    private var dwellOCRTask: Task<Void, Never>?
+    private var lastDwellPoint: CGPoint = .zero
+    private var currentHoveredTarget: HoveredTextTarget?
+
+    public var onBubbleClicked: ((NSRect) -> Void)?
+    public var onBubbleDroppedOnText: ((CGPoint, String?, NSRunningApplication?, HoveredTextTarget?) -> Void)?
+    public var onCircleToSearch: (() -> Void)?
+    public var onOpenSettings: (() -> Void)?
+    public var onHideBubble: (() -> Void)?
+    public var onQuit: (() -> Void)?
+
+    public var isActivelyDragging: Bool { viewModel.isTargetingText }
+
+    public init(settings: SettingsStore) {
+        self.settings = settings
+
+        let initialRect = NSRect(origin: .zero, size: panelSize)
+        self.panel = FloatingBubblePanel(
+            contentRect: initialRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+
+        panel.level = .floating
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.hidesOnDeactivate = false
+
+        let container = BubbleInteractionView(
+            frame: NSRect(origin: .zero, size: panelSize),
+            onDragBegan: { [weak self] in
+                self?.capturePreDragContext()
+            },
+            onDragged: { [weak self] delta in
+                self?.moveBubble(by: delta)
+            },
+            onDragEnded: { [weak self] in
+                self?.handleDragEnded()
+            },
+            onClicked: { [weak self] in
+                guard let self else { return }
+                self.onBubbleClicked?(self.panel.frame)
+            },
+            onScrollGranularity: { [weak self] deltaY in
+                self?.cycleDragScope(deltaY: deltaY)
+            },
+            onHoverChanged: { [weak self] hovering in
+                self?.viewModel.isHovering = hovering
+            },
+            isExpandedProvider: { [weak self] in
+                guard let self else { return false }
+                return self.viewModel.isHovering || self.viewModel.isTargetingText
+            },
+            edgeProvider: { [weak self] in
+                self?.settings.bubbleEdge ?? .right
+            },
+            menuProvider: { [weak self] in
+                self?.buildContextMenu()
+            }
+        )
+
+        let hosting = NSHostingView(rootView: FloatingBubbleView(settings: settings, viewModel: viewModel))
+        hosting.frame = container.bounds
+        hosting.autoresizingMask = [.width, .height]
+        hosting.wantsLayer = true
+        hosting.layer?.backgroundColor = NSColor.clear.cgColor
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor.clear.cgColor
+        container.layer?.masksToBounds = false
+        container.addSubview(hosting)
+
+        panel.contentView = container
+        positionAtSavedEdge(animated: false)
+    }
+
+    public func restoreAfterDrop() {
+        positionAtSavedEdge(animated: false)
+        if settings.showFloatingBubble {
+            panel.orderFrontRegardless()
+        }
+        panel.ignoresMouseEvents = false
+    }
+
+    public var frame: NSRect { panel.frame }
+
+    public func setVisible(_ visible: Bool) {
+        if visible {
+            positionAtSavedEdge(animated: false)
+            panel.orderFrontRegardless()
+        } else {
+            panel.orderOut(nil)
+        }
+    }
+
+    public func positionAtSavedEdge(animated: Bool) {
+        let screen = NSScreen.main ?? NSScreen.screens.first
+        guard let visible = screen?.visibleFrame else { return }
+
+        let x = settings.bubbleEdge == .right
+            ? visible.maxX - panelSize.width
+            : visible.minX
+        let minY = visible.minY + 24
+        let maxY = max(minY, visible.maxY - panelSize.height - 24)
+        let y = minY + (maxY - minY) * CGFloat(settings.bubbleVerticalRatio)
+
+        let target = NSRect(origin: CGPoint(x: x, y: y), size: panelSize)
+        if animated {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().setFrame(target, display: true)
+            }
+        } else {
+            panel.setFrame(target, display: true)
+        }
+    }
+
+    private func capturePreDragContext() {
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        preDragApp = (frontApp?.bundleIdentifier == Bundle.main.bundleIdentifier) ? nil : frontApp
+        preDragSelection = TextSelectionService.readSelectedTextViaAccessibility()
+        activeDragScope = .paragraph
+        lastValidHoverTime = 0
+        viewModel.hasLockedTarget = false
+    }
+
+    private func cycleDragScope(deltaY: CGFloat) {
+        guard abs(deltaY) > 0.2 else { return }
+        let ordered: [TextScope] = [.word, .sentence, .paragraph]
+        guard let idx = ordered.firstIndex(of: activeDragScope) else { return }
+        let nextIdx = deltaY > 0 ? min(ordered.count - 1, idx + 1) : max(0, idx - 1)
+        if nextIdx != idx {
+            activeDragScope = ordered[nextIdx]
+            lastProbeTimestamp = 0
+            probeAtCurrentCursor(force: true)
+        }
+    }
+
+    private func effectiveScopeForCurrentModifiers() -> TextScope {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.option) { return .word }
+        return activeDragScope
+    }
+
+    private func probeAtCurrentCursor(force: Bool = false) {
+        let mouseLoc = NSEvent.mouseLocation
+        let now = CFAbsoluteTimeGetCurrent()
+        if !force && now - lastProbeTimestamp < 0.055 { return }
+        lastProbeTimestamp = now
+
+        let scope = effectiveScopeForCurrentModifiers()
+        if let target = TextSelectionService.probeTextElement(at: mouseLoc, preferredScope: scope) {
+            dwellOCRTask?.cancel()
+            dwellOCRTask = nil
+            currentHoveredTarget = target
+            lastValidHoverTime = now
+            viewModel.hasLockedTarget = true
+            hoverHighlight.show(
+                cocoaRect: target.cocoaFrame,
+                previewText: target.text,
+                scopeLabel: settings.l10n.title(for: target.scopes.activeScope),
+                accentColor: settings.resolvedNSPrimaryColor
+            )
+            return
+        }
+
+        // Sticky 140ms tolerance so highlight doesn't flicker between lines
+        if currentHoveredTarget != nil && (now - lastValidHoverTime) < 0.14 {
+            return
+        }
+
+        currentHoveredTarget = nil
+        viewModel.hasLockedTarget = false
+        hoverHighlight.hide()
+
+        // Dwell Live OCR when hovering steadily on non-AX surfaces (PDF/image/Figma)
+        if hypot(mouseLoc.x - lastDwellPoint.x, mouseLoc.y - lastDwellPoint.y) > 6 || dwellOCRTask == nil {
+            lastDwellPoint = mouseLoc
+            dwellOCRTask?.cancel()
+            dwellOCRTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 220_000_000)
+                guard let self, !Task.isCancelled, self.viewModel.isTargetingText else { return }
+                let pointNow = NSEvent.mouseLocation
+                guard hypot(pointNow.x - mouseLoc.x, pointNow.y - mouseLoc.y) <= 8 else { return }
+                if let ocrTarget = await TextSelectionService.probeTextViaLiveOCR(at: pointNow) {
+                    guard !Task.isCancelled, self.viewModel.isTargetingText else { return }
+                    self.currentHoveredTarget = ocrTarget
+                    self.lastValidHoverTime = CFAbsoluteTimeGetCurrent()
+                    self.viewModel.hasLockedTarget = true
+                    self.hoverHighlight.show(
+                        cocoaRect: ocrTarget.cocoaFrame,
+                        previewText: ocrTarget.text,
+                        scopeLabel: self.settings.l10n.scopeOCR,
+                        accentColor: self.settings.resolvedNSPrimaryColor
+                    )
+                }
+            }
+        }
+    }
+
+    private func moveBubble(by delta: CGSize) {
+        let mouseLoc = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(mouseLoc) }) ?? NSScreen.main ?? NSScreen.screens.first
+        let isTargeting: Bool
+        if let visible = screen?.visibleFrame {
+            isTargeting = settings.dragBubbleToSelectText && !GeometryMath.isPointInEdgeDockZone(mouseLoc, screenVisibleFrame: visible)
+        } else {
+            isTargeting = false
+        }
+        viewModel.isTargetingText = isTargeting
+
+        if isTargeting {
+            let offsetOrigin = CGPoint(x: mouseLoc.x + 8, y: mouseLoc.y - panelSize.height + 4)
+            panel.setFrameOrigin(offsetOrigin)
+            probeAtCurrentCursor()
+        } else {
+            dwellOCRTask?.cancel()
+            dwellOCRTask = nil
+            currentHoveredTarget = nil
+            viewModel.hasLockedTarget = false
+            hoverHighlight.hide()
+            var origin = panel.frame.origin
+            origin.x += delta.width
+            origin.y += delta.height
+            panel.setFrameOrigin(origin)
+        }
+    }
+
+    private func handleDragEnded() {
+        dwellOCRTask?.cancel()
+        dwellOCRTask = nil
+        viewModel.isTargetingText = false
+        viewModel.hasLockedTarget = false
+        activeDragScope = .paragraph
+        hoverHighlight.hide()
+        let lockedTarget = currentHoveredTarget
+        currentHoveredTarget = nil
+
+        let dropPoint = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(dropPoint) }) ?? NSScreen.main ?? NSScreen.screens.first
+        guard let visible = screen?.visibleFrame else {
+            snapToNearestEdge(animated: true)
+            return
+        }
+
+        if settings.dragBubbleToSelectText && !GeometryMath.isPointInEdgeDockZone(dropPoint, screenVisibleFrame: visible) {
+            let capturedSelection = preDragSelection
+            let capturedApp = preDragApp
+            preDragSelection = nil
+            preDragApp = nil
+
+            panel.ignoresMouseEvents = true
+            panel.orderOut(nil)
+
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 45_000_000)
+                self?.onBubbleDroppedOnText?(dropPoint, capturedSelection, capturedApp, lockedTarget)
+            }
+        } else {
+            preDragSelection = nil
+            preDragApp = nil
+            snapToNearestEdge(animated: true)
+        }
+    }
+
+    private func snapToNearestEdge(animated: Bool) {
+        let midPoint = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(midPoint) }) ?? NSScreen.main ?? NSScreen.screens.first
+        guard let visible = screen?.visibleFrame else { return }
+
+        let edge = GeometryMath.snapBubbleEdge(bubbleMidX: panel.frame.midX, screenVisibleFrame: visible)
+        settings.bubbleEdge = edge
+
+        let minY = visible.minY + 24
+        let maxY = max(minY, visible.maxY - panelSize.height - 24)
+        let clampedY = min(max(panel.frame.origin.y, minY), maxY)
+        let ratio = (maxY > minY) ? Double((clampedY - minY) / (maxY - minY)) : 0.5
+        settings.bubbleVerticalRatio = ratio
+
+        let targetX = edge == .right ? visible.maxX - panelSize.width : visible.minX
+        let target = NSRect(origin: CGPoint(x: targetX, y: clampedY), size: panelSize)
+
+        if animated {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.24
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().setFrame(target, display: true)
+            }
+        } else {
+            panel.setFrame(target, display: true)
+        }
+    }
+
+    private func buildContextMenu() -> NSMenu {
+        let l10n = settings.l10n
+        let menu = NSMenu()
+
+        let openItem = NSMenuItem(title: l10n.openQuickPanel, action: #selector(MenuTarget.openPanel), keyEquivalent: "")
+        openItem.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
+        openItem.target = menuTarget
+        menu.addItem(openItem)
+
+        let captureItem = NSMenuItem(title: l10n.circleToSearch, action: #selector(MenuTarget.capture), keyEquivalent: "")
+        captureItem.image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: nil)
+        captureItem.target = menuTarget
+        menu.addItem(captureItem)
+
+        menu.addItem(.separator())
+
+        let autoPopupItem = NSMenuItem(title: l10n.autoPopupOnSelectionLabel, action: #selector(MenuTarget.toggleAutoPopup), keyEquivalent: "")
+        autoPopupItem.image = NSImage(systemSymbolName: "text.cursor", accessibilityDescription: nil)
+        autoPopupItem.state = settings.autoPopupOnTextSelection ? .on : .off
+        autoPopupItem.target = menuTarget
+        menu.addItem(autoPopupItem)
+
+        let settingsItem = NSMenuItem(title: l10n.settings, action: #selector(MenuTarget.openSettings), keyEquivalent: ",")
+        settingsItem.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+        settingsItem.target = menuTarget
+        menu.addItem(settingsItem)
+
+        let hideItem = NSMenuItem(title: l10n.hideFloatingBubble, action: #selector(MenuTarget.hideBubble), keyEquivalent: "")
+        hideItem.image = NSImage(systemSymbolName: "eye.slash", accessibilityDescription: nil)
+        hideItem.target = menuTarget
+        menu.addItem(hideItem)
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(title: l10n.quit, action: #selector(MenuTarget.quitApp), keyEquivalent: "q")
+        quitItem.image = NSImage(systemSymbolName: "power", accessibilityDescription: nil)
+        quitItem.target = menuTarget
+        menu.addItem(quitItem)
+        return menu
+    }
+
+    private lazy var menuTarget = MenuTarget(controller: self)
+
+    @MainActor
+    private final class MenuTarget: NSObject {
+        weak var controller: FloatingBubbleController?
+        init(controller: FloatingBubbleController) { self.controller = controller }
+        @objc func openPanel() {
+            guard let controller else { return }
+            controller.onBubbleClicked?(controller.panel.frame)
+        }
+        @objc func capture() { controller?.onCircleToSearch?() }
+        @objc func toggleAutoPopup() { controller?.settings.autoPopupOnTextSelection.toggle() }
+        @objc func openSettings() { controller?.onOpenSettings?() }
+        @objc func hideBubble() { controller?.onHideBubble?() }
+        @objc func quitApp() { controller?.onQuit?() }
+    }
+}
+
+private final class BubbleInteractionView: NSView {
+    private let onDragBegan: () -> Void
+    private let onDragged: (CGSize) -> Void
+    private let onDragEnded: () -> Void
+    private let onClicked: () -> Void
+    private let onScrollGranularity: (CGFloat) -> Void
+    private let onHoverChanged: (Bool) -> Void
+    private let isExpandedProvider: () -> Bool
+    private let edgeProvider: () -> BubbleEdge
+    private let menuProvider: () -> NSMenu?
+
+    private var mouseDownScreenPoint: NSPoint = .zero
+    private var lastScreenPoint: NSPoint = .zero
+    private var didDrag = false
+    private var trackingArea: NSTrackingArea?
+
+    init(
+        frame: NSRect,
+        onDragBegan: @escaping () -> Void,
+        onDragged: @escaping (CGSize) -> Void,
+        onDragEnded: @escaping () -> Void,
+        onClicked: @escaping () -> Void,
+        onScrollGranularity: @escaping (CGFloat) -> Void,
+        onHoverChanged: @escaping (Bool) -> Void,
+        isExpandedProvider: @escaping () -> Bool,
+        edgeProvider: @escaping () -> BubbleEdge,
+        menuProvider: @escaping () -> NSMenu?
+    ) {
+        self.onDragBegan = onDragBegan
+        self.onDragged = onDragged
+        self.onDragEnded = onDragEnded
+        self.onClicked = onClicked
+        self.onScrollGranularity = onScrollGranularity
+        self.onHoverChanged = onHoverChanged
+        self.isExpandedProvider = isExpandedProvider
+        self.edgeProvider = edgeProvider
+        self.menuProvider = menuProvider
+        super.init(frame: frame)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        self.trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        onHoverChanged(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if !didDrag {
+            onHoverChanged(false)
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard abs(local.y - bounds.midY) <= 26 else { return nil }
+        let edge = edgeProvider()
+        if isExpandedProvider() {
+            let inZone = (edge == .right) ? (local.x >= 20) : (local.x <= bounds.width - 20)
+            return inZone ? self : nil
+        } else {
+            let inPeek = (edge == .right) ? (local.x >= bounds.width - 28) : (local.x <= 28)
+            return inPeek ? self : nil
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        mouseDownScreenPoint = NSEvent.mouseLocation
+        lastScreenPoint = mouseDownScreenPoint
+        didDrag = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let current = NSEvent.mouseLocation
+        let totalDist = hypot(current.x - mouseDownScreenPoint.x, current.y - mouseDownScreenPoint.y)
+        if !didDrag && totalDist >= 5 {
+            didDrag = true
+            onDragBegan()
+        }
+        if didDrag {
+            let delta = CGSize(width: current.x - lastScreenPoint.x, height: current.y - lastScreenPoint.y)
+            lastScreenPoint = current
+            onDragged(delta)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if didDrag {
+            onDragEnded()
+        } else {
+            onClicked()
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if didDrag {
+            onScrollGranularity(event.scrollingDeltaY)
+        } else {
+            super.scrollWheel(with: event)
+        }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        if let menu = menuProvider() {
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
+        }
+    }
+}

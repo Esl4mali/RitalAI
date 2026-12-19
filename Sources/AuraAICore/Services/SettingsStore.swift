@@ -1,0 +1,594 @@
+import Combine
+import Foundation
+
+public enum BubbleEdge: String, Codable, Sendable {
+    case left
+    case right
+}
+
+@MainActor
+public final class SettingsStore: ObservableObject {
+    private enum Keys {
+        static let selectedProvider = "aura.selectedProvider"
+        static let modelByProvider = "aura.modelByProvider"
+        static let customBaseURL = "aura.customBaseURL"
+        static let ollamaBaseURL = "aura.ollamaBaseURL"
+        static let uiLanguage = "aura.uiLanguage"
+        static let defaultTranslateTarget = "aura.defaultTranslateTarget"
+        static let showFloatingBubble = "aura.showFloatingBubble"
+        static let bubbleEdge = "aura.bubbleEdge"
+        static let bubbleVerticalRatio = "aura.bubbleVerticalRatio"
+        static let bubbleIdleOpacity = "aura.bubbleIdleOpacity"
+        static let quickPanelHotKey = "aura.quickPanelHotKey"
+        static let captureHotKey = "aura.captureHotKey"
+        static let customPrompts = "aura.customPrompts"
+        static let compactFloatingBarMode = "aura.compactFloatingBarMode"
+        static let dragBubbleToSelectText = "aura.dragBubbleToSelectText"
+        static let autoPopupOnTextSelection = "aura.autoPopupOnTextSelection"
+        static let cachedModelsByProvider = "aura.cachedModelsByProvider.v2"
+        static let modelsLastUpdatedByProvider = "aura.modelsLastUpdatedByProvider.v2"
+        static let fastTranslationModelByProvider = "aura.fastTranslationModelByProvider"
+        static let appearanceMode = "aura.appearanceMode"
+        static let accentTheme = "aura.accentTheme"
+        static let glassStyle = "aura.glassStyle"
+        static let translationEngine = "aura.translationEngine"
+        static let enabledTranslationEngines = "aura.enabledTranslationEngines"
+        static let libreTranslateURL = "aura.libreTranslateURL"
+        static let enabledBuiltInExtensions = "aura.enabledBuiltInExtensions"
+        static let externalExtensions = "aura.externalExtensions"
+        static let customGlossaries = "aura.customGlossaries"
+        static let dockPinnedActions = "aura.dockPinnedActions"
+        static let radialPopupScale = "aura.radialPopupScale"
+        static let savedModels = "aura.savedModels"
+        static let activeSavedModelID = "aura.activeSavedModelID"
+        static let customAccentRGB = "aura.customAccentRGB"
+    }
+
+    private let defaults: UserDefaults
+
+    @Published public var selectedProvider: AIProvider {
+        didSet { defaults.set(selectedProvider.rawValue, forKey: Keys.selectedProvider) }
+    }
+
+    @Published public var modelByProvider: [String: String] {
+        didSet { defaults.set(modelByProvider, forKey: Keys.modelByProvider) }
+    }
+
+    @Published public var customBaseURL: String {
+        didSet { defaults.set(customBaseURL, forKey: Keys.customBaseURL) }
+    }
+
+    @Published public var ollamaBaseURL: String {
+        didSet { defaults.set(ollamaBaseURL, forKey: Keys.ollamaBaseURL) }
+    }
+
+    @Published public var uiLanguage: AppLanguage {
+        didSet { defaults.set(uiLanguage.rawValue, forKey: Keys.uiLanguage) }
+    }
+
+    @Published public var defaultTranslateTarget: TranslationLanguage {
+        didSet { defaults.set(defaultTranslateTarget.rawValue, forKey: Keys.defaultTranslateTarget) }
+    }
+
+    @Published public var showFloatingBubble: Bool {
+        didSet { defaults.set(showFloatingBubble, forKey: Keys.showFloatingBubble) }
+    }
+
+    @Published public var bubbleEdge: BubbleEdge {
+        didSet { defaults.set(bubbleEdge.rawValue, forKey: Keys.bubbleEdge) }
+    }
+
+    @Published public var bubbleVerticalRatio: Double {
+        didSet { defaults.set(bubbleVerticalRatio, forKey: Keys.bubbleVerticalRatio) }
+    }
+
+    @Published public var bubbleIdleOpacity: Double {
+        didSet { defaults.set(bubbleIdleOpacity, forKey: Keys.bubbleIdleOpacity) }
+    }
+
+    @Published public var quickPanelHotKey: HotKeySpec {
+        didSet { Self.saveCodable(quickPanelHotKey, key: Keys.quickPanelHotKey, defaults: defaults) }
+    }
+
+    @Published public var captureHotKey: HotKeySpec {
+        didSet { Self.saveCodable(captureHotKey, key: Keys.captureHotKey, defaults: defaults) }
+    }
+
+    @Published public var customPrompts: [CustomPrompt] {
+        didSet { Self.saveCodable(customPrompts, key: Keys.customPrompts, defaults: defaults) }
+    }
+
+    @Published public var compactFloatingBarMode: Bool {
+        didSet { defaults.set(compactFloatingBarMode, forKey: Keys.compactFloatingBarMode) }
+    }
+
+    @Published public var dragBubbleToSelectText: Bool {
+        didSet { defaults.set(dragBubbleToSelectText, forKey: Keys.dragBubbleToSelectText) }
+    }
+
+    @Published public var autoPopupOnTextSelection: Bool {
+        didSet { defaults.set(autoPopupOnTextSelection, forKey: Keys.autoPopupOnTextSelection) }
+    }
+
+    @Published public var cachedModelsByProvider: [String: [ModelInfo]] {
+        didSet { Self.saveCodable(cachedModelsByProvider, key: Keys.cachedModelsByProvider, defaults: defaults) }
+    }
+
+    @Published public var modelsLastUpdatedByProvider: [String: Date] {
+        didSet { Self.saveCodable(modelsLastUpdatedByProvider, key: Keys.modelsLastUpdatedByProvider, defaults: defaults) }
+    }
+
+    @Published public var fastTranslationModelByProvider: [String: String] {
+        didSet { defaults.set(fastTranslationModelByProvider, forKey: Keys.fastTranslationModelByProvider) }
+    }
+
+    @Published public var appearanceMode: AppearanceMode {
+        didSet { defaults.set(appearanceMode.rawValue, forKey: Keys.appearanceMode) }
+    }
+
+    @Published public var accentTheme: AccentTheme {
+        didSet { defaults.set(accentTheme.rawValue, forKey: Keys.accentTheme) }
+    }
+
+    @Published public var glassStyle: GlassStyle {
+        didSet { defaults.set(glassStyle.rawValue, forKey: Keys.glassStyle) }
+    }
+
+    @Published public var translationEngine: TranslationEngine {
+        didSet { defaults.set(translationEngine.rawValue, forKey: Keys.translationEngine) }
+    }
+
+    @Published public var enabledTranslationEngines: [TranslationEngine] {
+        didSet { Self.saveCodable(enabledTranslationEngines, key: Keys.enabledTranslationEngines, defaults: defaults) }
+    }
+
+    @Published public var libreTranslateURL: String {
+        didSet { defaults.set(libreTranslateURL, forKey: Keys.libreTranslateURL) }
+    }
+
+    @Published public var enabledBuiltInExtensions: [BuiltInExtensionID] {
+        didSet { Self.saveCodable(enabledBuiltInExtensions, key: Keys.enabledBuiltInExtensions, defaults: defaults) }
+    }
+
+    @Published public var externalExtensions: [ExternalExtension] {
+        didSet { Self.saveCodable(externalExtensions, key: Keys.externalExtensions, defaults: defaults) }
+    }
+
+    @Published public var customGlossaries: [CustomGlossaryEntry] {
+        didSet { Self.saveCodable(customGlossaries, key: Keys.customGlossaries, defaults: defaults) }
+    }
+
+    @Published public var dockPinnedActions: [WritingAction] {
+        didSet { Self.saveCodable(dockPinnedActions, key: Keys.dockPinnedActions, defaults: defaults) }
+    }
+
+    @Published public var radialPopupScale: Double {
+        didSet {
+            let clamped = min(max(radialPopupScale, 0.75), 1.35)
+            if clamped != radialPopupScale {
+                radialPopupScale = clamped
+                return
+            }
+            defaults.set(clamped, forKey: Keys.radialPopupScale)
+        }
+    }
+
+    @Published public var savedModels: [SavedModelProfile] {
+        didSet { Self.saveCodable(savedModels, key: Keys.savedModels, defaults: defaults) }
+    }
+
+    @Published public var activeSavedModelID: UUID? {
+        didSet {
+            if let id = activeSavedModelID {
+                defaults.set(id.uuidString, forKey: Keys.activeSavedModelID)
+            } else {
+                defaults.removeObject(forKey: Keys.activeSavedModelID)
+            }
+        }
+    }
+
+    @Published public var customAccentRGB: RGBColor {
+        didSet { Self.saveCodable(customAccentRGB, key: Keys.customAccentRGB, defaults: defaults) }
+    }
+
+    /// Cached in-memory copy of keys so SwiftUI views update cleanly when saved.
+    @Published public private(set) var keyVersion: Int = 0
+
+    public init(defaults: UserDefaults = UserDefaults(suiteName: "com.ritalai.macos") ?? .standard) {
+        self.defaults = defaults
+        Self.migrateLegacyDefaultsIfNeeded(into: defaults)
+
+        let providerRaw = defaults.string(forKey: Keys.selectedProvider) ?? AIProvider.gemini.rawValue
+        self.selectedProvider = AIProvider(rawValue: providerRaw) ?? .gemini
+
+        self.modelByProvider = defaults.dictionary(forKey: Keys.modelByProvider) as? [String: String] ?? [:]
+        self.customBaseURL = defaults.string(forKey: Keys.customBaseURL) ?? AIProvider.custom.defaultBaseURL
+        self.ollamaBaseURL = defaults.string(forKey: Keys.ollamaBaseURL) ?? AIProvider.ollama.defaultBaseURL
+
+        let langRaw = defaults.string(forKey: Keys.uiLanguage) ?? AppLanguage.arabic.rawValue
+        self.uiLanguage = AppLanguage(rawValue: langRaw) ?? .arabic
+
+        let transRaw = defaults.string(forKey: Keys.defaultTranslateTarget) ?? TranslationLanguage.auto.rawValue
+        self.defaultTranslateTarget = TranslationLanguage(rawValue: transRaw) ?? .auto
+
+        if defaults.object(forKey: Keys.showFloatingBubble) != nil {
+            self.showFloatingBubble = defaults.bool(forKey: Keys.showFloatingBubble)
+        } else {
+            self.showFloatingBubble = true
+        }
+
+        let edgeRaw = defaults.string(forKey: Keys.bubbleEdge) ?? BubbleEdge.right.rawValue
+        self.bubbleEdge = BubbleEdge(rawValue: edgeRaw) ?? .right
+
+        let ratio = defaults.object(forKey: Keys.bubbleVerticalRatio) as? Double ?? 0.5
+        self.bubbleVerticalRatio = min(max(ratio, 0.08), 0.92)
+
+        let opacity = defaults.object(forKey: Keys.bubbleIdleOpacity) as? Double ?? 0.84
+        self.bubbleIdleOpacity = min(max(opacity, 0.35), 1.0)
+
+        self.quickPanelHotKey = Self.loadCodable(HotKeySpec.self, key: Keys.quickPanelHotKey, defaults: defaults) ?? .defaultQuickPanel
+        self.captureHotKey = Self.loadCodable(HotKeySpec.self, key: Keys.captureHotKey, defaults: defaults) ?? .defaultScreenCapture
+        self.customPrompts = Self.loadCodable([CustomPrompt].self, key: Keys.customPrompts, defaults: defaults) ?? Self.defaultCustomPrompts
+        self.compactFloatingBarMode = defaults.object(forKey: Keys.compactFloatingBarMode) as? Bool ?? true
+        self.dragBubbleToSelectText = defaults.object(forKey: Keys.dragBubbleToSelectText) as? Bool ?? true
+        self.autoPopupOnTextSelection = defaults.object(forKey: Keys.autoPopupOnTextSelection) as? Bool ?? true
+        self.cachedModelsByProvider = Self.loadCodable([String: [ModelInfo]].self, key: Keys.cachedModelsByProvider, defaults: defaults) ?? [:]
+        self.modelsLastUpdatedByProvider = Self.loadCodable([String: Date].self, key: Keys.modelsLastUpdatedByProvider, defaults: defaults) ?? [:]
+        self.fastTranslationModelByProvider = defaults.dictionary(forKey: Keys.fastTranslationModelByProvider) as? [String: String] ?? [:]
+
+        let appearanceRaw = defaults.string(forKey: Keys.appearanceMode) ?? AppearanceMode.system.rawValue
+        self.appearanceMode = AppearanceMode(rawValue: appearanceRaw) ?? .system
+
+        let accentRaw = defaults.string(forKey: Keys.accentTheme) ?? AccentTheme.aura.rawValue
+        self.accentTheme = AccentTheme(rawValue: accentRaw) ?? .aura
+
+        let glassRaw = defaults.string(forKey: Keys.glassStyle) ?? GlassStyle.liquidGlass.rawValue
+        self.glassStyle = GlassStyle(rawValue: glassRaw) ?? .liquidGlass
+
+        let loadedEnabled = Self.loadCodable([TranslationEngine].self, key: Keys.enabledTranslationEngines, defaults: defaults)?
+            .filter { TranslationEngine.allCases.contains($0) } ?? []
+        let resolvedEnabled = loadedEnabled.isEmpty ? TranslationEngine.allCases : loadedEnabled
+        self.enabledTranslationEngines = resolvedEnabled
+
+        let engineRaw = defaults.string(forKey: Keys.translationEngine) ?? TranslationEngine.googleDirect.rawValue
+        let loadedEngine = TranslationEngine(rawValue: engineRaw) ?? .googleDirect
+        self.translationEngine = resolvedEnabled.contains(loadedEngine) ? loadedEngine : (resolvedEnabled.first ?? .googleDirect)
+
+        self.libreTranslateURL = defaults.string(forKey: Keys.libreTranslateURL) ?? "http://localhost:5000"
+
+        let loadedBuiltIn = Self.loadCodable([BuiltInExtensionID].self, key: Keys.enabledBuiltInExtensions, defaults: defaults)
+        self.enabledBuiltInExtensions = loadedBuiltIn ?? BuiltInExtensionID.allCases
+
+        let loadedExt = Self.loadCodable([ExternalExtension].self, key: Keys.externalExtensions, defaults: defaults)
+        self.externalExtensions = loadedExt ?? ExternalExtension.curatedDefaults
+
+        self.customGlossaries = Self.loadCodable([CustomGlossaryEntry].self, key: Keys.customGlossaries, defaults: defaults) ?? []
+
+        let loadedDock = Self.loadCodable([WritingAction].self, key: Keys.dockPinnedActions, defaults: defaults)
+        self.dockPinnedActions = (loadedDock?.isEmpty == false) ? loadedDock! : WritingAction.dockActions
+
+        let rawScale = defaults.object(forKey: Keys.radialPopupScale) as? Double ?? 1.0
+        self.radialPopupScale = min(max(rawScale, 0.75), 1.35)
+
+        self.savedModels = Self.loadCodable([SavedModelProfile].self, key: Keys.savedModels, defaults: defaults) ?? []
+        if let activeIDStr = defaults.string(forKey: Keys.activeSavedModelID) {
+            self.activeSavedModelID = UUID(uuidString: activeIDStr)
+        } else {
+            self.activeSavedModelID = nil
+        }
+        self.customAccentRGB = Self.loadCodable(RGBColor.self, key: Keys.customAccentRGB, defaults: defaults)
+            ?? RGBColor(r: 0.13, g: 0.83, b: 0.93)
+    }
+
+    public var l10n: L10n { L10n(uiLanguage) }
+
+    public func isBuiltInExtensionEnabled(_ id: BuiltInExtensionID) -> Bool {
+        enabledBuiltInExtensions.contains(id)
+    }
+
+    public func setBuiltInExtension(_ id: BuiltInExtensionID, enabled: Bool) {
+        var current = enabledBuiltInExtensions
+        if enabled {
+            if !current.contains(id) {
+                current.append(id)
+            }
+        } else {
+            current.removeAll { $0 == id }
+        }
+        enabledBuiltInExtensions = BuiltInExtensionID.allCases.filter { current.contains($0) }
+    }
+
+    public var activeDockActions: [WritingAction] {
+        let valid = dockPinnedActions.filter { $0 != .askAI && $0 != .visionSearch }
+        return valid.isEmpty ? WritingAction.dockActions : valid
+    }
+
+    public var activeDockExternalExtensions: [ExternalExtension] {
+        externalExtensions.filter { $0.isEnabled && $0.showInDock }
+    }
+
+    public func addExternalExtension(_ ext: ExternalExtension) {
+        externalExtensions.append(ext)
+    }
+
+    public func updateExternalExtension(_ ext: ExternalExtension) {
+        if let idx = externalExtensions.firstIndex(where: { $0.id == ext.id }) {
+            externalExtensions[idx] = ext
+        }
+    }
+
+    public func removeExternalExtension(id: UUID) {
+        externalExtensions.removeAll { $0.id == id }
+    }
+
+    public func importCustomGlossaryEntries(_ entries: [CustomGlossaryEntry]) {
+        var merged = customGlossaries
+        for entry in entries {
+            let key = entry.term.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !key.isEmpty else { continue }
+            if let idx = merged.firstIndex(where: { $0.term.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == key }) {
+                merged[idx] = entry
+            } else {
+                merged.append(entry)
+            }
+        }
+        customGlossaries = merged
+    }
+
+    public func clearCustomGlossaries() {
+        customGlossaries = []
+    }
+
+    public var activeEnabledTranslationEngines: [TranslationEngine] {
+        let enabledSet = Set(enabledTranslationEngines)
+        let ordered = TranslationEngine.allCases.filter { enabledSet.contains($0) }
+        return ordered.isEmpty ? TranslationEngine.allCases : ordered
+    }
+
+    public func isTranslationEngineEnabled(_ engine: TranslationEngine) -> Bool {
+        activeEnabledTranslationEngines.contains(engine)
+    }
+
+    public func setTranslationEngine(_ engine: TranslationEngine, enabled: Bool) {
+        var current = activeEnabledTranslationEngines
+        if enabled {
+            if !current.contains(engine) {
+                current.append(engine)
+            }
+            let enabledSet = Set(current)
+            enabledTranslationEngines = TranslationEngine.allCases.filter { enabledSet.contains($0) }
+        } else {
+            // Never allow disabling the last remaining translation service.
+            guard current.count > 1 else { return }
+            current.removeAll { $0 == engine }
+            enabledTranslationEngines = current
+            if translationEngine == engine, let fallback = current.first {
+                translationEngine = fallback
+            }
+        }
+    }
+
+    public func selectDefaultTranslationEngine(_ engine: TranslationEngine) {
+        if !isTranslationEngineEnabled(engine) {
+            setTranslationEngine(engine, enabled: true)
+        }
+        translationEngine = engine
+    }
+
+    public var activeModel: String {
+        let m = modelByProvider[selectedProvider.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !m.isEmpty { return m }
+        return ModelCatalogService.selectBestFreeModel(
+            for: selectedProvider,
+            from: cachedModelsByProvider[selectedProvider.rawValue] ?? []
+        )
+    }
+
+    public var rawModelDraftForSelectedProvider: String {
+        modelByProvider[selectedProvider.rawValue] ?? ""
+    }
+
+    public func setActiveModel(_ model: String) {
+        modelByProvider[selectedProvider.rawValue] = model
+    }
+
+    public var activeSavedModel: SavedModelProfile? {
+        guard let id = activeSavedModelID else { return nil }
+        return savedModels.first(where: { $0.id == id })
+    }
+
+    public func saveModelProfile(_ profile: SavedModelProfile, apiKey: String) {
+        if let idx = savedModels.firstIndex(where: { $0.id == profile.id }) {
+            savedModels[idx] = profile
+        } else {
+            savedModels.append(profile)
+        }
+        let cleanKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanKey.isEmpty {
+            KeychainStore.saveProfileKey(cleanKey, id: profile.id)
+            KeychainStore.saveKey(cleanKey, for: profile.provider)
+        }
+        activeSavedModelID = profile.id
+        selectedProvider = profile.provider
+        modelByProvider[profile.provider.rawValue] = profile.isAutoFree ? "" : profile.modelID
+        if let customURL = profile.baseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !customURL.isEmpty {
+            if profile.provider == .ollama {
+                ollamaBaseURL = customURL
+            } else if profile.provider == .custom {
+                customBaseURL = customURL
+            }
+        }
+        keyVersion += 1
+    }
+
+    public func activateSavedModel(_ profile: SavedModelProfile) {
+        activeSavedModelID = profile.id
+        selectedProvider = profile.provider
+        modelByProvider[profile.provider.rawValue] = profile.isAutoFree ? "" : profile.modelID
+        if let customURL = profile.baseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !customURL.isEmpty {
+            if profile.provider == .ollama {
+                ollamaBaseURL = customURL
+            } else if profile.provider == .custom {
+                customBaseURL = customURL
+            }
+        }
+        keyVersion += 1
+    }
+
+    public func deleteSavedModel(id: UUID) {
+        savedModels.removeAll { $0.id == id }
+        KeychainStore.deleteProfileKey(id: id)
+        if activeSavedModelID == id {
+            activeSavedModelID = nil
+        }
+        keyVersion += 1
+    }
+
+    public var resolvedPrimaryRGB: RGBColor {
+        accentTheme == .custom ? customAccentRGB : accentTheme.primaryRGB
+    }
+
+    public var resolvedSecondaryRGB: RGBColor {
+        guard accentTheme == .custom else { return accentTheme.secondaryRGB }
+        let p = customAccentRGB
+        // Harmonious subtle shift for custom secondary gradient stop
+        return RGBColor(
+            r: min(1.0, max(0.0, p.r * 0.72 + 0.22)),
+            g: min(1.0, max(0.0, p.g * 0.78 + 0.08)),
+            b: min(1.0, max(0.0, p.b * 0.90 + 0.14))
+        )
+    }
+
+    public func fastTranslationModel(for provider: AIProvider) -> String {
+        let override = fastTranslationModelByProvider[provider.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return override.isEmpty ? activeModel : override
+    }
+
+    public func setFastTranslationModel(_ model: String, for provider: AIProvider) {
+        fastTranslationModelByProvider[provider.rawValue] = model
+    }
+
+    public var activeBaseURL: String {
+        baseURL(for: selectedProvider)
+    }
+
+    public func baseURL(for provider: AIProvider) -> String {
+        if provider == .ollama {
+            let trimmed = ollamaBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? provider.defaultBaseURL : trimmed
+        }
+        if provider == .custom {
+            let trimmed = customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? provider.defaultBaseURL : trimmed
+        }
+        return provider.defaultBaseURL
+    }
+
+    public func availableModels(for provider: AIProvider) -> [ModelInfo] {
+        if let cached = cachedModelsByProvider[provider.rawValue], !cached.isEmpty {
+            return cached
+        }
+        return provider.suggestedModels.map { ModelInfo(id: $0, displayName: $0) }
+    }
+
+    public func hasLiveModels(for provider: AIProvider) -> Bool {
+        guard let cached = cachedModelsByProvider[provider.rawValue] else { return false }
+        return !cached.isEmpty
+    }
+
+    public func updateCachedModels(_ models: [ModelInfo], for provider: AIProvider) {
+        guard !models.isEmpty else { return }
+        cachedModelsByProvider[provider.rawValue] = models
+        modelsLastUpdatedByProvider[provider.rawValue] = Date()
+    }
+
+    public func shouldAutoRefreshModels(for provider: AIProvider) -> Bool {
+        let hasCreds = provider.allowsUnauthenticatedModelList || !apiKey(for: provider).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard hasCreds else { return false }
+        guard let last = modelsLastUpdatedByProvider[provider.rawValue] else { return true }
+        return Date().timeIntervalSince(last) > 6 * 3600
+    }
+
+    public func apiKey(for provider: AIProvider) -> String {
+        KeychainStore.loadKey(for: provider)
+    }
+
+    public var activeAPIKey: String {
+        if let id = activeSavedModelID,
+           let profile = savedModels.first(where: { $0.id == id }),
+           profile.provider == selectedProvider {
+            let pKey = KeychainStore.loadProfileKey(id: id)
+            if !pKey.isEmpty { return pKey }
+        }
+        return apiKey(for: selectedProvider)
+    }
+
+    public var hasConfiguredActiveKey: Bool {
+        !selectedProvider.requiresAPIKey || !activeAPIKey.isEmpty
+    }
+
+    public var hasAnyConfiguredKey: Bool {
+        AIProvider.allCases.contains { $0.requiresAPIKey && !apiKey(for: $0).isEmpty }
+    }
+
+    public func setAPIKey(_ key: String, for provider: AIProvider) {
+        let hadKey = !apiKey(for: provider).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        KeychainStore.saveKey(key, for: provider)
+        let hasKey = !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hadKey != hasKey {
+            keyVersion += 1
+        }
+    }
+
+    public func resetHotKeysToDefault() {
+        quickPanelHotKey = .defaultQuickPanel
+        captureHotKey = .defaultScreenCapture
+    }
+
+    private static var defaultCustomPrompts: [CustomPrompt] {
+        [
+            CustomPrompt(
+                title: "نقاط رئيسية",
+                symbolName: "list.bullet",
+                instruction: "حوّل النص التالي إلى نقاط رئيسية واضحة ومرتّبة بنفس لغة النص."
+            ),
+            CustomPrompt(
+                title: "تبسيط الشرح",
+                symbolName: "lightbulb",
+                instruction: "اشرح هذا النص أو المفهوم بأسلوب مبسّط وواضح مع مثال سريع إن أمكن."
+            )
+        ]
+    }
+
+    private static func migrateLegacyDefaultsIfNeeded(into defaults: UserDefaults) {
+        let migratedFlag = "rital.migratedLegacy"
+        guard defaults.object(forKey: migratedFlag) == nil else {
+            return
+        }
+        var copiedAny = false
+        for suite in ["com.dabtai.macos", "com.auraai.macos"] {
+            guard let legacy = UserDefaults(suiteName: suite) else { continue }
+            let legacyDict = legacy.dictionaryRepresentation()
+            for (key, value) in legacyDict where key.hasPrefix("aura.") {
+                if defaults.object(forKey: key) == nil {
+                    defaults.set(value, forKey: key)
+                    copiedAny = true
+                }
+            }
+        }
+        if copiedAny {
+            defaults.set(true, forKey: migratedFlag)
+        }
+    }
+
+    private static func saveCodable<T: Encodable>(_ value: T, key: String, defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(value) {
+            defaults.set(data, forKey: key)
+        }
+    }
+
+    private static func loadCodable<T: Decodable>(_ type: T.Type, key: String, defaults: UserDefaults) -> T? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+}

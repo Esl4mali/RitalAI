@@ -1,0 +1,368 @@
+import AppKit
+import AuraAICore
+import Combine
+
+@MainActor
+public final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let settings = SettingsStore()
+    private let history = HistoryStore()
+    private let permissions = PermissionsManager()
+    private let hotKeyManager = HotKeyManager()
+    private let captureOverlay = ScreenCaptureOverlayController()
+    private let selectionMonitor = TextSelectionMonitor()
+
+    private var statusBarController: StatusBarController!
+    private var bubbleController: FloatingBubbleController!
+    private var quickPanelController: QuickPanelController!
+    private var settingsController: SettingsWindowController!
+    private var cancellables: Set<AnyCancellable> = []
+    private var screenObserver: NSObjectProtocol?
+
+    public func applicationDidFinishLaunching(_ notification: Notification) {
+        terminateDuplicateInstances()
+        setupMainMenu()
+
+        statusBarController = StatusBarController(settings: settings)
+        bubbleController = FloatingBubbleController(settings: settings)
+        quickPanelController = QuickPanelController(settings: settings, history: history)
+        settingsController = SettingsWindowController(
+            settings: settings,
+            permissions: permissions,
+            onHotKeysChanged: { [weak self] in
+                self?.registerHotKeys()
+            }
+        )
+
+        wireCallbacks()
+        observeSettings()
+        registerHotKeys()
+
+        NSApp.servicesProvider = self
+        NSUpdateDynamicServices()
+
+        selectionMonitor.isSuppressed = { [weak self] in
+            (self?.bubbleController.isActivelyDragging ?? false) || (self?.quickPanelController.isVisible ?? false)
+        }
+        selectionMonitor.onTextSelected = { [weak self] point, text, app in
+            guard let self else { return }
+            self.quickPanelController.showDropIconDock(
+                at: point,
+                selectedText: text,
+                targetApp: app,
+                isReplaceable: true,
+                scopes: CapturedTextScopes(sentence: text, activeScope: .sentence)
+            )
+        }
+        selectionMonitor.setEnabled(settings.autoPopupOnTextSelection)
+
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.bubbleController.positionAtSavedEdge(animated: false)
+            }
+        }
+
+        let defaults = UserDefaults(suiteName: "com.ritalai.macos") ?? .standard
+        if defaults.bool(forKey: "aura.reopenSettingsAfterRestart") {
+            defaults.removeObject(forKey: "aura.reopenSettingsAfterRestart")
+            bubbleController.setVisible(settings.showFloatingBubble)
+            settingsController.show(tab: 3)
+        } else if !settings.hasAnyConfiguredKey {
+            settings.showFloatingBubble = true
+            bubbleController.setVisible(true)
+            settingsController.show(tab: 0)
+        } else {
+            settings.showFloatingBubble = true
+            bubbleController.setVisible(true)
+            quickPanelController.showBesideBubble(
+                bubbleFrame: bubbleController.frame,
+                selectedText: nil,
+                targetApp: nil
+            )
+        }
+    }
+
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        settings.showFloatingBubble = true
+        bubbleController.setVisible(true)
+        if !settings.hasAnyConfiguredKey {
+            settingsController.show(tab: 0)
+        } else {
+            quickPanelController.showBesideBubble(
+                bubbleFrame: bubbleController.frame,
+                selectedText: nil,
+                targetApp: nil
+            )
+        }
+        return true
+    }
+
+    private func terminateDuplicateInstances() {
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.ritalai.macos"
+        let currentPID = NSRunningApplication.current.processIdentifier
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) where app.processIdentifier != currentPID {
+            app.terminate()
+        }
+    }
+
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "RitalAI")
+        appMenu.addItem(withTitle: settings.l10n.settings, action: #selector(openSettingsFromMenu), keyEquivalent: ",")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: settings.l10n.quit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        NSApp.mainMenu = mainMenu
+    }
+
+    @objc private func openSettingsFromMenu() {
+        settingsController.show()
+    }
+
+    private func wireCallbacks() {
+        statusBarController.onOpenQuickPanel = { [weak self] in
+            self?.openQuickPanelAtCursor()
+        }
+        statusBarController.onCircleToSearch = { [weak self] in
+            self?.startCircleToSearch()
+        }
+        statusBarController.onToggleBubble = { [weak self] in
+            guard let self else { return }
+            self.settings.showFloatingBubble.toggle()
+        }
+        statusBarController.onOpenSettings = { [weak self] in
+            self?.settingsController.show()
+        }
+        statusBarController.onQuit = {
+            NSApp.terminate(nil)
+        }
+
+        bubbleController.onBubbleClicked = { [weak self] bubbleFrame in
+            self?.openQuickPanelBesideBubble(bubbleFrame: bubbleFrame)
+        }
+        bubbleController.onBubbleDroppedOnText = { [weak self] dropPoint, preDragSelection, preDragApp, hoveredTarget in
+            self?.handleBubbleDroppedOnText(
+                dropPoint: dropPoint,
+                preDragSelection: preDragSelection,
+                preDragApp: preDragApp,
+                hoveredTarget: hoveredTarget
+            )
+        }
+        bubbleController.onCircleToSearch = { [weak self] in
+            self?.startCircleToSearch()
+        }
+        bubbleController.onOpenSettings = { [weak self] in
+            self?.settingsController.show()
+        }
+        bubbleController.onHideBubble = { [weak self] in
+            self?.settings.showFloatingBubble = false
+        }
+        bubbleController.onQuit = {
+            NSApp.terminate(nil)
+        }
+
+        quickPanelController.onRequestCircleToSearch = { [weak self] in
+            self?.startCircleToSearch()
+        }
+        quickPanelController.onRequestOpenSettings = { [weak self] in
+            self?.settingsController.show()
+        }
+        quickPanelController.onRequestAccessibility = { [weak self] in
+            self?.permissions.requestAccessibility()
+            self?.permissions.openAccessibilitySettings()
+        }
+
+        hotKeyManager.onQuickPanelTriggered = { [weak self] in
+            self?.openQuickPanelAtCursor()
+        }
+        hotKeyManager.onScreenCaptureTriggered = { [weak self] in
+            self?.startCircleToSearch()
+        }
+    }
+
+    private func observeSettings() {
+        settings.$showFloatingBubble
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] visible in
+                self?.bubbleController.setVisible(visible)
+                self?.statusBarController.rebuildMenu()
+            }
+            .store(in: &cancellables)
+
+        settings.$uiLanguage
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.statusBarController.rebuildMenu()
+            }
+            .store(in: &cancellables)
+
+        settings.$autoPopupOnTextSelection
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] enabled in
+                self?.selectionMonitor.setEnabled(enabled)
+            }
+            .store(in: &cancellables)
+    }
+
+    @objc public func translateSelectionFromService(
+        _ pboard: NSPasteboard,
+        userData: String?,
+        error: AutoreleasingUnsafeMutablePointer<NSString>
+    ) {
+        guard let raw = pboard.string(forType: .string) else { return }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        let targetApp = (frontApp?.bundleIdentifier == Bundle.main.bundleIdentifier) ? nil : frontApp
+        let cursor = NSEvent.mouseLocation
+        Task { @MainActor [weak self] in
+            self?.quickPanelController.showDropIconDockAndTranslate(
+                at: cursor,
+                selectedText: trimmed,
+                targetApp: targetApp
+            )
+        }
+    }
+
+    private func registerHotKeys() {
+        hotKeyManager.register(
+            quickPanel: settings.quickPanelHotKey,
+            screenCapture: settings.captureHotKey
+        )
+    }
+
+    private func openQuickPanelAtCursor() {
+        let cursor = NSEvent.mouseLocation
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        let targetApp = (frontApp?.bundleIdentifier == Bundle.main.bundleIdentifier) ? nil : frontApp
+        Task { @MainActor in
+            let selected = await TextSelectionService.captureSelectedText()
+            let hasText = !(selected ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            self.quickPanelController.showFloatingAt(
+                point: cursor,
+                selectedText: selected,
+                targetApp: targetApp,
+                isReplaceable: hasText
+            )
+        }
+    }
+
+    private func handleBubbleDroppedOnText(
+        dropPoint: CGPoint,
+        preDragSelection: String?,
+        preDragApp: NSRunningApplication?,
+        hoveredTarget: HoveredTextTarget?
+    ) {
+        Task { @MainActor in
+            let cleanPreDrag = preDragSelection?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !cleanPreDrag.isEmpty {
+                let matchesHover = hoveredTarget == nil || hoveredTarget!.text.localizedCaseInsensitiveContains(cleanPreDrag)
+                if matchesHover {
+                    self.bubbleController.restoreAfterDrop()
+                    self.quickPanelController.showDropIconDock(
+                        at: dropPoint,
+                        selectedText: cleanPreDrag,
+                        targetApp: preDragApp ?? hoveredTarget?.app,
+                        isReplaceable: hoveredTarget?.isEditable ?? true,
+                        notice: nil,
+                        scopes: CapturedTextScopes(sentence: cleanPreDrag, activeScope: .sentence)
+                    )
+                    return
+                }
+            }
+
+            if let hovered = hoveredTarget,
+               !hovered.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if !hovered.isFromOCR {
+                    TextSelectionService.applySelection(for: hovered)
+                }
+                self.bubbleController.restoreAfterDrop()
+                self.quickPanelController.showDropIconDock(
+                    at: dropPoint,
+                    selectedText: hovered.text,
+                    targetApp: hovered.app ?? preDragApp,
+                    isReplaceable: hovered.isEditable,
+                    notice: nil,
+                    scopes: hovered.scopes
+                )
+                return
+            }
+
+            let result = await TextSelectionService.selectAndCaptureText(
+                at: dropPoint,
+                preDragSelection: preDragSelection,
+                preDragApp: preDragApp
+            )
+            self.bubbleController.restoreAfterDrop()
+
+            let notice: String?
+            switch result.status {
+            case .found:
+                notice = nil
+            case .foundViaOCR:
+                notice = self.settings.l10n.ocrCapturedNotice
+            case .accessibilityNotGranted:
+                notice = nil
+            case .noTextAtPoint:
+                notice = self.settings.l10n.noTextAtDropNotice
+            }
+
+            self.quickPanelController.showDropIconDock(
+                at: dropPoint,
+                selectedText: result.text,
+                targetApp: result.targetApp,
+                isReplaceable: result.isReplaceable,
+                notice: notice,
+                needsAccessibility: result.status == .accessibilityNotGranted
+            )
+        }
+    }
+
+    private func openQuickPanelBesideBubble(bubbleFrame: NSRect) {
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        let targetApp = (frontApp?.bundleIdentifier == Bundle.main.bundleIdentifier) ? nil : frontApp
+        Task { @MainActor in
+            let selected = await TextSelectionService.captureSelectedText()
+            self.quickPanelController.showBesideBubble(
+                bubbleFrame: bubbleFrame,
+                selectedText: selected,
+                targetApp: targetApp
+            )
+        }
+    }
+
+    private func startCircleToSearch() {
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        let targetApp = (frontApp?.bundleIdentifier == Bundle.main.bundleIdentifier) ? nil : frontApp
+        captureOverlay.beginCapture(
+            instructionText: settings.l10n.screenOverlayInstruction,
+            onCaptured: { [weak self] region in
+                self?.quickPanelController.showWithCapturedRegion(region, targetApp: targetApp)
+            },
+            onError: { [weak self] errorMsg in
+                guard let self else { return }
+                self.quickPanelController.state.errorMessage = errorMsg
+                self.quickPanelController.showNearCursor(selectedText: nil, targetApp: targetApp)
+            }
+        )
+    }
+}

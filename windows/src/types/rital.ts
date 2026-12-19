@@ -1,0 +1,204 @@
+export type AIProvider =
+  | "gemini"
+  | "openai"
+  | "anthropic"
+  | "openrouter"
+  | "deepseek"
+  | "xai"
+  | "groq"
+  | "mistral"
+  | "ollama"
+  | "custom";
+
+export type TranslationEngine =
+  | "googleDirect"
+  | "myMemory"
+  | "libreTranslate"
+  | "aiModel";
+
+export type TranslationLanguage =
+  | "auto"
+  | "arabic"
+  | "english"
+  | "french"
+  | "spanish"
+  | "german"
+  | "turkish"
+  | "chinese"
+  | "japanese";
+
+export type WritingAction =
+  | "translate"
+  | "fixGrammar"
+  | "rewrite"
+  | "summarize"
+  | "expand"
+  | "explain"
+  | "smartReply"
+  | "toneChange";
+
+export type WritingTone =
+  | "professional"
+  | "casual"
+  | "friendly"
+  | "formal"
+  | "concise"
+  | "empathetic"
+  | "persuasive";
+
+export type AppearanceMode = "system" | "dark" | "light";
+export type GlassStyle = "liquidGlass" | "glass" | "translucent" | "solid";
+export type BubbleEdge = "right" | "left";
+export type AppLanguage = "ar" | "en";
+
+export type AccentTheme =
+  | "aura"
+  | "ocean"
+  | "emerald"
+  | "sunset"
+  | "royal"
+  | "graphite"
+  | "pureWhite"
+  | "pureBlack"
+  | "custom";
+
+export interface RGBColor {
+  r: number;
+  g: number;
+  b: number;
+}
+
+export interface SavedModelProfile {
+  id: string;
+  name: string;
+  provider: AIProvider;
+  modelId: string;
+  baseUrl?: string | null;
+  isAutoFree: boolean;
+  createdAt: string;
+}
+
+export interface ModelInfo {
+  id: string;
+  displayName: string;
+  isFree: boolean;
+  contextLength?: number | null;
+}
+
+export interface CustomPrompt {
+  id: string;
+  title: string;
+  instruction: string;
+}
+
+export interface HistoryItem {
+  id: string;
+  actionTitle: string;
+  inputPreview: string;
+  outputText: string;
+  createdAt: string;
+}
+
+export type BuiltInExtensionID =
+  | "dictionary"
+  | "wikipedia"
+  | "readAloud"
+  | "smartConverter"
+  | "webSearch";
+
+export interface ExternalExtension {
+  id: string;
+  name: string;
+  subtitle: string;
+  symbolName: string;
+  kind: "urlTemplate" | "jsonAPI";
+  endpoint: string;
+  jsonResponsePath?: string | null;
+  isEnabled: boolean;
+  showInDock: boolean;
+}
+
+export interface CustomGlossaryEntry {
+  id: string;
+  term: string;
+  definition: string;
+  category?: string | null;
+  example?: string | null;
+}
+
+export interface DictionaryEntry {
+  partOfSpeech: string;
+  definitions: string[];
+  synonyms: string[];
+  examples: string[];
+}
+
+export interface DictionaryResult {
+  word: string;
+  phonetic?: string | null;
+  sourceName: string;
+  entries: DictionaryEntry[];
+  summaryText?: string | null;
+  externalUrl?: string | null;
+}
+
+export interface CurrencyConversionItem {
+  code: string;
+  formatted: string;
+}
+
+export interface SmartContextDetection {
+  title: string;
+  subtitle: string;
+  formattedResult: string;
+  kind:
+    | { type: "hexColor"; hex: string; r: number; g: number; b: number; hslText: string }
+    | { type: "currency"; sourceFormatted: string; conversions: CurrencyConversionItem[] }
+    | { type: "unitConversion"; sourceFormatted: string; targetFormatted: string }
+    | { type: "mathResult"; expression: string; result: string }
+    | { type: "formattedJSON"; pretty: string };
+}
+
+export interface AppSettings {
+  selectedProvider: AIProvider;
+  modelByProvider: Record<string, string>;
+  customBaseUrl: string;
+  ollamaBaseUrl: string;
+  uiLanguage: AppLanguage;
+  defaultTranslateTarget: TranslationLanguage;
+  showFloatingBubble: boolean;
+  bubbleEdge: BubbleEdge;
+  bubbleIdleOpacity: number;
+  quickPanelHotkey: string;
+  radialHotkey: string;
+  dragBubbleToSelectText: boolean;
+  autoPopupOnTextSelection: boolean;
+  appearanceMode: AppearanceMode;
+  accentTheme: AccentTheme;
+  glassStyle: GlassStyle;
+  customAccentRgb: RGBColor;
+  radialPopupScale: number;
+  translationEngine: TranslationEngine;
+  enabledTranslationEngines: TranslationEngine[];
+  libreTranslateUrl: string;
+  enabledBuiltInExtensions: BuiltInExtensionID[];
+  externalExtensions: ExternalExtension[];
+  customGlossaries: CustomGlossaryEntry[];
+  customPrompts: CustomPrompt[];
+  savedModels: SavedModelProfile[];
+  activeSavedModelId?: string | null;
+}
+
+export interface OpenRadialPayload {
+  text: string;
+  sourceApp?: string;
+  x: number;
+  y: number;
+  smartContext?: SmartContextDetection | null;
+}
+
+export interface TestConnectionResult {
+  success: boolean;
+  resolvedModel: string;
+  message: string;
+}

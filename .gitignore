@@ -1,0 +1,19 @@
+# macOS Swift build artifacts
+.build/
+build/
+*.dmg
+*.app/
+*.dSYM/
+*.xcuserstate
+.swiftpm/
+
+# Windows / Tauri v2 frontend & Rust build artifacts
+windows/node_modules/
+windows/dist/
+windows/src-tauri/target/
+windows/src-tauri/gen/
+
+# OS & local files
+.DS_Store
+.env
+*.local

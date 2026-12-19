@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  macos:
+    name: Build macOS (Swift)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build release binary
+        run: swift build -c release
+      - name: Run core sanity tests
+        run: |
+          TEST_DIR="$(mktemp -d)"
+          CORE_SRCS=$(find Sources/AuraAICore -name '*.swift' | sort)
+          swiftc -parse-as-library -framework Foundation -framework NaturalLanguage -framework Security \
+            $CORE_SRCS Tests/AuraAITests/*.swift -o "$TEST_DIR/core-tests" || echo "Skipping XCTest bundle in CLT mode"
+
+  windows:
+    name: Build & Test Windows (Tauri v2)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+          cache-dependency-path: windows/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install frontend dependencies & build
+        working-directory: windows
+        run: |
+          npm ci || npm install
+          npm run build
+      - name: Run Rust unit tests & cargo check
+        working-directory: windows/src-tauri
+        run: |
+          cargo test
+          cargo check

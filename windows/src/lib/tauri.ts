@@ -1,0 +1,268 @@
+import { invoke } from "@tauri-apps/api/core";
+import { emit, listen, UnlistenFn } from "@tauri-apps/api/event";
+import { open as shellOpen } from "@tauri-apps/plugin-shell";
+import {
+  AIProvider,
+  AppSettings,
+  DictionaryResult,
+  HistoryItem,
+  ModelInfo,
+  SmartContextDetection,
+  TestConnectionResult,
+  TranslationEngine,
+  TranslationLanguage,
+} from "../types/rital";
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  selectedProvider: "gemini",
+  modelByProvider: { gemini: "gemini-2.5-flash" },
+  customBaseUrl: "http://localhost:11434/v1",
+  ollamaBaseUrl: "http://localhost:11434/v1",
+  uiLanguage: "ar",
+  defaultTranslateTarget: "auto",
+  showFloatingBubble: true,
+  bubbleEdge: "right",
+  bubbleIdleOpacity: 0.86,
+  quickPanelHotkey: "Alt+Space",
+  radialHotkey: "Alt+Shift+T",
+  dragBubbleToSelectText: true,
+  autoPopupOnTextSelection: true,
+  appearanceMode: "dark",
+  accentTheme: "aura",
+  glassStyle: "liquidGlass",
+  customAccentRgb: { r: 34, g: 211, b: 238 },
+  radialPopupScale: 1.0,
+  translationEngine: "googleDirect",
+  enabledTranslationEngines: ["googleDirect", "myMemory", "libreTranslate", "aiModel"],
+  libreTranslateUrl: "http://localhost:5000",
+  enabledBuiltInExtensions: ["dictionary", "wikipedia", "readAloud", "smartConverter", "webSearch"],
+  externalExtensions: [
+    {
+      id: "A0100000-0000-0000-0000-000000000001",
+      name: "معجم المعاني",
+      subtitle: "قاموس عربي / إنجليزي",
+      symbolName: "book",
+      kind: "urlTemplate",
+      endpoint: "https://www.almaany.com/ar/dict/ar-en/{text}/",
+      isEnabled: true,
+      showInDock: false,
+    },
+    {
+      id: "A0100000-0000-0000-0000-000000000002",
+      name: "Reverso Context",
+      subtitle: "أمثلة ترجمة في السياق",
+      symbolName: "search",
+      kind: "urlTemplate",
+      endpoint: "https://context.reverso.net/translation/english-arabic/{text}",
+      isEnabled: true,
+      showInDock: false,
+    },
+    {
+      id: "A0100000-0000-0000-0000-000000000003",
+      name: "Perplexity AI",
+      subtitle: "بحث ذكي فوري",
+      symbolName: "sparkles",
+      kind: "urlTemplate",
+      endpoint: "https://www.perplexity.ai/search?q={text}",
+      isEnabled: true,
+      showInDock: false,
+    },
+  ],
+  customGlossaries: [],
+  customPrompts: [
+    {
+      id: "prompt-tashkeel",
+      title: "تشكيل كامل للنص",
+      instruction: "اضبط النص العربي التالي بالتشكيل الكامل الصحيح نحوياً وصرفياً مع الحفاظ على المعنى.",
+    },
+    {
+      id: "prompt-bullets",
+      title: "تحويل لنقاط واضحة",
+      instruction: "حوّل النص التالي إلى نقاط مختصرة ومرتبة يسهل قراءتها.",
+    },
+  ],
+  savedModels: [],
+  activeSavedModelId: null,
+};
+
+export async function getSettings(): Promise<AppSettings> {
+  if (!isTauriRuntime()) return DEFAULT_SETTINGS;
+  return invoke<AppSettings>("get_settings");
+}
+
+export async function saveSettings(settings: AppSettings): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("save_settings", { settings });
+  await emit("rital://settings-updated", settings);
+}
+
+export async function getApiKey(account: string): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("get_api_key", { account });
+}
+
+export async function saveApiKey(account: string, key: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("save_api_key", { account, key });
+}
+
+export async function fetchModels(
+  provider: AIProvider,
+  apiKey: string,
+  baseUrl?: string
+): Promise<ModelInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<ModelInfo[]>("fetch_models", { provider, apiKey, baseUrl: baseUrl ?? null });
+}
+
+export async function testProviderConnection(
+  provider: AIProvider,
+  apiKey: string,
+  modelId: string,
+  baseUrl?: string
+): Promise<TestConnectionResult> {
+  if (!isTauriRuntime()) {
+    return {
+      success: true,
+      resolvedModel: modelId || "gemini-2.5-flash",
+      message: "تم الاتصال في وضع المعاينة",
+    };
+  }
+  return invoke<TestConnectionResult>("test_provider_connection", {
+    provider,
+    apiKey,
+    modelId,
+    baseUrl: baseUrl ?? null,
+  });
+}
+
+export async function translateFree(
+  text: string,
+  targetLang: TranslationLanguage,
+  engine: TranslationEngine,
+  libreUrl?: string
+): Promise<string> {
+  if (!isTauriRuntime()) {
+    return `[Preview ${engine}] ${text}`;
+  }
+  return invoke<string>("translate_free", {
+    text,
+    targetLang,
+    engine,
+    libreUrl: libreUrl ?? null,
+  });
+}
+
+export async function runAiStream(params: {
+  requestId: string;
+  provider: AIProvider;
+  apiKey: string;
+  modelId: string;
+  baseUrl?: string;
+  systemPrompt: string;
+  userPrompt: string;
+}): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("run_ai_stream", params);
+}
+
+export async function cancelAiStream(requestId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("cancel_ai_stream", { requestId });
+}
+
+export async function detectSmartContext(text: string): Promise<SmartContextDetection | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<SmartContextDetection | null>("detect_smart_context_cmd", { text });
+}
+
+export async function lookupDictionary(word: string): Promise<DictionaryResult> {
+  return invoke<DictionaryResult>("lookup_dictionary_cmd", { word });
+}
+
+export async function lookupWikipedia(query: string): Promise<DictionaryResult> {
+  return invoke<DictionaryResult>("lookup_wikipedia_cmd", { query });
+}
+
+export async function runJsonExtension(endpoint: string, jsonPath: string | null, text: string): Promise<string> {
+  return invoke<string>("run_json_extension_cmd", { endpoint, jsonPath, text });
+}
+
+export async function getHistory(): Promise<HistoryItem[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<HistoryItem[]>("get_history");
+}
+
+export async function addHistory(actionTitle: string, inputText: string, outputText: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("add_history", { actionTitle, inputText, outputText });
+}
+
+export async function clearHistory(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("clear_history");
+}
+
+export async function openAppWindow(label: "bubble" | "radial" | "quick" | "settings"): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("open_window", { label });
+}
+
+export async function hideCurrentWindow(label: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("hide_window", { label });
+}
+
+export async function captureParagraphAtCursor(x: number, y: number): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("capture_paragraph_at_cursor", { x, y });
+}
+
+export async function replaceSelectedText(text: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("replace_selected_text", { text });
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await shellOpen(url);
+  } else {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}
+
+export async function onEvent<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<T>(event, (e) => handler(e.payload));
+}
+
+export function buildSystemPrompt(action: string, targetLang: TranslationLanguage, tone = "professional"): string {
+  const langLabel =
+    targetLang === "auto"
+      ? "if the input is Arabic translate to clear natural English; otherwise translate to clear, natural Arabic"
+      : `translate strictly into ${targetLang}`;
+  switch (action) {
+    case "translate":
+      return `You are RitalAI, an elite translator. Task: ${langLabel}. Output ONLY the translation with no preamble or notes.`;
+    case "fixGrammar":
+      return "You are RitalAI, an expert Arabic & English editor. Fix spelling, grammar, punctuation, and clarity while preserving the original language and meaning. Output ONLY the corrected text.";
+    case "rewrite":
+      return "You are RitalAI. Rewrite the text so it reads naturally, fluently, and elegantly in the same language. Output ONLY the rewritten text.";
+    case "summarize":
+      return "You are RitalAI. Summarize the text concisely into key bullet points or a sharp short paragraph in the same language.";
+    case "expand":
+      return "You are RitalAI. Expand the text thoughtfully with clear supporting details while matching its language and tone.";
+    case "explain":
+      return "You are RitalAI. Explain the meaning clearly and simply in the user's language (Arabic if Arabic text or unclear).";
+    case "smartReply":
+      return "You are RitalAI. Draft a polite, concise, ready-to-send reply matching the language and context.";
+    case "toneChange":
+      return `You are RitalAI. Rewrite the text in a ${tone} tone while preserving its original language and core meaning. Output ONLY the rewritten text.`;
+    default:
+      return "You are RitalAI, a concise, accurate bilingual Arabic/English writing and translation assistant.";
+  }
+}

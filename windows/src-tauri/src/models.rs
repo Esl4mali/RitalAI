@@ -1,0 +1,344 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AIProvider {
+    Gemini,
+    Openai,
+    Anthropic,
+    Openrouter,
+    Deepseek,
+    Xai,
+    Groq,
+    Mistral,
+    Ollama,
+    Custom,
+}
+
+impl AIProvider {
+    pub fn default_base_url(self) -> &'static str {
+        match self {
+            AIProvider::Gemini => "https://generativelanguage.googleapis.com/v1beta",
+            AIProvider::Openai => "https://api.openai.com/v1",
+            AIProvider::Anthropic => "https://api.anthropic.com/v1",
+            AIProvider::Openrouter => "https://openrouter.ai/api/v1",
+            AIProvider::Deepseek => "https://api.deepseek.com/v1",
+            AIProvider::Xai => "https://api.x.ai/v1",
+            AIProvider::Groq => "https://api.groq.com/openai/v1",
+            AIProvider::Mistral => "https://api.mistral.ai/v1",
+            AIProvider::Ollama | AIProvider::Custom => "http://localhost:11434/v1",
+        }
+    }
+
+    pub fn best_free_default_model(self) -> &'static str {
+        match self {
+            AIProvider::Gemini => "gemini-2.5-flash",
+            AIProvider::Openai => "gpt-4.1-mini",
+            AIProvider::Anthropic => "claude-haiku-4-5",
+            AIProvider::Openrouter => "google/gemini-2.0-flash-exp:free",
+            AIProvider::Deepseek => "deepseek-chat",
+            AIProvider::Xai => "grok-3-mini",
+            AIProvider::Groq => "llama-3.3-70b-versatile",
+            AIProvider::Mistral => "mistral-small-latest",
+            AIProvider::Ollama | AIProvider::Custom => "llama3.3",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TranslationEngine {
+    GoogleDirect,
+    MyMemory,
+    LibreTranslate,
+    AiModel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TranslationLanguage {
+    Auto,
+    Arabic,
+    English,
+    French,
+    Spanish,
+    German,
+    Turkish,
+    Chinese,
+    Japanese,
+}
+
+impl TranslationLanguage {
+    pub fn iso_code(self) -> &'static str {
+        match self {
+            TranslationLanguage::Auto => "auto",
+            TranslationLanguage::Arabic => "ar",
+            TranslationLanguage::English => "en",
+            TranslationLanguage::French => "fr",
+            TranslationLanguage::Spanish => "es",
+            TranslationLanguage::German => "de",
+            TranslationLanguage::Turkish => "tr",
+            TranslationLanguage::Chinese => "zh-CN",
+            TranslationLanguage::Japanese => "ja",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RGBColor {
+    pub r: f64,
+    pub g: f64,
+    pub b: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedModelProfile {
+    pub id: String,
+    pub name: String,
+    pub provider: AIProvider,
+    pub model_id: String,
+    pub base_url: Option<String>,
+    pub is_auto_free: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    pub id: String,
+    pub display_name: String,
+    pub is_free: bool,
+    pub context_length: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomPrompt {
+    pub id: String,
+    pub title: String,
+    pub instruction: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryItem {
+    pub id: String,
+    pub action_title: String,
+    pub input_preview: String,
+    pub output_text: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalExtension {
+    pub id: String,
+    pub name: String,
+    pub subtitle: String,
+    pub symbol_name: String,
+    pub kind: String,
+    pub endpoint: String,
+    pub json_response_path: Option<String>,
+    pub is_enabled: bool,
+    pub show_in_dock: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomGlossaryEntry {
+    pub id: String,
+    pub term: String,
+    pub definition: String,
+    pub category: Option<String>,
+    pub example: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DictionaryEntry {
+    pub part_of_speech: String,
+    pub definitions: Vec<String>,
+    pub synonyms: Vec<String>,
+    pub examples: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DictionaryResult {
+    pub word: String,
+    pub phonetic: Option<String>,
+    pub source_name: String,
+    pub entries: Vec<DictionaryEntry>,
+    pub summary_text: Option<String>,
+    pub external_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CurrencyConversionItem {
+    pub code: String,
+    pub formatted: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum SmartContextKind {
+    HexColor { hex: String, r: f64, g: f64, b: f64, hsl_text: String },
+    Currency { source_formatted: String, conversions: Vec<CurrencyConversionItem> },
+    UnitConversion { source_formatted: String, target_formatted: String },
+    MathResult { expression: String, result: String },
+    FormattedJSON { pretty: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SmartContextDetection {
+    pub title: String,
+    pub subtitle: String,
+    pub formatted_result: String,
+    pub kind: SmartContextKind,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    pub selected_provider: AIProvider,
+    pub model_by_provider: HashMap<String, String>,
+    pub custom_base_url: String,
+    pub ollama_base_url: String,
+    pub ui_language: String,
+    pub default_translate_target: TranslationLanguage,
+    pub show_floating_bubble: bool,
+    pub bubble_edge: String,
+    pub bubble_idle_opacity: f64,
+    pub quick_panel_hotkey: String,
+    pub radial_hotkey: String,
+    pub drag_bubble_to_select_text: bool,
+    pub auto_popup_on_text_selection: bool,
+    pub appearance_mode: String,
+    pub accent_theme: String,
+    pub glass_style: String,
+    pub custom_accent_rgb: RGBColor,
+    pub radial_popup_scale: f64,
+    pub translation_engine: TranslationEngine,
+    pub enabled_translation_engines: Vec<TranslationEngine>,
+    pub libre_translate_url: String,
+    pub enabled_built_in_extensions: Vec<String>,
+    pub external_extensions: Vec<ExternalExtension>,
+    pub custom_glossaries: Vec<CustomGlossaryEntry>,
+    pub custom_prompts: Vec<CustomPrompt>,
+    pub saved_models: Vec<SavedModelProfile>,
+    pub active_saved_model_id: Option<String>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        let mut model_by_provider = HashMap::new();
+        model_by_provider.insert("gemini".into(), "gemini-2.5-flash".into());
+        Self {
+            selected_provider: AIProvider::Gemini,
+            model_by_provider,
+            custom_base_url: "http://localhost:11434/v1".into(),
+            ollama_base_url: "http://localhost:11434/v1".into(),
+            ui_language: "ar".into(),
+            default_translate_target: TranslationLanguage::Auto,
+            show_floating_bubble: true,
+            bubble_edge: "right".into(),
+            bubble_idle_opacity: 0.86,
+            quick_panel_hotkey: "Alt+Space".into(),
+            radial_hotkey: "Alt+Shift+T".into(),
+            drag_bubble_to_select_text: true,
+            auto_popup_on_text_selection: true,
+            appearance_mode: "dark".into(),
+            accent_theme: "aura".into(),
+            glass_style: "liquidGlass".into(),
+            custom_accent_rgb: RGBColor { r: 34.0, g: 211.0, b: 238.0 },
+            radial_popup_scale: 1.0,
+            translation_engine: TranslationEngine::GoogleDirect,
+            enabled_translation_engines: vec![
+                TranslationEngine::GoogleDirect,
+                TranslationEngine::MyMemory,
+                TranslationEngine::LibreTranslate,
+                TranslationEngine::AiModel,
+            ],
+            libre_translate_url: "http://localhost:5000".into(),
+            enabled_built_in_extensions: vec![
+                "dictionary".into(),
+                "wikipedia".into(),
+                "readAloud".into(),
+                "smartConverter".into(),
+                "webSearch".into(),
+            ],
+            external_extensions: vec![
+                ExternalExtension {
+                    id: "A0100000-0000-0000-0000-000000000001".into(),
+                    name: "معجم المعاني".into(),
+                    subtitle: "قاموس عربي / إنجليزي".into(),
+                    symbol_name: "book".into(),
+                    kind: "urlTemplate".into(),
+                    endpoint: "https://www.almaany.com/ar/dict/ar-en/{text}/".into(),
+                    json_response_path: None,
+                    is_enabled: true,
+                    show_in_dock: false,
+                },
+                ExternalExtension {
+                    id: "A0100000-0000-0000-0000-000000000002".into(),
+                    name: "Reverso Context".into(),
+                    subtitle: "أمثلة ترجمة في السياق".into(),
+                    symbol_name: "search".into(),
+                    kind: "urlTemplate".into(),
+                    endpoint: "https://context.reverso.net/translation/english-arabic/{text}".into(),
+                    json_response_path: None,
+                    is_enabled: true,
+                    show_in_dock: false,
+                },
+                ExternalExtension {
+                    id: "A0100000-0000-0000-0000-000000000003".into(),
+                    name: "Perplexity AI".into(),
+                    subtitle: "بحث ذكي فوري".into(),
+                    symbol_name: "sparkles".into(),
+                    kind: "urlTemplate".into(),
+                    endpoint: "https://www.perplexity.ai/search?q={text}".into(),
+                    json_response_path: None,
+                    is_enabled: true,
+                    show_in_dock: false,
+                },
+            ],
+            custom_glossaries: vec![],
+            custom_prompts: vec![
+                CustomPrompt {
+                    id: "prompt-tashkeel".into(),
+                    title: "تشكيل كامل للنص".into(),
+                    instruction: "اضبط النص العربي التالي بالتشكيل الكامل الصحيح نحوياً وصرفياً مع الحفاظ على المعنى.".into(),
+                },
+                CustomPrompt {
+                    id: "prompt-bullets".into(),
+                    title: "تحويل لنقاط واضحة".into(),
+                    instruction: "حوّل النص التالي إلى نقاط مختصرة ومرتبة يسهل قراءتها.".into(),
+                },
+            ],
+            saved_models: vec![],
+            active_saved_model_id: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestConnectionResult {
+    pub success: bool,
+    pub resolved_model: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenRadialPayload {
+    pub text: String,
+    pub source_app: Option<String>,
+    pub x: i32,
+    pub y: i32,
+    pub smart_context: Option<SmartContextDetection>,
+}

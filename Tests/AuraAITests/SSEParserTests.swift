@@ -1,0 +1,31 @@
+import Foundation
+import Testing
+@testable import AuraAICore
+
+@Suite("SSEParser")
+struct SSEParserTests {
+    @Test func openAISSEParsing() {
+        let line = #"data: {"choices":[{"delta":{"content":"مرحبا"}}]}"#
+        #expect(SSEParser.parseLine(line, style: .openAICompatible) == .delta("مرحبا"))
+        #expect(SSEParser.parseLine("data: [DONE]", style: .openAICompatible) == .done)
+        #expect(SSEParser.parseLine(": keepalive", style: .openAICompatible) == .ignore)
+    }
+
+    @Test func geminiSSEParsing() {
+        let line = #"data: {"candidates":[{"content":{"parts":[{"text":"أهلاً بك"}]}}]}"#
+        #expect(SSEParser.parseLine(line, style: .gemini) == .delta("أهلاً بك"))
+    }
+
+    @Test func anthropicSSEParsing() {
+        let deltaLine = #"data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello"}}"#
+        #expect(SSEParser.parseLine(deltaLine, style: .anthropic) == .delta("Hello"))
+
+        let stopLine = #"data: {"type":"message_stop"}"#
+        #expect(SSEParser.parseLine(stopLine, style: .anthropic) == .done)
+    }
+
+    @Test func errorExtraction() {
+        let json = #"{"error":{"message":"Invalid API key"}}"#.data(using: .utf8)!
+        #expect(SSEParser.extractErrorMessage(from: json, statusCode: 401) == "HTTP 401: Invalid API key")
+    }
+}

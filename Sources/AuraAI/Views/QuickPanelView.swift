@@ -1,0 +1,1273 @@
+import AppKit
+import AuraAICore
+import SwiftUI
+#if canImport(Translation)
+import Translation
+#endif
+
+public struct AuraTileButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+            .opacity(configuration.isPressed ? 0.85 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
+    }
+}
+
+public struct QuickPanelView: View {
+    @ObservedObject var state: QuickPanelState
+    @ObservedObject var settings: SettingsStore
+    @ObservedObject var history: HistoryStore
+
+    let onRunAction: (WritingAction, WritingTone?, TranslationLanguage?) -> Void
+    let onRunCustomPrompt: (CustomPrompt) -> Void
+    let onSendAsk: () -> Void
+    let onSendFollowUp: () -> Void
+    let onStopStreaming: () -> Void
+    let onReplaceInApp: () -> Void
+    let onCopyOutput: () -> Void
+    let onCopyOCR: () -> Void
+    let onRegenerate: () -> Void
+    let onCircleToSearch: () -> Void
+    let onOpenSettings: () -> Void
+    let onRequestAccessibility: () -> Void
+    let onSwitchTranslationEngine: (TranslationEngine) -> Void
+    let onCompleteAppleTranslation: (Result<String, Error>) -> Void
+    let onReturnToIconDock: () -> Void
+    let onExpandFromDropDock: () -> Void
+    let onOpenMoreTools: () -> Void
+    let onRunDictionary: () -> Void
+    let onRunWikipedia: () -> Void
+    let onShowSmartCard: () -> Void
+    let onRunExternalExtension: (ExternalExtension) -> Void
+    let onSwitchScope: (TextScope) -> Void
+    let onToggleSpeak: (String) -> Void
+    let onClose: () -> Void
+
+    private var l10n: L10n { settings.l10n }
+    private var themePrimary: Color { settings.resolvedPrimaryColor }
+    private var themeSecondary: Color { settings.resolvedSecondaryColor }
+
+    private var isCompactActive: Bool {
+        state.isCompactMode && !state.showHistory && state.capturedImage == nil
+    }
+
+    private func layoutDirection(for text: String) -> LayoutDirection {
+        LanguageDetector.writingDirection(for: text, fallback: settings.uiLanguage) == .rtl ? .rightToLeft : .leftToRight
+    }
+
+    public var body: some View {
+        appleTranslationHost(
+            Group {
+                if state.presentationStyle == .dropIconDock || state.presentationStyle == .dropMoreTools || state.presentationStyle == .dropMorphResult {
+                    DropIconDockView(
+                        state: state,
+                        settings: settings,
+                        onRunAction: onRunAction,
+                        onExpandFullPanel: onExpandFromDropDock,
+                        onOpenMoreTools: onOpenMoreTools,
+                        onReturnToIconDock: onReturnToIconDock,
+                        onStopStreaming: onStopStreaming,
+                        onReplaceInApp: onReplaceInApp,
+                        onCopyOutput: onCopyOutput,
+                        onRegenerate: onRegenerate,
+                        onSwitchTranslationEngine: onSwitchTranslationEngine,
+                        onRunDictionary: onRunDictionary,
+                        onRunWikipedia: onRunWikipedia,
+                        onShowSmartCard: onShowSmartCard,
+                        onRunExternalExtension: onRunExternalExtension,
+                        onSwitchScope: onSwitchScope,
+                        onToggleSpeak: onToggleSpeak,
+                        onRequestAccessibility: onRequestAccessibility,
+                        onOpenSettings: onOpenSettings,
+                        onClose: onClose
+                    )
+                } else if isCompactActive {
+                    compactBarBody
+                } else {
+                    fullPanelBody
+                }
+            }
+            .environment(\.layoutDirection, settings.uiLanguage == .arabic ? .rightToLeft : .leftToRight)
+            .preferredColorScheme(settings.appearanceMode.colorScheme)
+            .animation(AuraMotion.fluid, value: state.showTonePicker)
+            .animation(AuraMotion.fluid, value: state.showLanguagePicker)
+            .animation(AuraMotion.fluid, value: state.showMoreActions)
+            .animation(AuraMotion.fluid, value: state.isStreaming)
+            .animation(AuraMotion.fluid, value: state.outputText.isEmpty)
+        )
+    }
+
+    @ViewBuilder
+    private func appleTranslationHost<Content: View>(_ content: Content) -> some View {
+        #if canImport(Translation)
+        if #available(macOS 15.0, *) {
+            let appleConfig: TranslationSession.Configuration? = {
+                guard state.appleTranslationRequestID != nil,
+                      let src = state.pendingAppleSourceCode,
+                      let dst = state.pendingAppleTargetCode else {
+                    return nil
+                }
+                return TranslationSession.Configuration(
+                    source: Locale.Language(identifier: src),
+                    target: Locale.Language(identifier: dst)
+                )
+            }()
+            content.translationTask(appleConfig) { session in
+                let input = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !input.isEmpty else { return }
+                do {
+                    let response = try await session.translate(input)
+                    await MainActor.run {
+                        onCompleteAppleTranslation(.success(response.targetText))
+                    }
+                } catch {
+                    await MainActor.run {
+                        onCompleteAppleTranslation(.failure(error))
+                    }
+                }
+            }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+
+    // MARK: - Minimalist Luxury Quick Panel (Bubble Click / Shortcut)
+    private var compactBarBody: some View {
+        let hasResult = state.isStreaming || !state.outputText.isEmpty || state.errorMessage != nil
+
+        return ZStack {
+            AuraGlassBackground(
+                style: settings.glassStyle,
+                cornerRadius: 20,
+                themePrimary: themePrimary,
+                themeSecondary: themeSecondary
+            )
+
+            VStack(spacing: 10) {
+                compactHeaderBar
+
+                if !settings.hasConfiguredActiveKey && settings.translationEngine == .aiModel {
+                    missingKeyBanner
+                }
+                if state.needsAccessibilityAction {
+                    accessibilityBanner
+                }
+
+                compactAskBar
+
+                minimalPrimaryActionRow
+
+                if state.showMoreActions {
+                    moreActionsDrawer
+                        .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+                }
+
+                if state.showTonePicker {
+                    tonePickerStrip
+                }
+                if state.showLanguagePicker {
+                    languagePickerStrip
+                }
+
+                if let notice = state.statusNotice, !hasResult {
+                    Text(notice)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                if hasResult {
+                    outputSection
+                }
+            }
+            .padding(14)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(settings.glassStyle == .liquidGlass ? 0.45 : 0.30),
+                            themePrimary.opacity(0.28),
+                            themeSecondary.opacity(0.14)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.9
+                )
+        )
+    }
+
+    private var compactHeaderBar: some View {
+        HStack(spacing: 7) {
+            HStack(spacing: 6) {
+                AuraOrbLogo(size: 18, accentTheme: settings.accentTheme, primaryColorOverride: themePrimary)
+                Text("RitalAI")
+                    .font(.system(size: 12.5, weight: .bold))
+            }
+
+            if !settings.savedModels.isEmpty {
+                Menu {
+                    ForEach(settings.savedModels) { profile in
+                        Button {
+                            settings.activateSavedModel(profile)
+                        } label: {
+                            HStack {
+                                Text(profile.name)
+                                if settings.activeSavedModelID == profile.id {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3.5) {
+                        ProviderBrandIconView(provider: settings.selectedProvider, size: 12)
+                        Text(settings.activeSavedModel?.name ?? settings.activeModel)
+                            .font(.system(size: 9.5, weight: .medium))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 7, weight: .bold))
+                    }
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+                }
+                .menuStyle(.borderlessButton)
+            }
+
+            if !state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let snippet = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                Button {
+                    state.isCompactMode = false
+                    state.presentationStyle = .fullPanel
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "text.quote")
+                            .font(.system(size: 9))
+                            .foregroundStyle(themePrimary)
+                        Text(String(snippet.prefix(20)))
+                            .font(.system(size: 10, weight: .medium))
+                            .lineLimit(1)
+                            .environment(\.layoutDirection, layoutDirection(for: snippet))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(themePrimary.opacity(0.12)))
+                }
+                .buttonStyle(AuraTileButtonStyle())
+                .help(l10n.selectedTextBadge)
+            }
+
+            Spacer()
+
+            iconButton(
+                systemName: state.isPinned ? "pin.fill" : "pin",
+                help: state.isPinned ? l10n.unpinPanel : l10n.pinPanel,
+                isActive: state.isPinned
+            ) {
+                state.isPinned.toggle()
+            }
+
+            iconButton(systemName: "gearshape", help: l10n.settings) {
+                onOpenSettings()
+            }
+
+            iconButton(systemName: "xmark", help: l10n.close) {
+                onClose()
+            }
+        }
+        .frame(height: 26)
+    }
+
+    private var compactAskBar: some View {
+        HStack(spacing: 8) {
+            TextField(l10n.askAIPlaceholder, text: $state.askInput)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .environment(\.layoutDirection, layoutDirection(for: state.askInput))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
+                )
+                .onSubmit { onSendAsk() }
+
+            Button(action: onSendAsk) {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(settings.accentTheme.gradient))
+                    .foregroundStyle(.white)
+                    .shadow(color: themePrimary.opacity(0.32), radius: 5, y: 1.5)
+            }
+            .buttonStyle(AuraTileButtonStyle())
+            .disabled(state.askInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    private var minimalPrimaryActionRow: some View {
+        HStack(spacing: 6) {
+            Button {
+                onRunAction(.translate, nil, settings.defaultTranslateTarget)
+            } label: {
+                HStack(spacing: 5) {
+                    TranslateGlyphIcon(size: 11.5, color: themePrimary)
+                    Text(l10n.title(for: .translate))
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(themePrimary.opacity(0.16)))
+                .overlay(Capsule().strokeBorder(themePrimary.opacity(0.36), lineWidth: 0.8))
+            }
+            .buttonStyle(AuraTileButtonStyle())
+
+            minimalActionPill(title: l10n.title(for: .fixGrammar), symbol: WritingAction.fixGrammar.symbolName) {
+                onRunAction(.fixGrammar, nil, nil)
+            }
+
+            minimalActionPill(title: l10n.title(for: .rewrite), symbol: WritingAction.rewrite.symbolName) {
+                onRunAction(.rewrite, nil, nil)
+            }
+
+            minimalActionPill(title: l10n.title(for: .summarize), symbol: WritingAction.summarize.symbolName) {
+                onRunAction(.summarize, nil, nil)
+            }
+
+            Spacer(minLength: 0)
+
+            Button {
+                withAnimation(AuraMotion.fluid) {
+                    state.showMoreActions.toggle()
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: state.showMoreActions ? "chevron.up" : "ellipsis")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(state.showMoreActions ? l10n.lessActions : l10n.moreActions)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(state.showMoreActions ? themePrimary : Color.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(state.showMoreActions ? themePrimary.opacity(0.14) : Color.primary.opacity(0.055)))
+            }
+            .buttonStyle(AuraTileButtonStyle())
+        }
+    }
+
+    private func minimalActionPill(title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(title)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Color.primary.opacity(0.06)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7))
+        }
+        .buttonStyle(AuraTileButtonStyle())
+    }
+
+    private var moreActionsDrawer: some View {
+        let enabledExt = settings.externalExtensions.filter { $0.isEnabled }
+        return VStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    minimalActionPill(title: l10n.title(for: .explain), symbol: WritingAction.explain.symbolName) {
+                        onRunAction(.explain, nil, nil)
+                    }
+                    minimalActionPill(title: l10n.title(for: .tone), symbol: WritingAction.tone.symbolName) {
+                        state.showLanguagePicker = false
+                        state.showTonePicker.toggle()
+                    }
+                    minimalActionPill(title: l10n.title(for: .smartReply), symbol: WritingAction.smartReply.symbolName) {
+                        onRunAction(.smartReply, nil, nil)
+                    }
+                    if settings.isBuiltInExtensionEnabled(.dictionary) {
+                        minimalActionPill(title: l10n.title(for: .dictionary), symbol: BuiltInExtensionID.dictionary.symbolName) {
+                            onRunDictionary()
+                        }
+                    }
+                    if settings.isBuiltInExtensionEnabled(.wikipedia) {
+                        minimalActionPill(title: l10n.title(for: .wikipedia), symbol: BuiltInExtensionID.wikipedia.symbolName) {
+                            onRunWikipedia()
+                        }
+                    }
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    minimalActionPill(title: l10n.title(for: .visionSearch), symbol: WritingAction.visionSearch.symbolName) {
+                        onCircleToSearch()
+                    }
+                    minimalActionPill(title: l10n.expandPanel, symbol: "arrow.up.left.and.arrow.down.right") {
+                        state.isCompactMode = false
+                        state.presentationStyle = .fullPanel
+                    }
+                    minimalActionPill(title: l10n.chooseTranslationService, symbol: "globe") {
+                        state.showTonePicker = false
+                        state.showLanguagePicker.toggle()
+                    }
+                    ForEach(settings.customPrompts) { prompt in
+                        minimalActionPill(title: prompt.title, symbol: prompt.symbolName) {
+                            onRunCustomPrompt(prompt)
+                        }
+                    }
+                    ForEach(enabledExt) { ext in
+                        minimalActionPill(title: ext.name, symbol: ext.symbolName) {
+                            onRunExternalExtension(ext)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.7)
+        )
+    }
+
+    // MARK: - 2-Row Services Strip
+    private func servicesGrid(includeExtraBuiltins: Bool) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    serviceTile(
+                        title: l10n.title(for: .translate),
+                        systemImage: WritingAction.translate.symbolName,
+                        iconAccent: themePrimary,
+                        isPrimaryTint: true,
+                        isHighlighted: state.showLanguagePicker
+                    ) {
+                        onRunAction(.translate, nil, settings.defaultTranslateTarget)
+                    }
+
+                    serviceTile(
+                        title: l10n.title(for: .fixGrammar),
+                        systemImage: WritingAction.fixGrammar.symbolName
+                    ) {
+                        onRunAction(.fixGrammar, nil, nil)
+                    }
+
+                    serviceTile(
+                        title: l10n.title(for: .rewrite),
+                        systemImage: WritingAction.rewrite.symbolName
+                    ) {
+                        onRunAction(.rewrite, nil, nil)
+                    }
+
+                    serviceTile(
+                        title: l10n.title(for: .tone),
+                        systemImage: WritingAction.tone.symbolName,
+                        iconAccent: Color.accentColor,
+                        isHighlighted: state.showTonePicker
+                    ) {
+                        state.showLanguagePicker = false
+                        state.showTonePicker.toggle()
+                    }
+
+                    serviceTile(
+                        title: l10n.title(for: .summarize),
+                        systemImage: WritingAction.summarize.symbolName
+                    ) {
+                        onRunAction(.summarize, nil, nil)
+                    }
+                }
+
+                HStack(spacing: 5) {
+                    serviceTile(
+                        title: l10n.title(for: .smartReply),
+                        systemImage: WritingAction.smartReply.symbolName
+                    ) {
+                        onRunAction(.smartReply, nil, nil)
+                    }
+
+                    serviceTile(
+                        title: l10n.title(for: .explain),
+                        systemImage: WritingAction.explain.symbolName
+                    ) {
+                        onRunAction(.explain, nil, nil)
+                    }
+
+                    serviceTile(
+                        title: l10n.title(for: .paraphrase),
+                        systemImage: WritingAction.paraphrase.symbolName
+                    ) {
+                        onRunAction(.paraphrase, nil, nil)
+                    }
+
+                    if includeExtraBuiltins {
+                        serviceTile(
+                            title: l10n.title(for: .expand),
+                            systemImage: WritingAction.expand.symbolName
+                        ) {
+                            onRunAction(.expand, nil, nil)
+                        }
+                    }
+
+                    serviceTile(
+                        title: l10n.title(for: .visionSearch),
+                        systemImage: WritingAction.visionSearch.symbolName,
+                        iconAccent: Color.cyan
+                    ) {
+                        onCircleToSearch()
+                    }
+
+                    ForEach(settings.customPrompts) { prompt in
+                        serviceTile(
+                            title: prompt.title,
+                            systemImage: prompt.symbolName,
+                            iconAccent: Color.purple
+                        ) {
+                            onRunCustomPrompt(prompt)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func serviceTile(
+        title: String,
+        systemImage: String,
+        iconAccent: Color? = nil,
+        isPrimaryTint: Bool = false,
+        isHighlighted: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        let baseFill: Color
+        if isHighlighted {
+            baseFill = (iconAccent ?? themePrimary).opacity(0.20)
+        } else if isPrimaryTint {
+            baseFill = themePrimary.opacity(0.14)
+        } else {
+            baseFill = Color.primary.opacity(0.055)
+        }
+
+        let border: Color = isHighlighted
+            ? (iconAccent ?? themePrimary).opacity(0.50)
+            : Color.clear
+
+        return Button(action: action) {
+            HStack(spacing: 3.5) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(iconAccent ?? Color.primary.opacity(0.78))
+                Text(title)
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+            }
+            .fixedSize(horizontal: true, vertical: true)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(baseFill))
+            .overlay(Capsule().strokeBorder(border, lineWidth: 0.8))
+        }
+        .buttonStyle(AuraTileButtonStyle())
+    }
+
+    // MARK: - Full Panel
+    private var fullPanelBody: some View {
+        ZStack {
+            AuraGlassBackground(
+                style: settings.glassStyle,
+                cornerRadius: 18,
+                themePrimary: themePrimary,
+                themeSecondary: themeSecondary
+            )
+
+            VStack(spacing: 10) {
+                headerBar
+
+                if !settings.hasConfiguredActiveKey && settings.translationEngine == .aiModel {
+                    missingKeyBanner
+                }
+                if state.needsAccessibilityAction {
+                    accessibilityBanner
+                }
+
+                if state.showHistory {
+                    historyDrawer
+                } else {
+                    contextSection
+                    servicesGrid(includeExtraBuiltins: true)
+                    extensionsQuickStrip
+                    if state.showTonePicker {
+                        tonePickerStrip
+                    }
+                    if state.showLanguagePicker {
+                        languagePickerStrip
+                    }
+                    outputSection
+                }
+
+                askBar
+            }
+            .padding(14)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.32),
+                            themePrimary.opacity(0.28),
+                            themeSecondary.opacity(0.14)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
+        )
+    }
+
+    private var extensionsQuickStrip: some View {
+        let enabledExt = settings.externalExtensions.filter { $0.isEnabled }
+        let showDict = settings.isBuiltInExtensionEnabled(.dictionary)
+        let showWiki = settings.isBuiltInExtensionEnabled(.wikipedia)
+        return Group {
+            if showDict || showWiki || !enabledExt.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        if showDict {
+                            serviceTile(
+                                title: l10n.title(for: .dictionary),
+                                systemImage: BuiltInExtensionID.dictionary.symbolName,
+                                iconAccent: themePrimary
+                            ) {
+                                state.presentationStyle = .dropMorphResult
+                                onRunDictionary()
+                            }
+                        }
+                        if showWiki {
+                            serviceTile(
+                                title: l10n.title(for: .wikipedia),
+                                systemImage: BuiltInExtensionID.wikipedia.symbolName,
+                                iconAccent: themeSecondary
+                            ) {
+                                state.presentationStyle = .dropMorphResult
+                                onRunWikipedia()
+                            }
+                        }
+                        ForEach(enabledExt) { ext in
+                            serviceTile(
+                                title: ext.name,
+                                systemImage: ext.symbolName
+                            ) {
+                                onRunExternalExtension(ext)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Header
+    private var headerBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                AuraOrbLogo(size: 20, accentTheme: settings.accentTheme, primaryColorOverride: themePrimary)
+                Text("RitalAI")
+                    .font(.system(size: 13.5, weight: .bold))
+            }
+
+            Menu {
+                if !settings.savedModels.isEmpty {
+                    Section(l10n.savedModelsSection) {
+                        ForEach(settings.savedModels) { profile in
+                            Button {
+                                settings.activateSavedModel(profile)
+                            } label: {
+                                HStack {
+                                    Text(profile.name)
+                                    if settings.activeSavedModelID == profile.id {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                }
+                ForEach(settings.availableModels(for: settings.selectedProvider).prefix(20)) { model in
+                    Button {
+                        settings.activeSavedModelID = nil
+                        settings.setActiveModel(model.id)
+                    } label: {
+                        HStack {
+                            Text(model.id)
+                            if settings.activeSavedModelID == nil && model.id == settings.activeModel {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+                Divider()
+                Button(l10n.settings) {
+                    onOpenSettings()
+                }
+            } label: {
+                HStack(spacing: 4.5) {
+                    ProviderBrandIconView(provider: settings.selectedProvider, size: 13)
+                    Text(settings.activeSavedModel?.name ?? settings.activeModel)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .bold))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.primary.opacity(0.08)))
+            }
+            .menuStyle(.borderlessButton)
+
+            Spacer()
+
+            if settings.compactFloatingBarMode && state.capturedImage == nil && !state.showHistory {
+                iconButton(systemName: "arrow.down.right.and.arrow.up.left", help: l10n.collapsePanel) {
+                    state.isCompactMode = true
+                    state.presentationStyle = .compactBar
+                }
+            }
+
+            iconButton(
+                systemName: "globe",
+                help: l10n.title(for: .translate),
+                isActive: state.showLanguagePicker
+            ) {
+                state.showTonePicker = false
+                state.showLanguagePicker.toggle()
+            }
+
+            iconButton(
+                systemName: state.isPinned ? "pin.fill" : "pin",
+                help: state.isPinned ? l10n.unpinPanel : l10n.pinPanel,
+                isActive: state.isPinned
+            ) {
+                state.isPinned.toggle()
+            }
+
+            iconButton(
+                systemName: "clock.arrow.circlepath",
+                help: l10n.history,
+                isActive: state.showHistory
+            ) {
+                state.showHistory.toggle()
+            }
+
+            iconButton(systemName: "gearshape", help: l10n.settings) {
+                onOpenSettings()
+            }
+
+            iconButton(systemName: "xmark", help: l10n.close) {
+                onClose()
+            }
+        }
+    }
+
+    private func iconButton(systemName: String, help: String, isActive: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 11.5, weight: .medium))
+                .frame(width: 24, height: 24)
+                .background(
+                    Circle().fill(isActive ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.06))
+                )
+                .foregroundStyle(isActive ? Color.accentColor : Color.primary.opacity(0.85))
+        }
+        .buttonStyle(AuraTileButtonStyle())
+        .help(help)
+    }
+
+    // MARK: - Missing Key & Accessibility Banners
+    private var accessibilityBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "hand.raised.fill")
+                .foregroundStyle(.orange)
+            Text(l10n.accessibilityRequiredForDrop)
+                .font(.system(size: 10.5, weight: .medium))
+                .lineLimit(2)
+            Spacer()
+            Button(l10n.enableNow) {
+                onRequestAccessibility()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color.orange.opacity(0.14))
+        )
+    }
+
+    private var missingKeyBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "key.fill")
+                .foregroundStyle(.orange)
+            Text(l10n.missingAPIKeyBanner)
+                .font(.system(size: 11.5, weight: .medium))
+            Spacer()
+            Button(l10n.configureNow) {
+                onOpenSettings()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color.orange.opacity(0.14))
+        )
+    }
+
+    // MARK: - Context Section
+    private var contextSection: some View {
+        VStack(spacing: 6) {
+            if let img = state.capturedImage {
+                HStack(spacing: 10) {
+                    Image(nsImage: img)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 58, height: 46)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(Color.white.opacity(0.2), lineWidth: 1)
+                        )
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(l10n.title(for: .visionSearch))
+                            .font(.system(size: 11.5, weight: .semibold))
+                        if !state.capturedOCRText.isEmpty {
+                            Button(action: onCopyOCR) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: state.didCopyOCR ? "checkmark.circle.fill" : "doc.on.doc")
+                                        .foregroundStyle(state.didCopyOCR ? Color.green : Color.accentColor)
+                                    Text(state.didCopyOCR ? l10n.copied : l10n.copyOCRText)
+                                        .foregroundStyle(state.didCopyOCR ? Color.green : Color.accentColor)
+                                }
+                                .font(.system(size: 10.5, weight: .medium))
+                                .scaleEffect(state.didCopyOCR ? 1.04 : 1.0)
+                                .animation(.spring(response: 0.28, dampingFraction: 0.72), value: state.didCopyOCR)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    Spacer()
+
+                    Button {
+                        state.clearCapturedImage()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+            }
+
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $state.inputText)
+                    .font(.system(size: 12.5))
+                    .scrollContentBackground(.hidden)
+                    .environment(\.layoutDirection, layoutDirection(for: state.inputText))
+                    .frame(height: state.capturedImage != nil ? 44 : 66)
+                    .padding(6)
+
+                if state.inputText.isEmpty {
+                    Text(l10n.selectedTextPlaceholder)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary.opacity(0.75))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 9)
+                        .allowsHitTesting(false)
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+        }
+    }
+
+    private var tonePickerStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                ForEach(WritingTone.allCases) { tone in
+                    Button(l10n.title(for: tone)) {
+                        onRunAction(.tone, tone, nil)
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.16)))
+                    .buttonStyle(AuraTileButtonStyle())
+                }
+            }
+        }
+    }
+
+    private var languagePickerStrip: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(settings.activeEnabledTranslationEngines) { engine in
+                        let isActive = settings.translationEngine == engine
+                        Button {
+                            onSwitchTranslationEngine(engine)
+                        } label: {
+                            HStack(spacing: 4.5) {
+                                TranslationEngineIconView(engine: engine, size: 14, accentTheme: settings.accentTheme)
+                                Text(l10n.shortTitle(for: engine))
+                                    .font(.system(size: 10.5, weight: isActive ? .semibold : .medium))
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(isActive ? themePrimary.opacity(0.24) : Color.primary.opacity(0.06)))
+                            .overlay(Capsule().strokeBorder(isActive ? themePrimary.opacity(0.65) : Color.clear, lineWidth: 0.8))
+                        }
+                        .buttonStyle(AuraTileButtonStyle())
+                    }
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(TranslationLanguage.allCases) { lang in
+                        Button(l10n.title(for: lang)) {
+                            onRunAction(.translate, nil, lang)
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(themePrimary.opacity(0.16)))
+                        .buttonStyle(AuraTileButtonStyle())
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Output Section
+    private var outputSection: some View {
+        let outputDir = layoutDirection(for: state.outputText)
+
+        return VStack(alignment: .leading, spacing: 7) {
+            if let err = state.errorMessage {
+                Text(err)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.red.opacity(0.12)))
+            }
+
+            if let notice = state.statusNotice {
+                Text(notice)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+
+            ScrollView {
+                if state.outputText.isEmpty && !state.isStreaming {
+                    VStack(spacing: 6) {
+                        Image(systemName: "text.bubble")
+                            .font(.system(size: 22))
+                            .foregroundStyle(.secondary.opacity(0.5))
+                        Text(settings.uiLanguage == .arabic
+                             ? "اختر أداة من الأعلى أو اكتب سؤالك في الأسفل"
+                             : "Pick an action above or ask anything below")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: isCompactActive ? 48 : 130)
+                } else {
+                    Text(state.outputText)
+                        .font(.system(size: 13.5))
+                        .lineSpacing(5)
+                        .multilineTextAlignment(.leading)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .environment(\.layoutDirection, outputDir)
+                }
+            }
+            .frame(minHeight: (state.outputText.isEmpty && !state.isStreaming) ? nil : 96, maxHeight: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(0.05))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+            )
+
+            if state.isStreaming || !state.outputText.isEmpty {
+                HStack(spacing: 8) {
+                    if state.isStreaming {
+                        ProgressView()
+                            .controlSize(.small)
+                        Button(l10n.stop, action: onStopStreaming)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    } else {
+                        if state.hasSelectionContext {
+                            Button(l10n.replaceInApp, action: onReplaceInApp)
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                        }
+
+                        // Coordinated animated Copy pill
+                        Button(action: onCopyOutput) {
+                            HStack(spacing: 5) {
+                                Image(systemName: state.didCopyOutput ? "checkmark.circle.fill" : "doc.on.doc")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(state.didCopyOutput ? Color.green : Color.primary)
+                                Text(state.didCopyOutput ? l10n.copied : l10n.copy)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(state.didCopyOutput ? Color.green : Color.primary)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                Capsule().fill(state.didCopyOutput ? Color.green.opacity(0.16) : Color.primary.opacity(0.08))
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(state.didCopyOutput ? Color.green.opacity(0.5) : Color.white.opacity(0.10), lineWidth: 1)
+                            )
+                            .scaleEffect(state.didCopyOutput ? 1.04 : 1.0)
+                            .animation(.spring(response: 0.28, dampingFraction: 0.72), value: state.didCopyOutput)
+                        }
+                        .buttonStyle(AuraTileButtonStyle())
+
+                        Button(l10n.regenerate, action: onRegenerate)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                        if state.lastActionWasTranslate {
+                            let currentEngine = state.activeTranslationEngineUsed ?? settings.translationEngine
+                            Button {
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                                    state.showEngineDropdown.toggle()
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    TranslationEngineIconView(engine: currentEngine, size: 14, accentTheme: settings.accentTheme)
+                                    Text(l10n.shortTitle(for: currentEngine))
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                    Image(systemName: state.showEngineDropdown ? "chevron.up" : "chevron.down")
+                                        .font(.system(size: 8, weight: .bold))
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(themePrimary.opacity(state.showEngineDropdown ? 0.24 : 0.14)))
+                                .overlay(
+                                    Capsule().strokeBorder(themePrimary.opacity(state.showEngineDropdown ? 0.55 : 0.22), lineWidth: 0.8)
+                                )
+                            }
+                            .buttonStyle(AuraTileButtonStyle())
+                        }
+                    }
+                    Spacer()
+                }
+
+                if state.lastActionWasTranslate && state.showEngineDropdown {
+                    engineDropdownCard
+                }
+
+                if !state.isStreaming && !state.outputText.isEmpty {
+                    HStack(spacing: 6) {
+                        TextField(l10n.followUpPlaceholder, text: $state.followUpInput)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11.5))
+                            .environment(\.layoutDirection, layoutDirection(for: state.followUpInput))
+                            .onSubmit { onSendFollowUp() }
+                        Button {
+                            onSendFollowUp()
+                        } label: {
+                            Image(systemName: "arrow.up.circle.fill")
+                                .font(.system(size: 18))
+                        }
+                        .buttonStyle(AuraTileButtonStyle())
+                        .disabled(state.followUpInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+        }
+    }
+
+    private var engineDropdownCard: some View {
+        let currentEngine = state.activeTranslationEngineUsed ?? settings.translationEngine
+        return VStack(spacing: 4) {
+            ForEach(settings.activeEnabledTranslationEngines) { engine in
+                let isSelected = engine == currentEngine
+                Button {
+                    onSwitchTranslationEngine(engine)
+                } label: {
+                    HStack(spacing: 9) {
+                        TranslationEngineIconView(engine: engine, size: 18, accentTheme: settings.accentTheme)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(l10n.title(for: engine))
+                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                .foregroundStyle(.primary)
+                            Text(l10n.subtitle(for: engine, activeModel: settings.activeModel))
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        if isSelected {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(themePrimary)
+                        }
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isSelected ? themePrimary.opacity(0.14) : Color.primary.opacity(0.04))
+                    )
+                }
+                .buttonStyle(AuraTileButtonStyle())
+            }
+        }
+        .padding(6)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.8)
+                )
+        )
+        .shadow(color: Color.black.opacity(0.12), radius: 8, x: 0, y: 4)
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    // MARK: - History Drawer
+    private var historyDrawer: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text(l10n.history)
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+                if !history.items.isEmpty {
+                    Button(l10n.clearHistory) {
+                        history.clear()
+                    }
+                    .font(.system(size: 11))
+                    .buttonStyle(.link)
+                }
+            }
+
+            if history.items.isEmpty {
+                Spacer()
+                Text(l10n.noHistoryYet)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 6) {
+                        ForEach(history.items) { item in
+                            Button {
+                                state.outputText = item.outputText
+                                state.showHistory = false
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack {
+                                        Text(item.actionTitle)
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(Color.accentColor)
+                                        Spacer()
+                                        Text(item.timestamp, style: .time)
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Text(item.outputText)
+                                        .font(.system(size: 11.5))
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                        .foregroundStyle(.primary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .environment(\.layoutDirection, layoutDirection(for: item.outputText))
+                                }
+                                .padding(8)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+                            }
+                            .buttonStyle(AuraTileButtonStyle())
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    // MARK: - Ask Bar
+    private var askBar: some View {
+        HStack(spacing: 8) {
+            TextField(l10n.askAIPlaceholder, text: $state.askInput)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .environment(\.layoutDirection, layoutDirection(for: state.askInput))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.06)))
+                .onSubmit { onSendAsk() }
+
+            Button(action: onSendAsk) {
+                Image(systemName: "paperplane.fill")
+                    .font(.system(size: 13))
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(themePrimary))
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(AuraTileButtonStyle())
+            .disabled(state.askInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && state.capturedImageBase64 == nil)
+        }
+    }
+}
