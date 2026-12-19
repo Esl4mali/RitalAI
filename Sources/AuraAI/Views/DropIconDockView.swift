@@ -794,26 +794,7 @@ public struct DropIconDockView: View {
     private func dictionaryCard(_ dict: DictionaryResult) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Text(dict.word)
-                        .font(.system(size: 15, weight: .bold))
-                        .textSelection(.enabled)
-                        .environment(\.layoutDirection, layoutDirection(for: dict.word))
-                    if let phonetic = dict.phonetic, !phonetic.isEmpty {
-                        Text(phonetic)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    Text(dict.sourceName)
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(themePrimary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(themePrimary.opacity(0.14)))
-                }
-
+                dictionaryHeader(dict)
                 if let summary = dict.summaryText, !summary.isEmpty {
                     Text(summary)
                         .font(.system(size: 12))
@@ -823,48 +804,7 @@ public struct DropIconDockView: View {
                         .environment(\.layoutDirection, layoutDirection(for: summary))
                 } else {
                     ForEach(Array(dict.entries.enumerated()), id: \.offset) { _, entry in
-                        VStack(alignment: .leading, spacing: 3.5) {
-                            if !entry.partOfSpeech.isEmpty {
-                                Text(entry.partOfSpeech.uppercased())
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(themeSecondary)
-                                    .padding(.horizontal, 5.5)
-                                    .padding(.vertical, 1.5)
-                                    .background(Capsule().fill(themeSecondary.opacity(0.13)))
-                            }
-                            ForEach(Array(entry.definitions.enumerated()), id: \.offset) { idx, def in
-                                Text("\(idx + 1). \(def)")
-                                    .font(.system(size: 12))
-                                    .lineSpacing(3)
-                                    .textSelection(.enabled)
-                                    .environment(\.layoutDirection, layoutDirection(for: def))
-                            }
-                            if let example = entry.examples.first, !example.isEmpty {
-                                Text("“\(example)”")
-                                    .font(.system(size: 10.5).italic())
-                                    .foregroundStyle(.secondary)
-                                    .textSelection(.enabled)
-                            }
-                            if !entry.synonyms.isEmpty {
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 4) {
-                                        Text(l10n.synonymsLabel + ":")
-                                            .font(.system(size: 9.5, weight: .semibold))
-                                            .foregroundStyle(.secondary)
-                                        ForEach(entry.synonyms, id: \.self) { syn in
-                                            Text(syn)
-                                                .font(.system(size: 9.5, weight: .medium))
-                                                .padding(.horizontal, 5.5)
-                                                .padding(.vertical, 1.5)
-                                                .background(Capsule().fill(Color.primary.opacity(0.065)))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        .padding(7)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.04)))
+                        dictionaryEntryRow(entry)
                     }
                 }
             }
@@ -873,6 +813,73 @@ public struct DropIconDockView: View {
         .frame(minHeight: 100, maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.045)))
         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.9))
+    }
+
+    private func dictionaryHeader(_ dict: DictionaryResult) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Text(dict.word)
+                .font(.system(size: 15, weight: .bold))
+                .textSelection(.enabled)
+                .environment(\.layoutDirection, layoutDirection(for: dict.word))
+            if let phonetic = dict.phonetic, !phonetic.isEmpty {
+                Text(phonetic)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Text(dict.sourceName)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(themePrimary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(themePrimary.opacity(0.14)))
+        }
+    }
+
+    private func dictionaryEntryRow(_ entry: DictionaryEntry) -> some View {
+        VStack(alignment: .leading, spacing: 3.5) {
+            if !entry.partOfSpeech.isEmpty {
+                Text(entry.partOfSpeech.uppercased())
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(themeSecondary)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(themeSecondary.opacity(0.13)))
+            }
+            ForEach(Array(entry.definitions.enumerated()), id: \.offset) { idx, def in
+                Text("\(idx + 1). \(def)")
+                    .font(.system(size: 12))
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .environment(\.layoutDirection, layoutDirection(for: def))
+            }
+            if let example = entry.examples.first, !example.isEmpty {
+                Text("“\(example)”")
+                    .font(.system(size: 10.5).italic())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            if !entry.synonyms.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        Text(l10n.synonymsLabel + ":")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        ForEach(entry.synonyms, id: \.self) { syn in
+                            Text(syn)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(Color.primary.opacity(0.065)))
+                        }
+                    }
+                }
+            }
+        }
+        .padding(7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.04)))
     }
 
     // MARK: - Smart Context Detection Card

@@ -288,7 +288,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             }
             .store(in: &cancellables)
 
-        Publishers.MergeMany(
+        let resizeSignals: [AnyPublisher<Void, Never>] = [
             state.$presentationStyle.map { _ in () }.eraseToAnyPublisher(),
             state.$isCompactMode.map { _ in () }.eraseToAnyPublisher(),
             state.$showTonePicker.map { _ in () }.eraseToAnyPublisher(),
@@ -319,7 +319,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                 .throttle(for: .milliseconds(90), scheduler: DispatchQueue.main, latest: true)
                 .map { _ in () }
                 .eraseToAnyPublisher()
-        )
+        ]
+
+        Publishers.MergeMany(resizeSignals)
         .receive(on: DispatchQueue.main)
         .sink { [weak self] in
             guard let self, self.panel.isVisible else { return }

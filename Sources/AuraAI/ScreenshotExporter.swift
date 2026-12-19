@@ -283,6 +283,106 @@ enum ScreenshotExporter {
             wrapInWindowCard: true,
             outputURL: outputDir.appendingPathComponent("settings-appearance.png")
         )
+
+        // 6. More Tools Panel (expanded writing actions + built-ins + external extensions)
+        let moreState = QuickPanelState()
+        moreState.presentationStyle = .dropMoreTools
+        moreState.dockRevealed = true
+        moreState.hasSelectionContext = true
+        moreState.inputText = "RitalAI makes translating and refining paragraphs effortless."
+
+        let moreView = DropIconDockView(
+            state: moreState,
+            settings: settings,
+            onRunAction: { _, _, _ in },
+            onExpandFullPanel: {},
+            onOpenMoreTools: {},
+            onReturnToIconDock: {},
+            onStopStreaming: {},
+            onReplaceInApp: {},
+            onCopyOutput: {},
+            onRegenerate: {},
+            onSwitchTranslationEngine: { _ in },
+            onRunDictionary: {},
+            onRunWikipedia: {},
+            onShowSmartCard: {},
+            onRunExternalExtension: { _ in },
+            onSwitchScope: { _ in },
+            onToggleSpeak: { _ in },
+            onRequestAccessibility: {},
+            onOpenSettings: {},
+            onClose: {}
+        )
+        .frame(width: 440)
+
+        try renderShowcasePNG(
+            moreView,
+            contentSize: CGSize(width: 460, height: 270),
+            padding: 28,
+            wrapInWindowCard: false,
+            outputURL: outputDir.appendingPathComponent("more-tools-panel.png")
+        )
+
+        // 7. Smart Converter Card (instant offline currency detection)
+        let smartState = QuickPanelState()
+        smartState.presentationStyle = .dropMorphResult
+        smartState.dockRevealed = true
+        smartState.hasSelectionContext = true
+        smartState.showingSmartCard = true
+        smartState.inputText = "$250"
+        smartState.smartContextDetection = SmartContextDetector.detect(in: "$250", uiLanguage: .arabic)
+        smartState.lastActionTitle = "تحويل ذكي"
+        smartState.activeActionIcon = "wand.and.rays"
+        smartState.outputText = smartState.smartContextDetection?.formattedResult ?? "$250"
+
+        let smartView = DropIconDockView(
+            state: smartState,
+            settings: settings,
+            onRunAction: { _, _, _ in },
+            onExpandFullPanel: {},
+            onOpenMoreTools: {},
+            onReturnToIconDock: {},
+            onStopStreaming: {},
+            onReplaceInApp: {},
+            onCopyOutput: {},
+            onRegenerate: {},
+            onSwitchTranslationEngine: { _ in },
+            onRunDictionary: {},
+            onRunWikipedia: {},
+            onShowSmartCard: {},
+            onRunExternalExtension: { _ in },
+            onSwitchScope: { _ in },
+            onToggleSpeak: { _ in },
+            onRequestAccessibility: {},
+            onOpenSettings: {},
+            onClose: {}
+        )
+        .frame(width: 420)
+
+        try renderShowcasePNG(
+            smartView,
+            contentSize: CGSize(width: 440, height: 215),
+            padding: 28,
+            wrapInWindowCard: false,
+            outputURL: outputDir.appendingPathComponent("smart-converter-card.png")
+        )
+
+        // 8. Settings — Shortcuts, Auto-Popup & 5 Translation Engines (tab index 1)
+        let shortcutsVM = SettingsViewModel()
+        shortcutsVM.selectedTab = 1
+        let shortcutsSettingsView = SettingsView(
+            settings: settings,
+            permissions: permissions,
+            vm: shortcutsVM,
+            onHotKeysChanged: {}
+        )
+        try renderShowcasePNG(
+            shortcutsSettingsView,
+            contentSize: CGSize(width: 760, height: 580),
+            padding: 28,
+            wrapInWindowCard: true,
+            outputURL: outputDir.appendingPathComponent("settings-shortcuts-engines.png")
+        )
     }
 
     private static func renderShowcasePNG<V: View>(

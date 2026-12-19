@@ -34,6 +34,7 @@ public enum AppleTranslationService {
 
             switch status {
             case .installed:
+                #if compiler(>=6.2)
                 if #available(macOS 26.0, *) {
                     do {
                         let session: TranslationSession
@@ -51,6 +52,7 @@ public enum AppleTranslationService {
                         return .unsupported(error.localizedDescription)
                     }
                 }
+                #endif
                 return .needsDownload(sourceCode: sourceISO, targetCode: resolvedTarget.appleCode)
 
             case .supported:
