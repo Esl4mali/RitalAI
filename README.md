@@ -4,7 +4,7 @@
   <p><strong>تطبيق سطحي فائق السرعة للترجمة والذكاء الاصطناعي على macOS و Windows</strong><br/>Fast Floating Translation, Smart Orbit Menu &amp; AI Writing Assistant</p>
 
   <p>
-    <a href="https://github.com/OWNER/RitalAI/releases"><img src="https://img.shields.io/badge/Download-Latest%20Release-22D3EE?style=for-the-badge&logo=github" alt="Download Latest Release" /></a>
+    <a href="https://github.com/Esl4mali/RitalAI/releases"><img src="https://img.shields.io/badge/Download-Latest%20Release-22D3EE?style=for-the-badge&logo=github" alt="Download Latest Release" /></a>
     <img src="https://img.shields.io/badge/macOS-14%2B%20Universal-0E1420?style=for-the-badge&logo=apple" alt="macOS Universal" />
     <img src="https://img.shields.io/badge/Windows-10%2F11%20Tauri%20v2-0E1420?style=for-the-badge&logo=windows" alt="Windows Tauri v2" />
     <img src="https://img.shields.io/badge/License-MIT-6366F1?style=for-the-badge" alt="MIT License" />
