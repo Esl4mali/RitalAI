@@ -1,173 +1,140 @@
 <div align="center">
-  <img src="docs/logo.png" width="112" height="112" alt="RitalAI Logo" />
+  <p>
+    <a href="README.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90-%D8%A7%D9%84%D8%B9%D8%B1%D8%A8%D9%8A%D8%A9-22D3EE?style=for-the-badge" alt="العربية" /></a>
+    <a href="README.en.md"><img src="https://img.shields.io/badge/%F0%9F%8C%90-English-1E293B?style=for-the-badge" alt="English" /></a>
+  </p>
+  <img src="docs/logo.png" width="112" height="112" alt="شعار RitalAI" />
   <h1>RitalAI — للترجمة الذكية وأدوات الكتابة</h1>
-  <p><strong>مساعد ترجمة وكتابة عائم فائق السرعة لنظامي macOS و Windows</strong><br/>Fast Floating Translation, Smart Orbit Menu &amp; AI Writing Desktop Assistant</p>
+  <p><strong>مساعد ترجمة وكتابة عائم فائق السرعة لنظامي macOS و Windows</strong></p>
 
   <p>
-    <a href="https://github.com/Esl4mali/RitalAI/releases/latest"><img src="https://img.shields.io/badge/Download-Latest%20Release-22D3EE?style=for-the-badge&logo=github" alt="Download Latest Release" /></a>
-    <a href="https://github.com/Esl4mali/RitalAI/releases"><img src="https://img.shields.io/github/downloads/Esl4mali/RitalAI/total?style=for-the-badge&color=10B981&label=Downloads" alt="Total Downloads" /></a>
-    <a href="https://github.com/Esl4mali/RitalAI/actions/workflows/ci.yml"><img src="https://github.com/Esl4mali/RitalAI/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
+    <a href="https://github.com/Esl4mali/RitalAI/releases/latest"><img src="https://img.shields.io/badge/%D8%A7%D9%84%D8%AA%D8%AD%D9%85%D9%8A%D9%84-%D8%A3%D8%AD%D8%AF%D8%AB%20%D8%A5%D8%B5%D8%AF%D8%A7%D8%B1-22D3EE?style=for-the-badge&logo=github" alt="تحميل أحدث إصدار" /></a>
+    <a href="https://github.com/Esl4mali/RitalAI/releases"><img src="https://img.shields.io/github/downloads/Esl4mali/RitalAI/total?style=for-the-badge&color=10B981&label=%D8%A7%D9%84%D8%AA%D8%AD%D9%85%D9%8A%D9%84%D8%A7%D8%AA" alt="عدد التحميلات" /></a>
+    <a href="https://github.com/Esl4mali/RitalAI/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Esl4mali/RitalAI/ci.yml?style=for-the-badge&label=%D8%AD%D8%A7%D9%84%D8%A9%20%D8%A7%D9%84%D8%A8%D9%86%D8%A7%D8%A1" alt="حالة البناء" /></a>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/macOS-14%2B%20Universal-0E1420?style=flat-square&logo=apple" alt="macOS Universal" />
-    <img src="https://img.shields.io/badge/Windows-10%2F11%20Tauri%20v2-0E1420?style=flat-square&logo=windows" alt="Windows Tauri v2" />
-    <img src="https://img.shields.io/badge/License-MIT-6366F1?style=flat-square" alt="MIT License" />
+    <img src="https://img.shields.io/badge/macOS-14%2B%20Universal-0E1420?style=flat-square&logo=apple" alt="macOS" />
+    <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-0E1420?style=flat-square&logo=windows" alt="Windows" />
+    <img src="https://img.shields.io/badge/%D8%A7%D9%84%D8%AA%D8%B1%D8%AE%D9%8A%D8%B5-MIT-6366F1?style=flat-square" alt="رخصة MIT" />
   </p>
 </div>
 
 ---
 
-## التحميل المباشر والتثبيت السريع | Download & Quick Install
+## التحميل المباشر والتثبيت السريع
 
-احصل على أحدث إصدار جاهز مباشرةً من صفحة **[GitHub Releases](https://github.com/Esl4mali/RitalAI/releases/latest)**:
+احصل على أحدث إصدار جاهز مباشرةً من **[صفحة الإصدارات](https://github.com/Esl4mali/RitalAI/releases/latest)**:
 
 | النظام | رابط التحميل المباشر | خطوات التثبيت السريعة |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon & Intel — Universal) | [**⬇️ تحميل RitalAI-1.0.0.dmg**](https://github.com/Esl4mali/RitalAI/releases/latest/download/RitalAI-1.0.0.dmg) | 1. افتح الملف واسحب `RitalAI.app` إلى مجلد `Applications`.<br/>2. عند أول تشغيل اضغط بزر الفأرة الأيمن ← **فتح (Open)** (أو *Open Anyway* من الخصوصية والأمان).<br/>3. فعّل صلاحية **إمكانية الوصول** و**تسجيل الشاشة** لتفعيل السحب والتقاط الشاشة. |
-| **Windows 10 / 11** (x64 — Tauri v2) | [**⬇️ صفحة الإصدارات (.exe / .msi)**](https://github.com/Esl4mali/RitalAI/releases/latest) | 1. حمّل مثبّت `RitalAI_*_x64-setup.exe` أو `.msi` من آخر إصدار.<br/>2. شغّل المثبّت واتبع الخطوات البسيطة.<br/>3. سيظهر **RitalAI** في شريط المهام مع أيقونته العائمة الجانبية واختصار `Alt + Space`. |
+| **macOS** (معالجات Apple و Intel) | [**تحميل RitalAI-1.0.0.dmg**](https://github.com/Esl4mali/RitalAI/releases/download/v1.0.0/RitalAI-1.0.0.dmg) *(3.6 MB)* | 1. افتح الملف واسحب التطبيق إلى مجلد التطبيقات.<br/>2. عند أول تشغيل اضغط بزر الفأرة الأيمن ثم اختر **فتح** (أو «الفتح على أي حال» من إعدادات الخصوصية والأمان).<br/>3. فعّل صلاحية **إمكانية الوصول** و**تسجيل الشاشة** لتفعيل السحب والتقاط الشاشة. |
+| **Windows 10 / 11** (مثبّت قياسي) | [**تحميل RitalAI_1.0.0_x64-setup.exe**](https://github.com/Esl4mali/RitalAI/releases/download/v1.0.0/RitalAI_1.0.0_x64-setup.exe) *(4.0 MB)* | 1. شغّل ملف التثبيت واتبع الخطوات البسيطة.<br/>2. سيظهر البرنامج في شريط المهام مع الأيقونة الجانبية العائمة.<br/>3. استخدم `Alt + Space` لفتح اللوحة السريعة من أي مكان. |
+| **Windows 10 / 11** (حزمة MSI) | [**تحميل RitalAI_1.0.0_x64_en-US.msi**](https://github.com/Esl4mali/RitalAI/releases/download/v1.0.0/RitalAI_1.0.0_x64_en-US.msi) *(5.8 MB)* | بديل مناسب للتثبيت المؤسسي والإدارة عبر حزم ويندوز القياسية. |
 
-> **ملاحظة:** يمكنك البدء فوراً بالترجمة المجانية عبر **Google Direct** أو **MyMemory** أو **Apple On-Device** (على macOS 15+) **دون الحاجة لإدخال أي مفتاح API**، ثم إضافة مفتاحك الخاص متى أردت لتفعيل أدوات الذكاء الاصطناعي الكاملة.
+> **ملاحظة:** يمكنك البدء فوراً بالترجمة المجانية عبر **Google المباشر** أو **MyMemory** أو **ترجمة Apple المحلية** (على macOS 15+) **دون الحاجة لإدخال أي مفتاح API**، ثم إضافة مفتاحك الخاص متى أردت لتفعيل أدوات الذكاء الاصطناعي الكاملة.
 
 ---
 
-## طريقة الاستخدام بالصور | Usage Walkthrough & Screenshots
+## طريقة الاستخدام بالصور
 
 ### 1. الأيقونة العائمة والسحب والإفلات + القائمة المدارية الدائرية
-تستقر الأيقونة الجانبية بنصف حجمها على حافة الشاشة وتنزلق بالكامل عند التمرير. اسحبها وأفلتها فوق أي نص لالتقاط **الفقرة كاملةً** تلقائياً، أو حدّد أي نص يدوياً لتظهر **القائمة المدارية الدائرية (`A ↔ ع` في الوسط)** بخياراتها السريعة.
+تستقر الأيقونة الجانبية بنصف حجمها على حافة الشاشة وتنزلق بالكامل عند التمرير عليها. اسحبها وأفلتها فوق أي نص لالتقاط **الفقرة كاملةً** تلقائياً، أو حدّد أي نص يدوياً لتظهر **القائمة المدارية الدائرية** بخياراتها السريعة.
 
 <p align="center">
-  <img src="docs/screenshots/radial-menu.png" width="680" alt="RitalAI Radial Orbit Menu & Floating Bubble" />
+  <img src="docs/screenshots/radial-menu.png" width="680" alt="القائمة المدارية الدائرية والأيقونة العائمة" />
 </p>
 
 ### 2. الترجمة الفورية والتبديل بنقرة واحدة بين المحركات
-عند الضغط على الترجمة تتحوّل الدائرة بسلاسة إلى بطاقة OLED ديناميكية مع **تبديل فوري بنقرة واحدة** بين محركات الترجمة (`Google`، `Apple`، `MyMemory`، `LibreTranslate`، `AI Model`) وحفظ المحرك المختار افتراضياً، إضافةً لخيارات النسخ والاستبدال والنطق الصوتي.
+عند الضغط على الترجمة تتحوّل الدائرة بسلاسة إلى بطاقة نتائج ديناميكية مع **تبديل فوري بنقرة واحدة** بين محركات الترجمة (`Google`، `Apple`، `MyMemory`، `LibreTranslate`، والذكاء الاصطناعي) وحفظ المحرك المختار افتراضياً، إضافةً لخيارات النسخ والاستبدال والنطق الصوتي.
 
 <p align="center">
-  <img src="docs/screenshots/translation-result.png" width="540" alt="RitalAI Translation Result & Engine Switcher" />
+  <img src="docs/screenshots/translation-result.png" width="540" alt="بطاقة الترجمة الفورية ومبدّل المحركات" />
 </p>
 
 ### 3. قائمة «المزيد» والإضافات الخارجية
 اضغط أيقونة «المزيد» داخل الدائرة لفتح جميع أدوات الكتابة (تغيير النبرة، الرد الذكي، التوسيع، الشرح)، والقواميس المدمجة (القاموس الذكي، ويكيبيديا، القراءة الصوتية)، والإضافات الخارجية مثل **معجم المعاني** و**Reverso Context** و**Perplexity AI**.
 
 <p align="center">
-  <img src="docs/screenshots/more-tools-panel.png" width="520" alt="RitalAI More Tools & Extensions Panel" />
+  <img src="docs/screenshots/more-tools-panel.png" width="520" alt="قائمة المزيد والإضافات الخارجية" />
 </p>
 
 ### 4. المحولات الذكية والقواميس الفورية (دون إنترنت)
-يكتشف **RitalAI** تلقائياً أكواد الألوان `HEX`، والعملات (`$250`، `SAR`، `EUR`، `EGP`...)، والوحدات ودرجات الحرارة، والمعادلات الحسابية، وملفات `JSON`، ليعرض لك بطاقة تحويل ذكية فورية.
+يكتشف البرنامج تلقائياً أكواد الألوان والعملات والوحدات ودرجات الحرارة والمعادلات الحسابية وبيانات JSON، ليعرض لك بطاقة تحويل ذكية فورية بضغطة واحدة.
 
 <p align="center">
-  <img src="docs/screenshots/smart-converter-card.png" width="500" alt="RitalAI Smart Converter Card" />
+  <img src="docs/screenshots/smart-converter-card.png" width="500" alt="بطاقة المحوّل الذكي للعملات" />
 </p>
 
-### 5. اللوحة السريعة (`⌥ Space` / `Alt + Space`)
-تظهر مباشرةً عند مؤشر الماوس مع النص المحدّد، وتضم شريطاً مختصراً من سطرين لجميع الخدمات، ومبدّل الموديلات المحفوظة، و«اسأل AI» مع محادثة متابعة، وسجل آخر 30 عملية.
+### 5. اللوحة السريعة ومبدّل الموديلات المحفوظة
+تظهر اللوحة السريعة مباشرةً عند مؤشر الماوس مع النص المحدّد، وتضم شريطاً مختصراً من سطرين لجميع الخدمات، ومبدّل الموديلات المحفوظة، وخانة «اسأل الذكاء الاصطناعي» مع محادثة متابعة، وسجل آخر 30 عملية.
 
 <p align="center">
-  <img src="docs/screenshots/quick-panel.png" width="490" alt="RitalAI Quick Panel" />
+  <img src="docs/screenshots/quick-panel.png" width="490" alt="اللوحة السريعة" />
 </p>
 
-### 6. مزودات الذكاء الـ 10 والقائمة الذكية للموديلات
-يدعم **RitalAI** عشرة مزودات بشعاراتها الأصلية مع رابط مباشر **`Get API Key ↗`**، وقائمة موديلات واحدة ذكية تتيح البحث المباشر أو **تركها فارغة لاختيار أفضل موديل مجاني تلقائياً**، مع حفظ وتعديل وحذف عدد غير محدود من الموديلات.
+### 6. مزودات الذكاء الاصطناعي الـ 10 والقائمة الذكية للموديلات
+يدعم البرنامج عشرة مزودات بشعاراتها الأصلية مع رابط مباشر لاستخراج مفتاح API، وقائمة موديلات واحدة ذكية تتيح البحث المباشر أو **تركها فارغة لاختيار أفضل موديل مجاني تلقائياً**، مع حفظ وتعديل وحذف عدد غير محدود من الموديلات.
 
 <p align="center">
-  <img src="docs/screenshots/settings-providers.png" width="760" alt="RitalAI AI Providers & Smart Model Dropdown" />
+  <img src="docs/screenshots/settings-providers.png" width="760" alt="إعدادات مزودات الذكاء الاصطناعي" />
 </p>
 
 ### 7. الاختصارات والفقاعة العائمة والتفاعل الذكي
 تحكّم في تفعيل أو إيقاف الظهور التلقائي عند تحديد النص، وحجم دائرة الخيارات السريعة (`75%–135%`)، وسحب الأيقونة لتحديد الفقرة كاملةً، وشفافية الفقاعة الجانبية، ومحركات الترجمة الـ 5 واختيار المحرك الافتراضي.
 
 <p align="center">
-  <img src="docs/screenshots/settings-shortcuts-engines.png" width="760" alt="RitalAI Shortcuts & Translation Engines" />
+  <img src="docs/screenshots/settings-shortcuts-engines.png" width="760" alt="إعدادات الاختصارات والأيقونة العائمة" />
 </p>
 
-### 8. استوديو المظهر OLED Obsidian والثيمات والألوان
-اختر بين الوضع الداكن أو الفاتح أو التلقائي، وخصّص الألوان بين عدة ثيمات تشمل **الأبيض النقي** و**الأسود الفاحم** و**منتقي لون مخصّص**، مع 4 أنماط زجاجية وشريط للتحكم بحجم الدائرة (`75%–135%`) ومعاينة مباشرة.
+### 8. استوديو المظهر والثيمات والألوان
+اختر بين الوضع الداكن أو الفاتح أو التلقائي، وخصّص الألوان بين عدة ثيمات تشمل **الأبيض النقي** و**الأسود الفاحم** و**منتقي لون مخصّص**، مع 4 أنماط زجاجية وشريط للتحكم بحجم الدائرة ومعاينة مباشرة.
 
 <p align="center">
-  <img src="docs/screenshots/settings-appearance.png" width="760" alt="RitalAI Appearance Studio" />
+  <img src="docs/screenshots/settings-appearance.png" width="760" alt="استوديو المظهر والألوان" />
 </p>
 
 ---
 
-## جميع الخيارات والمزايا | Complete Options & Features
+## جميع الخيارات والمزايا
 
 ### طرق التفعيل والتحكم
 | الطريقة | الوصف |
 | :--- | :--- |
 | **أيقونة الحافة العائمة** | نصف ظاهرة عند حافة الشاشة اليمنى أو اليسرى بشفافية قابلة للتخصيص، تظهر بالكامل عند التمرير عليها. |
-| **السحب والإفلات (Paragraph Default)** | اسحب الأيقونة فوق أي نص لإبراز والتقاط **الفقرة كاملةً** تلقائياً (أو التبديل بين كلمة / جملة / فقرة). |
-| **البوب أب التلقائي عند التحديد** | قابل للتفعيل أو الإغلاق من الإعدادات — يعرض القائمة الدائرية فور تحديد أي نص مع احترام التحديد اليدوي فقط. |
-| **قائمة النقر بالزر الأيمن (macOS)** | خدمة النظام المدمجة `Translate with RitalAI` تعمل داخل أي تطبيق. |
+| **السحب والإفلات** | اسحب الأيقونة فوق أي نص لإبراز والتقاط **الفقرة كاملةً** تلقائياً، مع إمكانية التبديل بين كلمة أو جملة أو فقرة. |
+| **الظهور التلقائي عند التحديد** | قابل للتفعيل أو الإغلاق من الإعدادات — يعرض القائمة الدائرية فور تحديد أي نص مع احترام التحديد اليدوي فقط. |
+| **قائمة النقر بالزر الأيمن (macOS)** | خدمة النظام المدمجة للترجمة تعمل داخل أي تطبيق على الماك. |
 | **اختصارات لوحة المفاتيح** | فتح اللوحة السريعة أو القائمة المدارية أو التقاط الشاشة فوراً من أي مكان. |
 
 ### اختصارات لوحة المفاتيح الافتراضية
 | الإجراء | macOS | Windows |
 | :--- | :---: | :---: |
 | فتح اللوحة السريعة | `⌥ Space` | `Alt + Space` |
-| فتح القائمة المدارية للنص المحدّد | سحب الأيقونة / التحديد | `Alt + Shift + T` |
-| التقاط الشاشة والبحث البصري (OCR) | `⌥ ⇧ S` | — |
+| فتح القائمة المدارية للنص المحدّد | سحب الأيقونة أو التحديد | `Alt + Shift + T` |
+| التقاط الشاشة والبحث البصري | `⌥ ⇧ S` | — |
 | إغلاق النافذة المنبثقة | `Esc` | `Esc` |
 
 ### أدوات الكتابة والترجمة
-- **الترجمة الفورية (5 محركات):** `Google Direct` (فائق السرعة)، `Apple On-Device` (محلي على macOS 15+)، `MyMemory`، `LibreTranslate` (خادم خاص)، و`AI Model`.
-- **أدوات التحرير بالذكاء الاصطناعي:** تصحيح القواعد والإملاء، إعادة الصياغة، تغيير النبرة (11 نبرة)، التلخيص، التوسيع، الشرح، الرد الذكي، الصياغة البديلة، «اسأل AI» مع محادثة متابعة، وأوامر مخصّصة (مثل التشكيل الكامل للنص).
-- **الإجراءات المباشرة:** زر **استبدال النص** (يلصق النتيجة مكان النص الأصلي مع حفظ الحافظة)، نسخ بضغطة واحدة، وقراءة صوتية (`TTS`).
-- **الاتجاه التلقائي:** دعم كامل للعربية من اليمين لليسار (`RTL`) والإنجليزية من اليسار لليمين (`LTR`) تلقائياً حسب محتوى النص.
+- **محركات الترجمة الـ 5:** `Google المباشر` (فائق السرعة)، `ترجمة Apple المحلية` (على macOS 15+)، `MyMemory`، `LibreTranslate` (خادم خاص)، وموديل الذكاء الاصطناعي.
+- **أدوات التحرير بالذكاء الاصطناعي:** تصحيح القواعد والإملاء، إعادة الصياغة، تغيير النبرة (11 نبرة)، التلخيص، التوسيع، الشرح، الرد الذكي، الصياغة البديلة، «اسأل الذكاء الاصطناعي» مع محادثة متابعة، وأوامر مخصّصة (مثل التشكيل الكامل للنص).
+- **الإجراءات المباشرة:** زر **استبدال النص** (يلصق النتيجة مكان النص الأصلي مع حفظ الحافظة)، نسخ بضغطة واحدة، وقراءة صوتية للنص.
+- **الاتجاه التلقائي للكتابة:** دعم كامل للعربية من اليمين لليسار والإنجليزية من اليسار لليمين تلقائياً حسب محتوى النص.
 
-### مزودات الذكاء الاصطناعي المدعومة (BYOK — 10 مزودات)
-`Google Gemini` • `OpenAI` • `Anthropic Claude` • `OpenRouter` • `DeepSeek` • `xAI (Grok)` • `Groq` • `Mistral AI` • `Ollama (محلي)` • `Custom (OpenAI-Compatible)`
+### مزودات الذكاء الاصطناعي المدعومة (10 مزودات)
+`Google Gemini` • `OpenAI` • `Anthropic Claude` • `OpenRouter` • `DeepSeek` • `xAI (Grok)` • `Groq` • `Mistral AI` • `Ollama (محلي)` • `خادم مخصّص متوافق`
 
-- رابط **`Get API Key ↗`** مباشر لكل مزود.
+- رابط مباشر لكل مزود لاستخراج مفتاح API.
 - جلب قائمة الموديلات حيّاً من المزود مع بحث فوري ووضع **تلقائي لأفضل موديل مجاني** عند ترك الخانة فارغة.
-- حفظ المفاتيح بأمان في **macOS Keychain** / **Windows Credential Manager**.
+- حفظ المفاتيح بأمان في خزنة النظام (سلسلة مفاتيح macOS ومدير بيانات اعتماد Windows).
 - حفظ وإدارة عدة موديلات مخصّصة (إضافة، تفعيل، تعديل، حذف) والتبديل بينها من اللوحة السريعة.
 
-### القواميس والمحولات الذكية والإضافات (`.auraext`)
-- قاموس النظام المحلي (macOS) + **Free Dictionary API** + ملخصات **ويكيبيديا** (عربي / إنجليزي).
+### القواميس والمحولات الذكية والإضافات
+- قاموس النظام المحلي (على macOS) + قاموس Free Dictionary + ملخصات ويكيبيديا (عربي وإنجليزي).
 - كشف وتحويل فوري دون إنترنت: **ألوان HEX/RGB/HSL**، **العملات**، **الوحدات ودرجات الحرارة**، **المعادلات الحسابية**، وتنسيق **JSON**.
-- دعم استيراد قواميس مخصّصة (`CSV` / `JSON`) وإضافات خارجية بصيغة `.auraext` (`URL Template` / `JSON API` / `Apple Shortcuts`).
+- دعم استيراد قواميس مخصّصة بصيغتي CSV وJSON، وإضافات خارجية قابلة للتخصيص.
 
 ---
 
-## للمطورين وسهولة التحديثات | Architecture & Releases
-
-```text
-RitalAI/
-├── Sources/                # تطبيق macOS الأصلي (Swift / SwiftUI / AppKit)
-├── Tests/                  # اختبارات نواة التطبيق على macOS
-├── windows/                # تطبيق Windows عبر Tauri v2 (React 19 + TS + Tailwind + Rust)
-│   ├── src/                # 4 نوافذ: bubble, radial, quick, settings
-│   └── src-tauri/          # خلفية Rust + تكامل Win32 / UI Automation
-├── docs/                   # الشعار ولقطات الشاشة الـ 8 الحقيقية
-├── scripts/                # build_app.sh, build_dmg.sh, release.sh, generate_windows_icons.py
-└── .github/workflows/      # بناء آلي لـ macOS و Windows وإصدار GitHub Releases
-```
-
-### بناء نسخة macOS محلياً
-```bash
-./scripts/build_app.sh          # بناء Universal وتثبيت /Applications/RitalAI.app
-./scripts/build_dmg.sh          # إنشاء ملف التوزيع build/RitalAI-<VERSION>.dmg
-```
-
-### بناء نسخة Windows (Tauri v2)
-```bash
-cd windows
-npm install
-npm run dev                     # معاينة الواجهة (?window=settings / ?window=radial)
-npm run build                   # التحقق من TypeScript وبناء حزمة الإنتاج
-cd src-tauri && cargo test      # تشغيل اختبارات Rust
-npm run tauri build             # (على Windows) لإنتاج .exe و .msi
-```
-
-### إصدار تحديث جديد لـ macOS و Windows بأمر واحد
-```bash
-./scripts/release.sh 1.1.0 "وصف مختصر للتحديثات الجديدة"
-```
-يحدّث السكربت رقم الإصدار في جميع الملفات (`VERSION`, `package.json`, `tauri.conf.json`, `Cargo.toml`)، ويعيد بناء ملف `.dmg` وتحديث اللقطات، ويدفع الوسم `v1.1.0` لتقوم **GitHub Actions** ببناء وإرفاق مثبّتات Windows (`.exe` و`.msi`) تلقائياً في نفس الإصدار!
-
----
-
-## الترخيص | License
+## الترخيص
 
 مشروع مفتوح المصدر تحت رخصة [MIT License](LICENSE).
