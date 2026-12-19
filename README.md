@@ -1,6 +1,6 @@
 <div align="center">
   <img src="docs/logo.png" width="104" height="104" alt="شعار RitalAI" />
-  <h1>RitalAI — للترجمة الذكية وأدوات الكتابة</h1>
+  <h1>RitalAI Translate</h1>
   <p><strong>مساعد ترجمة وكتابة عائم فائق السرعة لنظامي macOS و Windows</strong></p>
 
   <p>
@@ -112,7 +112,7 @@
 
 <br/>
 
-### RitalAI — Smart Translation & Writing Assistant
+### RitalAI Translate
 A fast floating desktop assistant for instant translation and AI writing tools on **macOS** and **Windows**.
 
 #### Direct Download
