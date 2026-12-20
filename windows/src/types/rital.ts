@@ -24,8 +24,21 @@ export type TranslationLanguage =
   | "spanish"
   | "german"
   | "turkish"
+  | "italian"
+  | "portuguese"
+  | "russian"
   | "chinese"
-  | "japanese";
+  | "japanese"
+  | "korean"
+  | "hindi"
+  | "urdu"
+  | "persian"
+  | "dutch"
+  | "indonesian"
+  | "polish"
+  | "swedish"
+  | "greek"
+  | "ukrainian";
 
 export type WritingAction =
   | "translate"
@@ -187,6 +200,23 @@ export interface AppSettings {
   customPrompts: CustomPrompt[];
   savedModels: SavedModelProfile[];
   activeSavedModelId?: string | null;
+  pinnedTranslationLanguages: TranslationLanguage[];
+  serviceOrder: WritingAction[];
+  disabledServices: WritingAction[];
+  customServiceTitles: Record<string, string>;
+  customServicePrompts: Record<string, string>;
+  autoCheckUpdates: boolean;
+  launchAtLogin: boolean;
+}
+
+export interface UpdateCheckResult {
+  hasUpdate: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  title: string;
+  notes: string;
+  htmlUrl: string;
+  downloadUrl?: string | null;
 }
 
 export interface OpenRadialPayload {

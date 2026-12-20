@@ -7,6 +7,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = SettingsStore()
     private let history = HistoryStore()
     private let permissions = PermissionsManager()
+    private let updater = AppUpdaterManager()
     private let hotKeyManager = HotKeyManager()
     private let captureOverlay = ScreenCaptureOverlayController()
     private let selectionMonitor = TextSelectionMonitor()
@@ -28,6 +29,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsController = SettingsWindowController(
             settings: settings,
             permissions: permissions,
+            updater: updater,
             onHotKeysChanged: { [weak self] in
                 self?.registerHotKeys()
             }
@@ -54,6 +56,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
         selectionMonitor.setEnabled(settings.autoPopupOnTextSelection)
+        settings.launchAtLogin = LaunchAtLoginService.isEnabled()
+
+        if settings.autoCheckUpdates {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                self?.updater.checkForUpdates(silent: true)
+            }
+        }
 
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
@@ -152,6 +162,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         statusBarController.onOpenSettings = { [weak self] in
             self?.settingsController.show()
         }
+        statusBarController.onToggleLaunchAtLogin = { [weak self] in
+            guard let self else { return }
+            let next = !self.settings.launchAtLogin
+            self.settings.launchAtLogin = LaunchAtLoginService.setEnabled(next)
+            self.statusBarController.rebuildMenu()
+        }
+        statusBarController.onCheckUpdates = { [weak self] in
+            self?.settingsController.show(tab: 3)
+            self?.updater.checkForUpdates(silent: false)
+        }
         statusBarController.onQuit = {
             NSApp.terminate(nil)
         }
@@ -219,6 +239,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] enabled in
                 self?.selectionMonitor.setEnabled(enabled)
+            }
+            .store(in: &cancellables)
+
+        updater.$status
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] status in
+                if case .available(let release) = status {
+                    self?.statusBarController.availableUpdateVersion = release.version
+                } else {
+                    self?.statusBarController.availableUpdateVersion = nil
+                }
+                self?.statusBarController.rebuildMenu()
             }
             .store(in: &cancellables)
     }

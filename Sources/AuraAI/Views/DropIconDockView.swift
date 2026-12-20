@@ -24,6 +24,7 @@ public struct DropIconDockView: View {
     let onCopyOutput: () -> Void
     let onRegenerate: () -> Void
     let onSwitchTranslationEngine: (TranslationEngine) -> Void
+    let onSwitchTranslationLanguage: (TranslationLanguage) -> Void
     let onRunDictionary: () -> Void
     let onRunWikipedia: () -> Void
     let onShowSmartCard: () -> Void
@@ -90,32 +91,28 @@ public struct DropIconDockView: View {
             )
         }
 
-        return [
+        let orbitCandidates = settings.orderedEnabledServices.filter { $0 != .translate }
+        let topThree = Array(orbitCandidates.prefix(3))
+        var list = topThree.map { action in
             MicroDockItem(
-                id: WritingAction.fixGrammar.rawValue,
-                symbolName: WritingAction.fixGrammar.symbolName,
-                tooltip: l10n.title(for: .fixGrammar),
-                isSmart: false,
+                id: action.rawValue,
+                symbolName: action.symbolName,
+                tooltip: settings.displayTitle(for: action),
+                isSmart: state.smartSuggestedAction == action,
                 customColor: nil,
-                action: { onRunAction(.fixGrammar, nil, nil) }
-            ),
-            MicroDockItem(
-                id: WritingAction.rewrite.rawValue,
-                symbolName: WritingAction.rewrite.symbolName,
-                tooltip: l10n.title(for: .rewrite),
-                isSmart: false,
-                customColor: nil,
-                action: { onRunAction(.rewrite, nil, nil) }
-            ),
-            MicroDockItem(
-                id: WritingAction.summarize.rawValue,
-                symbolName: WritingAction.summarize.symbolName,
-                tooltip: l10n.title(for: .summarize),
-                isSmart: state.smartSuggestedAction == .summarize,
-                customColor: nil,
-                action: { onRunAction(.summarize, nil, nil) }
-            ),
-            contextualItem,
+                action: {
+                    if action == .tone {
+                        onExpandFullPanel()
+                        state.showLanguagePicker = false
+                        state.showTonePicker = true
+                    } else {
+                        onRunAction(action, nil, nil)
+                    }
+                }
+            )
+        }
+        list.append(contextualItem)
+        list.append(
             MicroDockItem(
                 id: "expand",
                 symbolName: "square.grid.2x2",
@@ -124,7 +121,8 @@ public struct DropIconDockView: View {
                 customColor: nil,
                 action: onOpenMoreTools
             )
-        ]
+        )
+        return list
     }
 
     private var hoveredTooltipContent: (title: String, isSmart: Bool)? {
@@ -156,6 +154,7 @@ public struct DropIconDockView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(AuraMotion.fluid, value: state.presentationStyle)
         .animation(AuraMotion.snappy, value: state.showEngineDropdown)
+        .animation(AuraMotion.snappy, value: state.showLanguagePicker)
         .animation(AuraMotion.snappy, value: state.isStreaming)
         .animation(AuraMotion.snappy, value: settings.radialPopupScale)
     }
@@ -247,16 +246,49 @@ public struct DropIconDockView: View {
     // MARK: - Smooth Morphed "More Tools" OLED Card
     private var radialMoreToolsContent: some View {
         let enabledExt = settings.externalExtensions.filter { $0.isEnabled }
-        let tools: [(id: String, title: String, action: WritingAction?, icon: String, color: Color, run: () -> Void)] = [
-            ("explain", l10n.title(for: .explain), .explain, WritingAction.explain.symbolName, Color.yellow, { onRunAction(.explain, nil, nil) }),
-            ("tone", l10n.title(for: .tone), .tone, WritingAction.tone.symbolName, themePrimary, { onExpandFullPanel(); state.showLanguagePicker = false; state.showTonePicker = true }),
-            ("smartReply", l10n.title(for: .smartReply), .smartReply, WritingAction.smartReply.symbolName, Color.green, { onRunAction(.smartReply, nil, nil) }),
-            ("paraphrase", l10n.title(for: .paraphrase), .paraphrase, WritingAction.paraphrase.symbolName, themeSecondary, { onRunAction(.paraphrase, nil, nil) }),
-            ("dictionary", l10n.title(for: .dictionary), nil, BuiltInExtensionID.dictionary.symbolName, Color.orange, { onRunDictionary() }),
-            ("wikipedia", l10n.title(for: .wikipedia), nil, BuiltInExtensionID.wikipedia.symbolName, Color.cyan, { onRunWikipedia() }),
-            ("vision", l10n.title(for: .visionSearch), .visionSearch, WritingAction.visionSearch.symbolName, Color.mint, { onExpandFullPanel() }),
-            ("full", l10n.openFullPanelLabel, nil, "arrow.up.left.and.arrow.down.right", themePrimary, { onExpandFullPanel() })
-        ]
+        let colorFor: (WritingAction) -> Color = { action in
+            switch action {
+            case .translate: return themePrimary
+            case .fixGrammar: return Color.mint
+            case .rewrite: return Color.blue
+            case .explain: return Color.yellow
+            case .tone: return themePrimary
+            case .smartReply: return Color.green
+            case .paraphrase: return themeSecondary
+            case .summarize: return Color.indigo
+            case .expand: return Color.teal
+            default: return themePrimary
+            }
+        }
+        let customActionTools: [(id: String, title: String, action: WritingAction?, icon: String, color: Color, run: () -> Void)] =
+            settings.orderedEnabledServices
+                .filter { $0 != .translate }
+                .dropFirst(3)
+                .map { action in
+                    (
+                        action.rawValue,
+                        settings.displayTitle(for: action),
+                        action,
+                        action.symbolName,
+                        colorFor(action),
+                        {
+                            if action == .tone {
+                                onExpandFullPanel()
+                                state.showLanguagePicker = false
+                                state.showTonePicker = true
+                            } else {
+                                onRunAction(action, nil, nil)
+                            }
+                        }
+                    )
+                }
+        let tools: [(id: String, title: String, action: WritingAction?, icon: String, color: Color, run: () -> Void)] =
+            customActionTools + [
+                ("dictionary", l10n.title(for: .dictionary), nil, BuiltInExtensionID.dictionary.symbolName, Color.orange, { onRunDictionary() }),
+                ("wikipedia", l10n.title(for: .wikipedia), nil, BuiltInExtensionID.wikipedia.symbolName, Color.cyan, { onRunWikipedia() }),
+                ("vision", l10n.title(for: .visionSearch), .visionSearch, WritingAction.visionSearch.symbolName, Color.mint, { onExpandFullPanel() }),
+                ("full", l10n.openFullPanelLabel, nil, "arrow.up.left.and.arrow.down.right", themePrimary, { onExpandFullPanel() })
+            ]
 
         return VStack(spacing: 9) {
             HStack(spacing: 7) {
@@ -758,25 +790,8 @@ public struct DropIconDockView: View {
                     }
 
                     if state.lastActionWasTranslate {
-                        let currentEngine = state.activeTranslationEngineUsed ?? settings.translationEngine
-                        Button {
-                            withAnimation(AuraMotion.snappy) {
-                                state.showEngineDropdown.toggle()
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                TranslationEngineIconView(engine: currentEngine, size: 13, accentTheme: settings.accentTheme)
-                                Text(l10n.shortTitle(for: currentEngine))
-                                    .font(.system(size: 10, weight: .semibold))
-                                Image(systemName: state.showEngineDropdown ? "chevron.up" : "chevron.down")
-                                    .font(.system(size: 7.5, weight: .bold))
-                            }
-                            .padding(.horizontal, 7.5)
-                            .padding(.vertical, 3.5)
-                            .background(Capsule().fill(themePrimary.opacity(state.showEngineDropdown ? 0.24 : 0.14)))
-                            .overlay(Capsule().strokeBorder(themePrimary.opacity(state.showEngineDropdown ? 0.55 : 0.22), lineWidth: 0.8))
-                        }
-                        .buttonStyle(AuraTileButtonStyle())
+                        translateLanguagePill
+                        translateEnginePill
                     }
 
                     Spacer()
@@ -786,8 +801,66 @@ public struct DropIconDockView: View {
             if state.lastActionWasTranslate && state.showEngineDropdown {
                 engineDropdownCard
             }
+
+            if state.lastActionWasTranslate && state.showLanguagePicker {
+                SmartLanguagePickerView(
+                    settings: settings,
+                    selectedLanguage: state.lastTranslateTarget,
+                    searchQuery: $state.languageSearchQuery,
+                    onSelect: onSwitchTranslationLanguage
+                )
+            }
         }
         .padding(11)
+    }
+
+    private var translateLanguagePill: some View {
+        let lang = state.lastTranslateTarget
+        return Button {
+            withAnimation(AuraMotion.snappy) {
+                state.showEngineDropdown = false
+                state.showLanguagePicker.toggle()
+            }
+        } label: {
+            HStack(spacing: 3.5) {
+                Text(lang.flagEmoji)
+                    .font(.system(size: 11))
+                Text(l10n.shortLanguageTitle(for: lang))
+                    .font(.system(size: 10, weight: .semibold))
+                    .lineLimit(1)
+                Image(systemName: state.showLanguagePicker ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 7.5, weight: .bold))
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3.5)
+            .background(Capsule().fill(themeSecondary.opacity(state.showLanguagePicker ? 0.26 : 0.14)))
+            .overlay(Capsule().strokeBorder(themeSecondary.opacity(state.showLanguagePicker ? 0.55 : 0.22), lineWidth: 0.8))
+        }
+        .buttonStyle(AuraTileButtonStyle())
+        .help(l10n.changeLanguage)
+    }
+
+    private var translateEnginePill: some View {
+        let currentEngine = state.activeTranslationEngineUsed ?? settings.translationEngine
+        return Button {
+            withAnimation(AuraMotion.snappy) {
+                state.showLanguagePicker = false
+                state.showEngineDropdown.toggle()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                TranslationEngineIconView(engine: currentEngine, size: 13, accentTheme: settings.accentTheme)
+                Text(l10n.shortTitle(for: currentEngine))
+                    .font(.system(size: 10, weight: .semibold))
+                Image(systemName: state.showEngineDropdown ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 7.5, weight: .bold))
+            }
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 3.5)
+            .background(Capsule().fill(themePrimary.opacity(state.showEngineDropdown ? 0.24 : 0.14)))
+            .overlay(Capsule().strokeBorder(themePrimary.opacity(state.showEngineDropdown ? 0.55 : 0.22), lineWidth: 0.8))
+        }
+        .buttonStyle(AuraTileButtonStyle())
     }
 
     // MARK: - Rich Dictionary / Wikipedia Card

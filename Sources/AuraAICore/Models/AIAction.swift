@@ -48,6 +48,18 @@ public enum WritingAction: String, CaseIterable, Codable, Identifiable, Sendable
         .summarize,
         .explain
     ]
+
+    public static let customizableServices: [WritingAction] = [
+        .translate,
+        .fixGrammar,
+        .rewrite,
+        .tone,
+        .summarize,
+        .smartReply,
+        .explain,
+        .expand,
+        .paraphrase
+    ]
 }
 
 public enum SmartActionSuggester {
@@ -135,10 +147,77 @@ public enum TranslationLanguage: String, CaseIterable, Codable, Identifiable, Se
     case spanish
     case german
     case turkish
-    case japanese
+    case italian
+    case portuguese
+    case russian
     case chinese
+    case japanese
+    case korean
+    case hindi
+    case urdu
+    case persian
+    case dutch
+    case indonesian
+    case polish
+    case swedish
+    case greek
+    case ukrainian
 
     public var id: String { rawValue }
+
+    public var flagEmoji: String {
+        switch self {
+        case .auto: return "✨"
+        case .arabic: return "🇸🇦"
+        case .english: return "🇬🇧"
+        case .french: return "🇫🇷"
+        case .spanish: return "🇪🇸"
+        case .german: return "🇩🇪"
+        case .turkish: return "🇹🇷"
+        case .italian: return "🇮🇹"
+        case .portuguese: return "🇵🇹"
+        case .russian: return "🇷🇺"
+        case .chinese: return "🇨🇳"
+        case .japanese: return "🇯🇵"
+        case .korean: return "🇰🇷"
+        case .hindi: return "🇮🇳"
+        case .urdu: return "🇵🇰"
+        case .persian: return "🇮🇷"
+        case .dutch: return "🇳🇱"
+        case .indonesian: return "🇮🇩"
+        case .polish: return "🇵🇱"
+        case .swedish: return "🇸🇪"
+        case .greek: return "🇬🇷"
+        case .ukrainian: return "🇺🇦"
+        }
+    }
+
+    public var arabicName: String {
+        switch self {
+        case .auto: return "تلقائي"
+        case .arabic: return "العربية"
+        case .english: return "الإنجليزية"
+        case .french: return "الفرنسية"
+        case .spanish: return "الإسبانية"
+        case .german: return "الألمانية"
+        case .turkish: return "التركية"
+        case .italian: return "الإيطالية"
+        case .portuguese: return "البرتغالية"
+        case .russian: return "الروسية"
+        case .chinese: return "الصينية"
+        case .japanese: return "اليابانية"
+        case .korean: return "الكورية"
+        case .hindi: return "الهندية"
+        case .urdu: return "الأردية"
+        case .persian: return "الفارسية"
+        case .dutch: return "الهولندية"
+        case .indonesian: return "الإندونيسية"
+        case .polish: return "البولندية"
+        case .swedish: return "السويدية"
+        case .greek: return "اليونانية"
+        case .ukrainian: return "الأوكرانية"
+        }
+    }
 
     public var englishName: String {
         switch self {
@@ -149,8 +228,48 @@ public enum TranslationLanguage: String, CaseIterable, Codable, Identifiable, Se
         case .spanish: return "Spanish"
         case .german: return "German"
         case .turkish: return "Turkish"
-        case .japanese: return "Japanese"
+        case .italian: return "Italian"
+        case .portuguese: return "Portuguese"
+        case .russian: return "Russian"
         case .chinese: return "Chinese (Simplified)"
+        case .japanese: return "Japanese"
+        case .korean: return "Korean"
+        case .hindi: return "Hindi"
+        case .urdu: return "Urdu"
+        case .persian: return "Persian"
+        case .dutch: return "Dutch"
+        case .indonesian: return "Indonesian"
+        case .polish: return "Polish"
+        case .swedish: return "Swedish"
+        case .greek: return "Greek"
+        case .ukrainian: return "Ukrainian"
+        }
+    }
+
+    public var nativeName: String {
+        switch self {
+        case .auto: return "AR ↔ EN"
+        case .arabic: return "العربية"
+        case .english: return "English"
+        case .french: return "Français"
+        case .spanish: return "Español"
+        case .german: return "Deutsch"
+        case .turkish: return "Türkçe"
+        case .italian: return "Italiano"
+        case .portuguese: return "Português"
+        case .russian: return "Русский"
+        case .chinese: return "简体中文"
+        case .japanese: return "日本語"
+        case .korean: return "한국어"
+        case .hindi: return "हिन्दी"
+        case .urdu: return "اردو"
+        case .persian: return "فارسی"
+        case .dutch: return "Nederlands"
+        case .indonesian: return "Bahasa Indonesia"
+        case .polish: return "Polski"
+        case .swedish: return "Svenska"
+        case .greek: return "Ελληνικά"
+        case .ukrainian: return "Українська"
         }
     }
 
@@ -162,8 +281,21 @@ public enum TranslationLanguage: String, CaseIterable, Codable, Identifiable, Se
         case .spanish: return "es"
         case .german: return "de"
         case .turkish: return "tr"
-        case .japanese: return "ja"
+        case .italian: return "it"
+        case .portuguese: return "pt"
+        case .russian: return "ru"
         case .chinese: return "zh"
+        case .japanese: return "ja"
+        case .korean: return "ko"
+        case .hindi: return "hi"
+        case .urdu: return "ur"
+        case .persian: return "fa"
+        case .dutch: return "nl"
+        case .indonesian: return "id"
+        case .polish: return "pl"
+        case .swedish: return "sv"
+        case .greek: return "el"
+        case .ukrainian: return "uk"
         }
     }
 
@@ -177,6 +309,20 @@ public enum TranslationLanguage: String, CaseIterable, Codable, Identifiable, Se
 
     public var appleCode: String {
         self == .chinese ? "zh-Hans" : isoCode
+    }
+
+    public static let defaultPinned: [TranslationLanguage] = [
+        .auto, .arabic, .english, .french, .spanish, .german, .turkish
+    ]
+
+    public func matchesSearch(_ query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return true }
+        return arabicName.lowercased().contains(q)
+            || englishName.lowercased().contains(q)
+            || nativeName.lowercased().contains(q)
+            || isoCode.lowercased().contains(q)
+            || rawValue.lowercased().contains(q)
     }
 
     public func resolvedTarget(for inputText: String) -> TranslationLanguage {

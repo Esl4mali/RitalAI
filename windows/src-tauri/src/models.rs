@@ -65,8 +65,21 @@ pub enum TranslationLanguage {
     Spanish,
     German,
     Turkish,
+    Italian,
+    Portuguese,
+    Russian,
     Chinese,
     Japanese,
+    Korean,
+    Hindi,
+    Urdu,
+    Persian,
+    Dutch,
+    Indonesian,
+    Polish,
+    Swedish,
+    Greek,
+    Ukrainian,
 }
 
 impl TranslationLanguage {
@@ -79,8 +92,21 @@ impl TranslationLanguage {
             TranslationLanguage::Spanish => "es",
             TranslationLanguage::German => "de",
             TranslationLanguage::Turkish => "tr",
+            TranslationLanguage::Italian => "it",
+            TranslationLanguage::Portuguese => "pt",
+            TranslationLanguage::Russian => "ru",
             TranslationLanguage::Chinese => "zh-CN",
             TranslationLanguage::Japanese => "ja",
+            TranslationLanguage::Korean => "ko",
+            TranslationLanguage::Hindi => "hi",
+            TranslationLanguage::Urdu => "ur",
+            TranslationLanguage::Persian => "fa",
+            TranslationLanguage::Dutch => "nl",
+            TranslationLanguage::Indonesian => "id",
+            TranslationLanguage::Polish => "pl",
+            TranslationLanguage::Swedish => "sv",
+            TranslationLanguage::Greek => "el",
+            TranslationLanguage::Ukrainian => "uk",
         }
     }
 }
@@ -231,6 +257,49 @@ pub struct AppSettings {
     pub custom_prompts: Vec<CustomPrompt>,
     pub saved_models: Vec<SavedModelProfile>,
     pub active_saved_model_id: Option<String>,
+    #[serde(default = "default_pinned_languages")]
+    pub pinned_translation_languages: Vec<TranslationLanguage>,
+    #[serde(default = "default_service_order")]
+    pub service_order: Vec<String>,
+    #[serde(default)]
+    pub disabled_services: Vec<String>,
+    #[serde(default)]
+    pub custom_service_titles: HashMap<String, String>,
+    #[serde(default)]
+    pub custom_service_prompts: HashMap<String, String>,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    #[serde(default)]
+    pub launch_at_login: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_pinned_languages() -> Vec<TranslationLanguage> {
+    vec![
+        TranslationLanguage::Auto,
+        TranslationLanguage::Arabic,
+        TranslationLanguage::English,
+        TranslationLanguage::French,
+        TranslationLanguage::Spanish,
+        TranslationLanguage::German,
+        TranslationLanguage::Turkish,
+    ]
+}
+
+fn default_service_order() -> Vec<String> {
+    vec![
+        "translate".into(),
+        "fixGrammar".into(),
+        "rewrite".into(),
+        "summarize".into(),
+        "expand".into(),
+        "explain".into(),
+        "smartReply".into(),
+        "toneChange".into(),
+    ]
 }
 
 impl Default for AppSettings {
@@ -321,6 +390,13 @@ impl Default for AppSettings {
             ],
             saved_models: vec![],
             active_saved_model_id: None,
+            pinned_translation_languages: default_pinned_languages(),
+            service_order: default_service_order(),
+            disabled_services: vec![],
+            custom_service_titles: HashMap::new(),
+            custom_service_prompts: HashMap::new(),
+            auto_check_updates: true,
+            launch_at_login: false,
         }
     }
 }

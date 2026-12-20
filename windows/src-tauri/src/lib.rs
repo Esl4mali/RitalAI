@@ -3,6 +3,7 @@ pub mod extensions;
 pub mod models;
 pub mod settings;
 pub mod translate;
+pub mod update;
 pub mod win_system;
 
 use ai::StreamRegistry;
@@ -194,6 +195,27 @@ fn hide_window(app: AppHandle, label: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn check_for_updates(app: AppHandle) -> Result<update::UpdateCheckResult, String> {
+    let ver = app.package_info().version.to_string();
+    update::check_github_updates(&ver).await
+}
+
+#[tauri::command]
+async fn install_update(url: String) -> Result<(), String> {
+    update::download_and_launch_update(&url).await
+}
+
+#[tauri::command]
+fn get_launch_at_login() -> bool {
+    win_system::get_launch_at_login()
+}
+
+#[tauri::command]
+fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
+    win_system::set_launch_at_login(enabled)
+}
+
+#[tauri::command]
 async fn capture_paragraph_at_cursor(app: AppHandle, x: i32, y: i32) -> Result<(), String> {
     let text = win_system::capture_paragraph_at_point(x, y)
         .or_else(|| {
@@ -376,6 +398,10 @@ pub fn run() {
             clear_history,
             open_window,
             hide_window,
+            check_for_updates,
+            install_update,
+            get_launch_at_login,
+            set_launch_at_login,
             capture_paragraph_at_cursor,
             replace_selected_text,
         ])

@@ -40,6 +40,7 @@ public final class QuickPanelState: ObservableObject {
     @Published public var didCopyOCR: Bool = false
     @Published public var showTonePicker: Bool = false
     @Published public var showLanguagePicker: Bool = false
+    @Published public var languageSearchQuery: String = ""
     @Published public var showEngineDropdown: Bool = false
     @Published public var showMoreActions: Bool = false
     @Published public var showHistory: Bool = false
@@ -79,6 +80,7 @@ public final class QuickPanelState: ObservableObject {
         conversationHistory = []
         showTonePicker = false
         showLanguagePicker = false
+        languageSearchQuery = ""
         showEngineDropdown = false
         showMoreActions = false
         showHistory = false
@@ -146,7 +148,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private let fullPanelSize = CGSize(width: 460, height: 580)
 
     private var escMonitor: Any?
+    private var globalKeyMonitor: Any?
     private var globalClickMonitor: Any?
+    private var lastShownAt: Date = .distantPast
     private var cancellables: Set<AnyCancellable> = []
     private var userManuallyResized = false
     private var copyResetTask: Task<Void, Never>?
@@ -221,6 +225,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             },
             onSwitchTranslationEngine: { [weak self] engine in
                 self?.switchTranslationEngine(engine)
+            },
+            onSwitchTranslationLanguage: { [weak self] lang in
+                self?.switchTranslationLanguage(lang)
             },
             onCompleteAppleTranslation: { [weak self] result in
                 self?.completeAppleTranslation(result)
@@ -315,6 +322,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             settings.$customAccentRGB.map { _ in () }.eraseToAnyPublisher(),
             settings.$savedModels.map { _ in () }.eraseToAnyPublisher(),
             settings.$activeSavedModelID.map { _ in () }.eraseToAnyPublisher(),
+            settings.$serviceOrder.map { _ in () }.eraseToAnyPublisher(),
+            settings.$disabledServices.map { _ in () }.eraseToAnyPublisher(),
+            settings.$customServiceTitles.map { _ in () }.eraseToAnyPublisher(),
             state.$outputText
                 .throttle(for: .milliseconds(90), scheduler: DispatchQueue.main, latest: true)
                 .map { _ in () }
@@ -375,7 +385,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                 hasScopeBar: hasScopeBar,
                 hasOriginalPreview: hasOriginal,
                 isDictionaryCard: state.dictionaryResult != nil,
-                isSmartCard: state.showingSmartCard
+                isSmartCard: state.showingSmartCard,
+                hasLanguageDropdown: state.lastActionWasTranslate && state.showLanguagePicker
             )
 
         case .fullPanel:
@@ -575,6 +586,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
 
     private func show(at origin: CGPoint, size: CGSize) {
         userManuallyResized = false
+        lastShownAt = Date()
         let startFrame = NSRect(origin: CGPoint(x: origin.x, y: origin.y - 6), size: size)
         let targetFrame = NSRect(origin: origin, size: size)
         panel.alphaValue = 0
@@ -611,8 +623,12 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private func installMonitors() {
         removeMonitors()
         escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
             if event.keyCode == 53 { // Esc
-                guard let self else { return nil }
+                if self.state.showLanguagePicker {
+                    self.state.showLanguagePicker = false
+                    return nil
+                }
                 if self.state.showEngineDropdown {
                     self.state.showEngineDropdown = false
                     return nil
@@ -624,13 +640,33 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                 self.dismiss()
                 return nil
             }
+            // Dismiss easily on any key press when not actively typing inside a text field
+            if self.panel.isVisible && !self.state.isPinned && self.state.appleTranslationRequestID == nil {
+                let isTypingInField = (self.panel.firstResponder is NSTextView)
+                    || self.state.showLanguagePicker
+                    || self.state.presentationStyle == .fullPanel
+                let isCopyShortcut = event.modifierFlags.contains(.command) && event.keyCode == 8
+                if !isTypingInField && !isCopyShortcut && Date().timeIntervalSince(self.lastShownAt) > 0.22 {
+                    self.dismiss()
+                }
+            }
             return event
         }
-        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+        globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.panel.isVisible, !self.state.isPinned, self.state.appleTranslationRequestID == nil else { return }
+            let elapsed = Date().timeIntervalSince(self.lastShownAt)
+            guard elapsed > 0.22 else { return }
+            // Allow double Cmd+C right after auto-popup appears
+            if event.modifierFlags.contains(.command) && event.keyCode == 8 && elapsed < 0.55 {
+                return
+            }
+            self.dismiss()
+        }
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            guard let self, self.panel.isVisible, !self.state.isPinned, self.state.appleTranslationRequestID == nil else { return }
+            guard Date().timeIntervalSince(self.lastShownAt) > 0.15 else { return }
             let clickLoc = NSEvent.mouseLocation
-            let clickedInsideOwnWindows = NSApp.windows.contains { $0.isVisible && $0.frame.contains(clickLoc) }
-            if !self.panel.frame.contains(clickLoc) && !clickedInsideOwnWindows {
+            if !self.panel.frame.contains(clickLoc) {
                 self.dismiss()
             }
         }
@@ -640,6 +676,10 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         if let escMonitor {
             NSEvent.removeMonitor(escMonitor)
             self.escMonitor = nil
+        }
+        if let globalKeyMonitor {
+            NSEvent.removeMonitor(globalKeyMonitor)
+            self.globalKeyMonitor = nil
         }
         if let globalClickMonitor {
             NSEvent.removeMonitor(globalClickMonitor)
@@ -908,12 +948,13 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             targetLanguage: targetLang,
             uiLanguage: settings.uiLanguage,
             userQuestion: nil,
-            hasImage: state.capturedImageBase64 != nil
+            hasImage: state.capturedImageBase64 != nil,
+            customInstruction: settings.customPromptOverride(for: action)
         )
 
-        var title = l10n.title(for: action)
+        var title = settings.displayTitle(for: action)
         if let tone { title += " · \(l10n.title(for: tone))" }
-        if action == .translate { title += " · \(l10n.title(for: targetLang))" }
+        if action == .translate { title += " · \(l10n.shortLanguageTitle(for: targetLang))" }
 
         let modelOverride = (action == .translate) ? settings.fastTranslationModel(for: settings.selectedProvider) : nil
         let isFast = (action == .translate || action == .fixGrammar || action == .rewrite || action == .tone || action == .paraphrase)
@@ -992,6 +1033,15 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
            (state.lastActionWasTranslate || state.showLanguagePicker || !state.outputText.isEmpty || state.errorMessage != nil) {
             runWritingAction(.translate, tone: nil, language: state.lastTranslateTarget)
         }
+    }
+
+    private func switchTranslationLanguage(_ language: TranslationLanguage) {
+        state.lastTranslateTarget = language
+        state.showLanguagePicker = false
+        state.languageSearchQuery = ""
+        let trimmed = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        runWritingAction(.translate, tone: nil, language: language)
     }
 
     private func runFreeTranslation(

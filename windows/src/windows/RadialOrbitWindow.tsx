@@ -16,8 +16,10 @@ import {
 import { AuraShimmer, AutoDirText, ObsidianSurface } from "../components/AuraChrome";
 import { ExpressiveServiceIcon } from "../components/ExpressiveServiceIcon";
 import { RitalLogo } from "../components/RitalLogo";
+import { SmartLanguagePicker } from "../components/SmartLanguagePicker";
 import { TranslationEngineIcon } from "../components/TranslationEngineIcon";
 import { useStrings } from "../lib/i18n";
+import { ALL_SERVICES, getLanguageMeta } from "../lib/languages";
 import { applyThemeToDocument, resolveAccentColors, rgbToHex } from "../lib/themes";
 import {
   addHistory,
@@ -46,6 +48,7 @@ import {
   OpenRadialPayload,
   SmartContextDetection,
   TranslationEngine,
+  TranslationLanguage,
   WritingAction,
 } from "../types/rital";
 
@@ -65,6 +68,8 @@ export const RadialOrbitWindow: React.FC = () => {
   const [copied, setCopied] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [showEngineMenu, setShowEngineMenu] = useState(false);
+  const [showLanguageMenu, setShowLanguageMenu] = useState(false);
+  const [activeTargetLang, setActiveTargetLang] = useState<TranslationLanguage>("auto");
   const [smartCtx, setSmartCtx] = useState<SmartContextDetection | null>(null);
   const [dictResult, setDictResult] = useState<DictionaryResult | null>(null);
   const activeReqId = useRef<string | null>(null);
@@ -125,11 +130,21 @@ export const RadialOrbitWindow: React.FC = () => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         hideCurrentWindow("radial");
+        return;
       }
+      const tag = (document.activeElement?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea") return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      hideCurrentWindow("radial");
+    };
+    const onBlur = () => {
+      hideCurrentWindow("radial");
     };
     window.addEventListener("keydown", onKey);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", onBlur);
       subs.forEach((p) => p.then((fn) => fn()));
     };
   }, []);
@@ -140,18 +155,21 @@ export const RadialOrbitWindow: React.FC = () => {
   const satSize = Math.round(44 * scale);
   const discSize = Math.round(216 * scale);
 
-  const runTranslateWithEngine = async (engine: TranslationEngine) => {
+  const runTranslateWithEngine = async (engine: TranslationEngine, langOverride?: TranslationLanguage) => {
+    const targetLang = langOverride ?? activeTargetLang ?? settings.defaultTranslateTarget;
+    setActiveTargetLang(targetLang);
     lastActionRef.current = "translate";
     setMode("result");
-    setResultTitle(t.actions.translate);
+    setResultTitle(settings.customServiceTitles?.translate?.trim() || t.actions.translate);
     setIsTranslateResult(true);
     setDictResult(null);
     setErrorMsg(null);
     setOutputText("");
     setShowEngineMenu(false);
+    setShowLanguageMenu(false);
 
     if (engine === "aiModel") {
-      await executeAiAction("translate");
+      await executeAiAction("translate", targetLang);
       return;
     }
 
@@ -159,7 +177,7 @@ export const RadialOrbitWindow: React.FC = () => {
     try {
       const translated = await translateFree(
         sourceText,
-        settings.defaultTranslateTarget,
+        targetLang,
         engine,
         settings.libreTranslateUrl
       );
@@ -172,14 +190,17 @@ export const RadialOrbitWindow: React.FC = () => {
     }
   };
 
-  const executeAiAction = async (action: WritingAction) => {
+  const executeAiAction = async (action: WritingAction, langOverride?: TranslationLanguage) => {
+    const targetLang = langOverride ?? activeTargetLang ?? settings.defaultTranslateTarget;
     lastActionRef.current = action;
     setMode("result");
-    setResultTitle(t.actions[action]);
+    setResultTitle(settings.customServiceTitles?.[action]?.trim() || t.actions[action]);
     setIsTranslateResult(action === "translate");
     setDictResult(null);
     setErrorMsg(null);
     setOutputText("");
+    setShowEngineMenu(false);
+    setShowLanguageMenu(false);
 
     if (activeReqId.current) {
       await cancelAiStream(activeReqId.current);
@@ -193,6 +214,7 @@ export const RadialOrbitWindow: React.FC = () => {
       (provider === "ollama" ? settings.ollamaBaseUrl : provider === "custom" ? settings.customBaseUrl : undefined);
     const keyAccount = activeProfile ? `profile:${activeProfile.id}` : provider;
     const apiKey = await getApiKey(keyAccount).catch(() => "");
+    const customOverride = settings.customServicePrompts?.[action]?.trim();
 
     const reqId = crypto.randomUUID();
     activeReqId.current = reqId;
@@ -205,7 +227,7 @@ export const RadialOrbitWindow: React.FC = () => {
         apiKey,
         modelId,
         baseUrl,
-        systemPrompt: buildSystemPrompt(action, settings.defaultTranslateTarget),
+        systemPrompt: customOverride || buildSystemPrompt(action, targetLang),
         userPrompt: sourceText,
       });
     } catch (err) {
@@ -306,19 +328,33 @@ export const RadialOrbitWindow: React.FC = () => {
     window.speechSynthesis.speak(utter);
   };
 
+  const orderedEnabledServices = useMemo(() => {
+    const base = settings.serviceOrder?.length ? settings.serviceOrder : ALL_SERVICES;
+    const disabled = new Set(settings.disabledServices ?? []);
+    const active = base.filter((a) => !disabled.has(a));
+    return active.length > 0 ? active : ALL_SERVICES;
+  }, [settings.serviceOrder, settings.disabledServices]);
+
+  const serviceTitle = (a: WritingAction) => settings.customServiceTitles?.[a]?.trim() || t.actions[a];
+
   const satellites = useMemo(() => {
     const contextual = smartCtx
       ? { id: "smart", label: t.actions.smartConverter, onClick: runSmartCard }
       : { id: "dictionary", label: t.actions.dictionary, onClick: runDictionaryLookup };
-
-    return [
-      { id: "fixGrammar", label: t.actions.fixGrammar, angle: -90, onClick: () => executeAiAction("fixGrammar") },
-      { id: "rewrite", label: t.actions.rewrite, angle: -18, onClick: () => executeAiAction("rewrite") },
-      { id: "summarize", label: t.actions.summarize, angle: 54, onClick: () => executeAiAction("summarize") },
-      { ...contextual, angle: 126 },
-      { id: "more", label: t.actions.more, angle: 198, onClick: () => setMode("more") },
-    ];
-  }, [smartCtx, settings, sourceText, t]);
+    const topThree = orderedEnabledServices.filter((a) => a !== "translate").slice(0, 3);
+    const angles = [-90, -18, 54];
+    const items: { id: string; label: string; angle: number; onClick: () => void }[] = topThree.map((action, idx) => ({
+      id: action,
+      label: serviceTitle(action),
+      angle: angles[idx],
+      onClick: () => {
+        void executeAiAction(action);
+      },
+    }));
+    items.push({ ...contextual, angle: 126 });
+    items.push({ id: "more", label: t.actions.more, angle: 198, onClick: () => setMode("more") });
+    return items;
+  }, [smartCtx, settings, sourceText, t, orderedEnabledServices]);
 
   const hoveredLabel =
     hoveredId === "translate"
@@ -469,21 +505,19 @@ export const RadialOrbitWindow: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-2 gap-2">
-                {(["translate", "fixGrammar", "rewrite", "summarize", "expand", "explain", "smartReply", "toneChange"] as WritingAction[]).map(
-                  (action) => (
-                    <button
-                      key={action}
-                      type="button"
-                      onClick={() =>
-                        action === "translate" ? runTranslateWithEngine(settings.translationEngine) : executeAiAction(action)
-                      }
-                      className="obsidian-card px-3 py-2 rounded-xl flex items-center gap-2 text-xs font-medium cursor-pointer transition"
-                    >
-                      <ExpressiveServiceIcon id={action} size={15} />
-                      <span>{t.actions[action]}</span>
-                    </button>
-                  )
-                )}
+                {orderedEnabledServices.map((action) => (
+                  <button
+                    key={action}
+                    type="button"
+                    onClick={() =>
+                      action === "translate" ? runTranslateWithEngine(settings.translationEngine) : executeAiAction(action)
+                    }
+                    className="obsidian-card px-3 py-2 rounded-xl flex items-center gap-2 text-xs font-medium cursor-pointer transition"
+                  >
+                    <ExpressiveServiceIcon id={action} size={15} />
+                    <span>{serviceTitle(action)}</span>
+                  </button>
+                ))}
               </div>
 
               <div className="border-t border-[var(--surface-border)] pt-2.5 flex flex-wrap gap-2">
@@ -547,38 +581,56 @@ export const RadialOrbitWindow: React.FC = () => {
 
                 <div className="flex items-center gap-1.5 relative">
                   {isTranslateResult && (
-                    <div className="relative">
+                    <>
                       <button
                         type="button"
-                        onClick={() => setShowEngineMenu((v) => !v)}
-                        className="obsidian-card px-2 py-1 rounded-lg flex items-center gap-1.5 text-xs cursor-pointer"
+                        onClick={() => {
+                          setShowEngineMenu(false);
+                          setShowLanguageMenu((v) => !v);
+                        }}
+                        className="obsidian-card px-2 py-1 rounded-lg flex items-center gap-1 text-xs cursor-pointer"
                       >
-                        <TranslationEngineIcon engine={settings.translationEngine} size={15} />
-                        <span>{t.engines[settings.translationEngine]}</span>
-                        <ChevronDown size={12} />
+                        <span>{getLanguageMeta(activeTargetLang).flag}</span>
+                        <span>{settings.uiLanguage === "ar" ? getLanguageMeta(activeTargetLang).ar : getLanguageMeta(activeTargetLang).en}</span>
+                        <ChevronDown size={11} />
                       </button>
 
-                      {showEngineMenu && (
-                        <div className="obsidian-surface absolute top-9 end-0 w-44 rounded-xl p-1.5 shadow-2xl z-30 flex flex-col gap-1">
-                          {settings.enabledTranslationEngines.map((eng) => (
-                            <button
-                              key={eng}
-                              type="button"
-                              onClick={() => switchEngine(eng)}
-                              className={`px-2.5 py-1.5 rounded-lg flex items-center justify-between text-xs cursor-pointer ${
-                                eng === settings.translationEngine ? "bg-white/12 font-semibold" : "hover:bg-white/8"
-                              }`}
-                            >
-                              <span className="flex items-center gap-2">
-                                <TranslationEngineIcon engine={eng} size={15} />
-                                {t.engines[eng]}
-                              </span>
-                              {eng === settings.translationEngine && <Check size={12} />}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowLanguageMenu(false);
+                            setShowEngineMenu((v) => !v);
+                          }}
+                          className="obsidian-card px-2 py-1 rounded-lg flex items-center gap-1.5 text-xs cursor-pointer"
+                        >
+                          <TranslationEngineIcon engine={settings.translationEngine} size={15} />
+                          <span>{t.engines[settings.translationEngine]}</span>
+                          <ChevronDown size={12} />
+                        </button>
+
+                        {showEngineMenu && (
+                          <div className="obsidian-surface absolute top-9 end-0 w-44 rounded-xl p-1.5 shadow-2xl z-30 flex flex-col gap-1">
+                            {settings.enabledTranslationEngines.map((eng) => (
+                              <button
+                                key={eng}
+                                type="button"
+                                onClick={() => switchEngine(eng)}
+                                className={`px-2.5 py-1.5 rounded-lg flex items-center justify-between text-xs cursor-pointer ${
+                                  eng === settings.translationEngine ? "bg-white/12 font-semibold" : "hover:bg-white/8"
+                                }`}
+                              >
+                                <span className="flex items-center gap-2">
+                                  <TranslationEngineIcon engine={eng} size={15} />
+                                  {t.engines[eng]}
+                                </span>
+                                {eng === settings.translationEngine && <Check size={12} />}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </>
                   )}
 
                   <button
@@ -590,6 +642,30 @@ export const RadialOrbitWindow: React.FC = () => {
                   </button>
                 </div>
               </div>
+
+              {isTranslateResult && showLanguageMenu && (
+                <SmartLanguagePicker
+                  uiLanguage={settings.uiLanguage}
+                  selectedLanguage={activeTargetLang}
+                  pinnedLanguages={settings.pinnedTranslationLanguages}
+                  onSelect={(lang) => {
+                    setActiveTargetLang(lang);
+                    setShowLanguageMenu(false);
+                    runTranslateWithEngine(settings.translationEngine, lang);
+                  }}
+                  onTogglePin={async (lang) => {
+                    const current = settings.pinnedTranslationLanguages ?? [];
+                    const next = current.includes(lang)
+                      ? current.length > 1
+                        ? current.filter((x) => x !== lang)
+                        : current
+                      : [...current, lang];
+                    const updated = { ...settings, pinnedTranslationLanguages: next };
+                    setSettings(updated);
+                    await saveSettings(updated);
+                  }}
+                />
+              )}
 
               {/* Result Body */}
               <div className="max-h-[270px] overflow-y-auto px-1">

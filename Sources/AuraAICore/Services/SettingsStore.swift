@@ -42,6 +42,13 @@ public final class SettingsStore: ObservableObject {
         static let savedModels = "aura.savedModels"
         static let activeSavedModelID = "aura.activeSavedModelID"
         static let customAccentRGB = "aura.customAccentRGB"
+        static let pinnedTranslationLanguages = "aura.pinnedTranslationLanguages"
+        static let serviceOrder = "aura.serviceOrder"
+        static let disabledServices = "aura.disabledServices"
+        static let customServiceTitles = "aura.customServiceTitles"
+        static let customServicePrompts = "aura.customServicePrompts"
+        static let autoCheckUpdates = "aura.autoCheckUpdates"
+        static let launchAtLogin = "aura.launchAtLogin"
     }
 
     private let defaults: UserDefaults
@@ -191,6 +198,34 @@ public final class SettingsStore: ObservableObject {
         didSet { Self.saveCodable(customAccentRGB, key: Keys.customAccentRGB, defaults: defaults) }
     }
 
+    @Published public var pinnedTranslationLanguages: [TranslationLanguage] {
+        didSet { Self.saveCodable(pinnedTranslationLanguages, key: Keys.pinnedTranslationLanguages, defaults: defaults) }
+    }
+
+    @Published public var serviceOrder: [WritingAction] {
+        didSet { Self.saveCodable(serviceOrder, key: Keys.serviceOrder, defaults: defaults) }
+    }
+
+    @Published public var disabledServices: [WritingAction] {
+        didSet { Self.saveCodable(disabledServices, key: Keys.disabledServices, defaults: defaults) }
+    }
+
+    @Published public var customServiceTitles: [String: String] {
+        didSet { defaults.set(customServiceTitles, forKey: Keys.customServiceTitles) }
+    }
+
+    @Published public var customServicePrompts: [String: String] {
+        didSet { defaults.set(customServicePrompts, forKey: Keys.customServicePrompts) }
+    }
+
+    @Published public var autoCheckUpdates: Bool {
+        didSet { defaults.set(autoCheckUpdates, forKey: Keys.autoCheckUpdates) }
+    }
+
+    @Published public var launchAtLogin: Bool {
+        didSet { defaults.set(launchAtLogin, forKey: Keys.launchAtLogin) }
+    }
+
     /// Cached in-memory copy of keys so SwiftUI views update cleanly when saved.
     @Published public private(set) var keyVersion: Int = 0
 
@@ -278,6 +313,114 @@ public final class SettingsStore: ObservableObject {
         }
         self.customAccentRGB = Self.loadCodable(RGBColor.self, key: Keys.customAccentRGB, defaults: defaults)
             ?? RGBColor(r: 0.13, g: 0.83, b: 0.93)
+
+        let loadedPinned = Self.loadCodable([TranslationLanguage].self, key: Keys.pinnedTranslationLanguages, defaults: defaults)
+        self.pinnedTranslationLanguages = (loadedPinned?.isEmpty == false) ? loadedPinned! : TranslationLanguage.defaultPinned
+
+        let loadedOrder = Self.loadCodable([WritingAction].self, key: Keys.serviceOrder, defaults: defaults) ?? []
+        var mergedOrder = loadedOrder.filter { WritingAction.customizableServices.contains($0) }
+        for action in WritingAction.customizableServices where !mergedOrder.contains(action) {
+            mergedOrder.append(action)
+        }
+        self.serviceOrder = mergedOrder
+
+        self.disabledServices = Self.loadCodable([WritingAction].self, key: Keys.disabledServices, defaults: defaults) ?? []
+        self.customServiceTitles = defaults.dictionary(forKey: Keys.customServiceTitles) as? [String: String] ?? [:]
+        self.customServicePrompts = defaults.dictionary(forKey: Keys.customServicePrompts) as? [String: String] ?? [:]
+        self.autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
+        self.launchAtLogin = defaults.object(forKey: Keys.launchAtLogin) as? Bool ?? false
+    }
+
+    // MARK: - Pinned Languages
+    public func isLanguagePinned(_ language: TranslationLanguage) -> Bool {
+        pinnedTranslationLanguages.contains(language)
+    }
+
+    public func togglePinnedLanguage(_ language: TranslationLanguage) {
+        var current = pinnedTranslationLanguages
+        if let idx = current.firstIndex(of: language) {
+            guard current.count > 1 else { return }
+            current.remove(at: idx)
+        } else {
+            current.append(language)
+        }
+        pinnedTranslationLanguages = current
+    }
+
+    // MARK: - Service Customization
+    public var orderedAllServices: [WritingAction] {
+        var order = serviceOrder.filter { WritingAction.customizableServices.contains($0) }
+        for action in WritingAction.customizableServices where !order.contains(action) {
+            order.append(action)
+        }
+        return order
+    }
+
+    public var orderedEnabledServices: [WritingAction] {
+        let enabled = orderedAllServices.filter { isServiceEnabled($0) }
+        return enabled.isEmpty ? orderedAllServices : enabled
+    }
+
+    public func isServiceEnabled(_ action: WritingAction) -> Bool {
+        !disabledServices.contains(action)
+    }
+
+    public func toggleServiceEnabled(_ action: WritingAction) {
+        var current = disabledServices
+        if let idx = current.firstIndex(of: action) {
+            current.remove(at: idx)
+            disabledServices = current
+        } else {
+            // Keep at least 1 service enabled
+            guard orderedEnabledServices.count > 1 else { return }
+            current.append(action)
+            disabledServices = current
+        }
+    }
+
+    public func moveService(_ action: WritingAction, offset: Int) {
+        var order = orderedAllServices
+        guard let idx = order.firstIndex(of: action) else { return }
+        let target = idx + offset
+        guard target >= 0 && target < order.count else { return }
+        order.swapAt(idx, target)
+        serviceOrder = order
+    }
+
+    public func displayTitle(for action: WritingAction) -> String {
+        let custom = customServiceTitles[action.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return custom.isEmpty ? l10n.title(for: action) : custom
+    }
+
+    public func customPromptOverride(for action: WritingAction) -> String? {
+        let custom = customServicePrompts[action.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return custom.isEmpty ? nil : custom
+    }
+
+    public func isServiceCustomized(_ action: WritingAction) -> Bool {
+        let hasTitle = !(customServiceTitles[action.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasPrompt = !(customServicePrompts[action.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        return hasTitle || hasPrompt
+    }
+
+    public func saveServiceCustomization(action: WritingAction, customTitle: String, customPrompt: String) {
+        let cleanTitle = customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPrompt = customPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleanTitle.isEmpty {
+            customServiceTitles.removeValue(forKey: action.rawValue)
+        } else {
+            customServiceTitles[action.rawValue] = cleanTitle
+        }
+        if cleanPrompt.isEmpty {
+            customServicePrompts.removeValue(forKey: action.rawValue)
+        } else {
+            customServicePrompts[action.rawValue] = cleanPrompt
+        }
+    }
+
+    public func resetServiceCustomization(for action: WritingAction) {
+        customServiceTitles.removeValue(forKey: action.rawValue)
+        customServicePrompts.removeValue(forKey: action.rawValue)
     }
 
     public var l10n: L10n { L10n(uiLanguage) }

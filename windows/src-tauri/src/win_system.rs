@@ -226,3 +226,64 @@ pub fn trigger_copy_shortcut() {
 pub fn trigger_paste_shortcut() {
     send_ctrl_combo(paste_key());
 }
+
+#[cfg(target_os = "windows")]
+pub fn get_launch_at_login() -> bool {
+    std::process::Command::new("reg")
+        .args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+            "/v",
+            "RitalAI",
+        ])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "windows")]
+pub fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
+    if enabled {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let val = format!("\"{}\"", exe.display());
+        let status = std::process::Command::new("reg")
+            .args([
+                "add",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "RitalAI",
+                "/t",
+                "REG_SZ",
+                "/d",
+                &val,
+                "/f",
+            ])
+            .status()
+            .map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err("Failed to write startup registry entry.".into());
+        }
+        Ok(true)
+    } else {
+        let _ = std::process::Command::new("reg")
+            .args([
+                "delete",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "RitalAI",
+                "/f",
+            ])
+            .status();
+        Ok(false)
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn get_launch_at_login() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
+    Ok(enabled)
+}

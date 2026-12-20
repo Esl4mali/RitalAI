@@ -118,6 +118,7 @@ enum ScreenshotExporter {
                     onCopyOutput: {},
                     onRegenerate: {},
                     onSwitchTranslationEngine: { _ in },
+                    onSwitchTranslationLanguage: { _ in },
                     onRunDictionary: {},
                     onRunWikipedia: {},
                     onShowSmartCard: {},
@@ -171,6 +172,7 @@ enum ScreenshotExporter {
             onCopyOutput: {},
             onRegenerate: {},
             onSwitchTranslationEngine: { _ in },
+            onSwitchTranslationLanguage: { _ in },
             onRunDictionary: {},
             onRunWikipedia: {},
             onShowSmartCard: {},
@@ -219,6 +221,7 @@ enum ScreenshotExporter {
             onOpenSettings: {},
             onRequestAccessibility: {},
             onSwitchTranslationEngine: { _ in },
+            onSwitchTranslationLanguage: { _ in },
             onCompleteAppleTranslation: { _ in },
             onReturnToIconDock: {},
             onExpandFromDropDock: {},
@@ -243,6 +246,7 @@ enum ScreenshotExporter {
 
         // 4. Settings — AI Providers + Smart Model Dropdown + Saved Models
         let permissions = PermissionsManager()
+        let demoUpdater = AppUpdaterManager()
         let providersVM = SettingsViewModel()
         providersVM.selectedTab = 0
         providersVM.apiKeyDraft = "AIzaSyDemoKeyForShowcaseScreenshot0000"
@@ -256,6 +260,7 @@ enum ScreenshotExporter {
         let providersSettingsView = SettingsView(
             settings: settings,
             permissions: permissions,
+            updater: demoUpdater,
             vm: providersVM,
             onHotKeysChanged: {}
         )
@@ -273,6 +278,7 @@ enum ScreenshotExporter {
         let appearanceSettingsView = SettingsView(
             settings: settings,
             permissions: permissions,
+            updater: demoUpdater,
             vm: appearanceVM,
             onHotKeysChanged: {}
         )
@@ -303,6 +309,7 @@ enum ScreenshotExporter {
             onCopyOutput: {},
             onRegenerate: {},
             onSwitchTranslationEngine: { _ in },
+            onSwitchTranslationLanguage: { _ in },
             onRunDictionary: {},
             onRunWikipedia: {},
             onShowSmartCard: {},
@@ -347,6 +354,7 @@ enum ScreenshotExporter {
             onCopyOutput: {},
             onRegenerate: {},
             onSwitchTranslationEngine: { _ in },
+            onSwitchTranslationLanguage: { _ in },
             onRunDictionary: {},
             onRunWikipedia: {},
             onShowSmartCard: {},
@@ -373,6 +381,7 @@ enum ScreenshotExporter {
         let shortcutsSettingsView = SettingsView(
             settings: settings,
             permissions: permissions,
+            updater: demoUpdater,
             vm: shortcutsVM,
             onHotKeysChanged: {}
         )

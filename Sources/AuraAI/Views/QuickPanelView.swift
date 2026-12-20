@@ -34,6 +34,7 @@ public struct QuickPanelView: View {
     let onOpenSettings: () -> Void
     let onRequestAccessibility: () -> Void
     let onSwitchTranslationEngine: (TranslationEngine) -> Void
+    let onSwitchTranslationLanguage: (TranslationLanguage) -> Void
     let onCompleteAppleTranslation: (Result<String, Error>) -> Void
     let onReturnToIconDock: () -> Void
     let onExpandFromDropDock: () -> Void
@@ -74,6 +75,7 @@ public struct QuickPanelView: View {
                         onCopyOutput: onCopyOutput,
                         onRegenerate: onRegenerate,
                         onSwitchTranslationEngine: onSwitchTranslationEngine,
+                        onSwitchTranslationLanguage: onSwitchTranslationLanguage,
                         onRunDictionary: onRunDictionary,
                         onRunWikipedia: onRunWikipedia,
                         onShowSmartCard: onShowSmartCard,
@@ -456,82 +458,22 @@ public struct QuickPanelView: View {
         )
     }
 
-    // MARK: - 2-Row Services Strip
+    // MARK: - 2-Row Services Strip (honors custom order, enabled state & custom names)
     private func servicesGrid(includeExtraBuiltins: Bool) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        let services = settings.orderedEnabledServices.filter { includeExtraBuiltins || $0 != .expand }
+        let row1 = Array(services.prefix(5))
+        let row2 = Array(services.dropFirst(5))
+        return ScrollView(.horizontal, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
-                    serviceTile(
-                        title: l10n.title(for: .translate),
-                        systemImage: WritingAction.translate.symbolName,
-                        iconAccent: themePrimary,
-                        isPrimaryTint: true,
-                        isHighlighted: state.showLanguagePicker
-                    ) {
-                        onRunAction(.translate, nil, settings.defaultTranslateTarget)
-                    }
-
-                    serviceTile(
-                        title: l10n.title(for: .fixGrammar),
-                        systemImage: WritingAction.fixGrammar.symbolName
-                    ) {
-                        onRunAction(.fixGrammar, nil, nil)
-                    }
-
-                    serviceTile(
-                        title: l10n.title(for: .rewrite),
-                        systemImage: WritingAction.rewrite.symbolName
-                    ) {
-                        onRunAction(.rewrite, nil, nil)
-                    }
-
-                    serviceTile(
-                        title: l10n.title(for: .tone),
-                        systemImage: WritingAction.tone.symbolName,
-                        iconAccent: Color.accentColor,
-                        isHighlighted: state.showTonePicker
-                    ) {
-                        state.showLanguagePicker = false
-                        state.showTonePicker.toggle()
-                    }
-
-                    serviceTile(
-                        title: l10n.title(for: .summarize),
-                        systemImage: WritingAction.summarize.symbolName
-                    ) {
-                        onRunAction(.summarize, nil, nil)
+                    ForEach(row1) { action in
+                        configuredServiceTile(action)
                     }
                 }
 
                 HStack(spacing: 5) {
-                    serviceTile(
-                        title: l10n.title(for: .smartReply),
-                        systemImage: WritingAction.smartReply.symbolName
-                    ) {
-                        onRunAction(.smartReply, nil, nil)
-                    }
-
-                    serviceTile(
-                        title: l10n.title(for: .explain),
-                        systemImage: WritingAction.explain.symbolName
-                    ) {
-                        onRunAction(.explain, nil, nil)
-                    }
-
-                    serviceTile(
-                        title: l10n.title(for: .paraphrase),
-                        systemImage: WritingAction.paraphrase.symbolName
-                    ) {
-                        onRunAction(.paraphrase, nil, nil)
-                    }
-
-                    if includeExtraBuiltins {
-                        serviceTile(
-                            title: l10n.title(for: .expand),
-                            systemImage: WritingAction.expand.symbolName
-                        ) {
-                            onRunAction(.expand, nil, nil)
-                        }
+                    ForEach(row2) { action in
+                        configuredServiceTile(action)
                     }
 
                     serviceTile(
@@ -554,6 +496,25 @@ public struct QuickPanelView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func configuredServiceTile(_ action: WritingAction) -> some View {
+        serviceTile(
+            title: settings.displayTitle(for: action),
+            systemImage: action.symbolName,
+            iconAccent: action == .translate ? themePrimary : (action == .tone ? Color.accentColor : nil),
+            isPrimaryTint: action == .translate,
+            isHighlighted: (action == .translate && state.showLanguagePicker) || (action == .tone && state.showTonePicker)
+        ) {
+            if action == .translate {
+                onRunAction(.translate, nil, settings.defaultTranslateTarget)
+            } else if action == .tone {
+                state.showLanguagePicker = false
+                state.showTonePicker.toggle()
+            } else {
+                onRunAction(action, nil, nil)
+            }
         }
     }
 
@@ -1082,31 +1043,64 @@ public struct QuickPanelView: View {
                         }
                         .buttonStyle(AuraTileButtonStyle())
 
-                        Button(l10n.regenerate, action: onRegenerate)
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                        Button(action: onRegenerate) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 11, weight: .semibold))
+                                .frame(width: 24, height: 24)
+                                .background(Circle().fill(Color.primary.opacity(0.08)))
+                        }
+                        .buttonStyle(AuraTileButtonStyle())
+                        .help(l10n.regenerate)
 
                         if state.lastActionWasTranslate {
+                            Button {
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                                    state.showEngineDropdown = false
+                                    state.showLanguagePicker.toggle()
+                                }
+                            } label: {
+                                HStack(spacing: 3.5) {
+                                    Text(state.lastTranslateTarget.flagEmoji)
+                                        .font(.system(size: 11))
+                                    Text(l10n.shortLanguageTitle(for: state.lastTranslateTarget))
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .lineLimit(1)
+                                    Image(systemName: state.showLanguagePicker ? "chevron.up" : "chevron.down")
+                                        .font(.system(size: 7.5, weight: .bold))
+                                }
+                                .padding(.horizontal, 7.5)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(themeSecondary.opacity(state.showLanguagePicker ? 0.26 : 0.14)))
+                                .overlay(
+                                    Capsule().strokeBorder(themeSecondary.opacity(state.showLanguagePicker ? 0.55 : 0.22), lineWidth: 0.8)
+                                )
+                            }
+                            .fixedSize(horizontal: true, vertical: false)
+                            .buttonStyle(AuraTileButtonStyle())
+
                             let currentEngine = state.activeTranslationEngineUsed ?? settings.translationEngine
                             Button {
                                 withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                                    state.showLanguagePicker = false
                                     state.showEngineDropdown.toggle()
                                 }
                             } label: {
-                                HStack(spacing: 5) {
-                                    TranslationEngineIconView(engine: currentEngine, size: 14, accentTheme: settings.accentTheme)
+                                HStack(spacing: 4) {
+                                    TranslationEngineIconView(engine: currentEngine, size: 13.5, accentTheme: settings.accentTheme)
                                     Text(l10n.shortTitle(for: currentEngine))
-                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .lineLimit(1)
                                     Image(systemName: state.showEngineDropdown ? "chevron.up" : "chevron.down")
-                                        .font(.system(size: 8, weight: .bold))
+                                        .font(.system(size: 7.5, weight: .bold))
                                 }
-                                .padding(.horizontal, 8)
+                                .padding(.horizontal, 7.5)
                                 .padding(.vertical, 4)
                                 .background(Capsule().fill(themePrimary.opacity(state.showEngineDropdown ? 0.24 : 0.14)))
                                 .overlay(
                                     Capsule().strokeBorder(themePrimary.opacity(state.showEngineDropdown ? 0.55 : 0.22), lineWidth: 0.8)
                                 )
                             }
+                            .fixedSize(horizontal: true, vertical: false)
                             .buttonStyle(AuraTileButtonStyle())
                         }
                     }
@@ -1115,6 +1109,15 @@ public struct QuickPanelView: View {
 
                 if state.lastActionWasTranslate && state.showEngineDropdown {
                     engineDropdownCard
+                }
+
+                if state.lastActionWasTranslate && state.showLanguagePicker {
+                    SmartLanguagePickerView(
+                        settings: settings,
+                        selectedLanguage: state.lastTranslateTarget,
+                        searchQuery: $state.languageSearchQuery,
+                        onSelect: onSwitchTranslationLanguage
+                    )
                 }
 
                 if !state.isStreaming && !state.outputText.isEmpty {

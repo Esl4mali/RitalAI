@@ -16,8 +16,10 @@ import { AuraShimmer, AutoDirText, ObsidianSurface } from "../components/AuraChr
 import { ExpressiveServiceIcon } from "../components/ExpressiveServiceIcon";
 import { ProviderBrandIcon } from "../components/ProviderBrandIcon";
 import { RitalLogo } from "../components/RitalLogo";
+import { SmartLanguagePicker } from "../components/SmartLanguagePicker";
 import { TranslationEngineIcon } from "../components/TranslationEngineIcon";
 import { useStrings } from "../lib/i18n";
+import { ALL_SERVICES, getLanguageMeta } from "../lib/languages";
 import { applyThemeToDocument, isArabicText, resolveAccentColors, rgbToHex } from "../lib/themes";
 import {
   addHistory,
@@ -36,7 +38,7 @@ import {
   saveSettings,
   translateFree,
 } from "../lib/tauri";
-import { AppSettings, HistoryItem, TranslationEngine, WritingAction } from "../types/rital";
+import { AppSettings, HistoryItem, TranslationEngine, TranslationLanguage, WritingAction } from "../types/rital";
 
 const ROW1_ACTIONS: WritingAction[] = ["translate", "fixGrammar", "rewrite", "summarize"];
 const ROW2_ACTIONS: WritingAction[] = ["expand", "explain", "smartReply", "toneChange"];
@@ -51,6 +53,8 @@ export const QuickPanelWindow: React.FC = () => {
   const [copied, setCopied] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showModelMenu, setShowModelMenu] = useState(false);
+  const [showLangPicker, setShowLangPicker] = useState(false);
+  const [activeTargetLang, setActiveTargetLang] = useState<TranslationLanguage>("auto");
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [lastWasTranslate, setLastWasTranslate] = useState(false);
   const activeReqId = useRef<string | null>(null);
@@ -105,12 +109,15 @@ export const QuickPanelWindow: React.FC = () => {
     };
   }, []);
 
-  const runAction = async (action: WritingAction, customPrompt?: string) => {
+  const runAction = async (action: WritingAction, customPrompt?: string, langOverride?: TranslationLanguage) => {
     const cleanInput = inputText.trim();
     if (!cleanInput && !customPrompt) return;
+    const targetLang = langOverride ?? activeTargetLang ?? settings.defaultTranslateTarget;
+    if (action === "translate") setActiveTargetLang(targetLang);
     setErrorMsg(null);
     setOutputText("");
     setShowHistory(false);
+    setShowLangPicker(false);
     setLastWasTranslate(action === "translate");
 
     if (action === "translate" && settings.translationEngine !== "aiModel" && !customPrompt) {
@@ -118,7 +125,7 @@ export const QuickPanelWindow: React.FC = () => {
       try {
         const res = await translateFree(
           cleanInput,
-          settings.defaultTranslateTarget,
+          targetLang,
           settings.translationEngine,
           settings.libreTranslateUrl
         );
@@ -141,6 +148,7 @@ export const QuickPanelWindow: React.FC = () => {
       activeProfile?.baseUrl ??
       (provider === "ollama" ? settings.ollamaBaseUrl : provider === "custom" ? settings.customBaseUrl : undefined);
     const apiKey = await getApiKey(activeProfile ? `profile:${activeProfile.id}` : provider).catch(() => "");
+    const serviceOverride = settings.customServicePrompts?.[action]?.trim();
     const reqId = crypto.randomUUID();
     activeReqId.current = reqId;
     setIsStreaming(true);
@@ -152,7 +160,7 @@ export const QuickPanelWindow: React.FC = () => {
         apiKey,
         modelId,
         baseUrl,
-        systemPrompt: customPrompt ?? buildSystemPrompt(action, settings.defaultTranslateTarget),
+        systemPrompt: customPrompt ?? serviceOverride ?? buildSystemPrompt(action, targetLang),
         userPrompt: cleanInput || askText,
       });
     } catch (err) {
@@ -308,23 +316,32 @@ export const QuickPanelWindow: React.FC = () => {
             />
 
             {/* Compact 2-Row Service Grid */}
-            <div className="space-y-1.5">
-              {[ROW1_ACTIONS, ROW2_ACTIONS].map((row, ri) => (
-                <div key={ri} className="grid grid-cols-4 gap-1.5">
-                  {row.map((action) => (
-                    <button
-                      key={action}
-                      type="button"
-                      onClick={() => runAction(action)}
-                      className="obsidian-card px-2 py-2 rounded-xl flex items-center justify-center gap-1.5 text-[11px] font-medium cursor-pointer transition"
-                    >
-                      <ExpressiveServiceIcon id={action} size={14} />
-                      <span className="truncate">{t.actions[action]}</span>
-                    </button>
+            {(() => {
+              const base = settings.serviceOrder?.length ? settings.serviceOrder : ALL_SERVICES;
+              const disabled = new Set(settings.disabledServices ?? []);
+              const enabled = base.filter((a) => !disabled.has(a));
+              const list = enabled.length > 0 ? enabled : [...ROW1_ACTIONS, ...ROW2_ACTIONS];
+              const rows = [list.slice(0, 4), list.slice(4, 8)].filter((r) => r.length > 0);
+              return (
+                <div className="space-y-1.5">
+                  {rows.map((row, ri) => (
+                    <div key={ri} className="grid grid-cols-4 gap-1.5">
+                      {row.map((action) => (
+                        <button
+                          key={action}
+                          type="button"
+                          onClick={() => runAction(action)}
+                          className="obsidian-card px-2 py-2 rounded-xl flex items-center justify-center gap-1.5 text-[11px] font-medium cursor-pointer transition"
+                        >
+                          <ExpressiveServiceIcon id={action} size={14} />
+                          <span className="truncate">{settings.customServiceTitles?.[action]?.trim() || t.actions[action]}</span>
+                        </button>
+                      ))}
+                    </div>
                   ))}
                 </div>
-              ))}
-            </div>
+              );
+            })()}
 
             {/* Ask AI Bar */}
             <form
@@ -354,22 +371,52 @@ export const QuickPanelWindow: React.FC = () => {
             {/* Output Card */}
             <div className="flex-1 obsidian-card rounded-xl p-3 flex flex-col gap-2 overflow-hidden">
               {lastWasTranslate && (
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {settings.enabledTranslationEngines.map((eng) => (
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <button
-                      key={eng}
                       type="button"
-                      onClick={() => switchEngine(eng)}
-                      className={`px-2 py-1 rounded-lg flex items-center gap-1 text-[11px] cursor-pointer border transition ${
-                        settings.translationEngine === eng
-                          ? "border-[var(--accent-primary)] bg-white/10 font-semibold"
-                          : "border-transparent hover:bg-white/6 opacity-75"
-                      }`}
+                      onClick={() => setShowLangPicker((v) => !v)}
+                      className="px-2 py-1 rounded-lg flex items-center gap-1 text-[11px] cursor-pointer border border-[var(--accent-secondary)] bg-white/10 font-semibold"
                     >
-                      <TranslationEngineIcon engine={eng} size={13} />
-                      <span>{t.engines[eng]}</span>
+                      <span>{getLanguageMeta(activeTargetLang).flag}</span>
+                      <span>{settings.uiLanguage === "ar" ? getLanguageMeta(activeTargetLang).ar : getLanguageMeta(activeTargetLang).en}</span>
+                      <ChevronDown size={11} />
                     </button>
-                  ))}
+                    {settings.enabledTranslationEngines.map((eng) => (
+                      <button
+                        key={eng}
+                        type="button"
+                        onClick={() => switchEngine(eng)}
+                        className={`px-2 py-1 rounded-lg flex items-center gap-1 text-[11px] cursor-pointer border transition ${
+                          settings.translationEngine === eng
+                            ? "border-[var(--accent-primary)] bg-white/10 font-semibold"
+                            : "border-transparent hover:bg-white/6 opacity-75"
+                        }`}
+                      >
+                        <TranslationEngineIcon engine={eng} size={13} />
+                        <span>{t.engines[eng]}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {showLangPicker && (
+                    <SmartLanguagePicker
+                      uiLanguage={settings.uiLanguage}
+                      selectedLanguage={activeTargetLang}
+                      pinnedLanguages={settings.pinnedTranslationLanguages}
+                      onSelect={(lang) => runAction("translate", undefined, lang)}
+                      onTogglePin={async (lang) => {
+                        const cur = settings.pinnedTranslationLanguages ?? [];
+                        const next = cur.includes(lang)
+                          ? cur.length > 1
+                            ? cur.filter((x) => x !== lang)
+                            : cur
+                          : [...cur, lang];
+                        const updated = { ...settings, pinnedTranslationLanguages: next };
+                        setSettings(updated);
+                        await saveSettings(updated);
+                      }}
+                    />
+                  )}
                 </div>
               )}
 

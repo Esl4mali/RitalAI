@@ -11,6 +11,9 @@ public final class SettingsViewModel: ObservableObject {
     @Published public var testStatusIsError = false
     @Published public var newPromptTitle = ""
     @Published public var newPromptInstruction = ""
+    @Published public var editingService: WritingAction? = nil
+    @Published public var editServiceTitleDraft: String = ""
+    @Published public var editServicePromptDraft: String = ""
 
     @Published public var modelSearchQuery: String = ""
     @Published public var modelInputDraft: String = ""
@@ -45,6 +48,7 @@ public final class SettingsViewModel: ObservableObject {
 public struct SettingsView: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var permissions: PermissionsManager
+    @ObservedObject var updater: AppUpdaterManager
     @ObservedObject var vm: SettingsViewModel
     let onHotKeysChanged: () -> Void
 
@@ -56,11 +60,13 @@ public struct SettingsView: View {
     public init(
         settings: SettingsStore,
         permissions: PermissionsManager,
+        updater: AppUpdaterManager,
         vm: SettingsViewModel,
         onHotKeysChanged: @escaping () -> Void
     ) {
         self.settings = settings
         self.permissions = permissions
+        self.updater = updater
         self.vm = vm
         self.onHotKeysChanged = onHotKeysChanged
     }
@@ -430,12 +436,36 @@ public struct SettingsView: View {
                         .textFieldStyle(.roundedBorder)
                 }
             }
+
+            LuxurySettingsCard(title: l10n.systemSectionTitle, icon: "power.circle.fill", iconColor: Color.green) {
+                Toggle(
+                    isOn: Binding(
+                        get: { settings.launchAtLogin },
+                        set: { next in
+                            let applied = LaunchAtLoginService.setEnabled(next)
+                            settings.launchAtLogin = applied
+                        }
+                    )
+                ) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(l10n.launchAtLoginTitle)
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(l10n.launchAtLoginDesc)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            }
         }
     }
 
-    // MARK: - Page 2: Custom Prompts
+    // MARK: - Page 2: Services Customization & Custom Prompts
     private var customPromptsPage: some View {
         VStack(spacing: 14) {
+            servicesCustomizationCard
+
             LuxurySettingsCard(title: l10n.tabCustomPrompts, icon: "sparkles.rectangle.stack", iconColor: Color.purple) {
                 if settings.customPrompts.isEmpty {
                     Text(l10n.noHistoryYet)
@@ -492,9 +522,146 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - Page 3: Permissions & Language
+    private var servicesCustomizationCard: some View {
+        let ordered = settings.orderedAllServices
+        return LuxurySettingsCard(title: l10n.servicesSectionTitle, icon: "slider.horizontal.3", iconColor: themePrimary) {
+            Text(l10n.servicesSectionSubtitle)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+
+            ForEach(Array(ordered.enumerated()), id: \.element.id) { idx, action in
+                serviceCustomizationRow(action, index: idx, totalCount: ordered.count)
+            }
+        }
+    }
+
+    private func serviceCustomizationRow(_ action: WritingAction, index: Int, totalCount: Int) -> some View {
+        let isEnabled = settings.isServiceEnabled(action)
+        let isCustomized = settings.isServiceCustomized(action)
+        let isEditing = vm.editingService == action
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                ExpressiveServiceIconView(action: action, size: 13.5, color: isEnabled ? themePrimary : .secondary)
+                    .frame(width: 24, height: 24)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.06)))
+
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 5) {
+                        Text(settings.displayTitle(for: action))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(isEnabled ? Color.primary : Color.secondary)
+                        if isCustomized {
+                            Text(l10n.customizedBadge)
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(themePrimary)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(themePrimary.opacity(0.14)))
+                        }
+                    }
+                    if let overridePrompt = settings.customPromptOverride(for: action) {
+                        Text(overridePrompt)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer()
+
+                Button {
+                    withAnimation(AuraMotion.snappy) { settings.moveService(action, offset: -1) }
+                } label: {
+                    Image(systemName: "chevron.up").font(.system(size: 10, weight: .bold))
+                }
+                .buttonStyle(.borderless)
+                .disabled(index == 0)
+                .help(l10n.moveUp)
+
+                Button {
+                    withAnimation(AuraMotion.snappy) { settings.moveService(action, offset: 1) }
+                } label: {
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+                }
+                .buttonStyle(.borderless)
+                .disabled(index == totalCount - 1)
+                .help(l10n.moveDown)
+
+                Button {
+                    withAnimation(AuraMotion.snappy) {
+                        if isEditing {
+                            vm.editingService = nil
+                        } else {
+                            vm.editingService = action
+                            vm.editServiceTitleDraft = settings.customServiceTitles[action.rawValue] ?? ""
+                            vm.editServicePromptDraft = settings.customServicePrompts[action.rawValue] ?? ""
+                        }
+                    }
+                } label: {
+                    Image(systemName: isEditing ? "xmark.circle.fill" : "pencil")
+                        .font(.system(size: 12))
+                        .foregroundStyle(isEditing ? Color.secondary : themePrimary)
+                }
+                .buttonStyle(.borderless)
+                .help(l10n.editService)
+
+                Toggle(
+                    "",
+                    isOn: Binding(
+                        get: { settings.isServiceEnabled(action) },
+                        set: { _ in settings.toggleServiceEnabled(action) }
+                    )
+                )
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(isEnabled && settings.orderedEnabledServices.count <= 1)
+            }
+
+            if isEditing {
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField(l10n.serviceNamePlaceholder, text: $vm.editServiceTitleDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11.5))
+                    TextField(l10n.servicePromptPlaceholder, text: $vm.editServicePromptDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11.5))
+                    HStack(spacing: 8) {
+                        Button(l10n.saveChanges) {
+                            settings.saveServiceCustomization(
+                                action: action,
+                                customTitle: vm.editServiceTitleDraft,
+                                customPrompt: vm.editServicePromptDraft
+                            )
+                            vm.editingService = nil
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+
+                        Button(l10n.resetDefault) {
+                            settings.resetServiceCustomization(for: action)
+                            vm.editServiceTitleDraft = ""
+                            vm.editServicePromptDraft = ""
+                            vm.editingService = nil
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        Spacer()
+                    }
+                }
+                .padding(9)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    // MARK: - Page 3: Permissions, Language & Auto-Updates
     private var permissionsPage: some View {
         VStack(spacing: 14) {
+            updatesCard
+
             LuxurySettingsCard(title: l10n.uiLanguageLabel, icon: "globe", iconColor: themePrimary) {
                 Picker("", selection: $settings.uiLanguage) {
                     ForEach(AppLanguage.allCases) { lang in
@@ -541,6 +708,109 @@ public struct SettingsView: View {
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
+            }
+        }
+    }
+
+    private var updatesCard: some View {
+        LuxurySettingsCard(title: l10n.updatesSectionTitle, icon: "arrow.triangle.2.circlepath.circle.fill", iconColor: Color.cyan) {
+            HStack {
+                Text(l10n.currentVersionLabel(updater.currentVersion))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    updater.checkForUpdates(silent: false)
+                } label: {
+                    if case .checking = updater.status {
+                        HStack(spacing: 5) {
+                            ProgressView().controlSize(.small)
+                            Text(l10n.checkingUpdates)
+                        }
+                    } else {
+                        Text(l10n.checkForUpdates)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(updater.status == .checking || updater.status == .installing)
+            }
+
+            Toggle(l10n.autoCheckUpdatesLabel, isOn: $settings.autoCheckUpdates)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+
+            updateStatusBanner
+        }
+    }
+
+    @ViewBuilder
+    private var updateStatusBanner: some View {
+        switch updater.status {
+        case .idle, .checking:
+            EmptyView()
+        case .upToDate:
+            Text(l10n.upToDateStatus)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.green)
+        case .available(let release):
+            VStack(alignment: .leading, spacing: 6) {
+                Text(l10n.updateAvailableTitle(release.version))
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(themePrimary)
+                if !release.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(String(release.body.prefix(180)))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                }
+                HStack(spacing: 8) {
+                    Button(l10n.downloadAndInstall) {
+                        updater.downloadAndInstall(release)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+
+                    Button(l10n.openReleasePage) {
+                        updater.openReleasePage(release)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(themePrimary.opacity(0.10)))
+        case .downloading(let progress):
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(l10n.downloadingUpdate)
+                        .font(.system(size: 11.5))
+                    Spacer()
+                    Text("\(Int(progress * 100))%")
+                        .font(.system(size: 11, weight: .bold))
+                        .monospacedDigit()
+                }
+                ProgressView(value: progress)
+            }
+        case .installing:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(l10n.installingUpdate)
+                    .font(.system(size: 11.5))
+            }
+        case .error(let message):
+            HStack {
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+                    .lineLimit(2)
+                Spacer()
+                Button(l10n.openReleasePage) {
+                    updater.openReleasePage()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
         }
     }

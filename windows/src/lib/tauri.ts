@@ -11,7 +11,9 @@ import {
   TestConnectionResult,
   TranslationEngine,
   TranslationLanguage,
+  UpdateCheckResult,
 } from "../types/rital";
+import { ALL_SERVICES, DEFAULT_PINNED_LANGUAGES } from "./languages";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -87,6 +89,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ],
   savedModels: [],
   activeSavedModelId: null,
+  pinnedTranslationLanguages: DEFAULT_PINNED_LANGUAGES,
+  serviceOrder: ALL_SERVICES,
+  disabledServices: [],
+  customServiceTitles: {},
+  customServicePrompts: {},
+  autoCheckUpdates: true,
+  launchAtLogin: false,
 };
 
 export async function getSettings(): Promise<AppSettings> {
@@ -233,6 +242,36 @@ export async function openExternalUrl(url: string): Promise<void> {
   } else {
     window.open(url, "_blank", "noopener,noreferrer");
   }
+}
+
+export async function checkForUpdates(): Promise<UpdateCheckResult> {
+  if (!isTauriRuntime()) {
+    return {
+      hasUpdate: false,
+      currentVersion: "1.0.1",
+      latestVersion: "1.0.1",
+      title: "RitalAI Translate v1.0.1",
+      notes: "",
+      htmlUrl: "https://github.com/Esl4mali/RitalAI/releases/latest",
+      downloadUrl: null,
+    };
+  }
+  return invoke<UpdateCheckResult>("check_for_updates");
+}
+
+export async function installUpdate(url: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("install_update", { url });
+}
+
+export async function getLaunchAtLogin(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("get_launch_at_login");
+}
+
+export async function setLaunchAtLogin(enabled: boolean): Promise<boolean> {
+  if (!isTauriRuntime()) return enabled;
+  return invoke<boolean>("set_launch_at_login", { enabled });
 }
 
 export async function onEvent<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {

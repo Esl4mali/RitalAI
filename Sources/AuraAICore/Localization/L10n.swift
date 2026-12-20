@@ -154,17 +154,17 @@ public struct L10n {
     }
 
     public func title(for language: TranslationLanguage) -> String {
-        switch language {
-        case .auto: return t("تلقائي (عربي ↔ إنجليزي)", "Auto (AR ↔ EN)")
-        case .arabic: return t("العربية", "Arabic")
-        case .english: return t("الإنجليزية", "English")
-        case .french: return t("الفرنسية", "French")
-        case .spanish: return t("الإسبانية", "Spanish")
-        case .german: return t("الألمانية", "German")
-        case .turkish: return t("التركية", "Turkish")
-        case .japanese: return t("اليابانية", "Japanese")
-        case .chinese: return t("الصينية", "Chinese")
+        if language == .auto {
+            return t("تلقائي (عربي ↔ إنجليزي)", "Auto (AR ↔ EN)")
         }
+        return t(language.arabicName, language.englishName)
+    }
+
+    public func shortLanguageTitle(for language: TranslationLanguage) -> String {
+        if language == .auto {
+            return t("تلقائي", "Auto")
+        }
+        return t(language.arabicName, language.englishName)
     }
 
     // MARK: - Menu Bar & Bubble
@@ -444,6 +444,49 @@ public struct L10n {
     public var customColorLabel: String { t("لون مخصص", "Custom Color") }
     public var moreToolsTitle: String { t("المزيد من الأدوات", "More Tools") }
     public var openFullPanelLabel: String { t("اللوحة الكاملة", "Full Panel") }
+
+    // MARK: - Smart Language Picker
+    public var changeLanguage: String { t("تغيير اللغة", "Change Language") }
+    public var searchLanguagesPlaceholder: String { t("ابحث عن لغة...", "Search languages...") }
+    public var pinnedLanguagesTitle: String { t("اللغات المثبّتة والمقترحة", "Pinned & Suggested") }
+    public var allLanguagesTitle: String { t("كل اللغات", "All Languages") }
+    public var pinLanguage: String { t("تثبيت اللغة", "Pin Language") }
+    public var unpinLanguage: String { t("إلغاء التثبيت", "Unpin Language") }
+
+    // MARK: - Service Customization
+    public var servicesSectionTitle: String { t("تخصيص الخدمات وترتيبها", "Customize & Reorder Services") }
+    public var servicesSectionSubtitle: String {
+        t("فعّل أو أوقف أي خدمة، أعد ترتيبها، أو عدّل اسمها وتعليماتها.", "Toggle, reorder, rename, or edit instructions for any service.")
+    }
+    public var editService: String { t("تعديل الخدمة", "Edit Service") }
+    public var serviceNamePlaceholder: String { t("اسم مخصص للخدمة (اختياري)", "Custom name (optional)") }
+    public var servicePromptPlaceholder: String { t("تعليمات مخصصة للذكاء الاصطناعي (اختياري)", "Custom AI instruction (optional)") }
+    public var resetDefault: String { t("استعادة الافتراضي", "Reset Default") }
+    public var moveUp: String { t("تحريك لأعلى", "Move Up") }
+    public var moveDown: String { t("تحريك لأسفل", "Move Down") }
+    public var customizedBadge: String { t("مخصّص", "Custom") }
+
+    // MARK: - Auto-Updates & Launch at Login
+    public var updatesSectionTitle: String { t("التحديثات التلقائية من GitHub", "GitHub Auto-Updates") }
+    public var autoCheckUpdatesLabel: String { t("التحقق التلقائي من التحديثات عند التشغيل", "Automatically check for updates on launch") }
+    public var checkForUpdates: String { t("التحقق الآن", "Check Now") }
+    public var checkingUpdates: String { t("جارٍ التحقق...", "Checking...") }
+    public var upToDateStatus: String { t("أنت تستخدم أحدث إصدار ✓", "You are up to date ✓") }
+    public func updateAvailableTitle(_ version: String) -> String {
+        t("تحديث جديد متاح: v\(version)", "Update available: v\(version)")
+    }
+    public var downloadAndInstall: String { t("تحديث الآن", "Download & Install") }
+    public var downloadingUpdate: String { t("جارٍ تنزيل التحديث...", "Downloading update...") }
+    public var installingUpdate: String { t("جارٍ التثبيت وإعادة التشغيل...", "Installing & relaunching...") }
+    public var openReleasePage: String { t("صفحة الإصدار", "Release Page") }
+    public func currentVersionLabel(_ version: String) -> String {
+        t("الإصدار الحالي: v\(version)", "Current version: v\(version)")
+    }
+    public var systemSectionTitle: String { t("النظام والتشغيل", "System & Startup") }
+    public var launchAtLoginTitle: String { t("التشغيل تلقائياً مع بدء النظام", "Launch automatically at login") }
+    public var launchAtLoginDesc: String {
+        t("يبدأ RitalAI في الخلفية فور تسجيل دخولك إلى النظام.", "Starts RitalAI automatically in the background when you sign in.")
+    }
 
     public func settingsSubtitle(for tab: Int) -> String {
         switch tab {

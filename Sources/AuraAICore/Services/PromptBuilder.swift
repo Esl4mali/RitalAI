@@ -18,9 +18,25 @@ public enum PromptBuilder {
         targetLanguage: TranslationLanguage = .auto,
         uiLanguage: AppLanguage = .arabic,
         userQuestion: String? = nil,
-        hasImage: Bool = false
+        hasImage: Bool = false,
+        customInstruction: String? = nil
     ) -> BuiltPrompt {
         let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let custom = customInstruction?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !custom.isEmpty {
+            let finalSystem: String
+            if action == .translate {
+                let resolvedTarget = (targetLanguage == .auto)
+                    ? (LanguageDetector.containsMostlyArabic(trimmed) ? "English" : "Arabic")
+                    : targetLanguage.englishName
+                finalSystem = custom.contains("{language}")
+                    ? custom.replacingOccurrences(of: "{language}", with: resolvedTarget)
+                    : "\(custom)\nTarget language: \(resolvedTarget)."
+            } else {
+                finalSystem = custom
+            }
+            return BuiltPrompt(systemPrompt: finalSystem, userPrompt: trimmed)
+        }
         let responseLangNote = uiLanguage == .arabic
             ? "Respond in clear, natural Arabic unless the user's question or text clearly asks for another language."
             : "Respond in clear, natural English unless the user's question or text clearly asks for another language."

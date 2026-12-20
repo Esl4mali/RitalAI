@@ -23,11 +23,11 @@
 
 | النظام | الملف | التثبيت |
 | :--- | :--- | :--- |
-| **macOS** (Apple و Intel) | [**RitalAI-1.0.0.dmg**](https://github.com/Esl4mali/RitalAI/releases/download/v1.0.0/RitalAI-1.0.0.dmg) *(3.6 MB)* | اسحب التطبيق إلى مجلد التطبيقات، وعند أول تشغيل اضغط بزر الفأرة الأيمن ← **فتح**، ثم فعّل صلاحيتي إمكانية الوصول وتسجيل الشاشة. |
-| **Windows 10 / 11** (مثبّت) | [**RitalAI_1.0.0_x64-setup.exe**](https://github.com/Esl4mali/RitalAI/releases/download/v1.0.0/RitalAI_1.0.0_x64-setup.exe) *(4.0 MB)* | شغّل المثبّت واتبع الخطوات، وسيعمل البرنامج مباشرةً في شريط المهام مع اختصار `Alt + Space`. |
-| **Windows 10 / 11** (MSI) | [**RitalAI_1.0.0_x64_en-US.msi**](https://github.com/Esl4mali/RitalAI/releases/download/v1.0.0/RitalAI_1.0.0_x64_en-US.msi) *(5.8 MB)* | حزمة التثبيت القياسية لأجهزة ويندوز. |
+| **macOS** (Apple و Intel) | [**RitalAI-1.0.1.dmg**](https://github.com/Esl4mali/RitalAI/releases/download/v1.0.1/RitalAI-1.0.1.dmg) | اسحب التطبيق إلى مجلد التطبيقات، وعند أول تشغيل اضغط بزر الفأرة الأيمن ← **فتح**، ثم فعّل صلاحيتي إمكانية الوصول وتسجيل الشاشة. |
+| **Windows 10 / 11** (مثبّت) | [**RitalAI_1.0.1_x64-setup.exe**](https://github.com/Esl4mali/RitalAI/releases/download/v1.0.1/RitalAI_1.0.1_x64-setup.exe) | شغّل المثبّت واتبع الخطوات، وسيعمل البرنامج مباشرةً في شريط المهام مع اختصار `Alt + Space`. |
+| **Windows 10 / 11** (MSI) | [**RitalAI_1.0.1_x64_en-US.msi**](https://github.com/Esl4mali/RitalAI/releases/download/v1.0.1/RitalAI_1.0.1_x64_en-US.msi) | حزمة التثبيت القياسية لأجهزة ويندوز. |
 
-> **ملاحظة:** الترجمة المجانية عبر **Google** و**MyMemory** و**ترجمة Apple المحلية** (macOS 15+) تعمل فوراً **دون الحاجة إلى مفتاح API**.
+> **ملاحظة:** الترجمة المجانية عبر **Google** و**MyMemory** و**ترجمة Apple المحلية** (macOS 15+) تعمل فوراً **دون الحاجة إلى مفتاح API**. للإصدار السابق: [v1.0.0](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.0).
 
 ---
 
@@ -35,10 +35,12 @@
 
 - **أيقونة عائمة وتحديد الفقرة:** تلتصق بحافة الشاشة وتظهر عند التمرير، ومع السحب والإفلات تلتقط **الفقرة كاملةً** تلقائياً (أو تظهر عند التحديد اليدوي).
 - **قائمة مدارية دائرية (`A ↔ ع`):** قابلة للتكبير والتصغير (`75%–135%`) وتتحوّل بسلاسة إلى بطاقة النتائج أو قائمة «المزيد».
-- **5 محركات ترجمة بتبديل فوري:** `Google المباشر`، `ترجمة Apple المحلية`، `MyMemory`، `LibreTranslate`، وموديل الذكاء الاصطناعي — مع حفظ المحرك الافتراضي.
+- **5 محركات ترجمة + 22 لغة ذكية:** تبديل فوري بين `Google` و`Apple` و`MyMemory` و`LibreTranslate` وموديل الذكاء، مع **تغيير لغة الترجمة بعد ظهور النتيجة** وقائمة لغات ذكية بالبحث وتثبيت اللغات المقترحة.
+- **تخصيص الخدمات بالكامل:** أوقف أو فعّل أي خدمة، أعد ترتيبها، أو عدّل اسمها وتعليماتها للذكاء الاصطناعي من الإعدادات.
 - **10 مزودات ذكاء اصطناعي:** بشعاراتها ورابط مباشر لـ `Get API Key`، وقائمة موديلات ذكية بالبحث واختيار تلقائي لأفضل موديل مجاني، مع حفظ وتعديل وحذف عدة موديلات.
 - **أدوات الكتابة الكاملة:** تصحيح، إعادة صياغة، 11 نبرة، تلخيص، شرح، رد ذكي، أوامر مخصّصة، استبدال مباشر للنص، قراءة صوتية، والتقاط الشاشة (`OCR`).
 - **قواميس ومحولات ذكية:** قاموس النظام وويكيبيديا، وتحويل فوري دون إنترنت للألوان (`HEX`) والعملات والوحدات والمعادلات و`JSON`، وإضافات `.auraext`.
+- **تحديث تلقائي وتشغيل مع النظام:** تحقق وتثبيت التحديثات مباشرةً من GitHub داخل التطبيق، مع خيار التشغيل التلقائي عند بدء النظام.
 - **مظهر OLED Obsidian فاخر:** يشمل **الأبيض النقي** و**الأسود الفاحم** ومنتقي لون مخصّص و4 أنماط زجاجية مع دعم تلقائي لاتجاه العربية (`RTL`) والإنجليزية (`LTR`).
 
 ---
@@ -118,11 +120,11 @@ A fast floating desktop assistant for instant translation and AI writing tools o
 #### Direct Download
 | Platform | Installer | Quick Install |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon & Intel) | [**RitalAI-1.0.0.dmg**](https://github.com/Esl4mali/RitalAI/releases/download/v1.0.0/RitalAI-1.0.0.dmg) *(3.6 MB)* | Drag to `Applications`. First launch: right-click → **Open**, then grant Accessibility & Screen Recording permissions. |
-| **Windows 10 / 11** (Setup) | [**RitalAI_1.0.0_x64-setup.exe**](https://github.com/Esl4mali/RitalAI/releases/download/v1.0.0/RitalAI_1.0.0_x64-setup.exe) *(4.0 MB)* | Run the setup wizard; **RitalAI** stays in your system tray with `Alt + Space`. |
-| **Windows 10 / 11** (MSI) | [**RitalAI_1.0.0_x64_en-US.msi**](https://github.com/Esl4mali/RitalAI/releases/download/v1.0.0/RitalAI_1.0.0_x64_en-US.msi) *(5.8 MB)* | Standard Windows Installer package. |
+| **macOS** (Apple Silicon & Intel) | [**RitalAI-1.0.1.dmg**](https://github.com/Esl4mali/RitalAI/releases/download/v1.0.1/RitalAI-1.0.1.dmg) | Drag to `Applications`. First launch: right-click → **Open**, then grant Accessibility & Screen Recording permissions. |
+| **Windows 10 / 11** (Setup) | [**RitalAI_1.0.1_x64-setup.exe**](https://github.com/Esl4mali/RitalAI/releases/download/v1.0.1/RitalAI_1.0.1_x64-setup.exe) | Run the setup wizard; **RitalAI** stays in your system tray with `Alt + Space`. |
+| **Windows 10 / 11** (MSI) | [**RitalAI_1.0.1_x64_en-US.msi**](https://github.com/Esl4mali/RitalAI/releases/download/v1.0.1/RitalAI_1.0.1_x64_en-US.msi) | Standard Windows Installer package. |
 
-> Free translation via **Google Direct**, **MyMemory**, and **Apple On-Device** (macOS 15+) works right away **with no API key required**.
+> Free translation works immediately **with no API key required**. Previous release: [v1.0.0](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.0).
 
 #### Key Features
 - **Edge-Peek Bubble & Full-Paragraph Capture:** Slides out on hover; drag over any text to highlight the full paragraph or trigger automatically on manual selection.

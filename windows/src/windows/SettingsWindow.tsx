@@ -3,6 +3,7 @@ import {
   BookmarkCheck,
   Check,
   ChevronDown,
+  ChevronUp,
   Cpu,
   Edit3,
   ExternalLink,
@@ -11,6 +12,7 @@ import {
   Keyboard,
   Palette,
   Plus,
+  Power,
   Puzzle,
   RefreshCw,
   Search,
@@ -24,15 +26,20 @@ import { TranslationEngineIcon } from "../components/TranslationEngineIcon";
 import { ExpressiveServiceIcon } from "../components/ExpressiveServiceIcon";
 import { useStrings } from "../lib/i18n";
 import { getProviderMeta, PROVIDERS } from "../lib/providers";
+import { ALL_LANGUAGES, ALL_SERVICES } from "../lib/languages";
 import { ACCENT_THEMES, applyThemeToDocument, hexToRgb, resolveAccentColors, rgbToHex } from "../lib/themes";
 import {
+  checkForUpdates,
   DEFAULT_SETTINGS,
   fetchModels,
   getApiKey,
+  getLaunchAtLogin,
   getSettings,
+  installUpdate,
   openExternalUrl,
   saveApiKey,
   saveSettings,
+  setLaunchAtLogin,
   testProviderConnection,
 } from "../lib/tauri";
 import {
@@ -45,6 +52,8 @@ import {
   SavedModelProfile,
   TranslationEngine,
   TranslationLanguage,
+  UpdateCheckResult,
+  WritingAction,
 } from "../types/rital";
 
 const ALL_ENGINES: TranslationEngine[] = ["googleDirect", "myMemory", "libreTranslate", "aiModel"];
@@ -96,6 +105,12 @@ export const SettingsWindow: React.FC = () => {
   const [newExtKind, setNewExtKind] = useState<"urlTemplate" | "jsonAPI">("urlTemplate");
   const [newTerm, setNewTerm] = useState("");
   const [newDef, setNewDef] = useState("");
+  const [editingService, setEditingService] = useState<WritingAction | null>(null);
+  const [editServiceTitle, setEditServiceTitle] = useState("");
+  const [editServicePrompt, setEditServicePrompt] = useState("");
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
 
   const t = useStrings(settings.uiLanguage);
   const colors = resolveAccentColors(settings);
@@ -105,8 +120,10 @@ export const SettingsWindow: React.FC = () => {
 
   useEffect(() => {
     getSettings().then(async (s) => {
-      setSettings(s);
-      applyThemeToDocument(s);
+      const startup = await getLaunchAtLogin().catch(() => s.launchAtLogin);
+      const merged = { ...s, launchAtLogin: startup };
+      setSettings(merged);
+      applyThemeToDocument(merged);
       setModelInput(s.modelByProvider[s.selectedProvider] ?? "");
       const key = await getApiKey(s.selectedProvider).catch(() => "");
       setApiKeyDraft(key);
@@ -643,9 +660,9 @@ export const SettingsWindow: React.FC = () => {
                   onChange={(e) => updateSettings({ defaultTranslateTarget: e.target.value as TranslationLanguage })}
                   className="obsidian-card rounded-lg px-3 py-1.5 text-xs bg-[#0E1420] text-white outline-none"
                 >
-                  {ALL_LANGS.map((l) => (
-                    <option key={l} value={l}>
-                      {t.languages[l]}
+                  {ALL_LANGUAGES.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.flag} {settings.uiLanguage === "ar" ? l.ar : l.en}
                     </option>
                   ))}
                 </select>
@@ -745,12 +762,250 @@ export const SettingsWindow: React.FC = () => {
                 />
               </div>
             </div>
+
+            {/* Startup & GitHub Auto-Updates */}
+            <div className="obsidian-card p-4 rounded-2xl space-y-3">
+              <div className="flex items-center gap-2 text-xs font-semibold">
+                <Power size={14} className="text-emerald-400" />
+                <span>{settings.uiLanguage === "ar" ? "النظام والتحديثات التلقائية" : "Startup & Auto-Updates"}</span>
+              </div>
+
+              <label className="flex items-center justify-between text-xs cursor-pointer">
+                <span>
+                  {settings.uiLanguage === "ar"
+                    ? "التشغيل تلقائياً مع بدء Windows"
+                    : "Launch automatically on Windows startup"}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.launchAtLogin}
+                  onChange={async (e) => {
+                    const applied = await setLaunchAtLogin(e.target.checked).catch(() => e.target.checked);
+                    updateSettings({ launchAtLogin: applied });
+                  }}
+                  className="accent-cyan-400 w-4 h-4"
+                />
+              </label>
+
+              <label className="flex items-center justify-between text-xs cursor-pointer">
+                <span>
+                  {settings.uiLanguage === "ar"
+                    ? "التحقق التلقائي من تحديثات GitHub عند التشغيل"
+                    : "Automatically check GitHub for updates on launch"}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.autoCheckUpdates}
+                  onChange={(e) => updateSettings({ autoCheckUpdates: e.target.checked })}
+                  className="accent-cyan-400 w-4 h-4"
+                />
+              </label>
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--surface-border)]">
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  {settings.uiLanguage === "ar" ? "الإصدار الحالي: v1.0.1" : "Current version: v1.0.1"}
+                </span>
+                <button
+                  type="button"
+                  disabled={checkingUpdate}
+                  onClick={async () => {
+                    setCheckingUpdate(true);
+                    setUpdateError(null);
+                    try {
+                      const res = await checkForUpdates();
+                      setUpdateResult(res);
+                    } catch (err) {
+                      setUpdateError(String(err));
+                    } finally {
+                      setCheckingUpdate(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl obsidian-card text-xs font-semibold cursor-pointer"
+                >
+                  {checkingUpdate
+                    ? settings.uiLanguage === "ar"
+                      ? "جارٍ التحقق..."
+                      : "Checking..."
+                    : settings.uiLanguage === "ar"
+                    ? "التحقق من التحديثات"
+                    : "Check for Updates"}
+                </button>
+              </div>
+
+              {updateError && <div className="text-[11px] text-amber-400">{updateError}</div>}
+              {updateResult && (
+                <div className="obsidian-card p-3 rounded-xl space-y-2">
+                  {updateResult.hasUpdate ? (
+                    <>
+                      <div className="text-xs font-bold text-cyan-300">
+                        {settings.uiLanguage === "ar"
+                          ? `تحديث جديد متاح: v${updateResult.latestVersion}`
+                          : `Update available: v${updateResult.latestVersion}`}
+                      </div>
+                      <div className="flex gap-2">
+                        {updateResult.downloadUrl && (
+                          <button
+                            type="button"
+                            onClick={() => installUpdate(updateResult.downloadUrl!)}
+                            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white border-0 cursor-pointer"
+                            style={{ background: `linear-gradient(135deg, ${primaryHex}, ${secondaryHex})` }}
+                          >
+                            {settings.uiLanguage === "ar" ? "تنزيل وتثبيت" : "Download & Install"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openExternalUrl(updateResult.htmlUrl)}
+                          className="px-3 py-1.5 rounded-lg obsidian-card text-xs cursor-pointer"
+                        >
+                          {settings.uiLanguage === "ar" ? "صفحة الإصدار" : "Release Page"}
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-xs text-emerald-400">
+                      {settings.uiLanguage === "ar"
+                        ? "أنت تستخدم أحدث إصدار ✓"
+                        : "You are up to date ✓"}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
-        {/* TAB 2: Custom Prompts */}
+        {/* TAB 2: Services Customization & Custom Prompts */}
         {tab === 2 && (
           <div className="space-y-4">
+            <div className="obsidian-card p-4 rounded-2xl space-y-2.5">
+              <div className="text-xs font-semibold">
+                {settings.uiLanguage === "ar"
+                  ? "تخصيص الخدمات وترتيبها"
+                  : "Customize & Reorder Services"}
+              </div>
+              {(settings.serviceOrder?.length ? settings.serviceOrder : ALL_SERVICES).map((action, idx, arr) => {
+                const disabled = (settings.disabledServices ?? []).includes(action);
+                const isEditing = editingService === action;
+                const displayName = settings.customServiceTitles?.[action]?.trim() || t.actions[action];
+                return (
+                  <div key={action} className="obsidian-card p-2.5 rounded-xl space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <ExpressiveServiceIcon id={action} size={15} />
+                        <span className={`text-xs font-semibold truncate ${disabled ? "opacity-45" : ""}`}>
+                          {displayName}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => {
+                            const next = [...arr];
+                            [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                            updateSettings({ serviceOrder: next });
+                          }}
+                          className="w-6 h-6 rounded obsidian-card flex items-center justify-center cursor-pointer disabled:opacity-30"
+                        >
+                          <ChevronUp size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === arr.length - 1}
+                          onClick={() => {
+                            const next = [...arr];
+                            [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                            updateSettings({ serviceOrder: next });
+                          }}
+                          className="w-6 h-6 rounded obsidian-card flex items-center justify-center cursor-pointer disabled:opacity-30"
+                        >
+                          <ChevronDown size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isEditing) {
+                              setEditingService(null);
+                            } else {
+                              setEditingService(action);
+                              setEditServiceTitle(settings.customServiceTitles?.[action] ?? "");
+                              setEditServicePrompt(settings.customServicePrompts?.[action] ?? "");
+                            }
+                          }}
+                          className="w-6 h-6 rounded obsidian-card flex items-center justify-center cursor-pointer"
+                        >
+                          <Edit3 size={11} />
+                        </button>
+                        <input
+                          type="checkbox"
+                          checked={!disabled}
+                          onChange={(e) => {
+                            const cur = settings.disabledServices ?? [];
+                            if (!e.target.checked && arr.length - cur.length <= 1) return;
+                            const next = e.target.checked
+                              ? cur.filter((x) => x !== action)
+                              : [...cur, action];
+                            updateSettings({ disabledServices: next });
+                          }}
+                          className="accent-cyan-400 w-4 h-4"
+                        />
+                      </div>
+                    </div>
+
+                    {isEditing && (
+                      <div className="space-y-1.5 pt-1 border-t border-[var(--surface-border)]">
+                        <input
+                          value={editServiceTitle}
+                          onChange={(e) => setEditServiceTitle(e.target.value)}
+                          placeholder={settings.uiLanguage === "ar" ? "اسم مخصص للخدمة..." : "Custom title..."}
+                          className="w-full obsidian-card rounded-lg px-2.5 py-1.5 text-xs bg-transparent outline-none"
+                        />
+                        <input
+                          value={editServicePrompt}
+                          onChange={(e) => setEditServicePrompt(e.target.value)}
+                          placeholder={settings.uiLanguage === "ar" ? "تعليمات مخصصة..." : "Custom instruction..."}
+                          className="w-full obsidian-card rounded-lg px-2.5 py-1.5 text-xs bg-transparent outline-none"
+                        />
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const titles = { ...(settings.customServiceTitles ?? {}) };
+                              const prompts = { ...(settings.customServicePrompts ?? {}) };
+                              if (editServiceTitle.trim()) titles[action] = editServiceTitle.trim();
+                              else delete titles[action];
+                              if (editServicePrompt.trim()) prompts[action] = editServicePrompt.trim();
+                              else delete prompts[action];
+                              updateSettings({ customServiceTitles: titles, customServicePrompts: prompts });
+                              setEditingService(null);
+                            }}
+                            className="px-3 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 text-xs cursor-pointer border-0"
+                          >
+                            {t.common.save}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const titles = { ...(settings.customServiceTitles ?? {}) };
+                              const prompts = { ...(settings.customServicePrompts ?? {}) };
+                              delete titles[action];
+                              delete prompts[action];
+                              updateSettings({ customServiceTitles: titles, customServicePrompts: prompts });
+                              setEditingService(null);
+                            }}
+                            className="px-3 py-1 rounded-lg obsidian-card text-xs cursor-pointer"
+                          >
+                            {settings.uiLanguage === "ar" ? "الافتراضي" : "Reset"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
             <div className="obsidian-card p-4 rounded-2xl space-y-2.5">
               <input
                 value={newPromptTitle}

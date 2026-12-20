@@ -10,7 +10,10 @@ public final class StatusBarController {
     public var onCircleToSearch: (() -> Void)?
     public var onToggleBubble: (() -> Void)?
     public var onOpenSettings: (() -> Void)?
+    public var onToggleLaunchAtLogin: (() -> Void)?
+    public var onCheckUpdates: (() -> Void)?
     public var onQuit: (() -> Void)?
+    public var availableUpdateVersion: String?
 
     public init(settings: SettingsStore) {
         self.settings = settings
@@ -115,6 +118,16 @@ public final class StatusBarController {
 
         menu.addItem(.separator())
 
+        let launchItem = NSMenuItem(title: l10n.launchAtLoginTitle, action: #selector(handleToggleLaunch), keyEquivalent: "")
+        launchItem.target = self
+        launchItem.state = settings.launchAtLogin ? .on : .off
+        menu.addItem(launchItem)
+
+        let updateTitle = availableUpdateVersion.map { l10n.updateAvailableTitle($0) } ?? l10n.checkForUpdates
+        let updateItem = NSMenuItem(title: updateTitle, action: #selector(handleCheckUpdates), keyEquivalent: "")
+        updateItem.target = self
+        menu.addItem(updateItem)
+
         let settingsItem = NSMenuItem(title: l10n.settings, action: #selector(handleOpenSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
@@ -132,5 +145,7 @@ public final class StatusBarController {
     @objc private func handleCircleToSearch() { onCircleToSearch?() }
     @objc private func handleToggleBubble() { onToggleBubble?() }
     @objc private func handleOpenSettings() { onOpenSettings?() }
+    @objc private func handleToggleLaunch() { onToggleLaunchAtLogin?() }
+    @objc private func handleCheckUpdates() { onCheckUpdates?() }
     @objc private func handleQuit() { onQuit?() }
 }

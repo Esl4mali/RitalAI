@@ -6,6 +6,7 @@ import SwiftUI
 public final class SettingsWindowController {
     private let settings: SettingsStore
     private let permissions: PermissionsManager
+    private let updater: AppUpdaterManager
     private let onHotKeysChanged: () -> Void
     private let viewModel = SettingsViewModel()
     private var window: NSWindow?
@@ -13,10 +14,12 @@ public final class SettingsWindowController {
     public init(
         settings: SettingsStore,
         permissions: PermissionsManager,
+        updater: AppUpdaterManager,
         onHotKeysChanged: @escaping () -> Void
     ) {
         self.settings = settings
         self.permissions = permissions
+        self.updater = updater
         self.onHotKeysChanged = onHotKeysChanged
     }
 
@@ -31,6 +34,7 @@ public final class SettingsWindowController {
             let view = SettingsView(
                 settings: settings,
                 permissions: permissions,
+                updater: updater,
                 vm: viewModel,
                 onHotKeysChanged: onHotKeysChanged
             )

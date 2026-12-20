@@ -297,7 +297,8 @@ public enum GeometryMath {
         hasScopeBar: Bool = false,
         hasOriginalPreview: Bool = false,
         isDictionaryCard: Bool = false,
-        isSmartCard: Bool = false
+        isSmartCard: Bool = false,
+        hasLanguageDropdown: Bool = false
     ) -> CGSize {
         let outerInset: CGFloat = 12
         let cardWidth: CGFloat
@@ -315,7 +316,7 @@ public enum GeometryMath {
 
         let dropdownHeight: CGFloat = hasEngineDropdown
             ? CGFloat(min(max(1, enabledEngineCount), 5)) * 36.0 + 14.0
-            : 0
+            : (hasLanguageDropdown ? 236.0 : 0)
         let errorHeight: CGFloat = hasError ? 48 : 0
         let scopeHeight: CGFloat = hasScopeBar ? 28 : 0
         let originalHeight: CGFloat = hasOriginalPreview ? 24 : 0
