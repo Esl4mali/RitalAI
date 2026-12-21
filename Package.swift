@@ -2,23 +2,23 @@
 import PackageDescription
 
 let package = Package(
-    name: "AuraAI",
+    name: "RitalAI",
     platforms: [
         .macOS(.v14)
     ],
     products: [
         .library(
-            name: "AuraAICore",
-            targets: ["AuraAICore"]
+            name: "RitalAICore",
+            targets: ["RitalAICore"]
         ),
         .executable(
-            name: "AuraAI",
-            targets: ["AuraAI"]
+            name: "RitalAI",
+            targets: ["RitalAI"]
         )
     ],
     targets: [
         .target(
-            name: "AuraAICore",
+            name: "RitalAICore",
             dependencies: [],
             linkerSettings: [
                 .linkedFramework("Foundation"),
@@ -27,8 +27,8 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "AuraAI",
-            dependencies: ["AuraAICore"],
+            name: "RitalAI",
+            dependencies: ["RitalAICore"],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
@@ -43,8 +43,8 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "AuraAITests",
-            dependencies: ["AuraAICore"]
+            name: "RitalAITests",
+            dependencies: ["RitalAICore"]
         )
     ]
 )

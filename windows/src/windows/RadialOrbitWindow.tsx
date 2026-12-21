@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { AuraShimmer, AutoDirText, ObsidianSurface } from "../components/AuraChrome";
-import { ExpressiveServiceIcon } from "../components/ExpressiveServiceIcon";
+import { ServiceTileGrid, ServiceTileItem } from "../components/ServiceTileGrid";
 import { RitalLogo } from "../components/RitalLogo";
 import { SmartLanguagePicker } from "../components/SmartLanguagePicker";
 import { TranslationEngineIcon } from "../components/TranslationEngineIcon";
@@ -71,7 +71,6 @@ export const RadialOrbitWindow: React.FC = () => {
   const [isStreaming, setIsStreaming] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [showEngineMenu, setShowEngineMenu] = useState(false);
   const [showLanguageMenu, setShowLanguageMenu] = useState(false);
   const [isPinned, setIsPinned] = useState(false);
@@ -159,19 +158,24 @@ export const RadialOrbitWindow: React.FC = () => {
   }, []);
 
   const scale = Math.min(Math.max(settings.radialPopupScale || 1, 0.75), 1.35);
-  const orbitRadius = Math.round(78 * scale);
-  const coreSize = Math.round(58 * scale);
-  const satSize = Math.round(44 * scale);
-  const discSize = Math.round(216 * scale);
+  const trayWidth = Math.round(448 * scale);
 
-  // Dynamically resize transparent OS window so it stays tight in orbit mode
+  // Dynamically resize transparent OS window so it stays tight around the rounded tile tray
   // and expands smoothly up to 7 lines for results (no clipping, no giant empty box)
   useEffect(() => {
     if (mode === "orbit") {
-      const sz = Math.round(discSize + 52);
-      void resizeRadialWindow(sz, sz + 26);
+      const w = Math.max(384, trayWidth + 24);
+      const h = Math.round(188 * scale) + 20;
+      void resizeRadialWindow(w, h);
     } else if (mode === "more") {
-      void resizeRadialWindow(408, 360 + (settings.externalExtensions?.length ? 48 : 0));
+      const disabled = new Set(settings.disabledServices ?? []);
+      const base = settings.serviceOrder?.length ? settings.serviceOrder : ALL_SERVICES;
+      const enabledCount = base.filter((a) => !disabled.has(a)).length || ALL_SERVICES.length;
+      const extCount = settings.externalExtensions?.filter((e) => e.isEnabled).length ?? 0;
+      const totalTiles = enabledCount + 2 + extCount;
+      const rows = Math.max(2, Math.ceil(totalTiles / 5));
+      const h = 68 + rows * 76 + 28;
+      void resizeRadialWindow(472, Math.min(540, h));
     } else {
       const text = outputText || dictResult?.summaryText || "";
       const cardW = text.length > 320 ? 488 : text.length > 130 ? 440 : 412;
@@ -185,7 +189,7 @@ export const RadialOrbitWindow: React.FC = () => {
       const originalH = isTranslateResult && sourceText.trim() ? 30 : 0;
       void resizeRadialWindow(cardW + 20, Math.min(540, 128 + originalH + bodyH + extraDropdown));
     }
-  }, [mode, discSize, outputText, dictResult, showLanguageMenu, showEngineMenu, isTranslateResult, sourceText, settings.externalExtensions]);
+  }, [mode, scale, trayWidth, outputText, dictResult, showLanguageMenu, showEngineMenu, isTranslateResult, sourceText, settings.externalExtensions, settings.disabledServices, settings.serviceOrder]);
 
   const runTranslateWithEngine = async (engine: TranslationEngine, langOverride?: TranslationLanguage) => {
     const targetLang = langOverride ?? activeTargetLang ?? settings.defaultTranslateTarget;
@@ -369,29 +373,82 @@ export const RadialOrbitWindow: React.FC = () => {
 
   const serviceTitle = (a: WritingAction) => settings.customServiceTitles?.[a]?.trim() || t.actions[a];
 
-  const satellites = useMemo(() => {
-    const contextual = smartCtx
-      ? { id: "smart", label: t.actions.smartConverter, onClick: runSmartCard }
-      : { id: "dictionary", label: t.actions.dictionary, onClick: runDictionaryLookup };
-    const topThree = orderedEnabledServices.filter((a) => a !== "translate").slice(0, 3);
-    const angles = [-90, -18, 54];
-    const items: { id: string; label: string; angle: number; onClick: () => void }[] = topThree.map((action, idx) => ({
+  const popupTiles: ServiceTileItem[] = useMemo(() => {
+    const items: ServiceTileItem[] = orderedEnabledServices.slice(0, 8).map((action) => ({
       id: action,
       label: serviceTitle(action),
-      angle: angles[idx],
+      iconId: action,
       onClick: () => {
-        void executeAiAction(action);
+        if (action === "translate") {
+          void runTranslateWithEngine(settings.translationEngine);
+        } else {
+          void executeAiAction(action);
+        }
       },
     }));
-    items.push({ ...contextual, angle: 126 });
-    items.push({ id: "more", label: t.actions.more, angle: 198, onClick: () => setMode("more") });
-    return items;
+
+    items.push(
+      smartCtx
+        ? {
+            id: "smart",
+            label: t.actions.smartConverter,
+            iconId: "smart",
+            isSmart: true,
+            onClick: runSmartCard,
+          }
+        : {
+            id: "dictionary",
+            label: t.actions.dictionary,
+            iconId: "dictionary",
+            onClick: runDictionaryLookup,
+          }
+    );
+
+    items.push({
+      id: "more",
+      label: t.actions.more,
+      iconId: "more",
+      onClick: () => setMode("more"),
+    });
+
+    return items.slice(0, 10);
   }, [smartCtx, settings, sourceText, t, orderedEnabledServices]);
 
-  const hoveredLabel =
-    hoveredId === "translate"
-      ? t.actions.translate
-      : satellites.find((s) => s.id === hoveredId)?.label ?? null;
+  const moreTiles: ServiceTileItem[] = useMemo(() => {
+    const items: ServiceTileItem[] = orderedEnabledServices.map((action) => ({
+      id: action,
+      label: serviceTitle(action),
+      iconId: action,
+      onClick: () => {
+        if (action === "translate") {
+          void runTranslateWithEngine(settings.translationEngine);
+        } else {
+          void executeAiAction(action);
+        }
+      },
+    }));
+    items.push({
+      id: "dictionary",
+      label: t.actions.dictionary,
+      iconId: "dictionary",
+      onClick: runDictionaryLookup,
+    });
+    items.push({
+      id: "wikipedia",
+      label: t.actions.wikipedia,
+      iconId: "wikipedia",
+      onClick: runWikiLookup,
+    });
+    for (const ext of (settings.externalExtensions ?? []).filter((e) => e.isEnabled)) {
+      items.push({
+        id: `ext-${ext.id}`,
+        label: ext.name,
+        customIcon: <ExternalLink size={18} strokeWidth={1.85} />,
+        onClick: () => runExternalExt(ext),
+      });
+    }
+    return items;
+  }, [orderedEnabledServices, settings, sourceText, t]);
 
   return (
     <div className="w-screen h-screen flex items-center justify-center bg-transparent p-2">
@@ -399,114 +456,37 @@ export const RadialOrbitWindow: React.FC = () => {
         {mode === "orbit" && (
           <motion.div
             key="orbit"
-            initial={{ opacity: 0, scale: 0.72 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.85 }}
-            transition={{ type: "spring", stiffness: 420, damping: 28 }}
-            className="relative flex flex-col items-center justify-center"
-            style={{ width: discSize + 30, height: discSize + 44 }}
+            initial={{ opacity: 0, scale: 0.92, y: 6 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.94, y: 4 }}
+            transition={{ type: "spring", stiffness: 440, damping: 28 }}
+            className="rounded-[20px] p-2.5 shadow-2xl border"
+            style={{
+              width: trayWidth,
+              background: "var(--tile-tray-bg)",
+              borderColor: "var(--surface-border)",
+              backdropFilter: "blur(24px) saturate(160%)",
+            }}
           >
-            {/* Outer subtle translucent orbit disc */}
-            <div
-              className="obsidian-surface relative rounded-full shadow-2xl flex items-center justify-center"
-              style={{ width: discSize, height: discSize }}
-            >
-              <div
-                className="absolute rounded-full pointer-events-none opacity-25"
-                style={{
-                  inset: 14,
-                  border: `1px dashed ${primaryHex}`,
-                }}
-              />
-
-              {/* Center Translate Core */}
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.09 }}
-                whileTap={{ scale: 0.94 }}
-                onMouseEnter={() => setHoveredId("translate")}
-                onMouseLeave={() => setHoveredId(null)}
-                onClick={() => runTranslateWithEngine(settings.translationEngine)}
-                className="relative z-20 rounded-full flex items-center justify-center text-white border-0 cursor-pointer shadow-lg"
-                style={{
-                  width: coreSize,
-                  height: coreSize,
-                  background: `linear-gradient(135deg, ${primaryHex}, ${secondaryHex})`,
-                  boxShadow: `0 8px 24px ${primaryHex}55`,
-                }}
-                title={t.actions.translate}
-              >
-                <ExpressiveServiceIcon id="translate" size={Math.round(22 * scale)} />
-              </motion.button>
-
-              {/* Orbiting Satellites */}
-              {satellites.map((sat, i) => {
-                const rad = (sat.angle * Math.PI) / 180;
-                const x = Math.cos(rad) * orbitRadius;
-                const y = Math.sin(rad) * orbitRadius;
-                return (
-                  <motion.button
-                    key={sat.id}
-                    type="button"
-                    initial={{ opacity: 0, scale: 0.4, x: 0, y: 0 }}
-                    animate={{ opacity: 1, scale: 1, x, y }}
-                    transition={{ delay: i * 0.03, type: "spring", stiffness: 450, damping: 24 }}
-                    whileHover={{ scale: 1.16 }}
-                    whileTap={{ scale: 0.92 }}
-                    onMouseEnter={() => setHoveredId(sat.id)}
-                    onMouseLeave={() => setHoveredId(null)}
-                    onClick={sat.onClick}
-                    className="absolute z-10 rounded-full obsidian-card flex items-center justify-center cursor-pointer text-[var(--text-primary)] shadow-md"
-                    style={{
-                      width: satSize,
-                      height: satSize,
-                    }}
-                    title={sat.label}
-                  >
-                    <ExpressiveServiceIcon id={sat.id} size={Math.round(18 * scale)} />
-                  </motion.button>
-                );
-              })}
-
-              {/* Small Dismiss X pill at bottom */}
-              <button
-                type="button"
-                onClick={() => hideCurrentWindow("radial")}
-                className="absolute -bottom-3 w-6 h-6 rounded-full obsidian-surface flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                title={t.common.close}
-              >
-                <X size={12} />
-              </button>
-            </div>
-
-            {/* Dynamic Tooltip Label */}
-            <div className="h-6 mt-5 flex items-center justify-center">
-              <AnimatePresence>
-                {hoveredLabel && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: 4 }}
-                    className="px-3 py-1 rounded-full obsidian-surface text-xs font-medium shadow-lg"
-                  >
-                    {hoveredLabel}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
+            <ServiceTileGrid items={popupTiles} columns={5} accentColor={primaryHex} />
           </motion.div>
         )}
 
         {mode === "more" && (
           <motion.div
             key="more"
-            initial={{ opacity: 0, scale: 0.88, y: 8 }}
+            initial={{ opacity: 0, scale: 0.92, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.92 }}
-            className="w-[380px] max-h-[450px]"
+            exit={{ opacity: 0, scale: 0.94 }}
+            transition={{ type: "spring", stiffness: 430, damping: 28 }}
+            className="w-[450px] max-h-[510px] rounded-[20px] p-3 shadow-2xl border flex flex-col gap-2.5"
+            style={{
+              background: "var(--tile-tray-bg)",
+              borderColor: "var(--surface-border)",
+              backdropFilter: "blur(24px) saturate(160%)",
+            }}
           >
-            <ObsidianSurface className="p-4 flex flex-col gap-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between px-0.5">
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -536,54 +516,7 @@ export const RadialOrbitWindow: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                {orderedEnabledServices.map((action) => (
-                  <button
-                    key={action}
-                    type="button"
-                    onClick={() =>
-                      action === "translate" ? runTranslateWithEngine(settings.translationEngine) : executeAiAction(action)
-                    }
-                    className="obsidian-card px-3 py-2 rounded-xl flex items-center gap-2 text-xs font-medium cursor-pointer transition"
-                  >
-                    <ExpressiveServiceIcon id={action} size={15} />
-                    <span>{serviceTitle(action)}</span>
-                  </button>
-                ))}
-              </div>
-
-              <div className="border-t border-[var(--surface-border)] pt-2.5 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={runDictionaryLookup}
-                  className="obsidian-card px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer"
-                >
-                  <ExpressiveServiceIcon id="dictionary" size={14} />
-                  {t.actions.dictionary}
-                </button>
-                <button
-                  type="button"
-                  onClick={runWikiLookup}
-                  className="obsidian-card px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer"
-                >
-                  <ExpressiveServiceIcon id="wikipedia" size={14} />
-                  {t.actions.wikipedia}
-                </button>
-                {settings.externalExtensions
-                  .filter((e) => e.isEnabled)
-                  .map((ext) => (
-                    <button
-                      key={ext.id}
-                      type="button"
-                      onClick={() => runExternalExt(ext)}
-                      className="obsidian-card px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <ExternalLink size={12} />
-                      {ext.name}
-                    </button>
-                  ))}
-              </div>
-            </ObsidianSurface>
+              <ServiceTileGrid items={moreTiles} columns={5} accentColor={primaryHex} />
           </motion.div>
         )}
 

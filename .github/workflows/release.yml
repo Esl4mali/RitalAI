@@ -37,7 +37,7 @@ jobs:
       - name: Install frontend dependencies & build
         working-directory: windows
         run: |
-          npm ci || npm install
+          npm ci
           npm run build
       - name: Build Tauri v2 installers (.exe / .msi)
         working-directory: windows

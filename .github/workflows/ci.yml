@@ -14,12 +14,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build release binary
         run: swift build -c release
-      - name: Run core sanity tests
-        run: |
-          TEST_DIR="$(mktemp -d)"
-          CORE_SRCS=$(find Sources/AuraAICore -name '*.swift' | sort)
-          swiftc -parse-as-library -framework Foundation -framework NaturalLanguage -framework Security \
-            $CORE_SRCS Tests/AuraAITests/*.swift -o "$TEST_DIR/core-tests" || echo "Skipping XCTest bundle in CLT mode"
+      - name: Run core unit tests
+        run: swift test
 
   windows:
     name: Build & Test Windows (Tauri v2)
@@ -35,7 +31,7 @@ jobs:
       - name: Install frontend dependencies & build
         working-directory: windows
         run: |
-          npm ci || npm install
+          npm ci
           npm run build
       - name: Run Rust unit tests & cargo check
         working-directory: windows/src-tauri
