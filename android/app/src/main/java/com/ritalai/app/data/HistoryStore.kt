@@ -1,0 +1,88 @@
+package com.ritalai.app.data
+
+import android.content.Context
+import com.ritalai.app.core.model.HistoryItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+class HistoryStore(context: Context) {
+    private val file = File(context.filesDir, "rital_history.json")
+    private val maxItems = 200
+
+    private val _items = MutableStateFlow<List<HistoryItem>>(emptyList())
+    val items: StateFlow<List<HistoryItem>> = _items.asStateFlow()
+
+    init {
+        _items.value = loadSync()
+    }
+
+    private fun loadSync(): List<HistoryItem> {
+        if (!file.exists()) return emptyList()
+        return try {
+            val arr = JSONArray(file.readText())
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        HistoryItem(
+                            id = o.optString("id"),
+                            actionRaw = o.optString("actionRaw"),
+                            inputText = o.optString("inputText"),
+                            outputText = o.optString("outputText"),
+                            engineLabel = o.optString("engineLabel", ""),
+                            targetLanguageRaw = o.optString("targetLanguageRaw", "").ifEmpty { null },
+                            createdAtEpochMs = o.optLong("createdAtEpochMs", 0L),
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private suspend fun persist(list: List<HistoryItem>) = withContext(Dispatchers.IO) {
+        val arr = JSONArray()
+        for (item in list) {
+            arr.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("actionRaw", item.actionRaw)
+                    .put("inputText", item.inputText)
+                    .put("outputText", item.outputText)
+                    .put("engineLabel", item.engineLabel)
+                    .put("targetLanguageRaw", item.targetLanguageRaw ?: "")
+                    .put("createdAtEpochMs", item.createdAtEpochMs)
+            )
+        }
+        file.writeText(arr.toString())
+    }
+
+    suspend fun add(item: HistoryItem) {
+        if (item.inputText.isBlank() || item.outputText.isBlank()) return
+        val updated = (listOf(item) + _items.value.filterNot {
+            it.inputText == item.inputText && it.outputText == item.outputText && it.actionRaw == item.actionRaw
+        }).take(maxItems)
+        _items.value = updated
+        persist(updated)
+    }
+
+    suspend fun delete(id: String) {
+        val updated = _items.value.filterNot { it.id == id }
+        _items.value = updated
+        persist(updated)
+    }
+
+    suspend fun clear() {
+        _items.value = emptyList()
+        withContext(Dispatchers.IO) {
+            if (file.exists()) file.delete()
+        }
+    }
+}

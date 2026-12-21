@@ -1,0 +1,214 @@
+package com.ritalai.app.core
+
+import com.ritalai.app.core.model.AIProvider
+import com.ritalai.app.core.model.AppLanguage
+import com.ritalai.app.core.model.ChatMessage
+import com.ritalai.app.core.model.LanguageDetector
+import com.ritalai.app.core.model.SSEStyle
+import com.ritalai.app.core.model.SmartContextKind
+import com.ritalai.app.core.model.TextDirection
+import com.ritalai.app.core.model.TranslationLanguage
+import com.ritalai.app.core.model.WritingAction
+import com.ritalai.app.core.service.AIRequestBuilder
+import com.ritalai.app.core.service.AIRequestException
+import com.ritalai.app.core.service.FreeTranslationService
+import com.ritalai.app.core.service.ModelCatalogService
+import com.ritalai.app.core.service.PromptBuilder
+import com.ritalai.app.core.service.SSEParseResult
+import com.ritalai.app.core.service.SSEParser
+import com.ritalai.app.core.service.SemVerComparator
+import com.ritalai.app.core.service.SmartContextDetector
+import com.ritalai.app.core.service.UpdateService
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CoreServicesTest {
+
+    @Test
+    fun languageDetector_handlesArabicAndEnglish() {
+        assertTrue(LanguageDetector.containsMostlyArabic("مرحباً بالعالم"))
+        assertFalse(LanguageDetector.containsMostlyArabic("Hello world"))
+        assertEquals(TextDirection.RTL, LanguageDetector.writingDirection("السلام عليكم", AppLanguage.ENGLISH))
+        assertEquals(TextDirection.LTR, LanguageDetector.writingDirection("Good morning", AppLanguage.ARABIC))
+    }
+
+    @Test
+    fun promptBuilder_translateAutoAndCustomInstruction() {
+        val enToAr = PromptBuilder.build(
+            action = WritingAction.TRANSLATE,
+            inputText = "Hello world",
+            targetLanguage = TranslationLanguage.AUTO,
+        )
+        assertTrue(enToAr.systemPrompt.contains("Arabic"))
+
+        val arToEn = PromptBuilder.build(
+            action = WritingAction.TRANSLATE,
+            inputText = "مرحباً",
+            targetLanguage = TranslationLanguage.AUTO,
+        )
+        assertTrue(arToEn.systemPrompt.contains("English"))
+
+        val custom = PromptBuilder.build(
+            action = WritingAction.TRANSLATE,
+            inputText = "Hi",
+            targetLanguage = TranslationLanguage.FRENCH,
+            customInstruction = "Translate formally into {language}.",
+        )
+        assertEquals("Translate formally into French.", custom.systemPrompt)
+    }
+
+    @Test(expected = AIRequestException.MissingAPIKey::class)
+    fun aiRequestBuilder_rejectsMissingKeyForCloudProvider() {
+        AIRequestBuilder.makeStreamingRequest(
+            provider = AIProvider.OPENAI,
+            model = "gpt-4.1-mini",
+            apiKey = "",
+            baseURL = AIProvider.OPENAI.defaultBaseURL,
+            systemPrompt = "sys",
+            messages = listOf(ChatMessage(role = ChatMessage.Role.USER, text = "hi")),
+        )
+    }
+
+    @Test
+    fun aiRequestBuilder_setsExpectedHeaders() {
+        val gemini = AIRequestBuilder.makeStreamingRequest(
+            provider = AIProvider.GEMINI,
+            model = "gemini-2.5-flash",
+            apiKey = "test-key",
+            baseURL = AIProvider.GEMINI.defaultBaseURL,
+            systemPrompt = "Translate",
+            messages = listOf(ChatMessage(role = ChatMessage.Role.USER, text = "hello")),
+            isFastTask = true,
+        )
+        assertEquals("test-key", gemini.header("x-goog-api-key"))
+        assertTrue(gemini.url.toString().contains("streamGenerateContent?alt=sse"))
+
+        val or = AIRequestBuilder.makeStreamingRequest(
+            provider = AIProvider.OPENROUTER,
+            model = "google/gemini-2.0-flash-exp:free",
+            apiKey = "or-key",
+            baseURL = AIProvider.OPENROUTER.defaultBaseURL,
+            systemPrompt = "",
+            messages = listOf(ChatMessage(role = ChatMessage.Role.USER, text = "hi")),
+        )
+        assertEquals("Bearer or-key", or.header("Authorization"))
+        assertEquals("RitalAI-Android", or.header("X-Title"))
+
+        val claude = AIRequestBuilder.makeStreamingRequest(
+            provider = AIProvider.ANTHROPIC,
+            model = "claude-haiku-4-5",
+            apiKey = "ant-key",
+            baseURL = AIProvider.ANTHROPIC.defaultBaseURL,
+            systemPrompt = "sys",
+            messages = listOf(ChatMessage(role = ChatMessage.Role.USER, text = "hi")),
+        )
+        assertEquals("ant-key", claude.header("x-api-key"))
+        assertEquals("2023-06-01", claude.header("anthropic-version"))
+    }
+
+    @Test
+    fun sseParser_parsesAllThreeStyles() {
+        assertEquals(
+            SSEParseResult.Delta("Hi"),
+            SSEParser.parseLine("""data: {"choices":[{"delta":{"content":"Hi"}}]}""", SSEStyle.OPENAI_COMPATIBLE),
+        )
+        assertEquals(
+            SSEParseResult.Done,
+            SSEParser.parseLine("data: [DONE]", SSEStyle.OPENAI_COMPATIBLE),
+        )
+        assertEquals(
+            SSEParseResult.Delta("مرحباً"),
+            SSEParser.parseLine("""data: {"candidates":[{"content":{"parts":[{"text":"مرحباً"}]}}]}""", SSEStyle.GEMINI),
+        )
+        assertEquals(
+            SSEParseResult.Delta("Hey"),
+            SSEParser.parseLine("""data: {"type":"content_block_delta","delta":{"text":"Hey"}}""", SSEStyle.ANTHROPIC),
+        )
+        assertEquals(
+            SSEParseResult.Done,
+            SSEParser.parseLine("""data: {"type":"message_stop"}""", SSEStyle.ANTHROPIC),
+        )
+    }
+
+    @Test
+    fun freeTranslationParsers_handleExpectedShapes() {
+        assertEquals("مرحباً", FreeTranslationService.parseGoogleClients5Response("""[["مرحباً","en"]]"""))
+        assertEquals("Hello world", FreeTranslationService.parseGoogleGTXResponse("""[[["Hello ","مرحبا"],["world","عالم"]]]"""))
+        assertEquals(
+            """It's "good" & fast""",
+            FreeTranslationService.parseMyMemoryResponse("""{"responseStatus":200,"responseData":{"translatedText":"It&#39;s &quot;good&quot; &amp; fast"}}"""),
+        )
+        assertEquals("Bonjour", FreeTranslationService.parseLibreTranslateResponse("""{"translatedText":"Bonjour"}"""))
+
+        val chunks = FreeTranslationService.chunkText("word ".repeat(200), maxLength = 120)
+        assertTrue(chunks.size > 1)
+        assertTrue(chunks.all { it.length <= 120 })
+    }
+
+    @Test
+    fun smartContextDetector_detectsConvertersAndIgnoresDates() {
+        val hex = SmartContextDetector.detect("#22d3ee", AppLanguage.ENGLISH)
+        assertTrue(hex?.kind is SmartContextKind.HexColor)
+
+        val temp = SmartContextDetector.detect("100 C", AppLanguage.ARABIC)
+        assertEquals("100°C = 212°F", temp?.formattedResult)
+
+        val unit = SmartContextDetector.detect("10 km", AppLanguage.ENGLISH)
+        assertNotNull(unit)
+
+        val curr = SmartContextDetector.detect("$100", AppLanguage.ARABIC)
+        assertTrue(curr?.kind is SmartContextKind.Currency)
+
+        val math = SmartContextDetector.detect("(12 + 8) * 3", AppLanguage.ARABIC)
+        assertEquals("60", math?.formattedResult)
+
+        val json = SmartContextDetector.detect("""{"a":1,"b":2}""", AppLanguage.ENGLISH)
+        assertTrue(json?.kind is SmartContextKind.FormattedJSON)
+
+        assertNull(SmartContextDetector.detect("2026-12-22", AppLanguage.ENGLISH))
+        assertNull(SmartContextDetector.detect("-42", AppLanguage.ENGLISH))
+    }
+
+    @Test
+    fun modelCatalog_filtersAndRanksModels() {
+        val raw = """
+            {"models":[
+              {"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]},
+              {"name":"models/gemini-2.5-flash","displayName":"Gemini 2.5 Flash","supportedGenerationMethods":["generateContent"]},
+              {"name":"models/gemini-4-neon","displayName":"Gemini 4 Neon","supportedGenerationMethods":["generateContent"]}
+            ]}
+        """.trimIndent()
+        val parsed = ModelCatalogService.parseModelsResponse(raw, AIProvider.GEMINI)
+        assertEquals(2, parsed.size)
+        assertEquals("gemini-4-neon", parsed.first().id)
+        assertEquals("gemini-4-neon", ModelCatalogService.selectBestFreeModel(AIProvider.GEMINI, parsed))
+    }
+
+    @Test
+    fun updateService_comparesSemVerAndExtractsApkAsset() {
+        assertTrue(SemVerComparator.isNewer("v1.0.4", "1.0.3"))
+        assertFalse(SemVerComparator.isNewer("1.0.3", "1.0.3"))
+        assertFalse(SemVerComparator.isNewer("1.0.2", "1.0.3"))
+
+        val json = """
+            {
+              "tag_name": "v1.0.4",
+              "name": "RitalAI 1.0.4",
+              "body": "Android release",
+              "html_url": "https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.4",
+              "assets": [
+                {"name": "RitalAI-1.0.4.dmg", "browser_download_url": "https://example.com/a.dmg"},
+                {"name": "RitalAI-1.0.4.apk", "browser_download_url": "https://example.com/a.apk"}
+              ]
+            }
+        """.trimIndent()
+        val info = UpdateService.parseReleaseJSON(json)
+        assertEquals("1.0.4", info.version)
+        assertEquals("https://example.com/a.apk", info.apkDownloadUrl)
+        assertEquals("RitalAI-1.0.4.apk", info.apkFileName)
+    }
+}

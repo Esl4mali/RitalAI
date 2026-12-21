@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">RitalAI</string>
+    <string name="process_text_label">RitalAI</string>
+    <string name="tile_label">RitalAI</string>
+</resources>

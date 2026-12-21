@@ -1,0 +1,271 @@
+package com.ritalai.app.core.service
+
+import com.ritalai.app.core.model.AIProvider
+import com.ritalai.app.core.model.ChatMessage
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+
+sealed class AIRequestException(message: String) : Exception(message) {
+    class InvalidURL(url: String) : AIRequestException("Invalid API URL: $url")
+    class MissingAPIKey(val provider: AIProvider) : AIRequestException("Missing API key for ${provider.displayName}")
+}
+
+object AIRequestBuilder {
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    fun makeStreamingRequest(
+        provider: AIProvider,
+        model: String,
+        apiKey: String,
+        baseURL: String,
+        systemPrompt: String,
+        messages: List<ChatMessage>,
+        stream: Boolean = true,
+        isFastTask: Boolean = false,
+        omitThinkingConfig: Boolean = false,
+    ): Request {
+        val trimmedKey = apiKey.trim()
+        if (provider.requiresAPIKey && trimmedKey.isEmpty()) {
+            throw AIRequestException.MissingAPIKey(provider)
+        }
+        val normalizedBase = baseURL.trim().trimEnd('/')
+        if (normalizedBase.isEmpty() || !normalizedBase.startsWith("http")) {
+            throw AIRequestException.InvalidURL(normalizedBase)
+        }
+
+        return when (provider) {
+            AIProvider.GEMINI -> buildGeminiRequest(
+                baseURL = normalizedBase,
+                model = model,
+                apiKey = trimmedKey,
+                systemPrompt = systemPrompt,
+                messages = messages,
+                stream = stream,
+                isFastTask = isFastTask,
+                omitThinkingConfig = omitThinkingConfig,
+            )
+
+            AIProvider.ANTHROPIC -> buildAnthropicRequest(
+                baseURL = normalizedBase,
+                model = model,
+                apiKey = trimmedKey,
+                systemPrompt = systemPrompt,
+                messages = messages,
+                stream = stream,
+            )
+
+            else -> buildOpenAICompatibleRequest(
+                provider = provider,
+                baseURL = normalizedBase,
+                model = model,
+                apiKey = trimmedKey,
+                systemPrompt = systemPrompt,
+                messages = messages,
+                stream = stream,
+                isFastTask = isFastTask,
+            )
+        }
+    }
+
+    private fun buildGeminiRequest(
+        baseURL: String,
+        model: String,
+        apiKey: String,
+        systemPrompt: String,
+        messages: List<ChatMessage>,
+        stream: Boolean,
+        isFastTask: Boolean,
+        omitThinkingConfig: Boolean,
+    ): Request {
+        val cleanModel = model.removePrefix("models/")
+        val endpoint = if (stream) {
+            "$baseURL/models/$cleanModel:streamGenerateContent?alt=sse"
+        } else {
+            "$baseURL/models/$cleanModel:generateContent"
+        }
+
+        val contents = JSONArray()
+        for (msg in messages) {
+            val parts = JSONArray()
+            if (!msg.imageBase64.isNullOrEmpty()) {
+                parts.put(
+                    JSONObject().put(
+                        "inline_data",
+                        JSONObject()
+                            .put("mime_type", msg.imageMimeType ?: "image/jpeg")
+                            .put("data", msg.imageBase64),
+                    )
+                )
+            }
+            if (msg.text.isNotEmpty()) {
+                parts.put(JSONObject().put("text", msg.text))
+            }
+            contents.put(
+                JSONObject()
+                    .put("role", if (msg.role == ChatMessage.Role.ASSISTANT) "model" else "user")
+                    .put("parts", parts)
+            )
+        }
+
+        val body = JSONObject().put("contents", contents)
+        if (systemPrompt.isNotBlank()) {
+            body.put(
+                "system_instruction",
+                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
+            )
+        }
+        if (isFastTask) {
+            val genConfig = JSONObject().put("temperature", 0.1)
+            val lower = cleanModel.lowercase()
+            if (!omitThinkingConfig && !lower.startsWith("gemma")) {
+                when {
+                    lower.startsWith("gemini-2.5-flash") -> {
+                        genConfig.put(
+                            "thinkingConfig",
+                            JSONObject()
+                                .put("thinkingBudget", 0)
+                                .put("includeThoughts", false)
+                        )
+                    }
+
+                    lower.startsWith("gemini-3") || lower.startsWith("gemini-4") || lower.contains("-latest") -> {
+                        genConfig.put(
+                            "thinkingConfig",
+                            JSONObject()
+                                .put("thinkingLevel", "MINIMAL")
+                                .put("includeThoughts", false)
+                        )
+                    }
+                }
+            }
+            body.put("generationConfig", genConfig)
+        }
+
+        return Request.Builder()
+            .url(endpoint)
+            .header("Content-Type", "application/json")
+            .header("x-goog-api-key", apiKey)
+            .post(body.toString().toRequestBody(jsonMediaType))
+            .build()
+    }
+
+    private fun buildOpenAICompatibleRequest(
+        provider: AIProvider,
+        baseURL: String,
+        model: String,
+        apiKey: String,
+        systemPrompt: String,
+        messages: List<ChatMessage>,
+        stream: Boolean,
+        isFastTask: Boolean,
+    ): Request {
+        val endpoint = "$baseURL/chat/completions"
+        val payloadMessages = JSONArray()
+        if (systemPrompt.isNotBlank()) {
+            payloadMessages.put(
+                JSONObject()
+                    .put("role", "system")
+                    .put("content", systemPrompt)
+            )
+        }
+
+        for (msg in messages) {
+            val role = msg.role.wireValue
+            if (!msg.imageBase64.isNullOrEmpty()) {
+                val mime = msg.imageMimeType ?: "image/jpeg"
+                val contentParts = JSONArray()
+                if (msg.text.isNotEmpty()) {
+                    contentParts.put(JSONObject().put("type", "text").put("text", msg.text))
+                }
+                contentParts.put(
+                    JSONObject()
+                        .put("type", "image_url")
+                        .put("image_url", JSONObject().put("url", "data:$mime;base64,${msg.imageBase64}"))
+                )
+                payloadMessages.put(JSONObject().put("role", role).put("content", contentParts))
+            } else {
+                payloadMessages.put(JSONObject().put("role", role).put("content", msg.text))
+            }
+        }
+
+        val body = JSONObject()
+            .put("model", model)
+            .put("messages", payloadMessages)
+            .put("stream", stream)
+
+        if (isFastTask) {
+            val lower = model.lowercase()
+            if (!lower.startsWith("o1") && !lower.startsWith("o3") && !lower.startsWith("o4")) {
+                body.put("temperature", 0.1)
+            }
+        }
+
+        val builder = Request.Builder()
+            .url(endpoint)
+            .header("Content-Type", "application/json")
+            .post(body.toString().toRequestBody(jsonMediaType))
+
+        if (apiKey.isNotEmpty()) {
+            builder.header("Authorization", "Bearer $apiKey")
+        }
+        if (provider == AIProvider.OPENROUTER) {
+            builder.header("X-Title", "RitalAI-Android")
+        }
+        return builder.build()
+    }
+
+    private fun buildAnthropicRequest(
+        baseURL: String,
+        model: String,
+        apiKey: String,
+        systemPrompt: String,
+        messages: List<ChatMessage>,
+        stream: Boolean,
+    ): Request {
+        val endpoint = "$baseURL/messages"
+        val payloadMessages = JSONArray()
+        for (msg in messages) {
+            val role = msg.role.wireValue
+            if (!msg.imageBase64.isNullOrEmpty()) {
+                val contentBlocks = JSONArray().put(
+                    JSONObject()
+                        .put("type", "image")
+                        .put(
+                            "source",
+                            JSONObject()
+                                .put("type", "base64")
+                                .put("media_type", msg.imageMimeType ?: "image/jpeg")
+                                .put("data", msg.imageBase64)
+                        )
+                )
+                if (msg.text.isNotEmpty()) {
+                    contentBlocks.put(JSONObject().put("type", "text").put("text", msg.text))
+                }
+                payloadMessages.put(JSONObject().put("role", role).put("content", contentBlocks))
+            } else {
+                payloadMessages.put(JSONObject().put("role", role).put("content", msg.text))
+            }
+        }
+
+        val body = JSONObject()
+            .put("model", model)
+            .put("max_tokens", 4096)
+            .put("messages", payloadMessages)
+            .put("stream", stream)
+
+        if (systemPrompt.isNotBlank()) {
+            body.put("system", systemPrompt)
+        }
+
+        return Request.Builder()
+            .url(endpoint)
+            .header("Content-Type", "application/json")
+            .header("x-api-key", apiKey)
+            .header("anthropic-version", "2023-06-01")
+            .post(body.toString().toRequestBody(jsonMediaType))
+            .build()
+    }
+}

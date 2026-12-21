@@ -13,6 +13,14 @@ windows/dist/
 windows/src-tauri/target/
 windows/src-tauri/gen/
 
+# Android / Gradle build artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+
 # OS & local files
 .DS_Store
 .env
