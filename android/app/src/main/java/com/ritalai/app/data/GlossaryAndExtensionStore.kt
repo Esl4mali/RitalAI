@@ -22,55 +22,59 @@ class GlossaryAndExtensionStore(context: Context) {
     private val _extensions = MutableStateFlow(loadExtensions())
     val extensions: StateFlow<List<ExternalExtension>> = _extensions.asStateFlow()
 
-    private fun loadGlossaries(): List<CustomGlossaryEntry> = try {
-        if (!glossaryFile.exists()) return emptyList()
-        val arr = JSONArray(glossaryFile.readText())
-        buildList {
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val term = o.optString("term", "").trim()
-                val def = o.optString("definition", "").trim()
-                if (term.isEmpty() || def.isEmpty()) continue
-                add(
-                    CustomGlossaryEntry(
-                        id = o.optString("id").ifEmpty { java.util.UUID.randomUUID().toString() },
-                        term = term,
-                        definition = def,
-                        category = o.optString("category", "").ifEmpty { null },
-                        example = o.optString("example", "").ifEmpty { null },
+    private fun loadGlossaries(): List<CustomGlossaryEntry> {
+        return try {
+            if (!glossaryFile.exists()) return emptyList()
+            val arr = JSONArray(glossaryFile.readText())
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val term = o.optString("term", "").trim()
+                    val def = o.optString("definition", "").trim()
+                    if (term.isEmpty() || def.isEmpty()) continue
+                    add(
+                        CustomGlossaryEntry(
+                            id = o.optString("id").ifEmpty { java.util.UUID.randomUUID().toString() },
+                            term = term,
+                            definition = def,
+                            category = o.optString("category", "").ifEmpty { null },
+                            example = o.optString("example", "").ifEmpty { null },
+                        )
                     )
-                )
+                }
             }
+        } catch (_: Exception) {
+            emptyList()
         }
-    } catch (_: Exception) {
-        emptyList()
     }
 
-    private fun loadExtensions(): List<ExternalExtension> = try {
-        if (!extensionFile.exists()) return ExternalExtension.curatedDefaults
-        val arr = JSONArray(extensionFile.readText())
-        val parsed = buildList {
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val name = o.optString("name", "").trim()
-                val endpoint = o.optString("endpoint", "").trim()
-                if (name.isEmpty() || endpoint.isEmpty()) continue
-                add(
-                    ExternalExtension(
-                        id = o.optString("id").ifEmpty { java.util.UUID.randomUUID().toString() },
-                        name = name,
-                        subtitle = o.optString("subtitle", ""),
-                        kind = ExternalExtension.Kind.fromRaw(o.optString("kind")),
-                        endpoint = endpoint,
-                        jsonResponsePath = o.optString("jsonResponsePath", "").ifEmpty { null },
-                        isEnabled = o.optBoolean("isEnabled", true),
+    private fun loadExtensions(): List<ExternalExtension> {
+        return try {
+            if (!extensionFile.exists()) return ExternalExtension.curatedDefaults
+            val arr = JSONArray(extensionFile.readText())
+            val parsed = buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val name = o.optString("name", "").trim()
+                    val endpoint = o.optString("endpoint", "").trim()
+                    if (name.isEmpty() || endpoint.isEmpty()) continue
+                    add(
+                        ExternalExtension(
+                            id = o.optString("id").ifEmpty { java.util.UUID.randomUUID().toString() },
+                            name = name,
+                            subtitle = o.optString("subtitle", ""),
+                            kind = ExternalExtension.Kind.fromRaw(o.optString("kind")),
+                            endpoint = endpoint,
+                            jsonResponsePath = o.optString("jsonResponsePath", "").ifEmpty { null },
+                            isEnabled = o.optBoolean("isEnabled", true),
+                        )
                     )
-                )
+                }
             }
+            parsed.ifEmpty { ExternalExtension.curatedDefaults }
+        } catch (_: Exception) {
+            ExternalExtension.curatedDefaults
         }
-        parsed.ifEmpty { ExternalExtension.curatedDefaults }
-    } catch (_: Exception) {
-        ExternalExtension.curatedDefaults
     }
 
     suspend fun addGlossaryEntry(entry: CustomGlossaryEntry) {
