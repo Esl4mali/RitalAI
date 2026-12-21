@@ -69,7 +69,8 @@ struct AIRequestBuilderTests {
             messages: [ChatMessage(role: .user, text: "Hello")],
             isFastTask: true
         )
-        let g4Body = try #require(JSONSerialization.jsonObject(with: try #require(gem4Req.httpBody)) as? [String: Any])
+        let g4Data = try #require(gem4Req.httpBody)
+        let g4Body = try #require(try JSONSerialization.jsonObject(with: g4Data) as? [String: Any])
         let g4Cfg = try #require(g4Body["generationConfig"] as? [String: Any])
         let g4Think = try #require(g4Cfg["thinkingConfig"] as? [String: Any])
         #expect(g4Think["thinkingLevel"] as? String == "MINIMAL")
@@ -83,7 +84,8 @@ struct AIRequestBuilderTests {
             messages: [ChatMessage(role: .user, text: "Hello")],
             isFastTask: true
         )
-        let g25Body = try #require(JSONSerialization.jsonObject(with: try #require(gem25Req.httpBody)) as? [String: Any])
+        let g25Data = try #require(gem25Req.httpBody)
+        let g25Body = try #require(try JSONSerialization.jsonObject(with: g25Data) as? [String: Any])
         let g25Cfg = try #require(g25Body["generationConfig"] as? [String: Any])
         let g25Think = try #require(g25Cfg["thinkingConfig"] as? [String: Any])
         #expect(g25Think["thinkingBudget"] as? Int == 0)
@@ -97,7 +99,8 @@ struct AIRequestBuilderTests {
             messages: [ChatMessage(role: .user, text: "Hello")],
             isFastTask: true
         )
-        let oaiBody = try #require(JSONSerialization.jsonObject(with: try #require(oaiReq.httpBody)) as? [String: Any])
+        let oaiData = try #require(oaiReq.httpBody)
+        let oaiBody = try #require(try JSONSerialization.jsonObject(with: oaiData) as? [String: Any])
         #expect(oaiBody["temperature"] as? Double == 0.1)
     }
 }
