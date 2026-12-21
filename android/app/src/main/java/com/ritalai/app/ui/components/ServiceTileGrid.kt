@@ -154,12 +154,12 @@ private fun ServiceTile(
     )
 
     val shape = RoundedCornerShape(14.dp)
-    val bgBrush = if (isActive) {
-        Brush.verticalGradient(listOf(tint.copy(alpha = 0.28f), tint.copy(alpha = 0.14f)))
-    } else {
-        Brush.verticalGradient(
-            listOf(colors.surfaceElevated, colors.surface)
-        )
+    val isSolidTranslateActive = isActive && action == WritingAction.TRANSLATE
+    val translateActiveBlue = Color(0xFF1D84F5)
+    val bgBrush = when {
+        isSolidTranslateActive -> Brush.verticalGradient(listOf(translateActiveBlue, Color(0xFF1472E0)))
+        isActive -> Brush.verticalGradient(listOf(tint.copy(alpha = 0.28f), tint.copy(alpha = 0.14f)))
+        else -> Brush.verticalGradient(listOf(colors.surfaceElevated, colors.surface))
     }
 
     Box(
@@ -173,7 +173,11 @@ private fun ServiceTile(
             .background(bgBrush)
             .border(
                 width = if (isActive) 1.2.dp else 0.8.dp,
-                color = if (isActive) tint.copy(alpha = 0.75f) else colors.cardBorder,
+                color = when {
+                    isSolidTranslateActive -> Color(0xFF60A5FA).copy(alpha = 0.65f)
+                    isActive -> tint.copy(alpha = 0.75f)
+                    else -> colors.cardBorder
+                },
                 shape = shape,
             )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
@@ -189,12 +193,12 @@ private fun ServiceTile(
                     .size(30.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(
-                        if (action == WritingAction.TONE) {
-                            Brush.linearGradient(
+                        when {
+                            isSolidTranslateActive -> Brush.linearGradient(listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.08f)))
+                            action == WritingAction.TONE -> Brush.linearGradient(
                                 listOf(Color(0xFFEC4899), Color(0xFFF59E0B), Color(0xFF22D3EE))
                             )
-                        } else {
-                            Brush.linearGradient(listOf(tint.copy(alpha = 0.22f), tint.copy(alpha = 0.08f)))
+                            else -> Brush.linearGradient(listOf(tint.copy(alpha = 0.22f), tint.copy(alpha = 0.08f)))
                         }
                     ),
                 contentAlignment = Alignment.Center,
@@ -202,16 +206,20 @@ private fun ServiceTile(
                 Icon(
                     imageVector = actionIcon(action),
                     contentDescription = title,
-                    tint = if (action == WritingAction.TONE) Color.White else tint,
+                    tint = if (action == WritingAction.TONE || isSolidTranslateActive) Color.White else tint,
                     modifier = Modifier.size(18.dp),
                 )
             }
             Spacer(Modifier.height(5.dp))
             Text(
                 text = title,
-                color = if (isActive) colors.textPrimary else colors.textSecondary,
+                color = when {
+                    isSolidTranslateActive -> Color.White
+                    isActive -> colors.textPrimary
+                    else -> colors.textSecondary
+                },
                 fontSize = 10.5.sp,
-                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,

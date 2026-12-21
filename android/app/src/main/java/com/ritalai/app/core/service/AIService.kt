@@ -3,18 +3,30 @@ package com.ritalai.app.core.service
 import com.ritalai.app.core.model.AIProvider
 import com.ritalai.app.core.model.ChatMessage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 
 class AIServiceException(message: String) : Exception(message)
 
 class AIService(
     private val client: OkHttpClient = defaultClient(),
 ) {
+    @Volatile
+    private var activeCall: Call? = null
+
+    fun cancelCurrent() {
+        activeCall?.cancel()
+        activeCall = null
+    }
+
     fun stream(
         provider: AIProvider,
         model: String,
@@ -28,6 +40,8 @@ class AIService(
             streamOnce(provider, model, apiKey, baseURL, systemPrompt, messages, isFastTask, omitThinkingConfig = false) {
                 emit(it)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: AIServiceException) {
             val msg = e.message.orEmpty().lowercase()
             val retryGeminiWithoutThinking = provider == AIProvider.GEMINI &&
@@ -67,24 +81,34 @@ class AIService(
         )
 
         val call = client.newCall(request)
-        call.execute().use { response ->
-            val body = response.body ?: throw AIServiceException("Empty response body.")
-            if (!response.isSuccessful) {
-                val errBody = body.string()
-                throw AIServiceException(SSEParser.extractErrorMessage(errBody, response.code))
-            }
+        activeCall = call
+        try {
+            call.execute().use { response ->
+                val body = response.body ?: throw AIServiceException("Empty response body.")
+                if (!response.isSuccessful) {
+                    val errBody = body.string()
+                    throw AIServiceException(SSEParser.extractErrorMessage(errBody, response.code))
+                }
 
-            body.source().use { source ->
-                while (!source.exhausted()) {
-                    val line = source.readUtf8Line() ?: break
-                    when (val parsed = SSEParser.parseLine(line, provider.sseStyle)) {
-                        is SSEParseResult.Delta -> onDelta(parsed.text)
-                        is SSEParseResult.Done -> return
-                        is SSEParseResult.Error -> throw AIServiceException(parsed.message)
-                        is SSEParseResult.Ignore -> Unit
+                body.source().use { source ->
+                    while (!source.exhausted()) {
+                        currentCoroutineContext().ensureActive()
+                        val line = source.readUtf8Line() ?: break
+                        when (val parsed = SSEParser.parseLine(line, provider.sseStyle)) {
+                            is SSEParseResult.Delta -> onDelta(parsed.text)
+                            is SSEParseResult.Done -> return
+                            is SSEParseResult.Error -> throw AIServiceException(parsed.message)
+                            is SSEParseResult.Ignore -> Unit
+                        }
                     }
                 }
             }
+        } catch (e: IOException) {
+            if (call.isCanceled()) throw CancellationException("Request cancelled")
+            throw e
+        } finally {
+            if (activeCall === call) activeCall = null
+            call.cancel()
         }
     }
 

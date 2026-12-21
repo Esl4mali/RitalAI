@@ -4,11 +4,14 @@ import com.ritalai.app.core.model.AppLanguage
 import com.ritalai.app.core.model.CustomGlossaryEntry
 import com.ritalai.app.core.model.DictionaryEntry
 import com.ritalai.app.core.model.DictionaryResult
+import com.ritalai.app.core.model.ExternalExtension
 import com.ritalai.app.core.model.LanguageDetector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -36,29 +39,121 @@ object TranslationCache {
         "$engine|$target|${text.trim()}"
 }
 
-class DictionaryAndReferenceService(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .build(),
-) {
-    suspend fun lookupDictionary(
-        term: String,
-        customGlossaries: List<CustomGlossaryEntry>,
-        uiLanguage: AppLanguage,
-    ): DictionaryResult? = withContext(Dispatchers.IO) {
-        val cleaned = term.trim()
-        if (cleaned.isEmpty()) return@withContext null
+class GlossaryParserException(message: String) : Exception(message)
 
-        lookupGlossary(cleaned, customGlossaries)?.let { return@withContext it }
+object GlossaryParser {
+    fun parse(content: String, extension: String): List<CustomGlossaryEntry> {
+        val ext = extension.trim().lowercase().removePrefix(".")
+        val trimmed = content.trim()
+        if (trimmed.isEmpty()) throw GlossaryParserException("File contains no valid glossary entries.")
 
-        if (!LanguageDetector.containsMostlyArabic(cleaned) && cleaned.split(" ").size <= 3) {
-            fetchFreeDictionaryAPI(cleaned)?.let { return@withContext it }
+        return when (ext) {
+            "json" -> parseJson(trimmed)
+            "csv" -> parseDelimited(trimmed, ',')
+            "tsv" -> parseDelimited(trimmed, '\t')
+            else -> throw GlossaryParserException("Unsupported format. Use JSON, CSV, or TSV.")
         }
-        lookupWikipedia(cleaned, uiLanguage)
     }
 
-    fun lookupGlossary(term: String, entries: List<CustomGlossaryEntry>): DictionaryResult? {
+    private fun parseJson(text: String): List<CustomGlossaryEntry> {
+        val arr = try {
+            JSONArray(text)
+        } catch (_: Exception) {
+            throw GlossaryParserException("Invalid JSON glossary array.")
+        }
+        val out = mutableListOf<CustomGlossaryEntry>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val term = obj.optString("term", "").trim()
+            val def = obj.optString("definition", "").trim()
+            if (term.isEmpty() || def.isEmpty()) continue
+            val cat = obj.optString("category", "").trim().ifEmpty { null }
+            val ex = obj.optString("example", "").trim().ifEmpty { null }
+            val id = obj.optString("id", "").trim().ifEmpty { java.util.UUID.randomUUID().toString() }
+            out.add(CustomGlossaryEntry(id = id, term = term, definition = def, category = cat, example = ex))
+        }
+        if (out.isEmpty()) throw GlossaryParserException("File contains no valid glossary entries.")
+        return out
+    }
+
+    private fun parseDelimited(text: String, delimiter: Char): List<CustomGlossaryEntry> {
+        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        val out = mutableListOf<CustomGlossaryEntry>()
+        lines.forEachIndexed { idx, line ->
+            val cols = splitDelimited(line, delimiter)
+            if (cols.size < 2) return@forEachIndexed
+            val term = cols[0].trim()
+            val def = cols[1].trim()
+            if (idx == 0 && term.equals("term", ignoreCase = true) && def.lowercase().startsWith("def")) {
+                return@forEachIndexed
+            }
+            if (term.isEmpty() || def.isEmpty()) return@forEachIndexed
+            val cat = cols.getOrNull(2)?.trim()?.ifEmpty { null }
+            val ex = cols.getOrNull(3)?.trim()?.ifEmpty { null }
+            out.add(CustomGlossaryEntry(term = term, definition = def, category = cat, example = ex))
+        }
+        if (out.isEmpty()) throw GlossaryParserException("File contains no valid glossary entries.")
+        return out
+    }
+
+    fun splitDelimited(line: String, delimiter: Char): List<String> {
+        val result = mutableListOf<String>()
+        val current = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < line.length) {
+            val ch = line[i]
+            if (ch == '"') {
+                if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
+                    current.append('"')
+                    i++
+                } else {
+                    inQuotes = !inQuotes
+                }
+            } else if (ch == delimiter && !inQuotes) {
+                result.add(current.toString())
+                current.setLength(0)
+            } else {
+                current.append(ch)
+            }
+            i++
+        }
+        result.add(current.toString())
+        return result
+    }
+
+    fun exportCsv(entries: List<CustomGlossaryEntry>): String {
+        val sb = StringBuilder("term,definition,category,example\n")
+        for (e in entries) {
+            sb.append(csvEscape(e.term)).append(',')
+                .append(csvEscape(e.definition)).append(',')
+                .append(csvEscape(e.category.orEmpty())).append(',')
+                .append(csvEscape(e.example.orEmpty())).append('\n')
+        }
+        return sb.toString()
+    }
+
+    fun exportJson(entries: List<CustomGlossaryEntry>): String {
+        val arr = JSONArray()
+        for (e in entries) {
+            arr.put(
+                JSONObject()
+                    .put("id", e.id)
+                    .put("term", e.term)
+                    .put("definition", e.definition)
+                    .put("category", e.category ?: "")
+                    .put("example", e.example ?: "")
+            )
+        }
+        return arr.toString(2)
+    }
+
+    private fun csvEscape(value: String): String =
+        if (value.contains(',') || value.contains('"') || value.contains('\n')) {
+            "\"${value.replace("\"", "\"\"")}\""
+        } else value
+
+    fun lookup(term: String, entries: List<CustomGlossaryEntry>): DictionaryResult? {
         val query = term.trim().lowercase()
         if (query.isEmpty()) return null
         val exact = entries.firstOrNull { it.term.trim().lowercase() == query }
@@ -78,6 +173,34 @@ class DictionaryAndReferenceService(
             )
         }
     }
+}
+
+class DictionaryAndReferenceService(
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .build(),
+) {
+    private val jsonType = "application/json; charset=utf-8".toMediaType()
+
+    suspend fun lookupDictionary(
+        term: String,
+        customGlossaries: List<CustomGlossaryEntry>,
+        uiLanguage: AppLanguage,
+    ): DictionaryResult? = withContext(Dispatchers.IO) {
+        val cleaned = term.trim()
+        if (cleaned.isEmpty()) return@withContext null
+
+        GlossaryParser.lookup(cleaned, customGlossaries)?.let { return@withContext it }
+
+        if (!LanguageDetector.containsMostlyArabic(cleaned) && cleaned.split(" ").size <= 3) {
+            fetchFreeDictionaryAPI(cleaned)?.let { return@withContext it }
+        }
+        lookupWikipedia(cleaned, uiLanguage)
+    }
+
+    fun lookupGlossary(term: String, entries: List<CustomGlossaryEntry>): DictionaryResult? =
+        GlossaryParser.lookup(term, entries)
 
     private fun fetchFreeDictionaryAPI(word: String): DictionaryResult? {
         val encoded = URLEncoder.encode(word.lowercase(), "UTF-8").replace("+", "%20")
@@ -135,7 +258,7 @@ class DictionaryAndReferenceService(
         withContext(Dispatchers.IO) {
             val cleaned = term.trim()
             if (cleaned.isEmpty()) return@withContext null
-            val primary = if (LanguageDetector.containsMostlyArabic(cleaned)) "ar" else if (preferredLanguage == AppLanguage.ARABIC) "en" else "en"
+            val primary = if (LanguageDetector.containsMostlyArabic(cleaned)) "ar" else "en"
             val fallback = if (primary == "ar") "en" else "ar"
             fetchWikipediaSummary(cleaned, primary) ?: fetchWikipediaSummary(cleaned, fallback)
         }
@@ -169,6 +292,79 @@ class DictionaryAndReferenceService(
             }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    suspend fun executeJSONAPIExtension(ext: ExternalExtension, text: String): String =
+        withContext(Dispatchers.IO) {
+            val trimmed = text.trim()
+            val req = if (ext.endpoint.contains("{text}")) {
+                val encoded = URLEncoder.encode(trimmed, "UTF-8").replace("+", "%20")
+                val url = ext.endpoint.replace("{text}", encoded)
+                Request.Builder().url(url).get().build()
+            } else {
+                val payload = JSONObject().put("text", trimmed).toString()
+                Request.Builder()
+                    .url(ext.endpoint)
+                    .header("Content-Type", "application/json")
+                    .post(payload.toRequestBody(jsonType))
+                    .build()
+            }
+
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw RuntimeException("HTTP ${resp.code}")
+                }
+                val path = ext.jsonResponsePath?.trim().orEmpty()
+                if (path.isNotEmpty()) {
+                    extractJSONPath(path, raw)?.let { return@withContext it }
+                }
+                try {
+                    if (raw.trimStart().startsWith("[")) JSONArray(raw).toString(2)
+                    else JSONObject(raw).toString(2)
+                } catch (_: Exception) {
+                    raw
+                }
+            }
+        }
+
+    companion object {
+        fun extractJSONPath(path: String, rawJson: String): String? {
+            val trimmed = rawJson.trim()
+            var current: Any? = try {
+                when {
+                    trimmed.startsWith("[") -> JSONArray(trimmed)
+                    trimmed.startsWith("{") -> JSONObject(trimmed)
+                    else -> return null
+                }
+            } catch (_: Exception) {
+                return null
+            }
+
+            val parts = path.split(".").map { it.trim() }.filter { it.isNotEmpty() }
+            for (part in parts) {
+                current = when (current) {
+                    is JSONObject -> if (current.has(part)) current.opt(part) else return null
+                    is JSONArray -> {
+                        val idx = part.toIntOrNull() ?: return null
+                        if (idx in 0 until current.length()) current.opt(idx) else return null
+                    }
+                    else -> return null
+                }
+            }
+            return when (current) {
+                null, JSONObject.NULL -> null
+                is String -> current
+                is JSONObject -> current.toString(2)
+                is JSONArray -> current.toString(2)
+                else -> current.toString()
+            }
+        }
+
+        fun formatExtensionUrl(ext: ExternalExtension, text: String): String {
+            val encoded = URLEncoder.encode(text.trim(), "UTF-8").replace("+", "%20")
+            return ext.endpoint.replace("{text}", encoded)
         }
     }
 }

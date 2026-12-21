@@ -1,0 +1,97 @@
+package com.ritalai.app.system
+
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.common.model.RemoteModelManager
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.TranslateRemoteModel
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.TranslatorOptions
+import com.ritalai.app.core.model.LanguageDetector
+import com.ritalai.app.core.model.TranslationLanguage
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+class MlKitTranslationService {
+    private val modelManager = RemoteModelManager.getInstance()
+
+    fun mlKitCode(lang: TranslationLanguage): String? = TranslateLanguage.fromLanguageTag(lang.isoCode)
+
+    fun isSupported(lang: TranslationLanguage): Boolean =
+        lang == TranslationLanguage.AUTO || mlKitCode(lang) != null
+
+    suspend fun getDownloadedLanguageCodes(): Set<String> = suspendCancellableCoroutine { cont ->
+        modelManager.getDownloadedModels(TranslateRemoteModel::class.java)
+            .addOnSuccessListener { models ->
+                if (cont.isActive) cont.resume(models.map { it.language }.toSet())
+            }
+            .addOnFailureListener { e ->
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+    }
+
+    suspend fun downloadModel(lang: TranslationLanguage): Unit = suspendCancellableCoroutine { cont ->
+        val code = mlKitCode(lang)
+            ?: return@suspendCancellableCoroutine cont.resumeWithException(
+                IllegalArgumentException("Language not supported offline: ${lang.englishName}")
+            )
+        val model = TranslateRemoteModel.Builder(code).build()
+        val conditions = DownloadConditions.Builder().build()
+        modelManager.download(model, conditions)
+            .addOnSuccessListener { if (cont.isActive) cont.resume(Unit) }
+            .addOnFailureListener { e -> if (cont.isActive) cont.resumeWithException(e) }
+    }
+
+    suspend fun deleteModel(lang: TranslationLanguage): Unit = suspendCancellableCoroutine { cont ->
+        val code = mlKitCode(lang)
+            ?: return@suspendCancellableCoroutine cont.resume(Unit)
+        val model = TranslateRemoteModel.Builder(code).build()
+        modelManager.deleteDownloadedModel(model)
+            .addOnSuccessListener { if (cont.isActive) cont.resume(Unit) }
+            .addOnFailureListener { e -> if (cont.isActive) cont.resumeWithException(e) }
+    }
+
+    suspend fun translate(text: String, target: TranslationLanguage): String {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return ""
+
+        val resolvedTarget = target.resolvedTarget(trimmed)
+        var sourceCode = LanguageDetector.detectSourceISO(trimmed)
+        val targetCode = mlKitCode(resolvedTarget)
+            ?: throw IllegalArgumentException("Offline ML Kit doesn't support ${resolvedTarget.englishName}")
+        if (sourceCode == targetCode) {
+            sourceCode = if (targetCode == "ar") "en" else "ar"
+        }
+        val mlSource = TranslateLanguage.fromLanguageTag(sourceCode) ?: TranslateLanguage.ENGLISH
+
+        val options = TranslatorOptions.Builder()
+            .setSourceLanguage(mlSource)
+            .setTargetLanguage(targetCode)
+            .build()
+        val translator = Translation.getClient(options)
+
+        try {
+            downloadIfNeeded(translator)
+            return translateWithClient(translator, trimmed)
+        } finally {
+            translator.close()
+        }
+    }
+
+    private suspend fun downloadIfNeeded(translator: com.google.mlkit.nl.translate.Translator) =
+        suspendCancellableCoroutine { cont ->
+            val conditions = DownloadConditions.Builder().build()
+            translator.downloadModelIfNeeded(conditions)
+                .addOnSuccessListener { if (cont.isActive) cont.resume(Unit) }
+                .addOnFailureListener { e -> if (cont.isActive) cont.resumeWithException(e) }
+        }
+
+    private suspend fun translateWithClient(
+        translator: com.google.mlkit.nl.translate.Translator,
+        text: String,
+    ): String = suspendCancellableCoroutine { cont ->
+        translator.translate(text)
+            .addOnSuccessListener { out -> if (cont.isActive) cont.resume(out.trim()) }
+            .addOnFailureListener { e -> if (cont.isActive) cont.resumeWithException(e) }
+    }
+}

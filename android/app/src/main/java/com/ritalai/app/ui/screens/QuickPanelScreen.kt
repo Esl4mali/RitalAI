@@ -1,5 +1,8 @@
 package com.ritalai.app.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +29,9 @@ import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Public
@@ -42,6 +48,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,7 +65,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ritalai.app.core.localization.L10n
-import com.ritalai.app.core.model.AppLanguage
 import com.ritalai.app.core.model.LanguageDetector
 import com.ritalai.app.core.model.TextDirection
 import com.ritalai.app.core.model.TranslationLanguage
@@ -73,6 +79,7 @@ import com.ritalai.app.ui.components.RitalLogo
 import com.ritalai.app.ui.components.ServiceTileGrid
 import com.ritalai.app.ui.components.SmartConverterCard
 import com.ritalai.app.ui.components.SmartLanguagePickerSheet
+import com.ritalai.app.ui.components.SmartLanguageStrip
 import com.ritalai.app.ui.theme.LocalRitalColors
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -88,10 +95,17 @@ fun QuickPanelScreen(
 ) {
     val colors = LocalRitalColors.current
     val context = LocalContext.current
+    val extensions by vm.extensions.collectAsState()
     var showLanguagePicker by remember { mutableStateOf(false) }
     var showToneSheet by remember { mutableStateOf(false) }
     var showProfileMenu by remember { mutableStateOf(false) }
     var followUpText by remember { mutableStateOf("") }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) vm.processImageForOcr(uri)
+    }
 
     val inputDir = if (LanguageDetector.writingDirection(ui.inputText, settings.uiLanguage) == TextDirection.RTL) {
         LayoutDirection.Rtl
@@ -140,10 +154,7 @@ fun QuickPanelScreen(
                 ) {
                     Icon(Icons.Outlined.Language, null, tint = colors.accent, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = ui.targetLanguage.flagEmoji,
-                        fontSize = 14.sp,
-                    )
+                    Text(text = ui.targetLanguage.flagEmoji, fontSize = 14.sp)
                 }
                 DropdownMenu(
                     expanded = showProfileMenu,
@@ -210,6 +221,42 @@ fun QuickPanelScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+
+            if (!ui.pendingImageBase64.isNullOrEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.accent.copy(alpha = 0.14f))
+                        .border(0.8.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.ImageSearch, null, tint = colors.accent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(l10n.attachedImage, color = colors.textPrimary, fontSize = 11.5.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = l10n.visionAnalyze,
+                            color = colors.accent,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { vm.analyzePendingImage() },
+                        )
+                        Icon(
+                            Icons.Outlined.Clear,
+                            contentDescription = l10n.clear,
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(16.dp).clickable { vm.clearPendingImage() },
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -220,7 +267,10 @@ fun QuickPanelScreen(
                         val pasted = SystemHelpers.readFromClipboard(context)
                         if (pasted.isNotBlank()) vm.setInputText(pasted)
                     }
-                    if (ui.inputText.isNotEmpty()) {
+                    MiniChip(Icons.Outlined.DocumentScanner, "OCR") {
+                        imagePicker.launch("image/*")
+                    }
+                    if (ui.inputText.isNotEmpty() || !ui.pendingImageBase64.isNullOrEmpty()) {
                         MiniChip(Icons.Outlined.Clear, l10n.clear) { vm.clearWorkspace() }
                     }
                 }
@@ -240,6 +290,18 @@ fun QuickPanelScreen(
             )
         }
 
+        // Smart-ordered horizontal language pill strip directly ABOVE the ServiceTileGrid
+        SmartLanguageStrip(
+            visible = ui.showLanguageStrip,
+            inputText = ui.inputText,
+            selectedLanguage = ui.targetLanguage,
+            uiLanguage = settings.uiLanguage,
+            recentLanguages = settings.recentTranslationLanguages,
+            pinnedLanguages = settings.pinnedTranslationLanguages,
+            onSelectLanguage = vm::switchTargetLanguage,
+            onOpenFullPicker = { showLanguagePicker = true },
+        )
+
         // 5-Column Services Tile Grid (v1.0.3 signature design)
         ServiceTileGrid(
             actions = settings.visibleServices(),
@@ -247,15 +309,21 @@ fun QuickPanelScreen(
             customTitles = settings.customServiceTitles,
             l10n = l10n,
             onActionClick = { action ->
-                if (action == WritingAction.TONE) {
-                    showToneSheet = true
-                } else {
-                    vm.runAction(action)
+                when (action) {
+                    WritingAction.TONE -> showToneSheet = true
+                    WritingAction.TRANSLATE -> {
+                        if (ui.inputText.isBlank()) {
+                            vm.setLanguageStripVisible(!ui.showLanguageStrip)
+                        } else {
+                            vm.runAction(WritingAction.TRANSLATE)
+                        }
+                    }
+                    else -> vm.runAction(action)
                 }
             },
         )
 
-        // Reference & Custom Prompts Row
+        // Reference, External Extensions & Custom Prompts Row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -266,6 +334,9 @@ fun QuickPanelScreen(
             MiniChip(Icons.Outlined.Public, l10n.wikipedia) { vm.lookupWikipedia() }
             MiniChip(Icons.Outlined.Search, l10n.webSearch) {
                 if (ui.inputText.isNotBlank()) SystemHelpers.webSearch(context, ui.inputText)
+            }
+            extensions.filter { it.isEnabled }.forEach { ext ->
+                MiniChip(Icons.Outlined.Extension, ext.name) { vm.runExtension(ext) }
             }
             settings.customPrompts.forEach { cp ->
                 MiniChip(Icons.Outlined.AutoAwesome, cp.title) { vm.runCustomPrompt(cp) }
@@ -433,6 +504,6 @@ private fun MiniChip(
     ) {
         Icon(icon, null, tint = colors.accent, modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(5.dp))
-        Text(label, color = colors.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = colors.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }

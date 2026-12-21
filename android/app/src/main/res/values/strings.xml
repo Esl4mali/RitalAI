@@ -2,4 +2,9 @@
     <string name="app_name">RitalAI</string>
     <string name="process_text_label">RitalAI</string>
     <string name="tile_label">RitalAI</string>
+    <string name="bubble_channel_name">الفقاعة العائمة — RitalAI</string>
+    <string name="bubble_notification_title">RitalAI جاهز للاستخدام</string>
+    <string name="bubble_notification_text">اضغط لفتح الإعدادات أو إيقاف الفقاعة العائمة</string>
+    <string name="bubble_action_stop">إيقاف</string>
+    <string name="accessibility_service_description">خدمة اختيارية لمساعدة RitalAI على قراءة النص المحدّد واستبداله في التطبيقات التي لا تدعم قائمة النص العائمة.</string>
 </resources>

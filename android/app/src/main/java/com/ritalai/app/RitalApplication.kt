@@ -5,9 +5,11 @@ import com.ritalai.app.core.service.AIService
 import com.ritalai.app.core.service.DictionaryAndReferenceService
 import com.ritalai.app.core.service.FreeTranslationService
 import com.ritalai.app.core.service.UpdateService
+import com.ritalai.app.data.GlossaryAndExtensionStore
 import com.ritalai.app.data.HistoryStore
 import com.ritalai.app.data.SecureKeyStore
 import com.ritalai.app.data.SettingsStore
+import com.ritalai.app.system.MlKitTranslationService
 import com.ritalai.app.system.ReadAloudManager
 
 class RitalApplication : Application() {
@@ -17,9 +19,13 @@ class RitalApplication : Application() {
         private set
     lateinit var historyStore: HistoryStore
         private set
+    lateinit var glossaryStore: GlossaryAndExtensionStore
+        private set
     lateinit var aiService: AIService
         private set
     lateinit var freeTranslationService: FreeTranslationService
+        private set
+    lateinit var mlKitTranslationService: MlKitTranslationService
         private set
     lateinit var dictionaryService: DictionaryAndReferenceService
         private set
@@ -33,8 +39,10 @@ class RitalApplication : Application() {
         settingsStore = SettingsStore(this)
         secureKeyStore = SecureKeyStore(this)
         historyStore = HistoryStore(this)
+        glossaryStore = GlossaryAndExtensionStore(this)
         aiService = AIService()
         freeTranslationService = FreeTranslationService()
+        mlKitTranslationService = MlKitTranslationService()
         dictionaryService = DictionaryAndReferenceService()
         updateService = UpdateService()
         readAloudManager = ReadAloudManager(this)

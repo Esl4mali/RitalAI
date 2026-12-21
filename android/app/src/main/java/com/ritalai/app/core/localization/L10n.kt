@@ -65,9 +65,18 @@ class L10n(val lang: AppLanguage) {
     val noResults get() = t("لا توجد نتائج مطابقة", "No matching results")
     val sourceWord get() = t("النص الأصلي", "Original")
     val onDeviceNote get() = t(
-        "محرّك ML Kit المحلي سيتوفر في المرحلة الثانية — يتم التحويل مؤقتاً عبر Google المباشر.",
-        "On-device ML Kit engine arrives in Phase 2 — using Google Direct temporarily."
+        "محرّك ML Kit يعمل محلياً دون إنترنت بعد تنزيل حزمة اللغة.",
+        "On-device ML Kit works offline after downloading the language pack."
     )
+    val offlineModels get() = t("حزم الترجمة المحلية (ML Kit)", "Offline Packs (ML Kit)")
+    val downloaded get() = t("مُنزّلة", "Downloaded")
+    val download get() = t("تنزيل", "Download")
+    val downloading get() = t("جارٍ التنزيل...", "Downloading...")
+    val scanImageOcr get() = t("قراءة صورة OCR", "Scan Image OCR")
+    val visionAnalyze get() = t("تحليل الصورة بالذكاء", "Analyze Image (AI)")
+    val attachedImage get() = t("صورة مرفقة جاهزة للتحليل", "Image attached and ready")
+    val searchModels get() = t("بحث في الموديلات...", "Search models...")
+    val editService get() = t("تخصيص الخدمة", "Customize Service")
 
     // ProcessText Sheet
     val processTextHint get() = t("اضغط استبدال لتغيير النص داخل التطبيق مباشرةً", "Tap Replace to update text directly in-app")
@@ -129,9 +138,37 @@ class L10n(val lang: AppLanguage) {
     val overlayPermission get() = t("صلاحية الفقاعة العائمة", "Floating Bubble Permission")
     val grantPermission get() = t("منح الصلاحية", "Grant Permission")
     val granted get() = t("ممنوحة", "Granted")
+    val bubbleTitle get() = t("الفقاعة العائمة (Edge-Peek)", "Floating Edge-Peek Bubble")
+    val showBubble get() = t("إظهار الفقاعة العائمة", "Show Floating Bubble")
+    val bubbleEdge get() = t("حافة الشاشة", "Screen Edge")
+    val edgeLeft get() = t("يسار", "Left")
+    val edgeRight get() = t("يمين", "Right")
+    val bubblePosition get() = t("الارتفاع على الحافة", "Vertical Position")
+    val bubbleIdleOpacity get() = t("شفافية الخمول", "Idle Opacity")
+    val startOnBoot get() = t("تشغيل تلقائي بعد إعادة التشغيل", "Start on Boot")
+    val accessibilityTitle get() = t("خدمة إمكانية الوصول (اختياري)", "Accessibility Service (Optional)")
+    val accessibilityHint get() = t(
+        "لقراءة واستبدال النص داخل التطبيقات التي لا تدعم قائمة النص العائمة.",
+        "Helps read/replace text in apps that don't support ACTION_PROCESS_TEXT."
+    )
+    val openSettings get() = t("فتح الإعدادات", "Open Settings")
+    val enabledLabel get() = t("مفعّلة", "Enabled")
+    val disabledLabel get() = t("غير مفعّلة", "Disabled")
+    val glossariesTitle get() = t("القواميس المخصّصة", "Custom Glossaries")
+    val importGlossary get() = t("استيراد CSV/TSV/JSON", "Import CSV/TSV/JSON")
+    val exportGlossary get() = t("تصدير CSV", "Export CSV")
+    val termLabel get() = t("المصطلح", "Term")
+    val definitionLabel get() = t("التعريف", "Definition")
+    val extensionsTitle get() = t("الإضافات الخارجية (.auraext)", "External Extensions (.auraext)")
+    val importExtension get() = t("استيراد إضافة", "Import Extension")
+    val extName get() = t("اسم الإضافة", "Extension Name")
+    val extEndpoint get() = t("رابط القالب ({text})", "URL Template ({text})")
+    val downloadAndInstall get() = t("تنزيل وتثبيت APK", "Download & Install APK")
+    val installPermissionNote get() = t("اسمح بتثبيت التطبيقات من هذا المصدر لإكمال التحديث.", "Allow installing unknown apps from RitalAI to complete the update.")
+    val downloadStarted get() = t("بدأ تنزيل التحديث في شريط الإشعارات...", "Update download started in notifications...")
     val bubblePhase2Note get() = t(
-        "خدمة الفقاعة العائمة على حافة الشاشة والتقاط الشاشة OCR قادمة في المرحلة الثانية.",
-        "Edge-peek floating bubble service and screen OCR are coming in Phase 2."
+        "اسحب الفقاعة للتنقل أو اضغط عليها لفتح لوحة الترجمة السريعة فوق أي تطبيق.",
+        "Drag the bubble to reposition or tap it to open the quick translator over any app."
     )
     val updatesTitle get() = t("التحديثات", "Updates")
     val autoCheckUpdates get() = t("فحص تلقائي للتحديثات", "Auto-check for updates")

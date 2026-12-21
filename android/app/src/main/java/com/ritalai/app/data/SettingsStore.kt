@@ -5,12 +5,14 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.ritalai.app.core.model.AIProvider
 import com.ritalai.app.core.model.AccentTheme
 import com.ritalai.app.core.model.AppLanguage
 import com.ritalai.app.core.model.AppearanceMode
+import com.ritalai.app.core.model.BubbleEdge
 import com.ritalai.app.core.model.CustomPrompt
 import com.ritalai.app.core.model.GlassStyle
 import com.ritalai.app.core.model.ModelInfo
@@ -40,6 +42,7 @@ data class RitalSettings(
     val enabledTranslationEngines: List<TranslationEngine> = TranslationEngine.entries,
     val libreTranslateURL: String = "https://libretranslate.com",
     val pinnedTranslationLanguages: List<TranslationLanguage> = TranslationLanguage.defaultPinned,
+    val recentTranslationLanguages: List<TranslationLanguage> = emptyList(),
     val serviceOrder: List<WritingAction> = WritingAction.customizableServices,
     val disabledServices: Set<WritingAction> = emptySet(),
     val customServiceTitles: Map<String, String> = emptyMap(),
@@ -50,6 +53,12 @@ data class RitalSettings(
     val customAccentRGB: RGBColor = RGBColor(0.13f, 0.83f, 0.93f),
     val glassStyle: GlassStyle = GlassStyle.LIQUID_GLASS,
     val autoCheckUpdates: Boolean = true,
+    // Phase 2: Floating edge-peek bubble
+    val showFloatingBubble: Boolean = false,
+    val bubbleEdge: BubbleEdge = BubbleEdge.RIGHT,
+    val bubbleVerticalRatio: Float = 0.36f,
+    val bubbleIdleOpacity: Float = 0.72f,
+    val startBubbleOnBoot: Boolean = false,
 ) {
     fun activeModelFor(provider: AIProvider): String =
         modelByProvider[provider.rawValue]?.takeIf { it.isNotBlank() } ?: provider.defaultModel
@@ -91,6 +100,7 @@ class SettingsStore(private val context: Context) {
         val enabledEngines = stringPreferencesKey("enabled_engines")
         val libreURL = stringPreferencesKey("libre_url")
         val pinnedLangs = stringPreferencesKey("pinned_langs")
+        val recentLangs = stringPreferencesKey("recent_langs")
         val serviceOrder = stringPreferencesKey("service_order")
         val disabledServices = stringPreferencesKey("disabled_services")
         val customServiceTitles = stringPreferencesKey("custom_service_titles")
@@ -101,86 +111,64 @@ class SettingsStore(private val context: Context) {
         val customAccentRGB = stringPreferencesKey("custom_accent_rgb")
         val glassStyle = stringPreferencesKey("glass_style")
         val autoCheckUpdates = booleanPreferencesKey("auto_check_updates")
+        val showFloatingBubble = booleanPreferencesKey("show_floating_bubble")
+        val bubbleEdge = stringPreferencesKey("bubble_edge")
+        val bubbleVerticalRatio = floatPreferencesKey("bubble_vertical_ratio")
+        val bubbleIdleOpacity = floatPreferencesKey("bubble_idle_opacity")
+        val startBubbleOnBoot = booleanPreferencesKey("start_bubble_on_boot")
     }
 
-    val settings: Flow<RitalSettings> = context.ritalDataStore.data.map { p ->
-        RitalSettings(
-            selectedProvider = AIProvider.fromRaw(p[Keys.selectedProvider]),
-            modelByProvider = decodeStringMap(p[Keys.modelByProvider]),
-            customBaseURL = p[Keys.customBaseURL] ?: AIProvider.CUSTOM.defaultBaseURL,
-            ollamaBaseURL = p[Keys.ollamaBaseURL] ?: AIProvider.OLLAMA.defaultBaseURL,
-            cachedModelsByProvider = decodeCachedModels(p[Keys.cachedModels]),
-            savedModels = decodeSavedModels(p[Keys.savedModels]),
-            activeSavedModelId = p[Keys.activeSavedModelId]?.ifEmpty { null },
-            uiLanguage = AppLanguage.fromRaw(p[Keys.uiLanguage]),
-            defaultTranslateTarget = TranslationLanguage.fromRaw(p[Keys.defaultTarget]),
-            translationEngine = TranslationEngine.fromRaw(p[Keys.translationEngine]),
-            enabledTranslationEngines = decodeStringList(p[Keys.enabledEngines])
-                .map { TranslationEngine.fromRaw(it) }
-                .distinct()
-                .ifEmpty { TranslationEngine.entries },
-            libreTranslateURL = p[Keys.libreURL] ?: "https://libretranslate.com",
-            pinnedTranslationLanguages = decodeStringList(p[Keys.pinnedLangs])
-                .map { TranslationLanguage.fromRaw(it) }
-                .distinct()
-                .ifEmpty { TranslationLanguage.defaultPinned },
-            serviceOrder = decodeStringList(p[Keys.serviceOrder])
-                .mapNotNull { WritingAction.fromRaw(it) }
-                .distinct()
-                .ifEmpty { WritingAction.customizableServices },
-            disabledServices = decodeStringList(p[Keys.disabledServices])
-                .mapNotNull { WritingAction.fromRaw(it) }
-                .toSet(),
-            customServiceTitles = decodeStringMap(p[Keys.customServiceTitles]),
-            customServicePrompts = decodeStringMap(p[Keys.customServicePrompts]),
-            customPrompts = decodeCustomPrompts(p[Keys.customPrompts]),
-            appearanceMode = AppearanceMode.fromRaw(p[Keys.appearanceMode]),
-            accentTheme = AccentTheme.fromRaw(p[Keys.accentTheme]),
-            customAccentRGB = decodeRGB(p[Keys.customAccentRGB]) ?: RGBColor(0.13f, 0.83f, 0.93f),
-            glassStyle = GlassStyle.fromRaw(p[Keys.glassStyle]),
-            autoCheckUpdates = p[Keys.autoCheckUpdates] ?: true,
-        )
-    }
+    private fun readSettings(p: Preferences): RitalSettings = RitalSettings(
+        selectedProvider = AIProvider.fromRaw(p[Keys.selectedProvider]),
+        modelByProvider = decodeStringMap(p[Keys.modelByProvider]),
+        customBaseURL = p[Keys.customBaseURL] ?: AIProvider.CUSTOM.defaultBaseURL,
+        ollamaBaseURL = p[Keys.ollamaBaseURL] ?: AIProvider.OLLAMA.defaultBaseURL,
+        cachedModelsByProvider = decodeCachedModels(p[Keys.cachedModels]),
+        savedModels = decodeSavedModels(p[Keys.savedModels]),
+        activeSavedModelId = p[Keys.activeSavedModelId]?.ifEmpty { null },
+        uiLanguage = AppLanguage.fromRaw(p[Keys.uiLanguage]),
+        defaultTranslateTarget = TranslationLanguage.fromRaw(p[Keys.defaultTarget]),
+        translationEngine = TranslationEngine.fromRaw(p[Keys.translationEngine]),
+        enabledTranslationEngines = decodeStringList(p[Keys.enabledEngines])
+            .map { TranslationEngine.fromRaw(it) }
+            .distinct()
+            .ifEmpty { TranslationEngine.entries },
+        libreTranslateURL = p[Keys.libreURL] ?: "https://libretranslate.com",
+        pinnedTranslationLanguages = decodeStringList(p[Keys.pinnedLangs])
+            .map { TranslationLanguage.fromRaw(it) }
+            .distinct()
+            .ifEmpty { TranslationLanguage.defaultPinned },
+        recentTranslationLanguages = decodeStringList(p[Keys.recentLangs])
+            .map { TranslationLanguage.fromRaw(it) }
+            .filter { it != TranslationLanguage.AUTO }
+            .distinct(),
+        serviceOrder = decodeStringList(p[Keys.serviceOrder])
+            .mapNotNull { WritingAction.fromRaw(it) }
+            .distinct()
+            .ifEmpty { WritingAction.customizableServices },
+        disabledServices = decodeStringList(p[Keys.disabledServices])
+            .mapNotNull { WritingAction.fromRaw(it) }
+            .toSet(),
+        customServiceTitles = decodeStringMap(p[Keys.customServiceTitles]),
+        customServicePrompts = decodeStringMap(p[Keys.customServicePrompts]),
+        customPrompts = decodeCustomPrompts(p[Keys.customPrompts]),
+        appearanceMode = AppearanceMode.fromRaw(p[Keys.appearanceMode]),
+        accentTheme = AccentTheme.fromRaw(p[Keys.accentTheme]),
+        customAccentRGB = decodeRGB(p[Keys.customAccentRGB]) ?: RGBColor(0.13f, 0.83f, 0.93f),
+        glassStyle = GlassStyle.fromRaw(p[Keys.glassStyle]),
+        autoCheckUpdates = p[Keys.autoCheckUpdates] ?: true,
+        showFloatingBubble = p[Keys.showFloatingBubble] ?: false,
+        bubbleEdge = BubbleEdge.fromRaw(p[Keys.bubbleEdge]),
+        bubbleVerticalRatio = (p[Keys.bubbleVerticalRatio] ?: 0.36f).coerceIn(0.12f, 0.88f),
+        bubbleIdleOpacity = (p[Keys.bubbleIdleOpacity] ?: 0.72f).coerceIn(0.25f, 1.0f),
+        startBubbleOnBoot = p[Keys.startBubbleOnBoot] ?: false,
+    )
+
+    val settings: Flow<RitalSettings> = context.ritalDataStore.data.map { readSettings(it) }
 
     suspend fun update(block: (RitalSettings) -> RitalSettings) {
         context.ritalDataStore.edit { p ->
-            val current = RitalSettings(
-                selectedProvider = AIProvider.fromRaw(p[Keys.selectedProvider]),
-                modelByProvider = decodeStringMap(p[Keys.modelByProvider]),
-                customBaseURL = p[Keys.customBaseURL] ?: AIProvider.CUSTOM.defaultBaseURL,
-                ollamaBaseURL = p[Keys.ollamaBaseURL] ?: AIProvider.OLLAMA.defaultBaseURL,
-                cachedModelsByProvider = decodeCachedModels(p[Keys.cachedModels]),
-                savedModels = decodeSavedModels(p[Keys.savedModels]),
-                activeSavedModelId = p[Keys.activeSavedModelId]?.ifEmpty { null },
-                uiLanguage = AppLanguage.fromRaw(p[Keys.uiLanguage]),
-                defaultTranslateTarget = TranslationLanguage.fromRaw(p[Keys.defaultTarget]),
-                translationEngine = TranslationEngine.fromRaw(p[Keys.translationEngine]),
-                enabledTranslationEngines = decodeStringList(p[Keys.enabledEngines])
-                    .map { TranslationEngine.fromRaw(it) }
-                    .distinct()
-                    .ifEmpty { TranslationEngine.entries },
-                libreTranslateURL = p[Keys.libreURL] ?: "https://libretranslate.com",
-                pinnedTranslationLanguages = decodeStringList(p[Keys.pinnedLangs])
-                    .map { TranslationLanguage.fromRaw(it) }
-                    .distinct()
-                    .ifEmpty { TranslationLanguage.defaultPinned },
-                serviceOrder = decodeStringList(p[Keys.serviceOrder])
-                    .mapNotNull { WritingAction.fromRaw(it) }
-                    .distinct()
-                    .ifEmpty { WritingAction.customizableServices },
-                disabledServices = decodeStringList(p[Keys.disabledServices])
-                    .mapNotNull { WritingAction.fromRaw(it) }
-                    .toSet(),
-                customServiceTitles = decodeStringMap(p[Keys.customServiceTitles]),
-                customServicePrompts = decodeStringMap(p[Keys.customServicePrompts]),
-                customPrompts = decodeCustomPrompts(p[Keys.customPrompts]),
-                appearanceMode = AppearanceMode.fromRaw(p[Keys.appearanceMode]),
-                accentTheme = AccentTheme.fromRaw(p[Keys.accentTheme]),
-                customAccentRGB = decodeRGB(p[Keys.customAccentRGB]) ?: RGBColor(0.13f, 0.83f, 0.93f),
-                glassStyle = GlassStyle.fromRaw(p[Keys.glassStyle]),
-                autoCheckUpdates = p[Keys.autoCheckUpdates] ?: true,
-            )
-            val next = block(current)
+            val next = block(readSettings(p))
             p[Keys.selectedProvider] = next.selectedProvider.rawValue
             p[Keys.modelByProvider] = encodeStringMap(next.modelByProvider)
             p[Keys.customBaseURL] = next.customBaseURL
@@ -194,6 +182,7 @@ class SettingsStore(private val context: Context) {
             p[Keys.enabledEngines] = encodeStringList(next.enabledTranslationEngines.map { it.rawValue })
             p[Keys.libreURL] = next.libreTranslateURL
             p[Keys.pinnedLangs] = encodeStringList(next.pinnedTranslationLanguages.map { it.rawValue })
+            p[Keys.recentLangs] = encodeStringList(next.recentTranslationLanguages.map { it.rawValue })
             p[Keys.serviceOrder] = encodeStringList(next.serviceOrder.map { it.rawValue })
             p[Keys.disabledServices] = encodeStringList(next.disabledServices.map { it.rawValue })
             p[Keys.customServiceTitles] = encodeStringMap(next.customServiceTitles)
@@ -204,6 +193,11 @@ class SettingsStore(private val context: Context) {
             p[Keys.customAccentRGB] = encodeRGB(next.customAccentRGB)
             p[Keys.glassStyle] = next.glassStyle.rawValue
             p[Keys.autoCheckUpdates] = next.autoCheckUpdates
+            p[Keys.showFloatingBubble] = next.showFloatingBubble
+            p[Keys.bubbleEdge] = next.bubbleEdge.rawValue
+            p[Keys.bubbleVerticalRatio] = next.bubbleVerticalRatio.coerceIn(0.12f, 0.88f)
+            p[Keys.bubbleIdleOpacity] = next.bubbleIdleOpacity.coerceIn(0.25f, 1.0f)
+            p[Keys.startBubbleOnBoot] = next.startBubbleOnBoot
         }
     }
 

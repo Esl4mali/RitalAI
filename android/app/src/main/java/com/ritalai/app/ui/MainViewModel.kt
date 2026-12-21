@@ -1,27 +1,37 @@
 package com.ritalai.app.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ritalai.app.RitalApplication
 import com.ritalai.app.core.model.AIProvider
 import com.ritalai.app.core.model.ChatMessage
+import com.ritalai.app.core.model.CustomGlossaryEntry
 import com.ritalai.app.core.model.CustomPrompt
 import com.ritalai.app.core.model.DictionaryResult
+import com.ritalai.app.core.model.ExternalExtension
 import com.ritalai.app.core.model.HistoryItem
 import com.ritalai.app.core.model.ModelInfo
 import com.ritalai.app.core.model.SavedModelProfile
 import com.ritalai.app.core.model.SmartContextDetection
+import com.ritalai.app.core.model.SmartLanguageOrder
 import com.ritalai.app.core.model.TranslationEngine
 import com.ritalai.app.core.model.TranslationLanguage
 import com.ritalai.app.core.model.WritingAction
 import com.ritalai.app.core.model.WritingTone
+import com.ritalai.app.core.service.DictionaryAndReferenceService
 import com.ritalai.app.core.service.GitHubReleaseInfo
+import com.ritalai.app.core.service.GlossaryParser
 import com.ritalai.app.core.service.ModelCatalogService
 import com.ritalai.app.core.service.PromptBuilder
+import com.ritalai.app.core.service.SemVerComparator
 import com.ritalai.app.core.service.SmartContextDetector
 import com.ritalai.app.core.service.TranslationCache
 import com.ritalai.app.data.RitalSettings
+import com.ritalai.app.system.FloatingBubbleService
+import com.ritalai.app.system.OcrService
+import com.ritalai.app.system.SystemHelpers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,14 +51,19 @@ data class WorkbenchUiState(
     val activeTone: WritingTone? = null,
     val activeEngine: TranslationEngine = TranslationEngine.GOOGLE_DIRECT,
     val targetLanguage: TranslationLanguage = TranslationLanguage.AUTO,
+    val showLanguageStrip: Boolean = false,
     val dictionaryResult: DictionaryResult? = null,
     val smartContext: SmartContextDetection? = null,
     val conversation: List<ChatMessage> = emptyList(),
+    val pendingImageBase64: String? = null,
     val isFetchingModels: Boolean = false,
     val modelsStatus: String? = null,
     val isCheckingUpdate: Boolean = false,
     val latestRelease: GitHubReleaseInfo? = null,
     val updateStatus: String? = null,
+    val downloadedMlKitCodes: Set<String> = emptySet(),
+    val downloadingMlKitCode: String? = null,
+    val glossaryStatus: String? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -58,6 +73,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, RitalSettings())
 
     val history: StateFlow<List<HistoryItem>> = app.historyStore.items
+    val glossaries: StateFlow<List<CustomGlossaryEntry>> = app.glossaryStore.glossaries
+    val extensions: StateFlow<List<ExternalExtension>> = app.glossaryStore.extensions
     val isSpeaking: StateFlow<Boolean> = app.readAloudManager.isSpeaking
 
     private val _ui = MutableStateFlow(WorkbenchUiState())
@@ -75,11 +92,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        refreshMlKitModels()
     }
 
     fun setInputText(text: String) {
         val detected = SmartContextDetector.detect(text, settings.value.uiLanguage)
         _ui.update { it.copy(inputText = text, smartContext = detected, errorMessage = null) }
+    }
+
+    fun setLanguageStripVisible(visible: Boolean) {
+        _ui.update { it.copy(showLanguageStrip = visible) }
+    }
+
+    fun clearPendingImage() {
+        _ui.update { it.copy(pendingImageBase64 = null) }
     }
 
     fun clearWorkspace() {
@@ -88,6 +114,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             WorkbenchUiState(
                 activeEngine = settings.value.translationEngine,
                 targetLanguage = settings.value.defaultTranslateTarget,
+                downloadedMlKitCodes = it.downloadedMlKitCodes,
             )
         }
     }
@@ -95,6 +122,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun cancelActive() {
         activeJob?.cancel()
         activeJob = null
+        app.aiService.cancelCurrent()
         _ui.update { it.copy(isLoading = false) }
     }
 
@@ -108,7 +136,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val s = settings.value
         val text = _ui.value.inputText.trim()
         val promptQuestion = question?.trim()
-        if (text.isEmpty() && promptQuestion.isNullOrEmpty()) return
+        val attachedImg = _ui.value.pendingImageBase64
+
+        if (action == WritingAction.TRANSLATE) {
+            _ui.update { it.copy(showLanguageStrip = true, activeAction = WritingAction.TRANSLATE) }
+        } else {
+            _ui.update { it.copy(showLanguageStrip = false) }
+        }
+
+        if (text.isEmpty() && promptQuestion.isNullOrEmpty() && attachedImg.isNullOrEmpty()) return
 
         val engine = engineOverride ?: _ui.value.activeEngine
         val target = languageOverride ?: _ui.value.targetLanguage
@@ -120,7 +156,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 outputText = "",
                 errorMessage = null,
                 infoMessage = if (action == WritingAction.TRANSLATE && engine == TranslationEngine.MLKIT_ON_DEVICE) {
-                    if (s.uiLanguage.rawValue == "ar") "يُستخدم Google مؤقتاً حتى المرحلة الثانية (ML Kit)" else "Using Google temporarily until Phase 2 (ML Kit)"
+                    if (s.uiLanguage.rawValue == "ar") "ترجمة محلية ML Kit (دون إنترنت)" else "Offline ML Kit Translation"
                 } else null,
                 dictionaryResult = null,
                 activeAction = action,
@@ -128,6 +164,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 activeEngine = engine,
                 targetLanguage = target,
             )
+        }
+
+        if (action == WritingAction.TRANSLATE && engine == TranslationEngine.MLKIT_ON_DEVICE) {
+            runMlKitTranslation(text, target)
+            return
         }
 
         if (action == WritingAction.TRANSLATE && engine.isFreeService) {
@@ -145,11 +186,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             userQuestion = promptQuestion,
             customInstruction = customInstruction,
         )
+        val userMsg = ChatMessage(
+            role = ChatMessage.Role.USER,
+            text = built.userPrompt,
+            imageBase64 = if (action == WritingAction.VISION_SEARCH || !attachedImg.isNullOrEmpty()) attachedImg else null,
+            imageMimeType = if (!attachedImg.isNullOrEmpty()) "image/jpeg" else null,
+        )
         streamAI(
             actionLabel = action.rawValue,
-            inputForHistory = if (text.isNotEmpty()) text else promptQuestion.orEmpty(),
+            inputForHistory = text.ifEmpty { promptQuestion ?: "Image" },
             systemPrompt = built.systemPrompt,
-            messages = listOf(ChatMessage(role = ChatMessage.Role.USER, text = built.userPrompt)),
+            messages = listOf(userMsg),
             isFastTask = action == WritingAction.TRANSLATE || action == WritingAction.FIX_GRAMMAR,
             targetRaw = if (action == WritingAction.TRANSLATE) target.rawValue else null,
         )
@@ -166,6 +213,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 errorMessage = null,
                 dictionaryResult = null,
                 activeAction = WritingAction.ASK_AI,
+                showLanguageStrip = false,
             )
         }
         streamAI(
@@ -218,23 +266,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun switchTargetLanguage(language: TranslationLanguage) {
         _ui.update { it.copy(targetLanguage = language) }
         viewModelScope.launch {
-            app.settingsStore.update { it.copy(defaultTranslateTarget = language) }
+            app.settingsStore.update { cur ->
+                cur.copy(
+                    defaultTranslateTarget = language,
+                    recentTranslationLanguages = SmartLanguageOrder.recordRecent(cur.recentTranslationLanguages, language),
+                )
+            }
         }
-        if (_ui.value.inputText.isNotBlank() && (_ui.value.activeAction == WritingAction.TRANSLATE || _ui.value.outputText.isNotBlank())) {
+        if (_ui.value.inputText.isNotBlank()) {
             runAction(WritingAction.TRANSLATE, languageOverride = language)
         }
     }
 
+    // OCR & Vision AI
+    fun processImageForOcr(uri: Uri) {
+        cancelActive()
+        _ui.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
+        activeJob = viewModelScope.launch {
+            try {
+                val base64 = OcrService.encodeUriToResizedBase64(app, uri)
+                val text = OcrService.recognizeTextFromUri(app, uri)
+                _ui.update {
+                    it.copy(
+                        isLoading = false,
+                        pendingImageBase64 = base64,
+                        inputText = if (text.isNotBlank()) text else it.inputText,
+                        smartContext = if (text.isNotBlank()) SmartContextDetector.detect(text, settings.value.uiLanguage) else it.smartContext,
+                        infoMessage = if (text.isBlank()) {
+                            if (settings.value.uiLanguage.rawValue == "ar") "تم إرفاق الصورة — اضغط تحليل بالذكاء" else "Image attached — tap Analyze with AI"
+                        } else null,
+                    )
+                }
+            } catch (e: Exception) {
+                _ui.update { it.copy(isLoading = false, errorMessage = e.message ?: "OCR failed") }
+            }
+        }
+    }
+
+    fun analyzePendingImage() {
+        if (_ui.value.pendingImageBase64.isNullOrEmpty()) return
+        runAction(WritingAction.VISION_SEARCH, question = _ui.value.inputText.ifBlank { null })
+    }
+
+    // Reference & Extensions
     fun lookupDictionary() {
         val text = _ui.value.inputText.trim()
         if (text.isEmpty()) return
         cancelActive()
-        _ui.update { it.copy(isLoading = true, errorMessage = null, dictionaryResult = null, outputText = "") }
+        _ui.update { it.copy(isLoading = true, errorMessage = null, dictionaryResult = null, outputText = "", showLanguageStrip = false) }
         activeJob = viewModelScope.launch {
-            val result = app.dictionaryService.lookupDictionary(text, emptyList(), settings.value.uiLanguage)
+            val result = app.dictionaryService.lookupDictionary(text, glossaries.value, settings.value.uiLanguage)
             if (result != null) {
-                val formatted = formatDictionary(result)
-                _ui.update { it.copy(isLoading = false, dictionaryResult = result, outputText = formatted) }
+                _ui.update { it.copy(isLoading = false, dictionaryResult = result, outputText = formatDictionary(result)) }
             } else {
                 _ui.update {
                     it.copy(
@@ -250,17 +333,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val text = _ui.value.inputText.trim()
         if (text.isEmpty()) return
         cancelActive()
-        _ui.update { it.copy(isLoading = true, errorMessage = null, dictionaryResult = null, outputText = "") }
+        _ui.update { it.copy(isLoading = true, errorMessage = null, dictionaryResult = null, outputText = "", showLanguageStrip = false) }
         activeJob = viewModelScope.launch {
             val result = app.dictionaryService.lookupWikipedia(text, settings.value.uiLanguage)
             if (result != null) {
-                _ui.update {
-                    it.copy(
-                        isLoading = false,
-                        dictionaryResult = result,
-                        outputText = result.summaryText.orEmpty(),
-                    )
-                }
+                _ui.update { it.copy(isLoading = false, dictionaryResult = result, outputText = result.summaryText.orEmpty()) }
             } else {
                 _ui.update {
                     it.copy(
@@ -268,6 +345,113 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         errorMessage = if (settings.value.uiLanguage.rawValue == "ar") "لا توجد مقالة مطابقة في ويكيبيديا" else "No matching Wikipedia article",
                     )
                 }
+            }
+        }
+    }
+
+    fun runExtension(ext: ExternalExtension) {
+        val text = _ui.value.inputText.trim()
+        if (text.isEmpty()) return
+        if (ext.kind == ExternalExtension.Kind.URL_TEMPLATE) {
+            SystemHelpers.openUrl(app, DictionaryAndReferenceService.formatExtensionUrl(ext, text))
+            return
+        }
+        cancelActive()
+        _ui.update { it.copy(isLoading = true, outputText = "", errorMessage = null, dictionaryResult = null) }
+        activeJob = viewModelScope.launch {
+            try {
+                val out = app.dictionaryService.executeJSONAPIExtension(ext, text)
+                _ui.update { it.copy(isLoading = false, outputText = out, infoMessage = ext.name) }
+            } catch (e: Exception) {
+                _ui.update { it.copy(isLoading = false, errorMessage = e.message ?: "Extension error") }
+            }
+        }
+    }
+
+    // Glossary & Extensions management
+    fun addGlossaryEntry(term: String, definition: String, category: String? = null) {
+        if (term.isBlank() || definition.isBlank()) return
+        viewModelScope.launch {
+            app.glossaryStore.addGlossaryEntry(
+                CustomGlossaryEntry(term = term.trim(), definition = definition.trim(), category = category?.trim()?.ifEmpty { null })
+            )
+        }
+    }
+
+    fun importGlossaryFromContent(content: String, extension: String) {
+        viewModelScope.launch {
+            try {
+                val parsed = GlossaryParser.parse(content, extension)
+                app.glossaryStore.importGlossaryEntries(parsed)
+                _ui.update { it.copy(glossaryStatus = "+${parsed.size}") }
+            } catch (e: Exception) {
+                _ui.update { it.copy(glossaryStatus = e.message) }
+            }
+        }
+    }
+
+    fun exportGlossaryCsv(): String = GlossaryParser.exportCsv(glossaries.value)
+    fun deleteGlossaryEntry(id: String) = viewModelScope.launch { app.glossaryStore.deleteGlossaryEntry(id) }
+    fun clearGlossaries() = viewModelScope.launch { app.glossaryStore.clearGlossaries() }
+
+    fun addExtension(name: String, endpoint: String, subtitle: String = "") {
+        if (name.isBlank() || endpoint.isBlank()) return
+        viewModelScope.launch {
+            app.glossaryStore.addExtension(ExternalExtension(name = name.trim(), subtitle = subtitle.trim(), endpoint = endpoint.trim()))
+        }
+    }
+
+    fun importExtensionJson(raw: String) {
+        val ext = app.glossaryStore.parseExtensionFile(raw) ?: return
+        viewModelScope.launch { app.glossaryStore.addExtension(ext) }
+    }
+
+    fun toggleExtension(id: String, enabled: Boolean) = viewModelScope.launch { app.glossaryStore.toggleExtension(id, enabled) }
+    fun deleteExtension(id: String) = viewModelScope.launch { app.glossaryStore.deleteExtension(id) }
+    fun resetExtensions() = viewModelScope.launch { app.glossaryStore.resetExtensions() }
+
+    // ML Kit Offline Models
+    fun refreshMlKitModels() {
+        viewModelScope.launch {
+            runCatching { app.mlKitTranslationService.getDownloadedLanguageCodes() }
+                .onSuccess { codes -> _ui.update { it.copy(downloadedMlKitCodes = codes) } }
+        }
+    }
+
+    fun downloadMlKitModel(lang: TranslationLanguage) {
+        _ui.update { it.copy(downloadingMlKitCode = lang.isoCode) }
+        viewModelScope.launch {
+            runCatching { app.mlKitTranslationService.downloadModel(lang) }
+                .onFailure { e -> _ui.update { it.copy(errorMessage = e.message) } }
+            refreshMlKitModels()
+            _ui.update { it.copy(downloadingMlKitCode = null) }
+        }
+    }
+
+    fun deleteMlKitModel(lang: TranslationLanguage) {
+        viewModelScope.launch {
+            runCatching { app.mlKitTranslationService.deleteModel(lang) }
+            refreshMlKitModels()
+        }
+    }
+
+    private fun runMlKitTranslation(text: String, target: TranslationLanguage) {
+        activeJob = viewModelScope.launch {
+            try {
+                val translated = app.mlKitTranslationService.translate(text, target)
+                _ui.update { it.copy(isLoading = false, outputText = translated) }
+                refreshMlKitModels()
+                app.historyStore.add(
+                    HistoryItem(
+                        actionRaw = WritingAction.TRANSLATE.rawValue,
+                        inputText = text,
+                        outputText = translated,
+                        engineLabel = TranslationEngine.MLKIT_ON_DEVICE.rawValue,
+                        targetLanguageRaw = target.rawValue,
+                    )
+                )
+            } catch (e: Exception) {
+                _ui.update { it.copy(isLoading = false, errorMessage = e.message ?: "ML Kit translation failed") }
             }
         }
     }
@@ -349,6 +533,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 _ui.update { it.copy(isLoading = false, errorMessage = e.message ?: "Request failed") }
             }
         }
@@ -386,6 +571,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Settings mutations
     fun updateSettings(block: (RitalSettings) -> RitalSettings) {
         viewModelScope.launch { app.settingsStore.update(block) }
+    }
+
+    fun setFloatingBubbleEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            app.settingsStore.update { it.copy(showFloatingBubble = enabled) }
+            if (enabled) FloatingBubbleService.start(app) else FloatingBubbleService.stop(app)
+        }
     }
 
     fun fetchModels(provider: AIProvider) {
@@ -446,7 +638,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val release = app.updateService.fetchLatestRelease()
-                val newer = com.ritalai.app.core.service.SemVerComparator.isNewer(release.version, currentVersion)
+                val newer = SemVerComparator.isNewer(release.version, currentVersion)
                 _ui.update {
                     it.copy(
                         isCheckingUpdate = false,
