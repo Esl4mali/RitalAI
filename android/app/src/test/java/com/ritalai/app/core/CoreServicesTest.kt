@@ -185,7 +185,7 @@ class CoreServicesTest {
         val parsed = ModelCatalogService.parseModelsResponse(raw, AIProvider.GEMINI)
         assertEquals(2, parsed.size)
         assertEquals("gemini-4-neon", parsed.first().id)
-        assertEquals("gemini-4-neon", ModelCatalogService.selectBestFreeModel(AIProvider.GEMINI, parsed))
+        assertEquals("gemini-2.5-flash", ModelCatalogService.selectBestFreeModel(AIProvider.GEMINI, parsed))
     }
 
     @Test

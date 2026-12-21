@@ -19,11 +19,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.FormatQuote
-import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.ReplyAll
 import androidx.compose.material.icons.outlined.Spellcheck
@@ -61,7 +61,7 @@ fun actionIcon(action: WritingAction): ImageVector = when (action) {
     WritingAction.TONE -> Icons.Outlined.Palette
     WritingAction.SUMMARIZE -> Icons.Outlined.Compress
     WritingAction.SMART_REPLY -> Icons.Outlined.ReplyAll
-    WritingAction.EXPLAIN -> Icons.Outlined.HelpOutline
+    WritingAction.EXPLAIN -> Icons.AutoMirrored.Outlined.HelpOutline
     WritingAction.EXPAND -> Icons.Outlined.UnfoldMore
     WritingAction.PARAPHRASE -> Icons.Outlined.FormatQuote
     WritingAction.ASK_AI, WritingAction.VISION_SEARCH -> Icons.Outlined.AutoAwesome
