@@ -1136,11 +1136,13 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                     hadImage: false
                 )
             } catch is CancellationError {
-                self.state.isStreaming = false
+                if !Task.isCancelled { self.state.isStreaming = false }
             } catch let err as FreeTranslationError where err == .rateLimited {
+                guard !Task.isCancelled else { return }
                 self.state.isStreaming = false
                 self.state.errorMessage = l10n.googleRateLimitedHint
             } catch {
+                guard !Task.isCancelled else { return }
                 self.state.isStreaming = false
                 self.state.errorMessage = error.localizedDescription
             }
@@ -1299,9 +1301,10 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                     isFastTask: isFastTask
                 )
                 for try await delta in stream {
-                    if Task.isCancelled { break }
+                    if Task.isCancelled { return }
                     self.state.outputText += delta
                 }
+                guard !Task.isCancelled else { return }
                 self.state.isStreaming = false
                 self.updatePanelSize(animated: true)
                 if !self.state.outputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

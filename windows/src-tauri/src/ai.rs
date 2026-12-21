@@ -95,15 +95,19 @@ pub async fn fetch_models(
 
     match provider {
         AIProvider::Gemini => {
-            let url = format!("{base}/models?key={}", urlencoding::encode(api_key));
-            let json: serde_json::Value = client
+            let url = format!("{base}/models?pageSize=100");
+            let resp = client
                 .get(&url)
+                .header("x-goog-api-key", api_key.trim())
                 .send()
                 .await
-                .map_err(|e| e.to_string())?
-                .json()
-                .await
                 .map_err(|e| e.to_string())?;
+            if !resp.status().is_success() {
+                let code = resp.status().as_u16();
+                let body = resp.text().await.unwrap_or_default();
+                return Err(format!("HTTP {code}: {}", body.chars().take(180).collect::<String>()));
+            }
+            let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
             let mut list = vec![];
             if let Some(arr) = json.get("models").and_then(|v| v.as_array()) {
                 for item in arr {
@@ -237,19 +241,23 @@ pub async fn test_provider_connection(
     model_id: &str,
     base_url: Option<&str>,
 ) -> TestConnectionResult {
-    let models = fetch_models(provider, api_key, base_url).await.unwrap_or_default();
     let resolved = if model_id.trim().is_empty() {
+        let models = fetch_models(provider, api_key, base_url).await.unwrap_or_default();
         select_best_free_model(provider, &models)
     } else {
         model_id.trim().to_string()
     };
 
+    let started = std::time::Instant::now();
     match run_one_shot(provider, api_key, &resolved, base_url, "Reply with OK.").await {
-        Ok(_) => TestConnectionResult {
-            success: true,
-            resolved_model: resolved.clone(),
-            message: format!("تم الاتصال بنجاح ✓ ({resolved})"),
-        },
+        Ok(_) => {
+            let ms = started.elapsed().as_millis().max(1);
+            TestConnectionResult {
+                success: true,
+                resolved_model: resolved.clone(),
+                message: format!("تم الاتصال بنجاح ✓ ({resolved} • {ms} ms)"),
+            }
+        }
         Err(err) => TestConnectionResult {
             success: false,
             resolved_model: resolved,
@@ -277,12 +285,14 @@ async fn run_one_shot(
 
     let resp = match provider {
         AIProvider::Gemini => {
-            let url = format!("{base}/models/{model}:generateContent?key={}", urlencoding::encode(api_key));
+            let clean_model = model.trim_start_matches("models/");
+            let encoded_model = urlencoding::encode(clean_model);
+            let url = format!("{base}/models/{encoded_model}:generateContent");
             client
                 .post(&url)
+                .header("x-goog-api-key", api_key.trim())
                 .json(&serde_json::json!({
-                    "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
-                    "generationConfig": { "maxOutputTokens": 12 }
+                    "contents": [{ "role": "user", "parts": [{ "text": prompt }] }]
                 }))
                 .send()
                 .await
@@ -295,7 +305,7 @@ async fn run_one_shot(
                 .header("anthropic-version", "2023-06-01")
                 .json(&serde_json::json!({
                     "model": model,
-                    "max_tokens": 12,
+                    "max_tokens": 64,
                     "messages": [{ "role": "user", "content": prompt }]
                 }))
                 .send()
@@ -305,7 +315,6 @@ async fn run_one_shot(
             let url = format!("{base}/chat/completions");
             let mut req = client.post(&url).json(&serde_json::json!({
                 "model": model,
-                "max_tokens": 12,
                 "messages": [{ "role": "user", "content": prompt }]
             }));
             if !api_key.trim().is_empty() {
@@ -321,38 +330,89 @@ async fn run_one_shot(
     if !status.is_success() {
         return Err(format!("HTTP {}: {}", status.as_u16(), text.chars().take(180).collect::<String>()));
     }
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
+        if let Some(msg) = json.get("error").and_then(|e| e.get("message")).and_then(|m| m.as_str()) {
+            if !msg.is_empty() {
+                return Err(msg.to_string());
+            }
+        }
+    }
     Ok(text)
 }
 
-pub fn extract_sse_delta(provider: AIProvider, json_line: &str) -> Option<String> {
-    let val: serde_json::Value = serde_json::from_str(json_line).ok()?;
-    match provider {
-        AIProvider::Gemini => val
-            .get("candidates")?
-            .get(0)?
-            .get("content")?
-            .get("parts")?
-            .get(0)?
-            .get("text")?
-            .as_str()
-            .map(|s| s.to_string()),
-        AIProvider::Anthropic => {
-            if val.get("type").and_then(|v| v.as_str()) == Some("content_block_delta") {
-                return val
-                    .get("delta")?
-                    .get("text")?
-                    .as_str()
-                    .map(|s| s.to_string());
-            }
-            None
+pub enum SseParsed {
+    Delta(String),
+    Done,
+    Error(String),
+    Ignore,
+}
+
+pub fn parse_sse_payload(provider: AIProvider, json_line: &str) -> SseParsed {
+    let val: serde_json::Value = match serde_json::from_str(json_line) {
+        Ok(v) => v,
+        Err(_) => return SseParsed::Ignore,
+    };
+    if let Some(msg) = val.get("error").and_then(|e| e.get("message")).and_then(|m| m.as_str()) {
+        if !msg.is_empty() {
+            return SseParsed::Error(msg.to_string());
         }
-        _ => val
-            .get("choices")?
-            .get(0)?
-            .get("delta")?
-            .get("content")?
-            .as_str()
-            .map(|s| s.to_string()),
+    }
+    match provider {
+        AIProvider::Gemini => {
+            let parts = val
+                .get("candidates")
+                .and_then(|c| c.get(0))
+                .and_then(|c| c.get("content"))
+                .and_then(|c| c.get("parts"))
+                .and_then(|p| p.as_array());
+            if let Some(arr) = parts {
+                let mut combined = String::new();
+                for p in arr {
+                    if let Some(t) = p.get("text").and_then(|v| v.as_str()) {
+                        combined.push_str(t);
+                    }
+                }
+                if !combined.is_empty() {
+                    return SseParsed::Delta(combined);
+                }
+            }
+            SseParsed::Ignore
+        }
+        AIProvider::Anthropic => {
+            let typ = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            if typ == "message_stop" {
+                return SseParsed::Done;
+            }
+            if typ == "content_block_delta" {
+                if let Some(t) = val.get("delta").and_then(|d| d.get("text")).and_then(|v| v.as_str()) {
+                    if !t.is_empty() {
+                        return SseParsed::Delta(t.to_string());
+                    }
+                }
+            }
+            SseParsed::Ignore
+        }
+        _ => {
+            if let Some(t) = val
+                .get("choices")
+                .and_then(|c| c.get(0))
+                .and_then(|c| c.get("delta"))
+                .and_then(|d| d.get("content"))
+                .and_then(|v| v.as_str())
+            {
+                if !t.is_empty() {
+                    return SseParsed::Delta(t.to_string());
+                }
+            }
+            SseParsed::Ignore
+        }
+    }
+}
+
+pub fn extract_sse_delta(provider: AIProvider, json_line: &str) -> Option<String> {
+    match parse_sse_payload(provider, json_line) {
+        SseParsed::Delta(t) => Some(t),
+        _ => None,
     }
 }
 
@@ -386,9 +446,12 @@ pub async fn stream_ai_request(
 
     let resp = match provider {
         AIProvider::Gemini => {
-            let url = format!("{base}/models/{model}:streamGenerateContent?alt=sse&key={}", urlencoding::encode(&api_key));
+            let clean_model = model.trim_start_matches("models/");
+            let encoded_model = urlencoding::encode(clean_model);
+            let url = format!("{base}/models/{encoded_model}:streamGenerateContent?alt=sse");
             client
                 .post(&url)
+                .header("x-goog-api-key", api_key.trim())
                 .json(&serde_json::json!({
                     "systemInstruction": { "parts": [{ "text": system_prompt }] },
                     "contents": [{ "role": "user", "parts": [{ "text": user_prompt }] }]
@@ -437,23 +500,38 @@ pub async fn stream_ai_request(
     }
 
     let mut stream = resp.bytes_stream();
-    let mut buffer = String::new();
+    // Accumulate raw bytes so multi-byte UTF-8 (Arabic) never splits mid-character across TCP chunks
+    let mut byte_buf: Vec<u8> = Vec::new();
     while let Some(chunk_res) = stream.next().await {
         let bytes = chunk_res.map_err(|e| e.to_string())?;
-        buffer.push_str(&String::from_utf8_lossy(&bytes));
-        while let Some(newline_pos) = buffer.find('\n') {
-            let line = buffer[..newline_pos].trim().to_string();
-            buffer = buffer[newline_pos + 1..].to_string();
+        byte_buf.extend_from_slice(&bytes);
+        while let Some(newline_pos) = byte_buf.iter().position(|&b| b == b'\n') {
+            let raw_line: Vec<u8> = byte_buf.drain(..=newline_pos).collect();
+            let line = String::from_utf8_lossy(&raw_line).trim().to_string();
             if let Some(data) = line.strip_prefix("data:") {
                 let payload = data.trim();
-                if payload == "[DONE]" || payload.is_empty() {
+                if payload.is_empty() {
                     continue;
                 }
-                if let Some(delta) = extract_sse_delta(provider, payload) {
-                    let _ = app.emit(
-                        "rital://ai-chunk",
-                        serde_json::json!({ "requestId": request_id, "chunk": delta }),
-                    );
+                if payload == "[DONE]" {
+                    let _ = app.emit("rital://ai-done", serde_json::json!({ "requestId": request_id }));
+                    return Ok(());
+                }
+                match parse_sse_payload(provider, payload) {
+                    SseParsed::Delta(delta) => {
+                        let _ = app.emit(
+                            "rital://ai-chunk",
+                            serde_json::json!({ "requestId": request_id, "chunk": delta }),
+                        );
+                    }
+                    SseParsed::Done => {
+                        let _ = app.emit("rital://ai-done", serde_json::json!({ "requestId": request_id }));
+                        return Ok(());
+                    }
+                    SseParsed::Error(msg) => {
+                        return Err(msg);
+                    }
+                    SseParsed::Ignore => {}
                 }
             }
         }

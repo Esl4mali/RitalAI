@@ -104,25 +104,39 @@ public enum AppleShortcutRunner {
                 do {
                     try proc.run()
                     if let data = inputText.data(using: .utf8) {
-                        stdinPipe.fileHandleForWriting.write(data)
+                        try? stdinPipe.fileHandleForWriting.write(contentsOf: data)
                     }
                     try? stdinPipe.fileHandleForWriting.close()
 
-                    let deadline = DispatchTime.now() + 15.0
-                    let group = DispatchGroup()
-                    group.enter()
-                    DispatchQueue.global().async {
-                        proc.waitUntilExit()
-                        group.leave()
+                    // Drain stdout and stderr concurrently to avoid pipe deadlocks on >64KB output
+                    var outData = Data()
+                    var errData = Data()
+                    let ioGroup = DispatchGroup()
+                    ioGroup.enter()
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+                        ioGroup.leave()
                     }
-                    if group.wait(timeout: deadline) == .timedOut {
+                    ioGroup.enter()
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+                        ioGroup.leave()
+                    }
+
+                    let deadline = DispatchTime.now() + 15.0
+                    let exitGroup = DispatchGroup()
+                    exitGroup.enter()
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        proc.waitUntilExit()
+                        exitGroup.leave()
+                    }
+                    if exitGroup.wait(timeout: deadline) == .timedOut {
                         proc.terminate()
                         continuation.resume(throwing: NSError(domain: "RitalAI.Shortcut", code: -2, userInfo: [NSLocalizedDescriptionKey: "Shortcut timed out."]))
                         return
                     }
+                    _ = ioGroup.wait(timeout: .now() + 2.0)
 
-                    let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-                    let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
                     let output = String(data: outData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 

@@ -81,7 +81,7 @@ public final class PermissionsManager: ObservableObject {
     }
 
     public func relaunchApp() {
-        UserDefaults(suiteName: "com.auraai.macos")?.set(true, forKey: "aura.reopenSettingsAfterRestart")
+        UserDefaults(suiteName: "com.ritalai.macos")?.set(true, forKey: "aura.reopenSettingsAfterRestart")
         let pid = ProcessInfo.processInfo.processIdentifier
         let bundlePath = Bundle.main.bundlePath
         let process = Process()

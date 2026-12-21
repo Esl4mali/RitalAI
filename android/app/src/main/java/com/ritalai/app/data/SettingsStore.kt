@@ -59,6 +59,7 @@ data class RitalSettings(
     val bubbleVerticalRatio: Float = 0.36f,
     val bubbleIdleOpacity: Float = 0.72f,
     val startBubbleOnBoot: Boolean = false,
+    val dragBubbleToSelectText: Boolean = true,
 ) {
     fun activeModelFor(provider: AIProvider): String =
         modelByProvider[provider.rawValue]?.takeIf { it.isNotBlank() } ?: provider.defaultModel
@@ -116,6 +117,7 @@ class SettingsStore(private val context: Context) {
         val bubbleVerticalRatio = floatPreferencesKey("bubble_vertical_ratio")
         val bubbleIdleOpacity = floatPreferencesKey("bubble_idle_opacity")
         val startBubbleOnBoot = booleanPreferencesKey("start_bubble_on_boot")
+        val dragBubbleToSelectText = booleanPreferencesKey("drag_bubble_to_select_text")
     }
 
     private fun readSettings(p: Preferences): RitalSettings = RitalSettings(
@@ -162,6 +164,7 @@ class SettingsStore(private val context: Context) {
         bubbleVerticalRatio = (p[Keys.bubbleVerticalRatio] ?: 0.36f).coerceIn(0.12f, 0.88f),
         bubbleIdleOpacity = (p[Keys.bubbleIdleOpacity] ?: 0.72f).coerceIn(0.25f, 1.0f),
         startBubbleOnBoot = p[Keys.startBubbleOnBoot] ?: false,
+        dragBubbleToSelectText = p[Keys.dragBubbleToSelectText] ?: true,
     )
 
     val settings: Flow<RitalSettings> = context.ritalDataStore.data.map { readSettings(it) }
@@ -198,6 +201,7 @@ class SettingsStore(private val context: Context) {
             p[Keys.bubbleVerticalRatio] = next.bubbleVerticalRatio.coerceIn(0.12f, 0.88f)
             p[Keys.bubbleIdleOpacity] = next.bubbleIdleOpacity.coerceIn(0.25f, 1.0f)
             p[Keys.startBubbleOnBoot] = next.startBubbleOnBoot
+            p[Keys.dragBubbleToSelectText] = next.dragBubbleToSelectText
         }
     }
 

@@ -113,7 +113,7 @@ export const SettingsWindow: React.FC = () => {
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState("1.0.3");
+  const [appVersion, setAppVersion] = useState("1.0.4");
 
   const t = useStrings(settings.uiLanguage);
   const colors = resolveAccentColors(settings);
@@ -423,6 +423,14 @@ export const SettingsWindow: React.FC = () => {
                     onChange={(e) => {
                       setModelSearch(e.target.value);
                       setModelInput(e.target.value);
+                    }}
+                    onBlur={() => {
+                      const trimmed = modelInput.trim();
+                      if ((settings.modelByProvider[settings.selectedProvider] ?? "") !== trimmed) {
+                        updateSettings({
+                          modelByProvider: { ...settings.modelByProvider, [settings.selectedProvider]: trimmed },
+                        });
+                      }
                     }}
                     placeholder={t.common.modelSearchPlaceholder}
                     className="flex-1 bg-transparent border-0 outline-none text-xs text-[var(--text-primary)]"

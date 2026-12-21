@@ -118,15 +118,19 @@ pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
         .timeout(std::time::Duration::from_secs(120))
         .build()
         .map_err(|e| e.to_string())?;
-    let bytes = client
+    let resp = client
         .get(url)
         .header("User-Agent", "RitalAI-Windows")
         .send()
         .await
-        .map_err(|e| e.to_string())?
-        .bytes()
-        .await
         .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("Download failed (HTTP {})", resp.status().as_u16()));
+    }
+    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    if bytes.is_empty() {
+        return Err("Downloaded update file is empty.".into());
+    }
 
     let target = std::env::temp_dir().join("RitalAI-Update-Setup.exe");
     std::fs::write(&target, &bytes).map_err(|e| e.to_string())?;

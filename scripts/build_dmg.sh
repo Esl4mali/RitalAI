@@ -15,7 +15,7 @@ STAGING_DIR="$BUILD_DIR/dmg_staging"
 DMG_PATH="$BUILD_DIR/${APP_NAME}-${VERSION}.dmg"
 
 if [[ "${1:-}" != "--skip-build" ]]; then
-  "$ROOT_DIR/scripts/build_app.sh"
+  "$ROOT_DIR/scripts/build_app.sh" --no-install
 fi
 
 if [[ ! -d "$APP_BUNDLE" ]]; then
@@ -50,13 +50,23 @@ RitalAI for macOS — v${VERSION}
 TXT
 
 echo "Creating compressed DMG: $DMG_PATH..."
-hdiutil create \
-  -volname "$APP_NAME" \
-  -srcfolder "$STAGING_DIR" \
-  -ov \
-  -format UDZO \
-  -imagekey zlib-level=9 \
-  "$DMG_PATH"
+for attempt in 1 2 3; do
+  if hdiutil create \
+    -volname "$APP_NAME" \
+    -srcfolder "$STAGING_DIR" \
+    -ov \
+    -format UDZO \
+    -imagekey zlib-level=9 \
+    "$DMG_PATH"; then
+    break
+  fi
+  if [[ "$attempt" -eq 3 ]]; then
+    echo "Error: hdiutil create failed after 3 attempts." >&2
+    exit 1
+  fi
+  echo "hdiutil busy, retrying ($attempt/3)..."
+  sleep 2
+done
 
 echo "Verifying DMG..."
 hdiutil verify "$DMG_PATH"

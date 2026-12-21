@@ -1,11 +1,15 @@
 package com.ritalai.app.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -86,16 +90,25 @@ fun RitalTheme(
         Color(0xFF0F172A).copy(alpha = 0.09f)
     }
 
+    val animSpec = spring<Color>(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)
+    val animBg by animateColorAsState(bg, animSpec, label = "themeBg")
+    val animSurface by animateColorAsState(baseSurface.copy(alpha = glassAlpha), animSpec, label = "themeSurface")
+    val animElevated by animateColorAsState(baseElevated.copy(alpha = minOf(1f, glassAlpha + 0.06f)), animSpec, label = "themeElevated")
+    val animAccent by animateColorAsState(accent, animSpec, label = "themeAccent")
+    val animAccentSec by animateColorAsState(accentSecondary, animSpec, label = "themeAccentSec")
+    val animTextPrimary by animateColorAsState(if (isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A), animSpec, label = "themeTextPrimary")
+    val animTextSecondary by animateColorAsState(if (isDark) Color(0xFF94A3B8) else Color(0xFF475569), animSpec, label = "themeTextSecondary")
+
     val ritalColors = RitalColors(
         isDark = isDark,
-        background = bg,
-        surface = baseSurface.copy(alpha = glassAlpha),
-        surfaceElevated = baseElevated.copy(alpha = minOf(1f, glassAlpha + 0.06f)),
+        background = animBg,
+        surface = animSurface,
+        surfaceElevated = animElevated,
         cardBorder = border,
-        textPrimary = if (isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A),
-        textSecondary = if (isDark) Color(0xFF94A3B8) else Color(0xFF475569),
-        accent = accent,
-        accentSecondary = accentSecondary,
+        textPrimary = animTextPrimary,
+        textSecondary = animTextSecondary,
+        accent = animAccent,
+        accentSecondary = animAccentSec,
         onAccent = onAccent,
     )
 

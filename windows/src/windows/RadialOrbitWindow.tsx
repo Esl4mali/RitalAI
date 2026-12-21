@@ -79,6 +79,16 @@ export const RadialOrbitWindow: React.FC = () => {
   const [dictResult, setDictResult] = useState<DictionaryResult | null>(null);
   const activeReqId = useRef<string | null>(null);
   const lastActionRef = useRef<WritingAction>("translate");
+  const showLanguageMenuRef = useRef(false);
+  const showEngineMenuRef = useRef(false);
+
+  useEffect(() => {
+    showLanguageMenuRef.current = showLanguageMenu;
+  }, [showLanguageMenu]);
+
+  useEffect(() => {
+    showEngineMenuRef.current = showEngineMenu;
+  }, [showEngineMenu]);
 
   const t = useStrings(settings.uiLanguage);
   const colors = resolveAccentColors(settings);
@@ -97,11 +107,20 @@ export const RadialOrbitWindow: React.FC = () => {
         applyThemeToDocument(s);
       }),
       onEvent<OpenRadialPayload>("rital://open-radial", async (payload) => {
+        if (activeReqId.current) {
+          void cancelAiStream(activeReqId.current);
+          activeReqId.current = null;
+        }
+        setIsStreaming(false);
+        setIsPinned(false);
+        void setRadialPinned(false);
         setSourceText(payload.text || "");
         setOutputText("");
         setErrorMsg(null);
         setDictResult(null);
         setShowEngineMenu(false);
+        setShowLanguageMenu(false);
+        setActiveTargetLang("auto");
         setMode("orbit");
         if (payload.smartContext) {
           setSmartCtx(payload.smartContext);
@@ -134,11 +153,11 @@ export const RadialOrbitWindow: React.FC = () => {
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (showLanguageMenu) {
+        if (showLanguageMenuRef.current) {
           setShowLanguageMenu(false);
           return;
         }
-        if (showEngineMenu) {
+        if (showEngineMenuRef.current) {
           setShowEngineMenu(false);
           return;
         }

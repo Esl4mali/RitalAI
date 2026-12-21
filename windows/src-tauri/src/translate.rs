@@ -70,7 +70,13 @@ pub async fn translate_free(
         return Ok(String::new());
     }
 
-    let cache_key = TranslationCache::key(engine, target, clean);
+    let cache_key = match engine {
+        TranslationEngine::LibreTranslate => {
+            let base = libre_url.unwrap_or("http://localhost:5000").trim_end_matches('/');
+            format!("{}|{}", TranslationCache::key(engine, target, clean), base)
+        }
+        _ => TranslationCache::key(engine, target, clean),
+    };
     if let Some(hit) = cache.get(&cache_key) {
         return Ok(hit);
     }
@@ -104,37 +110,50 @@ async fn translate_google_direct(
     text: &str,
     tl: &str,
 ) -> Result<String, String> {
-    let encoded = urlencoding::encode(text);
     let fast_url = format!(
-        "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl={tl}&q={encoded}"
+        "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl={tl}"
     );
     if let Ok(resp) = client
-        .get(&fast_url)
+        .post(&fast_url)
         .header("User-Agent", "Mozilla/5.0")
+        .form(&[("q", text)])
         .send()
         .await
     {
         if resp.status().is_success() {
             if let Ok(json) = resp.json::<serde_json::Value>().await {
                 if let Some(arr) = json.as_array() {
-                    if let Some(first) = arr.first() {
-                        if let Some(s) = first.as_str() {
-                            return Ok(s.to_string());
+                    let mut out = String::new();
+                    for item in arr {
+                        if let Some(s) = item.as_str() {
+                            out.push_str(s);
+                        } else if let Some(inner) = item.as_array().and_then(|a| a.first()).and_then(|v| v.as_str()) {
+                            out.push_str(inner);
                         }
-                        if let Some(inner) = first.as_array().and_then(|a| a.first()).and_then(|v| v.as_str()) {
-                            return Ok(inner.to_string());
-                        }
+                    }
+                    let trimmed = out.trim();
+                    if !trimmed.is_empty() {
+                        return Ok(trimmed.to_string());
                     }
                 }
             }
         }
     }
 
-    // Fallback endpoint
+    // Fallback endpoint (POST avoids HTTP 414 on long paragraphs)
     let fallback_url = format!(
-        "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={tl}&dt=t&q={encoded}"
+        "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={tl}&dt=t"
     );
-    let resp = client.get(&fallback_url).send().await.map_err(|e| e.to_string())?;
+    let resp = client
+        .post(&fallback_url)
+        .header("User-Agent", "Mozilla/5.0")
+        .form(&[("q", text)])
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("Google Translate HTTP {}", resp.status().as_u16()));
+    }
     let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     let mut out = String::new();
     if let Some(segs) = json.get(0).and_then(|v| v.as_array()) {
@@ -144,11 +163,20 @@ async fn translate_google_direct(
             }
         }
     }
-    if out.is_empty() {
+    if out.trim().is_empty() {
         Err("تعذر الحصول على ترجمة من Google.".into())
     } else {
-        Ok(out)
+        Ok(out.trim().to_string())
     }
+}
+
+fn decode_basic_html_entities(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
 }
 
 async fn translate_mymemory(
@@ -156,21 +184,27 @@ async fn translate_mymemory(
     text: &str,
     tl: &str,
 ) -> Result<String, String> {
-    let sl = if detect_is_arabic(text) { "ar" } else { "en" };
+    let mut sl = if detect_is_arabic(text) { "ar" } else { "en" };
+    if sl == tl {
+        sl = if tl == "ar" { "en" } else { "ar" };
+    }
     let encoded = urlencoding::encode(text);
     let url = format!("https://api.mymemory.translated.net/get?q={encoded}&langpair={sl}|{tl}");
-    let json: serde_json::Value = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
+    let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("MyMemory HTTP {}", resp.status().as_u16()));
+    }
+    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let status = json.get("responseStatus").and_then(|v| v.as_i64()).unwrap_or(200);
+    if status != 200 {
+        let detail = json.get("responseDetails").and_then(|v| v.as_str()).unwrap_or("");
+        return Err(format!("MyMemory ({status}): {detail}"));
+    }
     json.get("responseData")
         .and_then(|d| d.get("translatedText"))
         .and_then(|s| s.as_str())
-        .map(|s| s.to_string())
+        .map(|s| decode_basic_html_entities(s).trim().to_string())
+        .filter(|s| !s.is_empty())
         .ok_or_else(|| "MyMemory لم يُعد نصاً مترجماً.".into())
 }
 
@@ -187,18 +221,27 @@ async fn translate_libre(
         "target": tl,
         "format": "text"
     });
-    let json: serde_json::Value = client
+    let resp = client
         .post(&url)
         .json(&body)
         .send()
         .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
         .map_err(|e| e.to_string())?;
+    let status = resp.status();
+    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        let err = json.get("error").and_then(|v| v.as_str()).unwrap_or("");
+        return Err(format!("LibreTranslate HTTP {}: {err}", status.as_u16()));
+    }
+    if let Some(err) = json.get("error").and_then(|v| v.as_str()) {
+        if !err.is_empty() {
+            return Err(err.to_string());
+        }
+    }
     json.get("translatedText")
         .and_then(|s| s.as_str())
-        .map(|s| s.to_string())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
         .ok_or_else(|| "LibreTranslate لم يُعد ترجمة صالحة.".into())
 }
 

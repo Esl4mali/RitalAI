@@ -106,6 +106,9 @@ public enum AIRequestBuilder {
             if !msg.text.isEmpty {
                 parts.append(["text": msg.text])
             }
+            if parts.isEmpty {
+                parts.append(["text": " "])
+            }
             return [
                 "role": msg.role == .assistant ? "model" : "user",
                 "parts": parts

@@ -3,6 +3,7 @@ package com.ritalai.app.core
 import com.ritalai.app.core.model.AppLanguage
 import com.ritalai.app.core.model.ExternalExtension
 import com.ritalai.app.core.model.SmartLanguageOrder
+import com.ritalai.app.core.model.SmartParagraphExtractor
 import com.ritalai.app.core.model.TranslationLanguage
 import com.ritalai.app.core.service.DictionaryAndReferenceService
 import com.ritalai.app.core.service.GlossaryParser
@@ -105,5 +106,27 @@ class Phase2CoreTest {
         )
         val url = DictionaryAndReferenceService.formatExtensionUrl(ext, "hello world")
         assertTrue(url.contains("hello%20world"))
+    }
+
+    @Test
+    fun smartParagraphExtractor_selectsParagraphByDropPositionAndEdgeZone() {
+        assertTrue(SmartParagraphExtractor.isPointInEdgeDockZone(10f, 1080f, 120f))
+        assertTrue(SmartParagraphExtractor.isPointInEdgeDockZone(1020f, 1080f, 120f))
+        assertFalse(SmartParagraphExtractor.isPointInEdgeDockZone(540f, 1080f, 120f))
+
+        val multi = """
+            First paragraph with introductory text.
+
+            Second paragraph right in the middle of the screen.
+
+            Third paragraph at the bottom.
+        """.trimIndent()
+        assertEquals("First paragraph with introductory text.", SmartParagraphExtractor.extractParagraph(multi, 0.08f))
+        assertEquals("Second paragraph right in the middle of the screen.", SmartParagraphExtractor.extractParagraph(multi, 0.50f))
+        assertEquals("Third paragraph at the bottom.", SmartParagraphExtractor.extractParagraph(multi, 0.92f))
+
+        assertTrue(SmartParagraphExtractor.isMeaningfulText("مرحبا"))
+        assertFalse(SmartParagraphExtractor.isMeaningfulText("•••"))
+        assertEquals("", SmartParagraphExtractor.extractParagraph("   \n\n  ", 0.5f))
     }
 }

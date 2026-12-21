@@ -58,6 +58,12 @@ data class WorkbenchUiState(
     val pendingImageBase64: String? = null,
     val isFetchingModels: Boolean = false,
     val modelsStatus: String? = null,
+    val isTestingModel: Boolean = false,
+    val testModelMessage: String? = null,
+    val testModelIsError: Boolean = false,
+    val lastTestedSuccess: Boolean = false,
+    val lastTestedResolvedModel: String = "",
+    val lastTestedProvider: AIProvider? = null,
     val isCheckingUpdate: Boolean = false,
     val latestRelease: GitHubReleaseInfo? = null,
     val updateStatus: String? = null,
@@ -607,11 +613,107 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun applyAutoFreeModel(provider: AIProvider) {
         val s = settings.value
         val best = ModelCatalogService.selectBestFreeModel(provider, s.modelsFor(provider))
+        clearModelTestState()
         updateSettings { cur ->
             cur.copy(
                 selectedProvider = provider,
                 modelByProvider = cur.modelByProvider + (provider.rawValue to best),
             )
+        }
+    }
+
+    fun clearModelTestState() {
+        _ui.update {
+            it.copy(
+                testModelMessage = null,
+                testModelIsError = false,
+                lastTestedSuccess = false,
+                lastTestedResolvedModel = "",
+                lastTestedProvider = null,
+            )
+        }
+    }
+
+    fun testModelConnection(
+        provider: AIProvider,
+        rawModelInput: String,
+        apiKeyDraft: String,
+        baseURLDraft: String,
+    ) {
+        val s = settings.value
+        val effectiveKey = apiKeyDraft.trim().ifEmpty { app.secureKeyStore.getApiKey(provider) }
+        val effectiveBase = baseURLDraft.trim().ifEmpty { s.baseUrlFor(provider) }
+
+        _ui.update {
+            it.copy(
+                isTestingModel = true,
+                testModelMessage = null,
+                testModelIsError = false,
+                lastTestedSuccess = false,
+                lastTestedResolvedModel = "",
+                lastTestedProvider = null,
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                var targetModel = rawModelInput.trim()
+                if (targetModel.isEmpty()) {
+                    val live = runCatching {
+                        ModelCatalogService.fetchLiveModels(provider, effectiveKey, effectiveBase)
+                    }.getOrNull().orEmpty()
+                    if (live.isNotEmpty()) {
+                        app.settingsStore.update { cur ->
+                            cur.copy(cachedModelsByProvider = cur.cachedModelsByProvider + (provider.rawValue to live))
+                        }
+                        targetModel = ModelCatalogService.selectBestFreeModel(provider, live)
+                    } else {
+                        targetModel = ModelCatalogService.selectBestFreeModel(provider, s.modelsFor(provider))
+                    }
+                }
+
+                val summary = app.aiService.testConnection(
+                    provider = provider,
+                    model = targetModel,
+                    apiKey = effectiveKey,
+                    baseURL = effectiveBase,
+                )
+                _ui.update {
+                    it.copy(
+                        isTestingModel = false,
+                        testModelMessage = summary,
+                        testModelIsError = false,
+                        lastTestedSuccess = true,
+                        lastTestedResolvedModel = targetModel,
+                        lastTestedProvider = provider,
+                    )
+                }
+            } catch (e: Exception) {
+                _ui.update {
+                    it.copy(
+                        isTestingModel = false,
+                        testModelMessage = e.message ?: "Connection failed",
+                        testModelIsError = true,
+                        lastTestedSuccess = false,
+                        lastTestedResolvedModel = "",
+                        lastTestedProvider = null,
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateSavedProfile(profile: SavedModelProfile) {
+        updateSettings { cur ->
+            val updated = cur.savedModels.map { if (it.id == profile.id) profile else it }
+            val next = cur.copy(savedModels = updated)
+            if (cur.activeSavedModelId == profile.id) {
+                next.copy(
+                    modelByProvider = cur.modelByProvider + (profile.provider.rawValue to profile.modelId),
+                    customBaseURL = if (profile.provider == AIProvider.CUSTOM && !profile.baseURL.isNullOrBlank()) profile.baseURL else cur.customBaseURL,
+                    ollamaBaseURL = if (profile.provider == AIProvider.OLLAMA && !profile.baseURL.isNullOrBlank()) profile.baseURL else cur.ollamaBaseURL,
+                )
+            } else next
         }
     }
 

@@ -272,6 +272,7 @@ async fn run_ai_stream(
                 serde_json::json!({ "requestId": req_id_clone, "error": err }),
             );
         }
+        app_clone.state::<AppState>().streams.remove(&req_id_clone);
     });
     state.streams.insert(request_id, task.abort_handle());
     Ok(())

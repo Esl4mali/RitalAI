@@ -111,6 +111,7 @@ fun HistoryScreen(
                     val label = action?.let { l10n.actionTitle(it) } ?: item.actionRaw
                     Column(
                         modifier = Modifier
+                            .animateItem()
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .background(colors.surface)

@@ -8,8 +8,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
+import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
@@ -109,6 +111,45 @@ class AIService(
         } finally {
             if (activeCall === call) activeCall = null
             call.cancel()
+        }
+    }
+
+    /**
+     * Tests connectivity & latency for a provider/model pair (mirrors macOS AIService.testConnection).
+     */
+    suspend fun testConnection(
+        provider: AIProvider,
+        model: String,
+        apiKey: String,
+        baseURL: String,
+    ): String = withContext(Dispatchers.IO) {
+        val request = AIRequestBuilder.makeStreamingRequest(
+            provider = provider,
+            model = model,
+            apiKey = apiKey,
+            baseURL = baseURL,
+            systemPrompt = "Reply with OK.",
+            messages = listOf(ChatMessage(role = ChatMessage.Role.USER, text = "Ping")),
+            stream = false,
+            isFastTask = false,
+        )
+
+        val startNanos = System.nanoTime()
+        client.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            val elapsedMs = maxOf(1L, (System.nanoTime() - startNanos) / 1_000_000L)
+            if (!response.isSuccessful) {
+                throw AIServiceException(SSEParser.extractErrorMessage(raw, response.code))
+            }
+            if (raw.isNotBlank()) {
+                runCatching {
+                    val obj = JSONObject(raw)
+                    val errObj = obj.optJSONObject("error")
+                    val errMsg = errObj?.optString("message").orEmpty()
+                    if (errMsg.isNotBlank()) throw AIServiceException(errMsg)
+                }.onFailure { if (it is AIServiceException) throw it }
+            }
+            "$model • ${elapsedMs} ms"
         }
     }
 

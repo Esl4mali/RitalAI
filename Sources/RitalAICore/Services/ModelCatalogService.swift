@@ -205,9 +205,12 @@ public enum ModelCatalogService {
 
         // Ollama /api/tags fallback
         if provider == .ollama {
-            let cleanBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: "/v1", with: "")
+            var cleanBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
                 .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if cleanBase.hasSuffix("/v1") {
+                cleanBase = String(cleanBase.dropLast(3))
+            }
+            cleanBase = cleanBase.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             if let tagsURL = URL(string: "\(cleanBase)/api/tags") {
                 var req = URLRequest(url: tagsURL)
                 req.timeoutInterval = 10

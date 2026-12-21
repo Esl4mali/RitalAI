@@ -8,14 +8,24 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,14 +41,19 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -53,6 +68,7 @@ import com.ritalai.app.ui.theme.RitalTheme
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
+    private var openQuickCounter by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,8 +82,12 @@ class MainActivity : ComponentActivity() {
             val isSpeaking by vm.isSpeaking.collectAsState()
             val l10n = remember(settings.uiLanguage) { L10n(settings.uiLanguage) }
 
-            var navIndex by remember { mutableIntStateOf(0) }
-            var settingsTab by remember { mutableIntStateOf(0) }
+            var navIndex by rememberSaveable { mutableIntStateOf(0) }
+            var settingsTab by rememberSaveable { mutableIntStateOf(0) }
+
+            LaunchedEffect(openQuickCounter) {
+                if (openQuickCounter > 0) navIndex = 0
+            }
 
             RitalTheme(settings = settings) {
                 val colors = LocalRitalColors.current
@@ -77,35 +97,51 @@ class MainActivity : ComponentActivity() {
                         .background(colors.background)
                         .windowInsetsPadding(WindowInsets.safeDrawing),
                 ) {
-                    when (navIndex) {
-                        0 -> QuickPanelScreen(
-                            settings = settings,
-                            ui = ui,
-                            isSpeaking = isSpeaking,
-                            vm = vm,
-                            l10n = l10n,
-                            onOpenSettingsProviders = {
-                                settingsTab = 0
-                                navIndex = 2
-                            },
-                        )
-                        1 -> HistoryScreen(
-                            items = history,
-                            l10n = l10n,
-                            onSelect = { item ->
-                                vm.setInputText(item.inputText)
-                                navIndex = 0
-                            },
-                            onDelete = vm::deleteHistory,
-                            onClearAll = vm::clearHistory,
-                        )
-                        2 -> SettingsScreen(
-                            settings = settings,
-                            ui = ui,
-                            vm = vm,
-                            l10n = l10n,
-                            initialTab = settingsTab,
-                        )
+                    AnimatedContent(
+                        targetState = navIndex,
+                        transitionSpec = {
+                            val dir = if (targetState > initialState) 1 else -1
+                            (slideInHorizontally(
+                                initialOffsetX = { it / 12 * dir },
+                                animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+                            ) + fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMedium))) togetherWith
+                                (slideOutHorizontally(
+                                    targetOffsetX = { -it / 16 * dir },
+                                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                                ) + fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMedium)))
+                        },
+                        label = "mainNav",
+                    ) { tab ->
+                        when (tab) {
+                            0 -> QuickPanelScreen(
+                                settings = settings,
+                                ui = ui,
+                                isSpeaking = isSpeaking,
+                                vm = vm,
+                                l10n = l10n,
+                                onOpenSettingsProviders = {
+                                    settingsTab = 0
+                                    navIndex = 2
+                                },
+                            )
+                            1 -> HistoryScreen(
+                                items = history,
+                                l10n = l10n,
+                                onSelect = { item ->
+                                    vm.setInputText(item.inputText)
+                                    navIndex = 0
+                                },
+                                onDelete = vm::deleteHistory,
+                                onClearAll = vm::clearHistory,
+                            )
+                            else -> SettingsScreen(
+                                settings = settings,
+                                ui = ui,
+                                vm = vm,
+                                l10n = l10n,
+                                initialTab = settingsTab,
+                            )
+                        }
                     }
 
                     // Floating OLED Glass Bottom Bar
@@ -133,6 +169,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIncomingImage(intent)
     }
 
@@ -145,13 +182,14 @@ class MainActivity : ComponentActivity() {
                 intent.getParcelableExtra(Intent.EXTRA_STREAM)
             }
             if (uri != null) {
+                openQuickCounter++
                 vm.processImageForOcr(uri)
             }
         }
     }
 }
 
-@androidx.compose.runtime.Composable
+@Composable
 private fun NavPill(
     icon: ImageVector,
     label: String,
@@ -159,11 +197,30 @@ private fun NavPill(
     onClick: () -> Unit,
 ) {
     val colors = LocalRitalColors.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.93f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        label = "navPillScale",
+    )
+    val bg by animateColorAsState(
+        targetValue = if (active) colors.accent.copy(alpha = 0.18f) else Color.Transparent,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "navPillBg",
+    )
+    val tint by animateColorAsState(
+        targetValue = if (active) colors.accent else colors.textSecondary,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "navPillTint",
+    )
+
     Row(
         modifier = Modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(18.dp))
-            .background(if (active) colors.accent.copy(alpha = 0.18f) else androidx.compose.ui.graphics.Color.Transparent)
-            .clickable(onClick = onClick)
+            .background(bg)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -171,7 +228,7 @@ private fun NavPill(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (active) colors.accent else colors.textSecondary,
+            tint = tint,
             modifier = Modifier.size(19.dp),
         )
         Text(

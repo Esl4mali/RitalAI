@@ -100,7 +100,16 @@ class L10n(val lang: AppLanguage) {
     val modelsFetched get() = t("تم تحديث الموديلات", "Models updated")
     val savedModels get() = t("الموديلات المحفوظة", "Saved Model Profiles")
     val saveCurrentModel get() = t("حفظ الموديل الحالي", "Save Current Profile")
+    val saveModel get() = t("حفظ الموديل", "Save Model")
+    val testConnection get() = t("اختبار الاتصال", "Test Connection")
+    val testingConnection get() = t("جارٍ الاختبار...", "Testing...")
+    val connectionSuccess get() = t("تم الاتصال بنجاح ✓", "Connected ✓")
+    val autoBestFreeHint get() = t("اتركه فارغاً لأفضل موديل مجاني", "Leave blank for auto best free")
+    val autoBestFreeBadge get() = t("تلقائي مجاني", "Auto Best Free")
+    val freeBadge get() = t("مجاني", "FREE")
+    val editModel get() = t("تعديل الموديل", "Edit Model")
     val profileName get() = t("اسم الموديل المحفوظ", "Profile Name")
+    val modelSaved get() = t("تم حفظ الموديل في قائمتك", "Model saved to your profiles")
     val encryptedHint get() = t("يُحفظ المفتاح مشفّراً داخل Android Keystore", "Stored encrypted in Android Keystore")
 
     // Engine Settings
@@ -146,6 +155,20 @@ class L10n(val lang: AppLanguage) {
     val bubblePosition get() = t("الارتفاع على الحافة", "Vertical Position")
     val bubbleIdleOpacity get() = t("شفافية الخمول", "Idle Opacity")
     val startOnBoot get() = t("تشغيل تلقائي بعد إعادة التشغيل", "Start on Boot")
+    val dragToSelectLabel get() = t("سحب الفقاعة لالتقاط الفقرة تلقائياً", "Drag bubble to auto-select paragraph")
+    val dragToSelectHint get() = t(
+        "اسحب الفقاعة فوق أي فقرة لتحديدها وإبرازها وترجمتها فوراً (يتطلب إمكانية الوصول).",
+        "Drag the bubble over any paragraph to highlight, capture, and translate it (requires Accessibility)."
+    )
+    val accessibilityDragBanner get() = t(
+        "لتحديد الفقرة تلقائياً عند السحب والإفلات، فعّل خدمة إمكانية الوصول لـ RitalAI.",
+        "Enable RitalAI Accessibility Service to auto-select paragraphs on drag & drop."
+    )
+    val enableNow get() = t("تفعيل", "Enable")
+    val noTextFoundHint get() = t(
+        "لم يُعثر على نص قابل للقراءة تحت الفقاعة — الصق النص أو استخدم OCR.",
+        "No readable text detected under the bubble — paste text or use OCR."
+    )
     val accessibilityTitle get() = t("خدمة إمكانية الوصول (اختياري)", "Accessibility Service (Optional)")
     val accessibilityHint get() = t(
         "لقراءة واستبدال النص داخل التطبيقات التي لا تدعم قائمة النص العائمة.",
@@ -167,8 +190,8 @@ class L10n(val lang: AppLanguage) {
     val installPermissionNote get() = t("اسمح بتثبيت التطبيقات من هذا المصدر لإكمال التحديث.", "Allow installing unknown apps from RitalAI to complete the update.")
     val downloadStarted get() = t("بدأ تنزيل التحديث في شريط الإشعارات...", "Update download started in notifications...")
     val bubblePhase2Note get() = t(
-        "اسحب الفقاعة للتنقل أو اضغط عليها لفتح لوحة الترجمة السريعة فوق أي تطبيق.",
-        "Drag the bubble to reposition or tap it to open the quick translator over any app."
+        "اسحب الفقاعة لحافة الشاشة لتحريكها، أو أسقطها فوق أي فقرة لالتقاطها وترجمتها تلقائياً، أو اضغط لفتح اللوحة السريعة.",
+        "Drag to a screen edge to reposition, drop over any paragraph to capture & translate, or tap to open Quick Panel."
     )
     val updatesTitle get() = t("التحديثات", "Updates")
     val autoCheckUpdates get() = t("فحص تلقائي للتحديثات", "Auto-check for updates")

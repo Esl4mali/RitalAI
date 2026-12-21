@@ -228,7 +228,7 @@ pub struct SmartContextDetection {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub selected_provider: AIProvider,
     pub model_by_provider: HashMap<String, String>,

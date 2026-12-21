@@ -85,8 +85,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             bubbleController.setVisible(true)
             settingsController.show(tab: 0)
         } else {
-            settings.showFloatingBubble = true
-            bubbleController.setVisible(true)
+            bubbleController.setVisible(settings.showFloatingBubble)
             quickPanelController.showBesideBubble(
                 bubbleFrame: bubbleController.frame,
                 selectedText: nil,

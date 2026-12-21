@@ -129,19 +129,19 @@ enum ScreenshotExporter {
                     onOpenSettings: {},
                     onClose: {}
                 )
-                .frame(width: 300, height: 260)
+                .frame(width: 458, height: 193)
             }
 
             HStack {
                 Spacer()
                 FloatingBubbleView(settings: settings, viewModel: bubbleVM)
                     .frame(width: 72, height: 72)
-                    .padding(.trailing, -12)
+                    .padding(.trailing, -8)
             }
         }
         try renderShowcasePNG(
             radialCanvas,
-            contentSize: CGSize(width: 620, height: 420),
+            contentSize: CGSize(width: 620, height: 390),
             padding: 28,
             wrapInWindowCard: false,
             outputURL: outputDir.appendingPathComponent("radial-menu.png")
@@ -183,11 +183,11 @@ enum ScreenshotExporter {
             onOpenSettings: {},
             onClose: {}
         )
-        .frame(width: 440, height: 390)
+        .frame(width: 440, height: 425)
 
         try renderShowcasePNG(
             resultView,
-            contentSize: CGSize(width: 480, height: 410),
+            contentSize: CGSize(width: 480, height: 445),
             padding: 28,
             wrapInWindowCard: false,
             outputURL: outputDir.appendingPathComponent("translation-result.png")
@@ -234,11 +234,11 @@ enum ScreenshotExporter {
             onToggleSpeak: { _ in },
             onClose: {}
         )
-        .frame(width: 440, height: 500)
+        .frame(width: 460, height: 580)
 
         try renderShowcasePNG(
             quickView,
-            contentSize: CGSize(width: 440, height: 500),
+            contentSize: CGSize(width: 460, height: 580),
             padding: 30,
             wrapInWindowCard: true,
             outputURL: outputDir.appendingPathComponent("quick-panel.png")
@@ -320,11 +320,11 @@ enum ScreenshotExporter {
             onOpenSettings: {},
             onClose: {}
         )
-        .frame(width: 440)
+        .frame(width: 444)
 
         try renderShowcasePNG(
             moreView,
-            contentSize: CGSize(width: 460, height: 270),
+            contentSize: CGSize(width: 464, height: 326),
             padding: 28,
             wrapInWindowCard: false,
             outputURL: outputDir.appendingPathComponent("more-tools-panel.png")
@@ -369,7 +369,7 @@ enum ScreenshotExporter {
 
         try renderShowcasePNG(
             smartView,
-            contentSize: CGSize(width: 440, height: 215),
+            contentSize: CGSize(width: 440, height: 246),
             padding: 28,
             wrapInWindowCard: false,
             outputURL: outputDir.appendingPathComponent("smart-converter-card.png")
@@ -473,7 +473,7 @@ enum ScreenshotExporter {
         window.orderBack(nil)
 
         hostingView.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.30))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.70))
         hostingView.layoutSubtreeIfNeeded()
 
         let scale: Int = 2

@@ -6,6 +6,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,6 +36,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,7 +55,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,32 +78,64 @@ import com.ritalai.app.ui.theme.RitalTheme
  * Native Android translucent sheet launched from:
  * - Text selection toolbar (`ACTION_PROCESS_TEXT`)
  * - Share sheet (`ACTION_SEND`)
- * - Floating edge-peek bubble (`ACTION_BUBBLE_QUICK`)
+ * - Floating edge-peek bubble (`ACTION_BUBBLE_QUICK`, tap or drag-and-drop paragraph capture)
  */
 class ProcessTextActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
+
+    private data class LaunchPayload(
+        val id: Long,
+        val fromBubble: Boolean,
+        val dragDropMode: Boolean,
+        val a11yMissing: Boolean,
+        val incomingText: String,
+        val canReplaceProcessText: Boolean,
+        val canReplaceAccessibility: Boolean,
+    )
+
+    private var payloadState by mutableStateOf<LaunchPayload?>(null)
+
+    private fun parsePayload(intent: Intent?): LaunchPayload {
+        val fromBubble = intent?.getBooleanExtra(EXTRA_FROM_BUBBLE, false) == true ||
+            intent?.action == ACTION_BUBBLE_QUICK
+        val dragDropMode = intent?.getBooleanExtra(EXTRA_DRAG_DROP_MODE, false) == true
+        val a11yMissing = intent?.getBooleanExtra(EXTRA_A11Y_MISSING, false) == true
+        val isReadOnly = intent?.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true) ?: true
+        val capturedEditable = intent?.getBooleanExtra(EXTRA_CAPTURED_EDITABLE, false) == true
+        val capturedExtra = intent?.getStringExtra(EXTRA_CAPTURED_TEXT)?.trim()
+
+        val incomingText = when {
+            !capturedExtra.isNullOrEmpty() -> capturedExtra
+            intent?.action == Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+            intent?.action == Intent.ACTION_SEND -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            fromBubble && !dragDropMode -> RitalAccessibilityService.lastSelectedText.value
+            else -> null
+        }?.trim().orEmpty()
+
+        return LaunchPayload(
+            id = System.nanoTime(),
+            fromBubble = fromBubble,
+            dragDropMode = dragDropMode,
+            a11yMissing = a11yMissing,
+            incomingText = incomingText,
+            canReplaceProcessText = intent?.action == Intent.ACTION_PROCESS_TEXT && !isReadOnly,
+            canReplaceAccessibility = fromBubble && capturedEditable && RitalAccessibilityService.isEnabled(this),
+        )
+    }
 
     @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val fromBubble = intent?.getBooleanExtra(EXTRA_FROM_BUBBLE, false) == true ||
-            intent?.action == ACTION_BUBBLE_QUICK
-        val isReadOnly = intent?.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true) ?: true
-        val incomingText = when (intent?.action) {
-            Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
-            Intent.ACTION_SEND -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-            else -> if (fromBubble) RitalAccessibilityService.lastSelectedText.value else null
-        }?.trim().orEmpty()
-
-        if (incomingText.isEmpty() && !fromBubble) {
+        val initial = parsePayload(intent)
+        if (initial.incomingText.isEmpty() && !initial.fromBubble) {
             finish()
             return
         }
-
-        val canReplace = intent?.action == Intent.ACTION_PROCESS_TEXT && !isReadOnly
+        payloadState = initial
 
         setContent {
+            val payload = payloadState ?: return@setContent
             val settings by vm.settings.collectAsState()
             val ui by vm.ui.collectAsState()
             val isSpeaking by vm.isSpeaking.collectAsState()
@@ -106,12 +143,17 @@ class ProcessTextActivity : ComponentActivity() {
             val context = LocalContext.current
             var showLangPicker by remember { mutableStateOf(false) }
             var showToneSheet by remember { mutableStateOf(false) }
+            var sheetVisible by remember { mutableStateOf(false) }
 
-            LaunchedEffect(Unit) {
-                if (incomingText.isNotEmpty()) {
-                    vm.setInputText(incomingText)
+            val canReplace = payload.canReplaceProcessText || payload.canReplaceAccessibility
+
+            LaunchedEffect(payload.id) {
+                sheetVisible = true
+                if (payload.incomingText.isNotEmpty()) {
+                    vm.setInputText(payload.incomingText)
                     vm.runAction(WritingAction.TRANSLATE)
                 } else {
+                    vm.clearWorkspace()
                     vm.setLanguageStripVisible(true)
                 }
             }
@@ -129,163 +171,208 @@ class ProcessTextActivity : ComponentActivity() {
                         ) { finish() },
                     contentAlignment = Alignment.BottomCenter,
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 14.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(colors.surface.copy(alpha = 0.96f))
-                            .border(1.dp, colors.cardBorder, RoundedCornerShape(24.dp))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) { /* consume tap */ }
-                            .verticalScroll(rememberScrollState())
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    AnimatedVisibility(
+                        visible = sheetVisible,
+                        enter = slideInVertically(
+                            initialOffsetY = { it / 3 },
+                            animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+                        ) + fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMedium)),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 14.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(colors.surface.copy(alpha = 0.96f))
+                                .border(1.dp, colors.cardBorder, RoundedCornerShape(24.dp))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { /* consume tap */ }
+                                .verticalScroll(rememberScrollState())
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RitalLogo(size = 28.dp, circular = true, accentColor = colors.accent)
-                                Spacer(Modifier.width(8.dp))
-                                Text("RitalAI", color = colors.textPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (fromBubble) {
-                                    IconButton(
-                                        onClick = {
-                                            val clip = SystemHelpers.readFromClipboard(context)
-                                            if (clip.isNotBlank()) {
-                                                vm.setInputText(clip)
-                                                vm.runAction(WritingAction.TRANSLATE)
-                                            }
-                                        },
-                                        modifier = Modifier.size(32.dp),
-                                    ) {
-                                        Icon(Icons.Outlined.ContentPaste, l10n.paste, tint = colors.accent, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                                IconButton(onClick = { finish() }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Outlined.Close, l10n.close, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-
-                        if (fromBubble) {
-                            OutlinedTextField(
-                                value = ui.inputText,
-                                onValueChange = vm::setInputText,
-                                placeholder = { Text(l10n.inputPlaceholder, color = colors.textSecondary, fontSize = 13.sp) },
-                                minLines = 2,
-                                maxLines = 4,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = colors.accent,
-                                    unfocusedBorderColor = colors.cardBorder,
-                                    focusedTextColor = colors.textPrimary,
-                                    unfocusedTextColor = colors.textPrimary,
-                                ),
-                                shape = RoundedCornerShape(14.dp),
+                            Row(
                                 modifier = Modifier.fillMaxWidth(),
-                            )
-                        } else {
-                            Text(
-                                text = incomingText,
-                                color = colors.textSecondary,
-                                fontSize = 12.5.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(colors.surfaceElevated)
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                            )
-                        }
-
-                        ui.smartContext?.let { detection ->
-                            SmartConverterCard(
-                                detection = detection,
-                                onCopy = { SystemHelpers.copyToClipboard(context, it) },
-                            )
-                        }
-
-                        // Smart-ordered horizontal language pill strip directly ABOVE the ServiceTileGrid
-                        SmartLanguageStrip(
-                            visible = ui.showLanguageStrip,
-                            inputText = ui.inputText,
-                            selectedLanguage = ui.targetLanguage,
-                            uiLanguage = settings.uiLanguage,
-                            recentLanguages = settings.recentTranslationLanguages,
-                            pinnedLanguages = settings.pinnedTranslationLanguages,
-                            onSelectLanguage = vm::switchTargetLanguage,
-                            onOpenFullPicker = { showLangPicker = true },
-                        )
-
-                        ServiceTileGrid(
-                            actions = settings.visibleServices().take(if (fromBubble) 10 else 5),
-                            activeAction = ui.activeAction,
-                            customTitles = settings.customServiceTitles,
-                            l10n = l10n,
-                            onActionClick = { action ->
-                                when (action) {
-                                    WritingAction.TONE -> showToneSheet = true
-                                    WritingAction.TRANSLATE -> {
-                                        if (ui.inputText.isBlank()) {
-                                            vm.setLanguageStripVisible(!ui.showLanguageStrip)
-                                        } else {
-                                            vm.runAction(WritingAction.TRANSLATE)
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RitalLogo(size = 28.dp, circular = true, accentColor = colors.accent)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("RitalAI", color = colors.textPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (payload.fromBubble) {
+                                        IconButton(
+                                            onClick = {
+                                                val clip = SystemHelpers.readFromClipboard(context)
+                                                if (clip.isNotBlank()) {
+                                                    vm.setInputText(clip)
+                                                    vm.runAction(WritingAction.TRANSLATE)
+                                                }
+                                            },
+                                            modifier = Modifier.size(32.dp),
+                                        ) {
+                                            Icon(Icons.Outlined.ContentPaste, l10n.paste, tint = colors.accent, modifier = Modifier.size(18.dp))
                                         }
                                     }
-                                    else -> vm.runAction(action)
-                                }
-                            },
-                        )
-
-                        if (ui.isLoading || ui.outputText.isNotEmpty() || ui.errorMessage != null) {
-                            ResultCard(
-                                outputText = ui.outputText,
-                                isLoading = ui.isLoading,
-                                errorMessage = ui.errorMessage,
-                                infoMessage = ui.infoMessage,
-                                activeAction = ui.activeAction,
-                                activeEngine = ui.activeEngine,
-                                enabledEngines = settings.enabledTranslationEngines,
-                                targetLanguage = ui.targetLanguage,
-                                uiLanguage = settings.uiLanguage,
-                                isSpeaking = isSpeaking,
-                                showReplaceButton = canReplace,
-                                externalUrl = ui.dictionaryResult?.externalURL,
-                                l10n = l10n,
-                                onSelectEngine = vm::switchTranslationEngine,
-                                onOpenLanguagePicker = { showLangPicker = true },
-                                onCopy = { SystemHelpers.copyToClipboard(context, ui.outputText) },
-                                onReplace = if (canReplace) {
-                                    {
-                                        val result = Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, ui.outputText)
-                                        setResult(Activity.RESULT_OK, result)
-                                        finish()
+                                    IconButton(onClick = { finish() }, modifier = Modifier.size(32.dp)) {
+                                        Icon(Icons.Outlined.Close, l10n.close, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
                                     }
-                                } else null,
-                                onShare = { SystemHelpers.shareText(context, ui.outputText) },
-                                onToggleSpeak = { vm.toggleSpeak(ui.outputText) },
-                                onRetry = { vm.runAction(ui.activeAction ?: WritingAction.TRANSLATE, tone = ui.activeTone) },
-                                onStop = vm::cancelActive,
-                                onOpenExternal = { SystemHelpers.openUrl(context, it) },
-                            )
-                        }
+                                }
+                            }
 
-                        if (canReplace) {
-                            Text(
-                                text = l10n.processTextHint,
-                                color = colors.textSecondary.copy(alpha = 0.8f),
-                                fontSize = 11.sp,
+                            if (payload.dragDropMode && payload.a11yMissing) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(colors.accent.copy(alpha = 0.14f))
+                                        .border(0.8.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                        .clickable { RitalAccessibilityService.openSettings(context) }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(Icons.Outlined.AccessibilityNew, null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = l10n.accessibilityDragBanner,
+                                        color = colors.textPrimary,
+                                        fontSize = 11.5.sp,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = l10n.enableNow,
+                                        color = colors.accent,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            } else if (payload.dragDropMode && payload.incomingText.isEmpty() && ui.inputText.isEmpty()) {
+                                Text(
+                                    text = l10n.noTextFoundHint,
+                                    color = colors.warning,
+                                    fontSize = 11.5.sp,
+                                )
+                            }
+
+                            if (payload.fromBubble) {
+                                OutlinedTextField(
+                                    value = ui.inputText,
+                                    onValueChange = vm::setInputText,
+                                    placeholder = { Text(l10n.inputPlaceholder, color = colors.textSecondary, fontSize = 13.sp) },
+                                    minLines = 2,
+                                    maxLines = 4,
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = colors.accent,
+                                        unfocusedBorderColor = colors.cardBorder,
+                                        focusedTextColor = colors.textPrimary,
+                                        unfocusedTextColor = colors.textPrimary,
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                Text(
+                                    text = payload.incomingText,
+                                    color = colors.textSecondary,
+                                    fontSize = 12.5.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.surfaceElevated)
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                )
+                            }
+
+                            ui.smartContext?.let { detection ->
+                                SmartConverterCard(
+                                    detection = detection,
+                                    onCopy = { SystemHelpers.copyToClipboard(context, it) },
+                                )
+                            }
+
+                            SmartLanguageStrip(
+                                visible = ui.showLanguageStrip,
+                                inputText = ui.inputText,
+                                selectedLanguage = ui.targetLanguage,
+                                uiLanguage = settings.uiLanguage,
+                                recentLanguages = settings.recentTranslationLanguages,
+                                pinnedLanguages = settings.pinnedTranslationLanguages,
+                                onSelectLanguage = vm::switchTargetLanguage,
+                                onOpenFullPicker = { showLangPicker = true },
                             )
+
+                            ServiceTileGrid(
+                                actions = settings.visibleServices().take(if (payload.fromBubble) 10 else 5),
+                                activeAction = ui.activeAction,
+                                customTitles = settings.customServiceTitles,
+                                l10n = l10n,
+                                onActionClick = { action ->
+                                    when (action) {
+                                        WritingAction.TONE -> showToneSheet = true
+                                        WritingAction.TRANSLATE -> {
+                                            if (ui.inputText.isBlank()) {
+                                                vm.setLanguageStripVisible(!ui.showLanguageStrip)
+                                            } else {
+                                                vm.runAction(WritingAction.TRANSLATE)
+                                            }
+                                        }
+                                        else -> vm.runAction(action)
+                                    }
+                                },
+                            )
+
+                            if (ui.isLoading || ui.outputText.isNotEmpty() || ui.errorMessage != null) {
+                                ResultCard(
+                                    outputText = ui.outputText,
+                                    isLoading = ui.isLoading,
+                                    errorMessage = ui.errorMessage,
+                                    infoMessage = ui.infoMessage,
+                                    activeAction = ui.activeAction,
+                                    activeEngine = ui.activeEngine,
+                                    enabledEngines = settings.enabledTranslationEngines,
+                                    targetLanguage = ui.targetLanguage,
+                                    uiLanguage = settings.uiLanguage,
+                                    isSpeaking = isSpeaking,
+                                    showReplaceButton = canReplace,
+                                    externalUrl = ui.dictionaryResult?.externalURL,
+                                    l10n = l10n,
+                                    onSelectEngine = vm::switchTranslationEngine,
+                                    onOpenLanguagePicker = { showLangPicker = true },
+                                    onCopy = { SystemHelpers.copyToClipboard(context, ui.outputText) },
+                                    onReplace = if (canReplace) {
+                                        {
+                                            if (payload.canReplaceProcessText) {
+                                                val result = Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, ui.outputText)
+                                                setResult(Activity.RESULT_OK, result)
+                                            } else if (payload.canReplaceAccessibility) {
+                                                RitalAccessibilityService.replaceFocusedText(ui.outputText)
+                                            }
+                                            finish()
+                                        }
+                                    } else null,
+                                    onShare = { SystemHelpers.shareText(context, ui.outputText) },
+                                    onToggleSpeak = { vm.toggleSpeak(ui.outputText) },
+                                    onRetry = { vm.runAction(ui.activeAction ?: WritingAction.TRANSLATE, tone = ui.activeTone) },
+                                    onStop = vm::cancelActive,
+                                    onOpenExternal = { SystemHelpers.openUrl(context, it) },
+                                )
+                            }
+
+                            if (canReplace) {
+                                Text(
+                                    text = l10n.processTextHint,
+                                    color = colors.textSecondary.copy(alpha = 0.8f),
+                                    fontSize = 11.sp,
+                                )
+                            }
+                            Spacer(Modifier.height(2.dp))
                         }
-                        Spacer(Modifier.height(2.dp))
                     }
                 }
 
@@ -349,8 +436,20 @@ class ProcessTextActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val next = parsePayload(intent)
+        if (next.incomingText.isEmpty() && !next.fromBubble) return
+        payloadState = next
+    }
+
     companion object {
         const val ACTION_BUBBLE_QUICK = "com.ritalai.app.action.BUBBLE_QUICK"
         const val EXTRA_FROM_BUBBLE = "extra_from_bubble"
+        const val EXTRA_DRAG_DROP_MODE = "extra_drag_drop_mode"
+        const val EXTRA_CAPTURED_TEXT = "extra_captured_text"
+        const val EXTRA_CAPTURED_EDITABLE = "extra_captured_editable"
+        const val EXTRA_A11Y_MISSING = "extra_a11y_missing"
     }
 }

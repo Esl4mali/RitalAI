@@ -1,0 +1,25 @@
+name: Export macOS Screenshots
+
+on:
+  workflow_dispatch:
+
+jobs:
+  export-screenshots:
+    name: Export macOS Showcase Screenshots
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build macOS app bundle
+        run: |
+          chmod +x scripts/build_app.sh
+          ./scripts/build_app.sh --no-install
+      - name: Export showcase PNGs
+        run: |
+          mkdir -p docs/screenshots
+          ./build/RitalAI.app/Contents/MacOS/RitalAI --export-screenshots docs/screenshots
+          ls -lh docs/screenshots/*.png
+      - name: Upload screenshots artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RitalAI-macOS-Screenshots
+          path: docs/screenshots/*.png

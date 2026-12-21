@@ -49,7 +49,9 @@ object ApkUpdater {
                 val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
                 if (id != downloadId) return
                 runCatching { appCtx.unregisterReceiver(this) }
-                installApk(appCtx, destFile)
+                if (isDownloadSuccessful(dm, downloadId)) {
+                    installApk(appCtx, destFile)
+                }
             }
         }
         ContextCompat.registerReceiver(
@@ -61,8 +63,19 @@ object ApkUpdater {
         return downloadId
     }
 
+    private fun isDownloadSuccessful(dm: DownloadManager, downloadId: Long): Boolean {
+        return runCatching {
+            dm.query(DownloadManager.Query().setFilterById(downloadId)).use { cursor ->
+                if (cursor != null && cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                    idx >= 0 && cursor.getInt(idx) == DownloadManager.STATUS_SUCCESSFUL
+                } else false
+            }
+        }.getOrDefault(false)
+    }
+
     private fun installApk(context: Context, apkFile: File) {
-        if (!apkFile.exists()) return
+        if (!apkFile.exists() || apkFile.length() == 0L) return
         val uri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
