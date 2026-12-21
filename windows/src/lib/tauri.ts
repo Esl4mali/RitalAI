@@ -296,7 +296,7 @@ export async function resizeRadialWindow(width: number, height: number): Promise
 }
 
 export async function getAppVersion(): Promise<string> {
-  if (!isTauriRuntime()) return "1.0.2";
+  if (!isTauriRuntime()) return "1.0.3";
   return invoke<string>("get_app_version");
 }
 
