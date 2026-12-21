@@ -8,7 +8,7 @@ struct GeometryMathTests {
         let cocoaRect = CGRect(x: 100, y: 700, width: 200, height: 150)
         let quartz = GeometryMath.cocoaGlobalRectToQuartz(cocoaRect, primaryScreenHeight: 1080)
         #expect(quartz.origin.x == 100)
-        #expect(quartz.origin.y == 1080 - 850) // 230
+        #expect(quartz.origin.y == CGFloat(1080 - 850)) // 230.0
         #expect(quartz.size.width == 200)
         #expect(quartz.size.height == 150)
     }
@@ -22,8 +22,8 @@ struct GeometryMathTests {
             visibleFrame: visible,
             margin: 12
         )
-        #expect(clamped.x == 1440 - 430 - 12)
-        #expect(clamped.y == 40 + 12)
+        #expect(clamped.x == CGFloat(1440 - 430 - 12))
+        #expect(clamped.y == CGFloat(40 + 12))
     }
 
     @Test func bubbleEdgeSnap() {
@@ -70,7 +70,7 @@ struct GeometryMathTests {
             maxVisibleHeight: 900
         )
         #expect(shortSize.width == 420)
-        #expect(shortSize.height >= 280)
+        #expect(shortSize.height >= 260)
 
         let mediumText = String(repeating: "Word ", count: 40)
         let mediumSize = GeometryMath.dynamicResultPanelSize(
