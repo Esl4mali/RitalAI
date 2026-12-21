@@ -13,7 +13,7 @@ NO_INSTALL=false
 if [[ "${1:-}" == "--no-install" ]]; then
   NO_INSTALL=true
 fi
-BIN_PRODUCT_NAME="AuraAI"
+BIN_PRODUCT_NAME="RitalAI"
 BUNDLE_ID="com.ritalai.macos"
 BUILD_DIR="$ROOT_DIR/build"
 APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"

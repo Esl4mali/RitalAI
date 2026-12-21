@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { AuraShimmer, AutoDirText, ObsidianSurface } from "../components/AuraChrome";
-import { ExpressiveServiceIcon } from "../components/ExpressiveServiceIcon";
+import { ServiceTileGrid, ServiceTileItem } from "../components/ServiceTileGrid";
 import { ProviderBrandIcon } from "../components/ProviderBrandIcon";
 import { RitalLogo } from "../components/RitalLogo";
 import { SmartLanguagePicker } from "../components/SmartLanguagePicker";
@@ -315,32 +315,19 @@ export const QuickPanelWindow: React.FC = () => {
               className="w-full h-24 rounded-xl obsidian-card p-3 text-sm bg-transparent outline-none resize-none selectable placeholder:text-[var(--text-muted)]"
             />
 
-            {/* Compact 2-Row Service Grid */}
+            {/* Compact 5-Column Rounded Dark Tile Grid */}
             {(() => {
               const base = settings.serviceOrder?.length ? settings.serviceOrder : ALL_SERVICES;
               const disabled = new Set(settings.disabledServices ?? []);
               const enabled = base.filter((a) => !disabled.has(a));
               const list = enabled.length > 0 ? enabled : [...ROW1_ACTIONS, ...ROW2_ACTIONS];
-              const rows = [list.slice(0, 4), list.slice(4, 8)].filter((r) => r.length > 0);
-              return (
-                <div className="space-y-1.5">
-                  {rows.map((row, ri) => (
-                    <div key={ri} className="grid grid-cols-4 gap-1.5">
-                      {row.map((action) => (
-                        <button
-                          key={action}
-                          type="button"
-                          onClick={() => runAction(action)}
-                          className="obsidian-card px-2 py-2 rounded-xl flex items-center justify-center gap-1.5 text-[11px] font-medium cursor-pointer transition"
-                        >
-                          <ExpressiveServiceIcon id={action} size={14} />
-                          <span className="truncate">{settings.customServiceTitles?.[action]?.trim() || t.actions[action]}</span>
-                        </button>
-                      ))}
-                    </div>
-                  ))}
-                </div>
-              );
+              const items: ServiceTileItem[] = list.map((action) => ({
+                id: action,
+                label: settings.customServiceTitles?.[action]?.trim() || t.actions[action],
+                iconId: action,
+                onClick: () => runAction(action),
+              }));
+              return <ServiceTileGrid items={items} columns={5} compact accentColor={primaryHex} />;
             })()}
 
             {/* Ask AI Bar */}
