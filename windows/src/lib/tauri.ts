@@ -28,8 +28,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultTranslateTarget: "auto",
   showFloatingBubble: true,
   bubbleEdge: "right",
+  bubbleVerticalRatio: 0.48,
   bubbleIdleOpacity: 0.86,
-  quickPanelHotkey: "Alt+Space",
+  quickPanelHotkey: "Ctrl+Shift+Space",
   radialHotkey: "Alt+Shift+T",
   dragBubbleToSelectText: true,
   autoPopupOnTextSelection: true,
@@ -272,6 +273,31 @@ export async function getLaunchAtLogin(): Promise<boolean> {
 export async function setLaunchAtLogin(enabled: boolean): Promise<boolean> {
   if (!isTauriRuntime()) return enabled;
   return invoke<boolean>("set_launch_at_login", { enabled });
+}
+
+export async function beginBubbleDrag(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("begin_bubble_drag");
+}
+
+export async function setRadialPinned(pinned: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("set_radial_pinned", { pinned });
+}
+
+export async function setRadialTyping(typing: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("set_radial_typing", { typing });
+}
+
+export async function resizeRadialWindow(width: number, height: number): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("resize_radial_window", { width, height });
+}
+
+export async function getAppVersion(): Promise<string> {
+  if (!isTauriRuntime()) return "1.0.2";
+  return invoke<string>("get_app_version");
 }
 
 export async function onEvent<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {

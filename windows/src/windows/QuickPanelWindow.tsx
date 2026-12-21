@@ -420,7 +420,7 @@ export const QuickPanelWindow: React.FC = () => {
                 </div>
               )}
 
-              <div className="flex-1 overflow-y-auto pe-1">
+              <div className="flex-1 min-h-[58px] max-h-[192px] overflow-y-auto pe-1">
                 {errorMsg ? (
                   <div className="p-2.5 rounded-lg bg-rose-500/15 text-rose-300 text-xs">{errorMsg}</div>
                 ) : isStreaming && !outputText ? (

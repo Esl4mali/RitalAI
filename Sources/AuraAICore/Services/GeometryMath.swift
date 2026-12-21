@@ -78,8 +78,37 @@ public enum GeometryMath {
         return CGSize(width: 400, height: height)
     }
 
-    /// Computes a dynamic panel size that gives generous breathing room around translated/generated content,
-    /// expanding smoothly in both width and height, bounded inside `maxVisibleHeight`.
+    /// Computes an accurate dynamic result text box height sized between 1 and `maxLines` (default 7).
+    /// Text beyond `maxLines` scrolls smoothly inside the capped height.
+    public static func estimatedResultBoxHeight(
+        text: String,
+        containerWidth: CGFloat,
+        maxLines: Int = 7
+    ) -> CGFloat {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return 58.0 }
+
+        let containsArabic = trimmed.unicodeScalars.contains { scalar in
+            (0x0600...0x06FF).contains(scalar.value)
+                || (0x0750...0x077F).contains(scalar.value)
+                || (0x08A0...0x08FF).contains(scalar.value)
+        }
+        let avgCharWidth: CGFloat = containsArabic ? 8.1 : 7.5
+        let usableWidth = max(120.0, containerWidth - 36.0)
+        let charsPerLine = max(14.0, Double(usableWidth / avgCharWidth))
+
+        let paragraphs = trimmed.components(separatedBy: .newlines)
+        var totalLines = 0
+        for para in paragraphs {
+            let count = para.trimmingCharacters(in: .whitespaces).count
+            totalLines += max(1, Int(ceil(Double(max(1, count)) / charsPerLine)))
+        }
+        let clampedLines = min(max(1, maxLines), max(1, totalLines))
+        return max(58.0, CGFloat(clampedLines) * 25.0 + 22.0)
+    }
+
+    /// Computes a dynamic panel size that expands smoothly between 1 and 7 visible lines
+    /// around translated/generated content, scrolling beyond 7 lines.
     public static func dynamicResultPanelSize(
         text: String,
         hasError: Bool,
@@ -95,27 +124,15 @@ public enum GeometryMath {
         let width: CGFloat
         if text.count > 320 {
             width = 520
-        } else if text.count > 140 {
-            width = 460
+        } else if text.count > 130 {
+            width = 468
         } else {
-            width = 408
-        }
-        let charsPerLine = max(18.0, Double(width - 68) / 9.2)
-
-        let paragraphs = text.components(separatedBy: "\n")
-        var totalLines = 0
-        for para in paragraphs {
-            let count = max(1, para.count)
-            totalLines += max(1, Int(ceil(Double(count) / charsPerLine)))
-        }
-        if totalLines == 0 {
-            totalLines = 1
+            width = 420
         }
 
-        let maxOutputHeight = min(500, max(280, maxVisibleHeight * 0.64))
-        let outputHeight = min(max(100, CGFloat(totalLines) * 26.0 + 44.0), maxOutputHeight)
+        let outputHeight = estimatedResultBoxHeight(text: text, containerWidth: width - 28, maxLines: 7)
 
-        var baseChrome: CGFloat = 166.0
+        var baseChrome: CGFloat = 172.0
         if showMoreActions { baseChrome += 76 }
         if showFollowUp { baseChrome += 34 }
         if hasError { baseChrome += 46 }
@@ -124,7 +141,7 @@ public enum GeometryMath {
         if hasPickerStrip { baseChrome += 34 }
         baseChrome += extraDropdownHeight
 
-        let totalHeight = min(baseChrome + outputHeight, max(300, maxVisibleHeight - 36))
+        let totalHeight = min(baseChrome + outputHeight, max(280, maxVisibleHeight - 36))
         return CGSize(width: width, height: totalHeight)
     }
 
@@ -303,52 +320,41 @@ public enum GeometryMath {
         let outerInset: CGFloat = 12
         let cardWidth: CGFloat
         if isDictionaryCard {
-            cardWidth = 410
+            cardWidth = 420
         } else if isSmartCard {
-            cardWidth = 360
+            cardWidth = 370
         } else if text.count > 320 {
-            cardWidth = 456
-        } else if text.count > 140 {
-            cardWidth = 404
+            cardWidth = 480
+        } else if text.count > 130 {
+            cardWidth = 430
         } else {
-            cardWidth = 356
+            cardWidth = 380
         }
 
         let dropdownHeight: CGFloat = hasEngineDropdown
-            ? CGFloat(min(max(1, enabledEngineCount), 5)) * 36.0 + 14.0
-            : (hasLanguageDropdown ? 236.0 : 0)
-        let errorHeight: CGFloat = hasError ? 48 : 0
+            ? CGFloat(min(max(1, enabledEngineCount), 5)) * 36.0 + 16.0
+            : (hasLanguageDropdown ? 242.0 : 0)
+        let errorHeight: CGFloat = hasError ? 50 : 0
         let scopeHeight: CGFloat = hasScopeBar ? 28 : 0
-        let originalHeight: CGFloat = hasOriginalPreview ? 24 : 0
+        let originalHeight: CGFloat = hasOriginalPreview ? 26 : 0
 
         let rawCardHeight: CGFloat
         if isStreaming && text.isEmpty && !hasError && !isDictionaryCard {
-            rawCardHeight = 132 + scopeHeight + originalHeight + dropdownHeight
+            rawCardHeight = 138 + scopeHeight + originalHeight + dropdownHeight
         } else if isDictionaryCard {
             let lineFactor = max(4, min(14, Int(ceil(Double(max(1, text.count)) / 48.0)) + 2))
             let bodyH = min(max(140, CGFloat(lineFactor) * 23.0 + 42.0), min(410, max(220, maxVisibleHeight * 0.56)))
-            rawCardHeight = 92 + scopeHeight + bodyH + errorHeight + dropdownHeight
+            rawCardHeight = 94 + scopeHeight + bodyH + errorHeight + dropdownHeight
         } else if isSmartCard {
             let bodyH: CGFloat = text.components(separatedBy: "\n").count > 3 ? 128 : 92
-            rawCardHeight = 92 + scopeHeight + bodyH + errorHeight
+            rawCardHeight = 94 + scopeHeight + bodyH + errorHeight
         } else {
-            let charsPerLine = max(18.0, Double(cardWidth - 44) / 9.0)
-            let paragraphs = text.components(separatedBy: "\n")
-            var totalLines = 0
-            for para in paragraphs {
-                let count = max(1, para.count)
-                totalLines += max(1, Int(ceil(Double(count) / charsPerLine)))
-            }
-            if totalLines == 0 {
-                totalLines = 1
-            }
-            let maxOutputHeight = min(400, max(200, maxVisibleHeight * 0.54))
-            let outputHeight = min(max(68, CGFloat(totalLines) * 23.0 + 28.0), maxOutputHeight)
-            let chromeHeight: CGFloat = 34 + 34 + 22
+            let outputHeight = estimatedResultBoxHeight(text: text, containerWidth: cardWidth - 22, maxLines: 7)
+            let chromeHeight: CGFloat = 34 + 36 + 24
             rawCardHeight = chromeHeight + scopeHeight + originalHeight + outputHeight + errorHeight + dropdownHeight
         }
 
-        let clampedCardHeight = min(max(132, rawCardHeight), max(132, maxVisibleHeight - 64))
+        let clampedCardHeight = min(max(148, rawCardHeight), max(148, maxVisibleHeight - 64))
         return CGSize(
             width: cardWidth + outerInset * 2,
             height: clampedCardHeight + outerInset * 2

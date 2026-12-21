@@ -1084,6 +1084,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                     case .translated(let out):
                         self.state.outputText = out
                         self.state.isStreaming = false
+                        self.updatePanelSize(animated: true)
                         self.translationCache.set(
                             out,
                             engine: .appleOnDevice,
@@ -1119,6 +1120,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                 if Task.isCancelled { return }
                 self.state.outputText = translated
                 self.state.isStreaming = false
+                self.updatePanelSize(animated: true)
                 self.translationCache.set(
                     translated,
                     engine: engine,
@@ -1153,6 +1155,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         case .success(let out):
             let clean = out.trimmingCharacters(in: .whitespacesAndNewlines)
             state.outputText = clean
+            updatePanelSize(animated: true)
             let inputClean = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !clean.isEmpty {
                 translationCache.set(
@@ -1300,6 +1303,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                     self.state.outputText += delta
                 }
                 self.state.isStreaming = false
+                self.updatePanelSize(animated: true)
                 if !self.state.outputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     if let targetLang = cacheTranslationTarget {
                         self.translationCache.set(

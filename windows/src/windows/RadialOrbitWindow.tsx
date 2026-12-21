@@ -7,8 +7,10 @@ import {
   Copy,
   ExternalLink,
   Maximize2,
+  Pin,
   RefreshCw,
   Replace,
+  Settings,
   Square,
   Volume2,
   X,
@@ -36,9 +38,12 @@ import {
   openAppWindow,
   openExternalUrl,
   replaceSelectedText,
+  resizeRadialWindow,
   runAiStream,
   runJsonExtension,
   saveSettings,
+  setRadialPinned,
+  setRadialTyping,
   translateFree,
 } from "../lib/tauri";
 import {
@@ -69,6 +74,7 @@ export const RadialOrbitWindow: React.FC = () => {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [showEngineMenu, setShowEngineMenu] = useState(false);
   const [showLanguageMenu, setShowLanguageMenu] = useState(false);
+  const [isPinned, setIsPinned] = useState(false);
   const [activeTargetLang, setActiveTargetLang] = useState<TranslationLanguage>("auto");
   const [smartCtx, setSmartCtx] = useState<SmartContextDetection | null>(null);
   const [dictResult, setDictResult] = useState<DictionaryResult | null>(null);
@@ -129,6 +135,14 @@ export const RadialOrbitWindow: React.FC = () => {
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (showLanguageMenu) {
+          setShowLanguageMenu(false);
+          return;
+        }
+        if (showEngineMenu) {
+          setShowEngineMenu(false);
+          return;
+        }
         hideCurrentWindow("radial");
         return;
       }
@@ -137,14 +151,9 @@ export const RadialOrbitWindow: React.FC = () => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       hideCurrentWindow("radial");
     };
-    const onBlur = () => {
-      hideCurrentWindow("radial");
-    };
     window.addEventListener("keydown", onKey);
-    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("blur", onBlur);
       subs.forEach((p) => p.then((fn) => fn()));
     };
   }, []);
@@ -154,6 +163,29 @@ export const RadialOrbitWindow: React.FC = () => {
   const coreSize = Math.round(58 * scale);
   const satSize = Math.round(44 * scale);
   const discSize = Math.round(216 * scale);
+
+  // Dynamically resize transparent OS window so it stays tight in orbit mode
+  // and expands smoothly up to 7 lines for results (no clipping, no giant empty box)
+  useEffect(() => {
+    if (mode === "orbit") {
+      const sz = Math.round(discSize + 52);
+      void resizeRadialWindow(sz, sz + 26);
+    } else if (mode === "more") {
+      void resizeRadialWindow(408, 360 + (settings.externalExtensions?.length ? 48 : 0));
+    } else {
+      const text = outputText || dictResult?.summaryText || "";
+      const cardW = text.length > 320 ? 488 : text.length > 130 ? 440 : 412;
+      const charsPerLine = Math.max(18, (cardW - 56) / 8.0);
+      const lineCount = text
+        ? text.split("\n").reduce((acc, p) => acc + Math.max(1, Math.ceil(Math.max(1, p.length) / charsPerLine)), 0)
+        : 2;
+      const cappedLines = Math.min(7, Math.max(1, lineCount));
+      const bodyH = Math.max(58, cappedLines * 24 + 22);
+      const extraDropdown = showLanguageMenu ? 236 : showEngineMenu ? 170 : 0;
+      const originalH = isTranslateResult && sourceText.trim() ? 30 : 0;
+      void resizeRadialWindow(cardW + 20, Math.min(540, 128 + originalH + bodyH + extraDropdown));
+    }
+  }, [mode, discSize, outputText, dictResult, showLanguageMenu, showEngineMenu, isTranslateResult, sourceText, settings.externalExtensions]);
 
   const runTranslateWithEngine = async (engine: TranslationEngine, langOverride?: TranslationLanguage) => {
     const targetLang = langOverride ?? activeTargetLang ?? settings.defaultTranslateTarget;
@@ -635,6 +667,28 @@ export const RadialOrbitWindow: React.FC = () => {
 
                   <button
                     type="button"
+                    onClick={() => {
+                      const next = !isPinned;
+                      setIsPinned(next);
+                      void setRadialPinned(next);
+                    }}
+                    className={`w-7 h-7 rounded-lg obsidian-card flex items-center justify-center cursor-pointer ${
+                      isPinned ? "text-[var(--accent-primary)]" : ""
+                    }`}
+                    title={isPinned ? "Unpin" : "Pin"}
+                  >
+                    <Pin size={12} className={isPinned ? "fill-current" : ""} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAppWindow("settings")}
+                    className="w-7 h-7 rounded-lg obsidian-card flex items-center justify-center cursor-pointer"
+                    title={t.common.settings}
+                  >
+                    <Settings size={12} />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => hideCurrentWindow("radial")}
                     className="w-7 h-7 rounded-lg obsidian-card flex items-center justify-center cursor-pointer"
                   >
@@ -643,14 +697,24 @@ export const RadialOrbitWindow: React.FC = () => {
                 </div>
               </div>
 
+              {isTranslateResult && sourceText.trim() && !isStreaming && (
+                <div className="px-2.5 py-1 rounded-lg bg-white/5 text-[11px] text-[var(--text-muted)] truncate">
+                  {sourceText.replace(/\n/g, " ")}
+                </div>
+              )}
+
               {isTranslateResult && showLanguageMenu && (
                 <SmartLanguagePicker
                   uiLanguage={settings.uiLanguage}
                   selectedLanguage={activeTargetLang}
                   pinnedLanguages={settings.pinnedTranslationLanguages}
+                  onSearchFocusChange={(focused) => {
+                    void setRadialTyping(focused);
+                  }}
                   onSelect={(lang) => {
                     setActiveTargetLang(lang);
                     setShowLanguageMenu(false);
+                    void setRadialTyping(false);
                     runTranslateWithEngine(settings.translationEngine, lang);
                   }}
                   onTogglePin={async (lang) => {
@@ -667,8 +731,8 @@ export const RadialOrbitWindow: React.FC = () => {
                 />
               )}
 
-              {/* Result Body */}
-              <div className="max-h-[270px] overflow-y-auto px-1">
+              {/* Result Body — Dynamic 1 to 7 lines with smooth scroll */}
+              <div className="min-h-[54px] max-h-[184px] overflow-y-auto px-2 py-1.5 rounded-xl bg-white/4 border border-[var(--surface-border)]">
                 {errorMsg ? (
                   <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs leading-relaxed">
                     {errorMsg}

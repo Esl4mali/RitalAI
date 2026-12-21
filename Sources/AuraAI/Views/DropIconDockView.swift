@@ -694,18 +694,24 @@ public struct DropIconDockView: View {
             } else if let dict = state.dictionaryResult {
                 dictionaryCard(dict)
             } else {
+                let estimatedWidth: CGFloat = state.outputText.count > 320 ? 458 : (state.outputText.count > 130 ? 408 : 358)
+                let boxHeight = GeometryMath.estimatedResultBoxHeight(
+                    text: state.outputText,
+                    containerWidth: estimatedWidth,
+                    maxLines: 7
+                )
                 ScrollView {
                     Text(state.outputText)
-                        .font(.system(size: 13))
-                        .lineSpacing(4.5)
+                        .font(.system(size: 13.5))
+                        .lineSpacing(5)
                         .multilineTextAlignment(.leading)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 9)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
                         .environment(\.layoutDirection, outputDir)
                 }
-                .frame(minHeight: 50, maxHeight: .infinity)
+                .frame(minHeight: 56, idealHeight: boxHeight, maxHeight: 200)
                 .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.05)))
                 .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.9))
                 .transition(.opacity.combined(with: .offset(y: 4)))

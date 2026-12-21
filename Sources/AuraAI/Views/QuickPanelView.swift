@@ -995,7 +995,13 @@ public struct QuickPanelView: View {
                         .environment(\.layoutDirection, outputDir)
                 }
             }
-            .frame(minHeight: (state.outputText.isEmpty && !state.isStreaming) ? nil : 96, maxHeight: .infinity)
+            .frame(
+                minHeight: (state.outputText.isEmpty && !state.isStreaming) ? nil : 58,
+                idealHeight: (state.outputText.isEmpty && !state.isStreaming)
+                    ? nil
+                    : GeometryMath.estimatedResultBoxHeight(text: state.outputText, containerWidth: 392, maxLines: 7),
+                maxHeight: isCompactActive ? 204 : .infinity
+            )
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(Color.primary.opacity(0.05))

@@ -91,7 +91,7 @@ public final class TextSelectionMonitor {
 
             let now = CFAbsoluteTimeGetCurrent()
             if trimmed == self.lastTriggeredText,
-               (now - self.lastTriggeredTime) < 2.0,
+               (now - self.lastTriggeredTime) < 0.9,
                hypot(upPoint.x - self.lastTriggeredPoint.x, upPoint.y - self.lastTriggeredPoint.y) < 40 {
                 return
             }

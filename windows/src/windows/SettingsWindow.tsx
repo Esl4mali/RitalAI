@@ -33,9 +33,11 @@ import {
   DEFAULT_SETTINGS,
   fetchModels,
   getApiKey,
+  getAppVersion,
   getLaunchAtLogin,
   getSettings,
   installUpdate,
+  onEvent,
   openExternalUrl,
   saveApiKey,
   saveSettings,
@@ -111,6 +113,7 @@ export const SettingsWindow: React.FC = () => {
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [appVersion, setAppVersion] = useState("1.0.2");
 
   const t = useStrings(settings.uiLanguage);
   const colors = resolveAccentColors(settings);
@@ -119,6 +122,7 @@ export const SettingsWindow: React.FC = () => {
   const providerMeta = getProviderMeta(settings.selectedProvider);
 
   useEffect(() => {
+    getAppVersion().then(setAppVersion).catch(() => {});
     getSettings().then(async (s) => {
       const startup = await getLaunchAtLogin().catch(() => s.launchAtLogin);
       const merged = { ...s, launchAtLogin: startup };
@@ -128,6 +132,21 @@ export const SettingsWindow: React.FC = () => {
       const key = await getApiKey(s.selectedProvider).catch(() => "");
       setApiKeyDraft(key);
     });
+    const subs = [
+      onEvent<AppSettings>("rital://settings-updated", (s) => {
+        setSettings(s);
+        applyThemeToDocument(s);
+      }),
+      onEvent<void>("rital://open-updates-tab", () => {
+        setTab(1);
+      }),
+      onEvent<UpdateCheckResult>("rital://update-available", (res) => {
+        setUpdateResult(res);
+      }),
+    ];
+    return () => {
+      subs.forEach((p) => p.then((fn) => fn()));
+    };
   }, []);
 
   const updateSettings = async (patch: Partial<AppSettings>) => {
@@ -688,18 +707,66 @@ export const SettingsWindow: React.FC = () => {
                 />
               </label>
 
+              <label className="flex items-center justify-between text-xs cursor-pointer">
+                <span>{settings.uiLanguage === "ar" ? "إظهار الأيقونة العائمة الجانبية" : "Show Floating Edge Bubble"}</span>
+                <input
+                  type="checkbox"
+                  checked={settings.showFloatingBubble}
+                  onChange={(e) => updateSettings({ showFloatingBubble: e.target.checked })}
+                  className="accent-cyan-400 w-4 h-4"
+                />
+              </label>
+
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span>{t.common.bubbleOpacityLabel}</span>
+                  <span style={{ color: primaryHex }}>{Math.round(settings.bubbleIdleOpacity * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.35}
+                  max={1.0}
+                  step={0.05}
+                  value={settings.bubbleIdleOpacity}
+                  onChange={(e) => updateSettings({ bubbleIdleOpacity: Number(e.target.value) })}
+                  className="w-full accent-cyan-400"
+                />
+              </div>
+
               <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[var(--surface-border)]">
                 <div className="space-y-1">
-                  <div className="text-[11px] text-[var(--text-muted)]">Quick Panel Hotkey</div>
-                  <div className="obsidian-card rounded-lg px-3 py-1.5 text-xs font-mono" dir="ltr">
-                    {settings.quickPanelHotkey}
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    {settings.uiLanguage === "ar" ? "اختصار اللوحة السريعة" : "Quick Panel Hotkey"}
                   </div>
+                  <select
+                    dir="ltr"
+                    value={settings.quickPanelHotkey}
+                    onChange={(e) => updateSettings({ quickPanelHotkey: e.target.value })}
+                    className="w-full obsidian-card rounded-lg px-2.5 py-1.5 text-xs font-mono bg-[#0E1420] text-white outline-none"
+                  >
+                    {["Ctrl+Shift+Space", "Alt+Q", "Alt+Space", "Ctrl+Alt+Space"].map((k) => (
+                      <option key={k} value={k}>
+                        {k}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div className="space-y-1">
-                  <div className="text-[11px] text-[var(--text-muted)]">Radial Orbit Hotkey</div>
-                  <div className="obsidian-card rounded-lg px-3 py-1.5 text-xs font-mono" dir="ltr">
-                    {settings.radialHotkey}
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    {settings.uiLanguage === "ar" ? "اختصار القائمة الدائرية" : "Radial Orbit Hotkey"}
                   </div>
+                  <select
+                    dir="ltr"
+                    value={settings.radialHotkey}
+                    onChange={(e) => updateSettings({ radialHotkey: e.target.value })}
+                    className="w-full obsidian-card rounded-lg px-2.5 py-1.5 text-xs font-mono bg-[#0E1420] text-white outline-none"
+                  >
+                    {["Alt+Shift+T", "Ctrl+Shift+T", "Alt+Shift+R", "Ctrl+Alt+T"].map((k) => (
+                      <option key={k} value={k}>
+                        {k}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
             </div>
@@ -803,7 +870,7 @@ export const SettingsWindow: React.FC = () => {
 
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--surface-border)]">
                 <span className="text-[11px] text-[var(--text-muted)]">
-                  {settings.uiLanguage === "ar" ? "الإصدار الحالي: v1.0.1" : "Current version: v1.0.1"}
+                  {settings.uiLanguage === "ar" ? `الإصدار الحالي: v${appVersion}` : `Current version: v${appVersion}`}
                 </span>
                 <button
                   type="button"
@@ -1358,8 +1425,70 @@ export const SettingsWindow: React.FC = () => {
             </div>
 
             <div className="obsidian-card p-4 rounded-2xl space-y-3">
-              <div className="text-xs font-semibold">
-                {settings.uiLanguage === "ar" ? "القاموس المخصّص" : "Custom Glossary"}
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-semibold">
+                  {settings.uiLanguage === "ar" ? "القاموس المخصّص" : "Custom Glossary"}
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="px-2.5 py-1 rounded-lg obsidian-card text-[11px] cursor-pointer">
+                    {settings.uiLanguage === "ar" ? "استيراد CSV/JSON" : "Import CSV/JSON"}
+                    <input
+                      type="file"
+                      accept=".csv,.json"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const text = await file.text();
+                        const entries: { id: string; term: string; definition: string }[] = [];
+                        if (text.trim().startsWith("[")) {
+                          try {
+                            const parsed = JSON.parse(text);
+                            if (Array.isArray(parsed)) {
+                              for (const item of parsed) {
+                                if (item?.term && item?.definition) {
+                                  entries.push({
+                                    id: crypto.randomUUID(),
+                                    term: String(item.term),
+                                    definition: String(item.definition),
+                                  });
+                                }
+                              }
+                            }
+                          } catch {}
+                        } else {
+                          for (const [idx, line] of text.split(/\r?\n/).entries()) {
+                            const parts = line.split(",").map((s) => s.trim().replace(/^"|"$/g, ""));
+                            if (parts.length >= 2 && !(idx === 0 && parts[0].toLowerCase() === "term")) {
+                              entries.push({ id: crypto.randomUUID(), term: parts[0], definition: parts[1] });
+                            }
+                          }
+                        }
+                        if (entries.length > 0) {
+                          updateSettings({ customGlossaries: [...settings.customGlossaries, ...entries] });
+                        }
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const blob = new Blob([JSON.stringify(settings.customGlossaries, null, 2)], {
+                        type: "application/json",
+                      });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = "ritalai-glossary.json";
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                    className="px-2.5 py-1 rounded-lg obsidian-card text-[11px] cursor-pointer"
+                  >
+                    {settings.uiLanguage === "ar" ? "تصدير JSON" : "Export JSON"}
+                  </button>
+                </div>
               </div>
               <div className="flex gap-2">
                 <input

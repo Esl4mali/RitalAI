@@ -1,14 +1,36 @@
-use std::sync::{atomic::AtomicBool, Arc};
+use std::sync::{
+    atomic::{AtomicBool, AtomicIsize, AtomicU64},
+    Arc,
+};
 use tauri::AppHandle;
+
+#[derive(Clone)]
+pub struct HookSharedState {
+    pub auto_popup_enabled: Arc<AtomicBool>,
+    pub bubble_dragging: Arc<AtomicBool>,
+    pub radial_visible: Arc<AtomicBool>,
+    pub radial_pinned: Arc<AtomicBool>,
+    pub radial_typing: Arc<AtomicBool>,
+    pub radial_hwnd: Arc<AtomicIsize>,
+    pub radial_shown_ms: Arc<AtomicU64>,
+}
+
+pub fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
 
 #[cfg(target_os = "windows")]
 mod platform {
     use super::*;
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::sync::OnceLock;
     use std::thread;
     use std::time::Duration;
     use tauri::Emitter;
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
     };
@@ -17,13 +39,17 @@ mod platform {
         UIA_TextPatternId, UIA_ValuePatternId,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
-        VK_C, VK_CONTROL, VK_V,
+        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+        KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VIRTUAL_KEY,
+        VK_C, VK_CONTROL, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU,
+        VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_V,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, DispatchMessageW, GetMessageW, GetWindowLongPtrW, SetWindowLongPtrW,
-        SetWindowsHookExW, TranslateMessage, GWL_EXSTYLE, MSG, MSLLHOOKSTRUCT, WH_MOUSE_LL,
-        WM_LBUTTONDOWN, WM_LBUTTONUP, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, GetWindowLongPtrW,
+        GetWindowRect, GetWindowThreadProcessId, SetCursorPos, SetWindowLongPtrW,
+        SetWindowsHookExW, TranslateMessage, WindowFromPoint, GWL_EXSTYLE, KBDLLHOOKSTRUCT, MSG,
+        MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+        WM_RBUTTONDOWN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     };
 
     pub fn apply_overlay_styles(hwnd_raw: isize) {
@@ -35,6 +61,48 @@ mod platform {
                 | (WS_EX_TOOLWINDOW.0 as isize)
                 | (WS_EX_TOPMOST.0 as isize);
             let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+        }
+    }
+
+    pub fn get_cursor_pos() -> Option<(i32, i32)> {
+        let mut pt = POINT::default();
+        unsafe {
+            if GetCursorPos(&mut pt).is_ok() {
+                Some((pt.x, pt.y))
+            } else {
+                None
+            }
+        }
+    }
+
+    pub fn is_left_mouse_down() -> bool {
+        unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 }
+    }
+
+    pub fn get_window_rect(hwnd_raw: isize) -> Option<(i32, i32, i32, i32)> {
+        if hwnd_raw == 0 {
+            return None;
+        }
+        let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+        let mut rect = RECT::default();
+        unsafe {
+            if GetWindowRect(hwnd, &mut rect).is_ok() {
+                Some((rect.left, rect.top, rect.right, rect.bottom))
+            } else {
+                None
+            }
+        }
+    }
+
+    pub fn is_point_in_own_process(x: i32, y: i32) -> bool {
+        unsafe {
+            let hwnd = WindowFromPoint(POINT { x, y });
+            if hwnd.0.is_null() {
+                return false;
+            }
+            let mut pid: u32 = 0;
+            let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            pid == std::process::id()
         }
     }
 
@@ -94,6 +162,46 @@ mod platform {
         }
     }
 
+    pub fn send_triple_click_at(x: i32, y: i32) {
+        unsafe {
+            let _ = SetCursorPos(x, y);
+        }
+        let pair = [
+            INPUT {
+                r#type: INPUT_MOUSE,
+                Anonymous: INPUT_0 {
+                    mi: MOUSEINPUT {
+                        dx: 0,
+                        dy: 0,
+                        mouseData: 0,
+                        dwFlags: MOUSEEVENTF_LEFTDOWN,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            },
+            INPUT {
+                r#type: INPUT_MOUSE,
+                Anonymous: INPUT_0 {
+                    mi: MOUSEINPUT {
+                        dx: 0,
+                        dy: 0,
+                        mouseData: 0,
+                        dwFlags: MOUSEEVENTF_LEFTUP,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            },
+        ];
+        for _ in 0..3 {
+            unsafe {
+                let _ = SendInput(&pair, std::mem::size_of::<INPUT>() as i32);
+            }
+            thread::sleep(Duration::from_millis(28));
+        }
+    }
+
     pub fn capture_paragraph_at_point(x: i32, y: i32) -> Option<String> {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -105,7 +213,7 @@ mod platform {
                 if let Ok(range) = pattern.DocumentRange() {
                     if let Ok(bstr) = range.GetText(1500) {
                         let txt = bstr.to_string().trim().to_string();
-                        if !txt.is_empty() {
+                        if txt.chars().count() >= 2 {
                             return Some(txt);
                         }
                     }
@@ -117,7 +225,7 @@ mod platform {
             {
                 if let Ok(bstr) = val_pattern.CurrentValue() {
                     let txt = bstr.to_string().trim().to_string();
-                    if !txt.is_empty() {
+                    if txt.chars().count() >= 2 {
                         return Some(txt);
                     }
                 }
@@ -125,7 +233,7 @@ mod platform {
 
             if let Ok(bstr) = elem.CurrentName() {
                 let txt = bstr.to_string().trim().to_string();
-                if !txt.is_empty() {
+                if txt.chars().count() >= 3 {
                     return Some(txt);
                 }
             }
@@ -133,9 +241,12 @@ mod platform {
         }
     }
 
-    static HOOK_STATE: std::sync::OnceLock<(AppHandle, Arc<AtomicBool>)> = std::sync::OnceLock::new();
-    static DOWN_X: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
-    static DOWN_Y: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+    static HOOK_CTX: OnceLock<(AppHandle, HookSharedState)> = OnceLock::new();
+    static DOWN_X: AtomicI32 = AtomicI32::new(0);
+    static DOWN_Y: AtomicI32 = AtomicI32::new(0);
+    static LAST_UP_MS: AtomicU64 = AtomicU64::new(0);
+    static LAST_UP_X: AtomicI32 = AtomicI32::new(0);
+    static LAST_UP_Y: AtomicI32 = AtomicI32::new(0);
 
     unsafe extern "system" fn mouse_hook_proc(
         n_code: i32,
@@ -144,23 +255,55 @@ mod platform {
     ) -> LRESULT {
         if n_code >= 0 {
             let info = *(l_param.0 as *const MSLLHOOKSTRUCT);
-            if let Some((app, enabled)) = HOOK_STATE.get() {
-                if enabled.load(Ordering::Relaxed) {
-                    let msg = w_param.0 as u32;
-                    if msg == WM_LBUTTONDOWN {
-                        DOWN_X.store(info.pt.x, Ordering::Relaxed);
-                        DOWN_Y.store(info.pt.y, Ordering::Relaxed);
-                    } else if msg == WM_LBUTTONUP {
-                        let dx = (info.pt.x - DOWN_X.load(Ordering::Relaxed)).abs();
-                        let dy = (info.pt.y - DOWN_Y.load(Ordering::Relaxed)).abs();
-                        if dx > 14 || dy > 14 {
+            if let Some((app, state)) = HOOK_CTX.get() {
+                let msg = w_param.0 as u32;
+                let px = info.pt.x;
+                let py = info.pt.y;
+
+                // Outside-click dismiss for radial overlay
+                if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN)
+                    && state.radial_visible.load(Ordering::Relaxed)
+                    && !state.radial_pinned.load(Ordering::Relaxed)
+                {
+                    let elapsed = now_epoch_ms().saturating_sub(state.radial_shown_ms.load(Ordering::Relaxed));
+                    if elapsed > 160 {
+                        let hwnd_raw = state.radial_hwnd.load(Ordering::Relaxed);
+                        let inside = get_window_rect(hwnd_raw)
+                            .map(|(l, t, r, b)| px >= l && px <= r && py >= t && py <= b)
+                            .unwrap_or(false);
+                        if !inside {
                             let app_clone = app.clone();
-                            let px = info.pt.x;
-                            let py = info.pt.y;
                             thread::spawn(move || {
-                                thread::sleep(Duration::from_millis(60));
+                                let _ = app_clone.emit("rital://native-dismiss-radial", ());
+                            });
+                        }
+                    }
+                }
+
+                if msg == WM_LBUTTONDOWN {
+                    DOWN_X.store(px, Ordering::Relaxed);
+                    DOWN_Y.store(py, Ordering::Relaxed);
+                } else if msg == WM_LBUTTONUP {
+                    let now = now_epoch_ms();
+                    let prev_up = LAST_UP_MS.swap(now, Ordering::Relaxed);
+                    let prev_x = LAST_UP_X.swap(px, Ordering::Relaxed);
+                    let prev_y = LAST_UP_Y.swap(py, Ordering::Relaxed);
+
+                    let auto_on = state.auto_popup_enabled.load(Ordering::Relaxed);
+                    let dragging_bubble = state.bubble_dragging.load(Ordering::Relaxed);
+                    if auto_on && !dragging_bubble && !is_point_in_own_process(px, py) {
+                        let dx = (px - DOWN_X.load(Ordering::Relaxed)).abs();
+                        let dy = (py - DOWN_Y.load(Ordering::Relaxed)).abs();
+                        let is_drag = dx > 14 || dy > 14;
+                        let is_dbl_click = now.saturating_sub(prev_up) < 460
+                            && (px - prev_x).abs() < 8
+                            && (py - prev_y).abs() < 8;
+                        if is_drag || is_dbl_click {
+                            let app_clone = app.clone();
+                            thread::spawn(move || {
+                                thread::sleep(Duration::from_millis(75));
                                 let _ = app_clone.emit(
-                                    "rital://mouse-selection",
+                                    "rital://native-selection",
                                     serde_json::json!({ "x": px, "y": py }),
                                 );
                             });
@@ -172,117 +315,159 @@ mod platform {
         CallNextHookEx(None, n_code, w_param, l_param)
     }
 
-    pub fn start_global_selection_monitor(app: AppHandle, enabled: Arc<AtomicBool>) {
-        thread::spawn(move || unsafe {
-            let _ = HOOK_STATE.set((app, enabled));
-            if let Ok(_hook) = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), None, 0) {
-                let mut msg = MSG::default();
-                while GetMessageW(&mut msg, None, 0, 0).into() {
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
+    unsafe extern "system" fn keyboard_hook_proc(
+        n_code: i32,
+        w_param: WPARAM,
+        l_param: LPARAM,
+    ) -> LRESULT {
+        if n_code >= 0 && (w_param.0 as u32) == WM_KEYDOWN {
+            if let Some((app, state)) = HOOK_CTX.get() {
+                if state.radial_visible.load(Ordering::Relaxed)
+                    && !state.radial_pinned.load(Ordering::Relaxed)
+                    && !state.radial_typing.load(Ordering::Relaxed)
+                {
+                    let elapsed = now_epoch_ms().saturating_sub(state.radial_shown_ms.load(Ordering::Relaxed));
+                    if elapsed > 240 {
+                        let kb = *(l_param.0 as *const KBDLLHOOKSTRUCT);
+                        let vk = kb.vkCode as u16;
+                        let is_modifier = vk == VK_SHIFT.0
+                            || vk == VK_LSHIFT.0
+                            || vk == VK_RSHIFT.0
+                            || vk == VK_CONTROL.0
+                            || vk == VK_LCONTROL.0
+                            || vk == VK_RCONTROL.0
+                            || vk == VK_MENU.0
+                            || vk == VK_LMENU.0
+                            || vk == VK_RMENU.0
+                            || vk == VK_LWIN.0
+                            || vk == VK_RWIN.0;
+                        let ctrl_held = GetAsyncKeyState(VK_CONTROL.0 as i32) < 0;
+                        let is_recent_copy = vk == VK_C.0 && ctrl_held && elapsed < 650;
+                        if !is_modifier && !is_recent_copy {
+                            let app_clone = app.clone();
+                            thread::spawn(move || {
+                                let _ = app_clone.emit("rital://native-dismiss-radial", ());
+                            });
+                        }
+                    }
                 }
+            }
+        }
+        CallNextHookEx(None, n_code, w_param, l_param)
+    }
+
+    pub fn start_global_hooks(app: AppHandle, state: HookSharedState) {
+        thread::spawn(move || unsafe {
+            let _ = HOOK_CTX.set((app, state));
+            let _mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), None, 0).ok();
+            let _kb_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), None, 0).ok();
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).into() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
             }
         });
     }
 
-    pub fn copy_key() -> VIRTUAL_KEY {
-        VK_C
+    pub fn trigger_copy_shortcut() {
+        send_ctrl_combo(VK_C);
     }
 
-    pub fn paste_key() -> VIRTUAL_KEY {
-        VK_V
+    pub fn trigger_paste_shortcut() {
+        send_ctrl_combo(VK_V);
+    }
+
+    pub fn get_launch_at_login() -> bool {
+        std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "RitalAI",
+            ])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
+
+    pub fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let val = format!("\"{}\"", exe.display());
+            let status = std::process::Command::new("reg")
+                .args([
+                    "add",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "RitalAI",
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &val,
+                    "/f",
+                ])
+                .status()
+                .map_err(|e| e.to_string())?;
+            if !status.success() {
+                return Err("Failed to write startup registry entry.".into());
+            }
+            Ok(true)
+        } else {
+            let _ = std::process::Command::new("reg")
+                .args([
+                    "delete",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "RitalAI",
+                    "/f",
+                ])
+                .status();
+            Ok(false)
+        }
     }
 }
 
 #[cfg(target_os = "windows")]
 pub use platform::{
-    apply_overlay_styles, capture_paragraph_at_point, copy_key, paste_key, send_ctrl_combo,
-    start_global_selection_monitor,
+    apply_overlay_styles, capture_paragraph_at_point, get_cursor_pos, get_launch_at_login,
+    get_window_rect, is_left_mouse_down, is_point_in_own_process, send_triple_click_at,
+    set_launch_at_login, start_global_hooks, trigger_copy_shortcut, trigger_paste_shortcut,
 };
 
 #[cfg(not(target_os = "windows"))]
 pub fn apply_overlay_styles(_hwnd_raw: isize) {}
-
 #[cfg(not(target_os = "windows"))]
 pub fn capture_paragraph_at_point(_x: i32, _y: i32) -> Option<String> {
     None
 }
-
 #[cfg(not(target_os = "windows"))]
-pub fn start_global_selection_monitor(_app: AppHandle, _enabled: Arc<AtomicBool>) {}
-
+pub fn get_cursor_pos() -> Option<(i32, i32)> {
+    None
+}
+#[cfg(not(target_os = "windows"))]
+pub fn is_left_mouse_down() -> bool {
+    false
+}
+#[cfg(not(target_os = "windows"))]
+pub fn get_window_rect(_hwnd_raw: isize) -> Option<(i32, i32, i32, i32)> {
+    None
+}
+#[cfg(not(target_os = "windows"))]
+pub fn is_point_in_own_process(_x: i32, _y: i32) -> bool {
+    false
+}
+#[cfg(not(target_os = "windows"))]
+pub fn send_triple_click_at(_x: i32, _y: i32) {}
+#[cfg(not(target_os = "windows"))]
+pub fn start_global_hooks(_app: AppHandle, _state: HookSharedState) {}
 #[cfg(not(target_os = "windows"))]
 pub fn trigger_copy_shortcut() {}
-
 #[cfg(not(target_os = "windows"))]
 pub fn trigger_paste_shortcut() {}
-
-#[cfg(target_os = "windows")]
-pub fn trigger_copy_shortcut() {
-    send_ctrl_combo(copy_key());
-}
-
-#[cfg(target_os = "windows")]
-pub fn trigger_paste_shortcut() {
-    send_ctrl_combo(paste_key());
-}
-
-#[cfg(target_os = "windows")]
-pub fn get_launch_at_login() -> bool {
-    std::process::Command::new("reg")
-        .args([
-            "query",
-            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-            "/v",
-            "RitalAI",
-        ])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
-#[cfg(target_os = "windows")]
-pub fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
-    if enabled {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let val = format!("\"{}\"", exe.display());
-        let status = std::process::Command::new("reg")
-            .args([
-                "add",
-                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                "/v",
-                "RitalAI",
-                "/t",
-                "REG_SZ",
-                "/d",
-                &val,
-                "/f",
-            ])
-            .status()
-            .map_err(|e| e.to_string())?;
-        if !status.success() {
-            return Err("Failed to write startup registry entry.".into());
-        }
-        Ok(true)
-    } else {
-        let _ = std::process::Command::new("reg")
-            .args([
-                "delete",
-                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                "/v",
-                "RitalAI",
-                "/f",
-            ])
-            .status();
-        Ok(false)
-    }
-}
-
 #[cfg(not(target_os = "windows"))]
 pub fn get_launch_at_login() -> bool {
     false
 }
-
 #[cfg(not(target_os = "windows"))]
 pub fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
     Ok(enabled)

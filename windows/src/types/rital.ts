@@ -181,6 +181,7 @@ export interface AppSettings {
   defaultTranslateTarget: TranslationLanguage;
   showFloatingBubble: boolean;
   bubbleEdge: BubbleEdge;
+  bubbleVerticalRatio: number;
   bubbleIdleOpacity: number;
   quickPanelHotkey: string;
   radialHotkey: string;

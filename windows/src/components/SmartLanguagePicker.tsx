@@ -9,6 +9,7 @@ interface SmartLanguagePickerProps {
   pinnedLanguages: TranslationLanguage[];
   onSelect: (lang: TranslationLanguage) => void;
   onTogglePin: (lang: TranslationLanguage) => void;
+  onSearchFocusChange?: (focused: boolean) => void;
 }
 
 export const SmartLanguagePicker: React.FC<SmartLanguagePickerProps> = ({
@@ -17,6 +18,7 @@ export const SmartLanguagePicker: React.FC<SmartLanguagePickerProps> = ({
   pinnedLanguages,
   onSelect,
   onTogglePin,
+  onSearchFocusChange,
 }) => {
   const [query, setQuery] = useState("");
   const ar = uiLanguage === "ar";
@@ -42,6 +44,8 @@ export const SmartLanguagePicker: React.FC<SmartLanguagePickerProps> = ({
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onFocus={() => onSearchFocusChange?.(true)}
+          onBlur={() => onSearchFocusChange?.(false)}
           placeholder={ar ? "ابحث عن لغة..." : "Search languages..."}
           className="flex-1 bg-transparent border-0 outline-none text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
         />
