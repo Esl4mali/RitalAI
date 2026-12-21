@@ -1,13 +1,25 @@
-# Keep OkHttp
+# OkHttp / Okio optional platform classes
 -dontwarn okhttp3.**
 -dontwarn okio.**
--keepattributes Signature, InnerClasses, EnclosingMethod
--keepattributes RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-dontwarn org.codehaus.mojo.animal_sniffer.IgnoreJRERequirement
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.**
 
-# Keep RitalAI data models if serialized reflectively
--keep class com.ritalai.app.core.model.** { *; }
-
-# Keep Google ML Kit classes
--keep class com.google.mlkit.** { *; }
+# ML Kit / Play Services (AAR consumer-proguard rules keep JNI & @UsedByNative classes)
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.gms.**
+-dontwarn com.google.firebase.**
+
+# Preserve JNI native methods
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}
+
+# Strip verbose/debug logs in release
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+}

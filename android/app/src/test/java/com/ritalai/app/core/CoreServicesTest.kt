@@ -210,5 +210,28 @@ class CoreServicesTest {
         assertEquals("1.0.4", info.version)
         assertEquals("https://example.com/a.apk", info.apkDownloadUrl)
         assertEquals("RitalAI-1.0.4.apk", info.apkFileName)
+
+        val splitJson = """
+            {
+              "tag_name": "v1.0.4",
+              "name": "RitalAI 1.0.4",
+              "body": "Android split APKs",
+              "html_url": "https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.4",
+              "assets": [
+                {"name": "RitalAI-1.0.4-armeabi-v7a.apk", "browser_download_url": "https://example.com/v7a.apk"},
+                {"name": "RitalAI-1.0.4-arm64-v8a.apk", "browser_download_url": "https://example.com/arm64.apk"}
+              ]
+            }
+        """.trimIndent()
+        val arm64Info = UpdateService.parseReleaseJSON(splitJson, preferredAbis = listOf("arm64-v8a", "armeabi-v7a"))
+        assertEquals("RitalAI-1.0.4-arm64-v8a.apk", arm64Info.apkFileName)
+        assertEquals("https://example.com/arm64.apk", arm64Info.apkDownloadUrl)
+
+        val v7aInfo = UpdateService.parseReleaseJSON(splitJson, preferredAbis = listOf("armeabi-v7a"))
+        assertEquals("RitalAI-1.0.4-armeabi-v7a.apk", v7aInfo.apkFileName)
+        assertEquals("https://example.com/v7a.apk", v7aInfo.apkDownloadUrl)
+
+        val fallbackInfo = UpdateService.parseReleaseJSON(json, preferredAbis = listOf("arm64-v8a"))
+        assertEquals("RitalAI-1.0.4.apk", fallbackInfo.apkFileName)
     }
 }

@@ -68,7 +68,8 @@ jobs:
       - name: Rename APK with version
         run: |
           VERSION=$(cat VERSION | tr -d '[:space:]')
-          cp android/app/build/outputs/apk/release/app-release.apk "android/RitalAI-${VERSION}.apk"
+          cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk "android/RitalAI-${VERSION}-arm64-v8a.apk"
+          cp android/app/build/outputs/apk/release/app-armeabi-v7a-release.apk "android/RitalAI-${VERSION}-armeabi-v7a.apk"
       - name: Upload Android APK to Release
         uses: softprops/action-gh-release@v2
         with:

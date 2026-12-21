@@ -1,5 +1,6 @@
 package com.ritalai.app.core.service
 
+import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -59,12 +60,18 @@ class UpdateService(
         client.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw Exception("GitHub returned HTTP ${resp.code}")
-            parseReleaseJSON(raw, repository)
+            val preferredAbis = runCatching { Build.SUPPORTED_ABIS?.toList().orEmpty() }
+                .getOrDefault(emptyList())
+            parseReleaseJSON(raw, repository, preferredAbis)
         }
     }
 
     companion object {
-        fun parseReleaseJSON(raw: String, fallbackRepo: String = "Esl4mali/RitalAI"): GitHubReleaseInfo {
+        fun parseReleaseJSON(
+            raw: String,
+            fallbackRepo: String = "Esl4mali/RitalAI",
+            preferredAbis: List<String> = emptyList(),
+        ): GitHubReleaseInfo {
             val obj = JSONObject(raw)
             val tag = obj.getString("tag_name")
             val version = tag.removePrefix("v").removePrefix("V")
@@ -72,20 +79,32 @@ class UpdateService(
             val body = obj.optString("body", "")
             val htmlUrl = obj.optString("html_url", "https://github.com/$fallbackRepo/releases/latest")
 
-            var apkUrl: String? = null
-            var apkName: String? = null
+            val apkAssets = mutableListOf<Pair<String, String>>()
             obj.optJSONArray("assets")?.let { assets ->
                 for (i in 0 until assets.length()) {
                     val asset = assets.optJSONObject(i) ?: continue
                     val name = asset.optString("name", "")
-                    if (name.lowercase().endsWith(".apk")) {
-                        apkName = name
-                        apkUrl = asset.optString("browser_download_url", "").ifEmpty { null }
-                        break
+                    val url = asset.optString("browser_download_url", "")
+                    if (name.lowercase().endsWith(".apk") && url.isNotEmpty()) {
+                        apkAssets.add(name to url)
                     }
                 }
             }
-            return GitHubReleaseInfo(tag, version, title, body, htmlUrl, apkUrl, apkName)
+
+            val selected = preferredAbis.firstNotNullOfOrNull { abi ->
+                val target = abi.lowercase()
+                apkAssets.firstOrNull { (name, _) -> name.lowercase().contains(target) }
+            } ?: apkAssets.firstOrNull()
+
+            return GitHubReleaseInfo(
+                tagName = tag,
+                version = version,
+                title = title,
+                body = body,
+                htmlUrl = htmlUrl,
+                apkDownloadUrl = selected?.second,
+                apkFileName = selected?.first,
+            )
         }
     }
 }
