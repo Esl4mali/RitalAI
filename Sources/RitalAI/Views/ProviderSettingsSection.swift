@@ -114,6 +114,7 @@ struct ProviderAPISettingsView: View {
                             .textFieldStyle(.plain)
                             .font(.system(size: 12, design: vm.modelInputDraft.isEmpty ? .default : .monospaced))
                             .onChange(of: vm.modelInputDraft) { _, newValue in
+                                guard !vm.isSyncingModelDraft else { return }
                                 settings.activeSavedModelID = nil
                                 settings.setActiveModel(newValue.trimmingCharacters(in: .whitespacesAndNewlines))
                                 vm.lastTestedSuccess = false
@@ -436,9 +437,14 @@ struct ProviderAPISettingsView: View {
                         .background(Capsule().fill(themeGradient))
                 } else {
                     Button(l10n.useModel) {
+                        vm.isSyncingModelDraft = true
                         settings.activateSavedModel(profile)
                         vm.modelInputDraft = profile.isAutoFree ? "" : profile.modelID
                         vm.apiKeyDraft = settings.activeAPIKey
+                        vm.showModelDropdown = false
+                        Task { @MainActor in
+                            vm.isSyncingModelDraft = false
+                        }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)

@@ -122,7 +122,11 @@ class CoreServicesTest {
         )
         assertEquals(
             SSEParseResult.Delta("مرحباً"),
-            SSEParser.parseLine("""data: {"candidates":[{"content":{"parts":[{"text":"مرحباً"}]}}]}""", SSEStyle.GEMINI),
+            SSEParser.parseLine("""data: {"candidates":[{"content":{"parts":[{"text":"internal thought","thought":true},{"text":"مرحباً"}]}}]}""", SSEStyle.GEMINI),
+        )
+        assertEquals(
+            SSEParseResult.Ignore,
+            SSEParser.parseLine("""data: {"candidates":[{"content":{"parts":[{"text":"only thought","thought":true}]}}]}""", SSEStyle.GEMINI),
         )
         assertEquals(
             SSEParseResult.Delta("Hey"),
@@ -137,11 +141,18 @@ class CoreServicesTest {
     @Test
     fun freeTranslationParsers_handleExpectedShapes() {
         assertEquals("مرحباً", FreeTranslationService.parseGoogleClients5Response("""[["مرحباً","en"]]"""))
+        assertEquals("مرحباً", FreeTranslationService.parseGoogleClients5Response("""["مرحباً","en"]"""))
         assertEquals("Hello world", FreeTranslationService.parseGoogleGTXResponse("""[[["Hello ","مرحبا"],["world","عالم"]]]"""))
         assertEquals(
             """It's "good" & fast""",
             FreeTranslationService.parseMyMemoryResponse("""{"responseStatus":200,"responseData":{"translatedText":"It&#39;s &quot;good&quot; &amp; fast"}}"""),
         )
+        try {
+            FreeTranslationService.parseMyMemoryResponse("""{"responseStatus":"403","responseDetails":"Limit exceeded"}""")
+            assertTrue("Expected HttpError for string responseStatus 403", false)
+        } catch (e: com.ritalai.app.core.service.FreeTranslationException.HttpError) {
+            assertEquals(403, e.code)
+        }
         assertEquals("Bonjour", FreeTranslationService.parseLibreTranslateResponse("""{"translatedText":"Bonjour"}"""))
 
         val chunks = FreeTranslationService.chunkText("word ".repeat(200), maxLength = 120)
@@ -153,6 +164,10 @@ class CoreServicesTest {
     fun smartContextDetector_detectsConvertersAndIgnoresDates() {
         val hex = SmartContextDetector.detect("#22d3ee", AppLanguage.ENGLISH)
         assertTrue(hex?.kind is SmartContextKind.HexColor)
+        val deepMath = "(".repeat(80) + "1" + ")".repeat(80)
+        assertNull(SmartContextDetector.detect(deepMath, AppLanguage.ENGLISH))
+        assertNull(SmartContextDetector.detect("010-1234-5678", AppLanguage.ENGLISH))
+        assertNull(SmartContextDetector.detect("22-12-2026", AppLanguage.ENGLISH))
 
         val temp = SmartContextDetector.detect("100 C", AppLanguage.ARABIC)
         assertEquals("100°C = 212°F", temp?.formattedResult)

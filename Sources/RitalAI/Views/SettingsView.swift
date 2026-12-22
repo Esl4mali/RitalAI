@@ -41,6 +41,10 @@ public final class SettingsViewModel: ObservableObject {
 
     public let quickPanelHotKeyVM = HotKeyRecorderViewModel()
     public let captureHotKeyVM = HotKeyRecorderViewModel()
+    public let aiService = AIService()
+    public var isSyncingModelDraft: Bool = false
+    public var refreshModelsTask: Task<Void, Never>?
+    public var testConnectionTask: Task<Void, Never>?
 
     public init() {}
 }
@@ -52,7 +56,6 @@ public struct SettingsView: View {
     @ObservedObject var vm: SettingsViewModel
     let onHotKeysChanged: () -> Void
 
-    private let aiService = AIService()
     private var l10n: L10n { settings.l10n }
     private var themePrimary: Color { settings.resolvedPrimaryColor }
     private var themeSecondary: Color { settings.resolvedSecondaryColor }
@@ -88,18 +91,26 @@ public struct SettingsView: View {
         .environment(\.layoutDirection, settings.uiLanguage == .arabic ? .rightToLeft : .leftToRight)
         .preferredColorScheme(settings.appearanceMode.colorScheme)
         .onAppear {
+            vm.isSyncingModelDraft = true
             if vm.apiKeyDraft.isEmpty {
                 vm.apiKeyDraft = settings.activeAPIKey
             }
             vm.modelInputDraft = settings.rawModelDraftForSelectedProvider
+            vm.isSyncingModelDraft = false
             permissions.refresh()
             if settings.shouldAutoRefreshModels(for: settings.selectedProvider) {
                 refreshModels(silent: true)
             }
         }
         .onChange(of: settings.selectedProvider) { _, newProvider in
+            vm.refreshModelsTask?.cancel()
+            vm.testConnectionTask?.cancel()
+            vm.isTesting = false
+            vm.isRefreshingModels = false
+            vm.isSyncingModelDraft = true
             vm.apiKeyDraft = settings.apiKey(for: newProvider)
             vm.modelInputDraft = settings.rawModelDraftForSelectedProvider
+            vm.isSyncingModelDraft = false
             vm.showModelDropdown = false
             vm.lastTestedSuccess = false
             vm.testStatusMessage = nil
@@ -967,58 +978,50 @@ public struct SettingsView: View {
                 radialSizeControl
             }
 
-            // Interactive Live Preview Stage
+            // Interactive Live Preview Stage (5×2 Tile Grid matching actual popup)
             LuxurySettingsCard(title: l10n.themePreviewTitle, icon: "eye.fill", iconColor: themeSecondary) {
                 VStack(spacing: 12) {
-                    // Live scaled mini circular radial menu preview
                     let previewS = CGFloat(min(max(settings.radialPopupScale, 0.75), 1.35))
-                    let discD = round(84.0 * previewS)
-                    let orbitR = 28.0 * previewS
-                    let satIcons = [
-                        WritingAction.fixGrammar.symbolName,
-                        WritingAction.rewrite.symbolName,
-                        WritingAction.summarize.symbolName,
-                        BuiltInExtensionID.dictionary.symbolName,
-                        "ellipsis"
-                    ]
-                    let angles: [Double] = [-90, -18, 54, 126, 198]
+                    let previewActions: [WritingAction] = Array(settings.orderedEnabledServices.prefix(5))
 
-                    HStack(spacing: 18) {
-                        AuraOrbLogo(size: 34, accentTheme: settings.accentTheme, primaryColorOverride: themePrimary)
+                    VStack(spacing: 8) {
+                        HStack(spacing: 10) {
+                            AuraOrbLogo(size: 32, accentTheme: settings.accentTheme, primaryColorOverride: themePrimary)
+                            Text("RitalAI • \(Int((settings.radialPopupScale * 100).rounded()))%")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                        }
 
-                        ZStack {
+                        HStack(spacing: 6 * previewS) {
+                            ForEach(Array(previewActions.enumerated()), id: \.element.id) { idx, act in
+                                ServiceActionTileView(
+                                    title: settings.displayTitle(for: act),
+                                    writingAction: act,
+                                    isMulticolor: act == .tone,
+                                    compact: true,
+                                    scale: min(previewS, 1.15),
+                                    index: idx,
+                                    accentColor: themePrimary,
+                                    action: {}
+                                )
+                            }
+                        }
+                        .padding(8)
+                        .background(
                             AuraGlassBackground(
                                 style: settings.glassStyle,
-                                cornerRadius: discD * 0.5,
+                                cornerRadius: 14,
                                 themePrimary: themePrimary,
                                 themeSecondary: themeSecondary
                             )
-                            .clipShape(Circle())
-                            .overlay(Circle().strokeBorder(themePrimary.opacity(0.45), lineWidth: 1.0))
-
-                            Circle()
-                                .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.7)
-                                .frame(width: orbitR * 2, height: orbitR * 2)
-
-                            ForEach(0..<satIcons.count, id: \.self) { idx in
-                                let rad = angles[idx] * Double.pi / 180.0
-                                Image(systemName: satIcons[idx])
-                                    .font(.system(size: max(8, 9.5 * previewS), weight: .semibold))
-                                    .foregroundStyle(Color.primary.opacity(0.88))
-                                    .frame(width: 18 * previewS, height: 18 * previewS)
-                                    .background(Circle().fill(Color.primary.opacity(0.09)))
-                                    .offset(x: CGFloat(cos(rad)) * orbitR, y: CGFloat(sin(rad)) * orbitR)
-                            }
-
-                            TranslateGlyphIcon(size: max(9, 11 * previewS), color: themePrimary)
-                                .padding(6 * previewS)
-                                .background(Circle().fill(themePrimary.opacity(0.20)))
-                                .overlay(Circle().strokeBorder(themePrimary.opacity(0.55), lineWidth: 0.8))
-                        }
-                        .frame(width: discD, height: discD)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(themePrimary.opacity(0.32), lineWidth: 0.9)
+                        )
                         .animation(AuraMotion.snappy, value: settings.radialPopupScale)
                     }
-                    .frame(height: 120)
 
                     // Mini floating result card preview
                     HStack(spacing: 10) {
@@ -1364,24 +1367,27 @@ public struct SettingsView: View {
         let key = effectiveDraftKey
         let baseURL = settings.baseURL(for: provider)
 
+        vm.refreshModelsTask?.cancel()
         vm.isRefreshingModels = true
         if !silent {
             vm.modelRefreshError = nil
         }
 
-        Task {
+        vm.refreshModelsTask = Task {
             do {
                 let models = try await ModelCatalogService.fetchLiveModels(
                     provider: provider,
                     apiKey: key,
                     baseURL: baseURL
                 )
+                guard !Task.isCancelled, settings.selectedProvider == provider else { return }
                 vm.isRefreshingModels = false
                 if !models.isEmpty {
                     settings.updateCachedModels(models, for: provider)
                     vm.modelRefreshError = nil
                 }
             } catch {
+                guard !Task.isCancelled, settings.selectedProvider == provider else { return }
                 vm.isRefreshingModels = false
                 if !silent {
                     vm.modelRefreshError = error.localizedDescription
@@ -1391,6 +1397,7 @@ public struct SettingsView: View {
     }
 
     private func runConnectionTest() {
+        vm.testConnectionTask?.cancel()
         vm.isTesting = true
         vm.testStatusMessage = nil
         vm.lastTestedSuccess = false
@@ -1399,7 +1406,7 @@ public struct SettingsView: View {
         let key = effectiveDraftKey
         let baseURL = settings.baseURL(for: provider)
 
-        Task {
+        vm.testConnectionTask = Task {
             var targetModel = rawDraft
             if targetModel.isEmpty {
                 // Live scan to select the best available free model!
@@ -1411,14 +1418,16 @@ public struct SettingsView: View {
                     targetModel = ModelCatalogService.selectBestFreeModel(for: provider, from: settings.availableModels(for: provider))
                 }
             }
+            guard !Task.isCancelled, settings.selectedProvider == provider else { return }
 
             do {
-                let summary = try await aiService.testConnection(
+                let summary = try await vm.aiService.testConnection(
                     provider: provider,
                     model: targetModel,
                     apiKey: key,
                     baseURL: baseURL
                 )
+                guard !Task.isCancelled, settings.selectedProvider == provider else { return }
                 vm.isTesting = false
                 vm.testStatusIsError = false
                 vm.lastTestedSuccess = true
@@ -1430,6 +1439,7 @@ public struct SettingsView: View {
                     refreshModels(silent: true)
                 }
             } catch {
+                guard !Task.isCancelled, settings.selectedProvider == provider else { return }
                 vm.isTesting = false
                 vm.testStatusIsError = true
                 vm.lastTestedSuccess = false

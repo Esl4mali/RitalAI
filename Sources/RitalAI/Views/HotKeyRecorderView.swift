@@ -83,11 +83,21 @@ public struct HotKeyRecorderView: View {
         }
     }
 
-    private func stopRecording() {
+    public func stopRecording() {
         vm.isRecording = false
         if let monitor = vm.monitor {
             NSEvent.removeMonitor(monitor)
             vm.monitor = nil
+        }
+    }
+}
+
+extension HotKeyRecorderViewModel {
+    public func stopRecording() {
+        isRecording = false
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
         }
     }
 }

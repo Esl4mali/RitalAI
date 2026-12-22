@@ -3,7 +3,7 @@ import RitalAICore
 import SwiftUI
 
 @MainActor
-public final class SettingsWindowController {
+public final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let settings: SettingsStore
     private let permissions: PermissionsManager
     private let updater: AppUpdaterManager
@@ -52,6 +52,7 @@ public final class SettingsWindowController {
             win.isOpaque = false
             win.center()
             win.isReleasedWhenClosed = false
+            win.delegate = self
             win.contentViewController = NSHostingController(rootView: view)
             self.window = win
         } else {
@@ -61,5 +62,11 @@ public final class SettingsWindowController {
         window?.orderFrontRegardless()
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        permissions.stopPolling()
+        viewModel.quickPanelHotKeyVM.stopRecording()
+        viewModel.captureHotKeyVM.stopRecording()
     }
 }

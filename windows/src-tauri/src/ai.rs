@@ -1,33 +1,59 @@
 use crate::models::{AIProvider, ModelInfo, TestConnectionResult};
 use futures_util::StreamExt;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
 use tokio::task::AbortHandle;
 
+fn ai_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(90))
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
 pub struct StreamRegistry {
-    handles: Mutex<HashMap<String, AbortHandle>>,
+    next_token: AtomicU64,
+    handles: Mutex<HashMap<String, (u64, AbortHandle)>>,
 }
 
 impl StreamRegistry {
     pub fn new() -> Self {
         Self {
+            next_token: AtomicU64::new(1),
             handles: Mutex::new(HashMap::new()),
         }
     }
 
-    pub fn insert(&self, id: String, handle: AbortHandle) {
-        self.handles.lock().unwrap().insert(id, handle);
+    pub fn insert(&self, id: String, handle: AbortHandle) -> u64 {
+        let token = self.next_token.fetch_add(1, Ordering::Relaxed);
+        let mut map = self.handles.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, prev)) = map.insert(id, (token, handle)) {
+            prev.abort();
+        }
+        token
     }
 
     pub fn cancel(&self, id: &str) {
-        if let Some(handle) = self.handles.lock().unwrap().remove(id) {
+        if let Some((_, handle)) = self.handles.lock().unwrap_or_else(|e| e.into_inner()).remove(id) {
             handle.abort();
         }
     }
 
-    pub fn remove(&self, id: &str) {
-        self.handles.lock().unwrap().remove(id);
+    pub fn remove_if_token(&self, id: &str, token: u64) {
+        let mut map = self.handles.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cur_token, _)) = map.get(id) {
+            if *cur_token == token {
+                map.remove(id);
+            }
+        }
     }
 }
 
@@ -88,10 +114,7 @@ pub async fn fetch_models(
         .unwrap_or_else(|| provider.default_base_url())
         .trim_end_matches('/');
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = ai_client()?;
 
     match provider {
         AIProvider::Gemini => {
@@ -278,10 +301,7 @@ async fn run_one_shot(
         .unwrap_or_else(|| provider.default_base_url())
         .trim_end_matches('/');
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = ai_client()?;
 
     let resp = match provider {
         AIProvider::Gemini => {
@@ -368,6 +388,9 @@ pub fn parse_sse_payload(provider: AIProvider, json_line: &str) -> SseParsed {
             if let Some(arr) = parts {
                 let mut combined = String::new();
                 for p in arr {
+                    if p.get("thought").and_then(|v| v.as_bool()) == Some(true) {
+                        continue;
+                    }
                     if let Some(t) = p.get("text").and_then(|v| v.as_str()) {
                         combined.push_str(t);
                     }
@@ -439,10 +462,7 @@ pub async fn stream_ai_request(
         .unwrap_or_else(|| provider.default_base_url())
         .trim_end_matches('/');
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(90))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = ai_client()?;
 
     let resp = match provider {
         AIProvider::Gemini => {
@@ -564,7 +584,7 @@ mod tests {
         let openai = r#"{"choices":[{"delta":{"content":"مرحباً"}}]}"#;
         assert_eq!(extract_sse_delta(AIProvider::Openai, openai).as_deref(), Some("مرحباً"));
 
-        let gemini = r#"{"candidates":[{"content":{"parts":[{"text":"Hello"}]}}]}"#;
+        let gemini = r#"{"candidates":[{"content":{"parts":[{"text":"thinking...","thought":true},{"text":"Hello"}]}}]}"#;
         assert_eq!(extract_sse_delta(AIProvider::Gemini, gemini).as_deref(), Some("Hello"));
 
         let anthropic = r#"{"type":"content_block_delta","delta":{"text":"أهلاً"}}"#;

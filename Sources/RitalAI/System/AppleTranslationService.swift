@@ -21,13 +21,25 @@ public enum AppleTranslationService {
         #if canImport(Translation)
         if #available(macOS 15.0, *) {
             let resolvedTarget = target.resolvedTarget(for: text)
+            let targetAppleCode: String = {
+                switch resolvedTarget.appleCode.lowercased() {
+                case "zh-cn", "zh-hans": return "zh-Hans"
+                case "zh-tw", "zh-hant": return "zh-Hant"
+                default: return resolvedTarget.appleCode
+                }
+            }()
             var sourceISO = LanguageDetector.detectSourceISO(for: text)
-            if sourceISO == resolvedTarget.appleCode {
+            switch sourceISO.lowercased() {
+            case "zh-cn", "zh-hans": sourceISO = "zh-Hans"
+            case "zh-tw", "zh-hant": sourceISO = "zh-Hant"
+            default: break
+            }
+            if sourceISO == targetAppleCode {
                 sourceISO = (resolvedTarget == .arabic) ? "en" : "ar"
             }
 
             let srcLang = Locale.Language(identifier: sourceISO)
-            let dstLang = Locale.Language(identifier: resolvedTarget.appleCode)
+            let dstLang = Locale.Language(identifier: targetAppleCode)
 
             let availability = LanguageAvailability()
             let status = await availability.status(from: srcLang, to: dstLang)
@@ -53,13 +65,16 @@ public enum AppleTranslationService {
                     }
                 }
                 #endif
-                return .needsDownload(sourceCode: sourceISO, targetCode: resolvedTarget.appleCode)
+                return .needsDownload(sourceCode: sourceISO, targetCode: targetAppleCode)
 
             case .supported:
-                return .needsDownload(sourceCode: sourceISO, targetCode: resolvedTarget.appleCode)
+                return .needsDownload(sourceCode: sourceISO, targetCode: targetAppleCode)
 
             case .unsupported:
-                return .unsupported(l10n.appleTranslateRequiresMacOS15)
+                let msg = l10n.isArabic
+                    ? "هذا الزوج اللغوي غير مدعوم في ترجمة Apple المحلية."
+                    : "This language pair is not supported by Apple On-Device Translation."
+                return .unsupported(msg)
 
             @unknown default:
                 return .unsupported(l10n.appleTranslateRequiresMacOS15)

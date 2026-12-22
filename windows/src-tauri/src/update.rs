@@ -1,4 +1,7 @@
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
+use std::io::Write;
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,12 +52,38 @@ pub fn is_newer_version(candidate: &str, current: &str) -> bool {
     false
 }
 
+fn update_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(120))
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
+pub fn is_allowed_update_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") {
+        return false;
+    }
+    let without_scheme = &trimmed["https://".len()..];
+    let lower = without_scheme.to_lowercase();
+    let allowed_host = lower.starts_with("github.com/esl4mali/ritalai/releases/download/")
+        || lower.starts_with("objects.githubusercontent.com/");
+    if !allowed_host {
+        return false;
+    }
+    let path_part = lower.split('?').next().unwrap_or(&lower);
+    path_part.ends_with(".exe") || path_part.ends_with(".msi")
+}
+
 pub async fn check_github_updates(current_version: &str) -> Result<UpdateCheckResult, String> {
     let url = "https://api.github.com/repos/Esl4mali/RitalAI/releases/latest";
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = update_client()?;
     let resp = client
         .get(url)
         .header("Accept", "application/vnd.github+json")
@@ -114,10 +143,10 @@ pub async fn check_github_updates(current_version: &str) -> Result<UpdateCheckRe
 }
 
 pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
-        .build()
-        .map_err(|e| e.to_string())?;
+    if !is_allowed_update_url(url) {
+        return Err("Refusing to download update from untrusted URL.".into());
+    }
+    let client = update_client()?;
     let resp = client
         .get(url)
         .header("User-Agent", "RitalAI-Windows")
@@ -127,19 +156,53 @@ pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
     if !resp.status().is_success() {
         return Err(format!("Download failed (HTTP {})", resp.status().as_u16()));
     }
-    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-    if bytes.is_empty() {
-        return Err("Downloaded update file is empty.".into());
+    if !is_allowed_update_url(resp.url().as_str()) {
+        return Err("Update redirect pointed to an untrusted URL.".into());
     }
 
-    let target = std::env::temp_dir().join("RitalAI-Update-Setup.exe");
-    std::fs::write(&target, &bytes).map_err(|e| e.to_string())?;
+    let ext = if url.split('?').next().unwrap_or(url).to_lowercase().ends_with(".msi") {
+        "msi"
+    } else {
+        "exe"
+    };
+    let target = std::env::temp_dir().join(format!("RitalAI-Update-{}.{}", uuid::Uuid::new_v4(), ext));
+    let target_for_write = target.clone();
+    let mut file = tokio::task::spawn_blocking(move || std::fs::File::create(&target_for_write))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+
+    let mut total_bytes: usize = 0;
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = chunk_res.map_err(|e| e.to_string())?;
+        total_bytes += chunk.len();
+        file = tokio::task::spawn_blocking(move || -> Result<std::fs::File, String> {
+            file.write_all(&chunk).map_err(|e| e.to_string())?;
+            Ok(file)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+    }
+    let _ = tokio::task::spawn_blocking(move || file.flush()).await;
+
+    if total_bytes < 100 * 1024 {
+        let _ = std::fs::remove_file(&target);
+        return Err("Downloaded update file is incomplete or invalid.".into());
+    }
 
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new(&target)
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        if ext == "msi" {
+            std::process::Command::new("msiexec")
+                .args(["/i", &target.to_string_lossy()])
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        } else {
+            std::process::Command::new(&target)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }
@@ -156,5 +219,14 @@ mod tests {
         assert!(!is_newer_version("1.0.0", "1.0.0"));
         assert!(!is_newer_version("1.0.0", "1.0.1"));
         assert!(!is_newer_version("1.0.1-beta.1", "1.0.1"));
+    }
+
+    #[test]
+    fn validates_update_download_urls() {
+        assert!(is_allowed_update_url("https://github.com/Esl4mali/RitalAI/releases/download/v1.1.0/RitalAI_1.1.0_x64-setup.exe"));
+        assert!(is_allowed_update_url("https://objects.githubusercontent.com/github-production-release-asset/foo/setup.msi?sig=abc"));
+        assert!(!is_allowed_update_url("http://github.com/Esl4mali/RitalAI/releases/download/v1.1.0/a.exe"));
+        assert!(!is_allowed_update_url("https://evil.example.com/setup.exe"));
+        assert!(!is_allowed_update_url("https://github.com/Esl4mali/RitalAI/releases/download/v1.1.0/readme.txt"));
     }
 }

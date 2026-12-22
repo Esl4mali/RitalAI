@@ -107,5 +107,12 @@ struct GeometryMathTests {
         let idle2 = GeometryMath.compactIdlePanelSize(serviceRows: 2, hasPickerStrip: false, hasMissingKeyBanner: false, hasAccessibilityBanner: false, hasNotice: false)
         let idle3 = GeometryMath.compactIdlePanelSize(serviceRows: 3, hasPickerStrip: false, hasMissingKeyBanner: false, hasAccessibilityBanner: false, hasNotice: false)
         #expect(idle3.height > idle2.height)
+
+        for scale in [0.75, 0.85, 1.0, 1.20, 1.35] {
+            let sz = GeometryMath.radialPopupSize(scale: scale, hasBanner: false)
+            #expect(sz.width >= 336)
+            #expect(sz.height >= 158)
+        }
+        #expect(GeometryMath.radialPopupSize(scale: 1.35).height > GeometryMath.radialPopupSize(scale: 0.75).height)
     }
 }

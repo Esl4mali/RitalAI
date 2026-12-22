@@ -2,10 +2,14 @@ package com.ritalai.app.data
 
 import android.content.Context
 import com.ritalai.app.core.model.HistoryItem
+import com.ritalai.app.core.service.optStringOrEmpty
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -14,12 +18,15 @@ import java.io.File
 class HistoryStore(context: Context) {
     private val file = File(context.filesDir, "rital_history.json")
     private val maxItems = 200
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _items = MutableStateFlow<List<HistoryItem>>(emptyList())
     val items: StateFlow<List<HistoryItem>> = _items.asStateFlow()
 
     init {
-        _items.value = loadSync()
+        ioScope.launch {
+            _items.value = loadSync()
+        }
     }
 
     private fun loadSync(): List<HistoryItem> {
@@ -31,12 +38,12 @@ class HistoryStore(context: Context) {
                     val o = arr.optJSONObject(i) ?: continue
                     add(
                         HistoryItem(
-                            id = o.optString("id"),
-                            actionRaw = o.optString("actionRaw"),
-                            inputText = o.optString("inputText"),
-                            outputText = o.optString("outputText"),
-                            engineLabel = o.optString("engineLabel", ""),
-                            targetLanguageRaw = o.optString("targetLanguageRaw", "").ifEmpty { null },
+                            id = o.optStringOrEmpty("id"),
+                            actionRaw = o.optStringOrEmpty("actionRaw"),
+                            inputText = o.optStringOrEmpty("inputText"),
+                            outputText = o.optStringOrEmpty("outputText"),
+                            engineLabel = o.optStringOrEmpty("engineLabel"),
+                            targetLanguageRaw = o.optStringOrEmpty("targetLanguageRaw").ifEmpty { null },
                             createdAtEpochMs = o.optLong("createdAtEpochMs", 0L),
                         )
                     )
@@ -61,7 +68,12 @@ class HistoryStore(context: Context) {
                     .put("createdAtEpochMs", item.createdAtEpochMs)
             )
         }
-        file.writeText(arr.toString())
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        tmp.writeText(arr.toString())
+        if (!tmp.renameTo(file)) {
+            file.writeText(arr.toString())
+            tmp.delete()
+        }
     }
 
     suspend fun add(item: HistoryItem) {

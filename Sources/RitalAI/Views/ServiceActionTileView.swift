@@ -25,6 +25,7 @@ public struct ServiceActionTileView: View {
     public var isHighlighted: Bool = false
     public var isSmartSuggested: Bool = false
     public var compact: Bool = false
+    public var scale: CGFloat = 1.0
     public var index: Int = 0
     public var accentColor: Color = .accentColor
     public let action: () -> Void
@@ -42,6 +43,7 @@ public struct ServiceActionTileView: View {
         isHighlighted: Bool = false,
         isSmartSuggested: Bool = false,
         compact: Bool = false,
+        scale: CGFloat = 1.0,
         index: Int = 0,
         accentColor: Color = .accentColor,
         action: @escaping () -> Void
@@ -53,6 +55,7 @@ public struct ServiceActionTileView: View {
         self.isHighlighted = isHighlighted
         self.isSmartSuggested = isSmartSuggested
         self.compact = compact
+        self.scale = scale
         self.index = index
         self.accentColor = accentColor
         self.action = action
@@ -98,12 +101,14 @@ public struct ServiceActionTileView: View {
     }
 
     public var body: some View {
-        let iconSize: CGFloat = compact ? 15.5 : 19.0
-        let tileHeight: CGFloat = compact ? 54.0 : 66.0
-        let cornerRadius: CGFloat = compact ? 12.0 : 14.0
+        let clampedScale = min(max(scale, 0.75), 1.35)
+        let iconSize: CGFloat = (compact ? 15.5 : 19.0) * clampedScale
+        let tileHeight: CGFloat = (compact ? 54.0 : 66.0) * clampedScale
+        let cornerRadius: CGFloat = (compact ? 12.0 : 14.0) * clampedScale
+        let fontSize: CGFloat = (compact ? 10.0 : 11.0) * clampedScale
 
         Button(action: action) {
-            VStack(spacing: compact ? 4.5 : 6.0) {
+            VStack(spacing: (compact ? 4.5 : 6.0) * clampedScale) {
                 Group {
                     if let wa = writingAction {
                         ExpressiveServiceIconView(action: wa, size: iconSize, color: iconColor)
@@ -117,15 +122,15 @@ public struct ServiceActionTileView: View {
                             .foregroundStyle(iconColor)
                     }
                 }
-                .frame(height: compact ? 19 : 23)
+                .frame(height: (compact ? 19 : 23) * clampedScale)
                 .scaleEffect(isHovered && !reduceMotion ? 1.12 : 1.0)
                 .animation(reduceMotion ? .none : AuraMotion.snappy, value: isHovered)
 
                 Text(title)
-                    .font(.system(size: compact ? 10.0 : 11.0, weight: .medium))
+                    .font(.system(size: fontSize, weight: .medium))
                     .foregroundStyle(labelColor)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.78)
+                    .minimumScaleFactor(0.75)
             }
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity)

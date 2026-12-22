@@ -865,7 +865,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         case .urlTemplate:
             let encoded = text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text
             let urlString = ext.endpoint.replacingOccurrences(of: "{text}", with: encoded)
-            if let url = URL(string: urlString) {
+            if let url = URL(string: urlString),
+               let scheme = url.scheme?.lowercased(),
+               (scheme == "http" || scheme == "https") {
                 NSWorkspace.shared.open(url)
                 dismiss()
             }
@@ -929,7 +931,12 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     }
 
     // MARK: - AI Execution
-    private func runWritingAction(_ action: WritingAction, tone: WritingTone?, language: TranslationLanguage?) {
+    private func runWritingAction(
+        _ action: WritingAction,
+        tone: WritingTone?,
+        language: TranslationLanguage?,
+        bypassCache: Bool = false
+    ) {
         let l10n = settings.l10n
         let targetLang = language ?? settings.defaultTranslateTarget
         state.dictionaryResult = nil
@@ -972,7 +979,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             }
 
             let cacheModel = (engine == .aiModel) ? (modelOverride ?? settings.activeModel) : engine.rawValue
-            if let cached = translationCache.get(
+            if !bypassCache, let cached = translationCache.get(
                 engine: engine,
                 provider: settings.selectedProvider,
                 model: cacheModel,
@@ -1229,7 +1236,12 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         state.followUpInput = ""
 
         var msgs = state.conversationHistory
-        if !state.outputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let cleanOutput = state.outputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanInput = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if msgs.isEmpty && !cleanInput.isEmpty {
+            msgs.append(ChatMessage(role: .user, text: cleanInput))
+        }
+        if !cleanOutput.isEmpty {
             msgs.append(ChatMessage(role: .assistant, text: state.outputText))
         }
         msgs.append(ChatMessage(role: .user, text: q))
@@ -1245,7 +1257,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private func regenerateLast() {
         if state.lastActionWasTranslate,
            !state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            runWritingAction(.translate, tone: nil, language: state.lastTranslateTarget)
+            runWritingAction(.translate, tone: nil, language: state.lastTranslateTarget, bypassCache: true)
             return
         }
         guard !state.conversationHistory.isEmpty else { return }
@@ -1326,6 +1338,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                     )
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 self.state.isStreaming = false
                 self.state.errorMessage = error.localizedDescription
             }
@@ -1335,6 +1348,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private func stopStreaming() {
         state.streamingTask?.cancel()
         state.streamingTask = nil
+        state.appleTranslationRequestID = nil
+        state.pendingAppleSourceCode = nil
+        state.pendingAppleTargetCode = nil
         state.isStreaming = false
     }
 

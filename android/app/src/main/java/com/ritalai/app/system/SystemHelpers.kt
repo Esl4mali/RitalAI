@@ -34,7 +34,10 @@ object SystemHelpers {
 
     fun openUrl(context: Context, url: String) {
         try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            val uri = Uri.parse(url.trim())
+            val scheme = uri.scheme?.lowercase() ?: return
+            if (scheme != "http" && scheme != "https") return
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)

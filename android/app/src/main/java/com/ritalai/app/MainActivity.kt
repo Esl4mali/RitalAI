@@ -1,14 +1,18 @@
 package com.ritalai.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -16,7 +20,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,14 +31,17 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -55,9 +64,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.ui.MainViewModel
 import com.ritalai.app.ui.screens.HistoryScreen
@@ -70,10 +82,17 @@ class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
     private var openQuickCounter by mutableIntStateOf(0)
 
+    private val notifPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* optional permission */ }
+
+    @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleIncomingImage(intent)
+        if (savedInstanceState == null) {
+            handleIncomingImage(intent)
+        }
 
         setContent {
             val settings by vm.settings.collectAsState()
@@ -89,18 +108,39 @@ class MainActivity : ComponentActivity() {
                 if (openQuickCounter > 0) navIndex = 0
             }
 
+            // Politely ask for POST_NOTIFICATIONS once on Android 13+ when floating bubble is enabled.
+            LaunchedEffect(settings.showFloatingBubble) {
+                if (settings.showFloatingBubble && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val granted = ContextCompat.checkSelfPermission(
+                        this@MainActivity,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (!granted) {
+                        runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                    }
+                }
+            }
+
             RitalTheme(settings = settings) {
                 val colors = LocalRitalColors.current
+                val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                val imeVisible = WindowInsets.isImeVisible
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(colors.background)
-                        .windowInsetsPadding(WindowInsets.safeDrawing),
+                        .windowInsetsPadding(WindowInsets.statusBars),
                 ) {
                     AnimatedContent(
                         targetState = navIndex,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .navigationBarsPadding()
+                            .imePadding(),
                         transitionSpec = {
-                            val dir = if (targetState > initialState) 1 else -1
+                            val baseDir = if (targetState > initialState) 1 else -1
+                            val dir = if (isRtl) -baseDir else baseDir
                             (slideInHorizontally(
                                 initialOffsetX = { it / 12 * dir },
                                 animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
@@ -144,23 +184,29 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Floating OLED Glass Bottom Bar
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(horizontal = 24.dp, vertical = 10.dp)
-                            .navigationBarsPadding()
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(colors.surface.copy(alpha = 0.94f))
-                            .border(1.dp, colors.cardBorder, RoundedCornerShape(24.dp))
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
-                            .fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically,
+                    // Floating OLED Glass Bottom Bar (hides cleanly when soft keyboard is open)
+                    AnimatedVisibility(
+                        visible = !imeVisible,
+                        enter = slideInVertically { it } + fadeIn(),
+                        exit = slideOutVertically { it } + fadeOut(),
+                        modifier = Modifier.align(Alignment.BottomCenter),
                     ) {
-                        NavPill(Icons.Outlined.AutoAwesome, l10n.navQuick, navIndex == 0) { navIndex = 0 }
-                        NavPill(Icons.Outlined.History, l10n.navHistory, navIndex == 1) { navIndex = 1 }
-                        NavPill(Icons.Outlined.Settings, l10n.navSettings, navIndex == 2) { navIndex = 2 }
+                        Row(
+                            modifier = Modifier
+                                .padding(horizontal = 24.dp, vertical = 10.dp)
+                                .navigationBarsPadding()
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(colors.surface.copy(alpha = 0.94f))
+                                .border(1.dp, colors.cardBorder, RoundedCornerShape(24.dp))
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            NavPill(Icons.Outlined.AutoAwesome, l10n.navQuick, navIndex == 0) { navIndex = 0 }
+                            NavPill(Icons.Outlined.History, l10n.navHistory, navIndex == 1) { navIndex = 1 }
+                            NavPill(Icons.Outlined.Settings, l10n.navSettings, navIndex == 2) { navIndex = 2 }
+                        }
                     }
                 }
             }

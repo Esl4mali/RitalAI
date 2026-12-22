@@ -18,6 +18,12 @@
     native <methods>;
 }
 
+# Tink / EncryptedSharedPreferences (R8 full mode safety)
+-keepclassmembers class * extends com.google.crypto.tink.shaded.protobuf.GeneratedMessageLite {
+    <fields>;
+}
+-dontwarn com.google.crypto.tink.**
+
 # Strip verbose/debug logs in release
 -assumenosideeffects class android.util.Log {
     public static int v(...);

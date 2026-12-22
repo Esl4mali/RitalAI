@@ -26,7 +26,7 @@ public final class AppUpdaterManager: ObservableObject {
 
     public var currentVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.0.4"
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.1.0"
     }
 
     public var availableRelease: GitHubReleaseInfo? {
@@ -77,43 +77,20 @@ public final class AppUpdaterManager: ObservableObject {
                     .appendingPathComponent("RitalAI-update-\(release.version).dmg")
                 try? FileManager.default.removeItem(at: tempDMG)
 
-                var req = URLRequest(url: dmgURL)
-                req.setValue("RitalAI", forHTTPHeaderField: "User-Agent")
-                let (bytes, response) = try await URLSession.shared.bytes(for: req)
-                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                    throw NSError(domain: "AppUpdater", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Download failed (HTTP \(http.statusCode))."])
-                }
-                let expectedLength = max(1, response.expectedContentLength)
-
-                FileManager.default.createFile(atPath: tempDMG.path, contents: nil)
-                let handle = try FileHandle(forWritingTo: tempDMG)
-                var handleClosed = false
-                defer { if !handleClosed { try? handle.close() } }
-
-                var received: Int64 = 0
-                var chunk = Data()
-                chunk.reserveCapacity(65536)
-                var lastReported: Double = 0
-
-                for try await byte in bytes {
-                    try Task.checkCancellation()
-                    chunk.append(byte)
-                    received += 1
-                    if chunk.count >= 65536 {
-                        try handle.write(contentsOf: chunk)
-                        chunk.removeAll(keepingCapacity: true)
-                        let pct = min(0.95, Double(received) / Double(expectedLength))
-                        if pct - lastReported >= 0.03 {
-                            lastReported = pct
-                            self.status = .downloading(pct)
-                        }
+                // Download off @MainActor using URLSession.download so the UI stays 100% responsive.
+                self.status = .downloading(0.25)
+                try await Task.detached(priority: .userInitiated) {
+                    var req = URLRequest(url: dmgURL)
+                    req.setValue("RitalAI", forHTTPHeaderField: "User-Agent")
+                    let (downloadedURL, response) = try await URLSession.shared.download(for: req)
+                    if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                        throw NSError(domain: "AppUpdater", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Download failed (HTTP \(http.statusCode))."])
                     }
-                }
-                if !chunk.isEmpty {
-                    try handle.write(contentsOf: chunk)
-                }
-                try handle.close()
-                handleClosed = true
+                    try? FileManager.default.removeItem(at: tempDMG)
+                    try FileManager.default.moveItem(at: downloadedURL, to: tempDMG)
+                }.value
+                try Task.checkCancellation()
+                self.status = .downloading(0.95)
 
                 self.status = .installing
                 try await Task.detached(priority: .userInitiated) {
@@ -192,9 +169,25 @@ public final class AppUpdaterManager: ObservableObject {
         proc.standardOutput = out
         proc.standardError = err
         try proc.run()
-        let outData = out.fileHandleForReading.readDataToEndOfFile()
-        let errData = err.fileHandleForReading.readDataToEndOfFile()
+        // Drain stdout & stderr concurrently to prevent pipe deadlocks when output exceeds 64KB.
+        let lock = NSLock()
+        var outData = Data()
+        var errData = Data()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let d = out.fileHandleForReading.readDataToEndOfFile()
+            lock.lock(); outData = d; lock.unlock()
+            group.leave()
+        }
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let d = err.fileHandleForReading.readDataToEndOfFile()
+            lock.lock(); errData = d; lock.unlock()
+            group.leave()
+        }
         proc.waitUntilExit()
+        group.wait()
         guard proc.terminationStatus == 0 else {
             let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Process failed"
             throw NSError(domain: "AppUpdater", code: Int(proc.terminationStatus), userInfo: [NSLocalizedDescriptionKey: errText])

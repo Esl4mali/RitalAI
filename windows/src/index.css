@@ -88,12 +88,18 @@ body,
   background: var(--surface-card-hover);
 }
 
+@property --aura-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
 @keyframes aura-border-spin {
   0% {
-    transform: rotate(0deg);
+    --aura-angle: 0deg;
   }
   100% {
-    transform: rotate(360deg);
+    --aura-angle: 360deg;
   }
 }
 
@@ -104,7 +110,7 @@ body,
   border-radius: inherit;
   padding: 1.5px;
   background: conic-gradient(
-    from 0deg,
+    from var(--aura-angle),
     transparent 0%,
     rgba(var(--accent-primary-rgb), 0.95) 22%,
     rgba(var(--accent-secondary-rgb), 0.95) 45%,
@@ -116,6 +122,14 @@ body,
   mask-composite: exclude;
   pointer-events: none;
   animation: aura-border-spin 3s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aura-border-glow::before,
+  .aura-shimmer,
+  .edge-pulse {
+    animation: none !important;
+  }
 }
 
 @keyframes aura-shimmer {

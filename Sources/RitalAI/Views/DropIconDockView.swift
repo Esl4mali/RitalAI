@@ -29,11 +29,15 @@ public struct DropIconDockView: View {
     let onRunWikipedia: () -> Void
     let onShowSmartCard: () -> Void
     let onRunExternalExtension: (ExternalExtension) -> Void
+    let onRunCustomPrompt: (CustomPrompt) -> Void
+    let onCircleToSearch: () -> Void
     let onSwitchScope: (TextScope) -> Void
     let onToggleSpeak: (String) -> Void
     let onRequestAccessibility: () -> Void
     let onOpenSettings: () -> Void
     let onClose: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var l10n: L10n { settings.l10n }
     private var themePrimary: Color { settings.resolvedPrimaryColor }
@@ -145,11 +149,12 @@ public struct DropIconDockView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(AuraMotion.fluid, value: state.presentationStyle)
-        .animation(AuraMotion.snappy, value: state.showEngineDropdown)
-        .animation(AuraMotion.snappy, value: state.showLanguagePicker)
-        .animation(AuraMotion.snappy, value: state.isStreaming)
-        .animation(AuraMotion.snappy, value: settings.radialPopupScale)
+        .environment(\.layoutDirection, settings.uiLanguage == .arabic ? .rightToLeft : .leftToRight)
+        .animation(reduceMotion ? .none : AuraMotion.fluid, value: state.presentationStyle)
+        .animation(reduceMotion ? .none : AuraMotion.snappy, value: state.showEngineDropdown)
+        .animation(reduceMotion ? .none : AuraMotion.snappy, value: state.showLanguagePicker)
+        .animation(reduceMotion ? .none : AuraMotion.snappy, value: state.isStreaming)
+        .animation(reduceMotion ? .none : AuraMotion.snappy, value: settings.radialPopupScale)
     }
 
     // MARK: - Slim Floating Micro-Tooltip
@@ -253,8 +258,7 @@ public struct DropIconDockView: View {
         }
         let customActionTools: [(id: String, title: String, action: WritingAction?, icon: String, color: Color, run: () -> Void)] =
             settings.orderedEnabledServices
-                .filter { $0 != .translate }
-                .dropFirst(3)
+                .dropFirst(8)
                 .map { action in
                     (
                         action.rawValue,
@@ -277,7 +281,7 @@ public struct DropIconDockView: View {
             customActionTools + [
                 ("dictionary", l10n.title(for: .dictionary), nil, BuiltInExtensionID.dictionary.symbolName, Color.orange, { onRunDictionary() }),
                 ("wikipedia", l10n.title(for: .wikipedia), nil, BuiltInExtensionID.wikipedia.symbolName, Color.cyan, { onRunWikipedia() }),
-                ("vision", l10n.title(for: .visionSearch), .visionSearch, WritingAction.visionSearch.symbolName, Color.mint, { onExpandFullPanel() }),
+                ("vision", l10n.title(for: .visionSearch), .visionSearch, WritingAction.visionSearch.symbolName, Color.mint, { onCircleToSearch() }),
                 ("full", l10n.openFullPanelLabel, nil, "arrow.up.left.and.arrow.down.right", themePrimary, { onExpandFullPanel() })
             ]
 
@@ -327,7 +331,7 @@ public struct DropIconDockView: View {
                     HStack(spacing: 5) {
                         ForEach(settings.customPrompts) { prompt in
                             Button {
-                                onExpandFullPanel()
+                                onRunCustomPrompt(prompt)
                             } label: {
                                 HStack(spacing: 4) {
                                     Image(systemName: prompt.symbolName).font(.system(size: 9.5)).foregroundStyle(Color.purple)
@@ -428,8 +432,8 @@ public struct DropIconDockView: View {
         )
 
         return LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5),
-            spacing: 8
+            columns: Array(repeating: GridItem(.flexible(), spacing: 8 * radialScale), count: 5),
+            spacing: 8 * radialScale
         ) {
             ForEach(Array(tiles.prefix(10).enumerated()), id: \.element.id) { idx, tile in
                 ServiceActionTileView(
@@ -439,13 +443,14 @@ public struct DropIconDockView: View {
                     isMulticolor: tile.writingAction == .tone,
                     isSmartSuggested: tile.isSmart,
                     compact: false,
+                    scale: radialScale,
                     index: idx,
                     accentColor: themePrimary,
                     action: tile.action
                 )
             }
         }
-        .padding(10)
+        .padding(10 * radialScale)
     }
 
     private func radialSatelliteButton(
@@ -776,7 +781,10 @@ public struct DropIconDockView: View {
                         .help(l10n.regenerate)
                     }
 
-                    if let urlString = state.dictionaryResult?.externalURL, let url = URL(string: urlString) {
+                    if let urlString = state.dictionaryResult?.externalURL,
+                       let url = URL(string: urlString),
+                       let scheme = url.scheme?.lowercased(),
+                       (scheme == "http" || scheme == "https") {
                         Button {
                             NSWorkspace.shared.open(url)
                         } label: {

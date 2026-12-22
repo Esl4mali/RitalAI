@@ -23,6 +23,9 @@
     <application
         android:name=".RitalApplication"
         android:allowBackup="true"
+        android:backupRules="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -53,15 +56,14 @@
             </intent-filter>
         </activity>
 
-        <!-- Native Android System Text Selection (ACTION_PROCESS_TEXT), Share Sheet & Bubble Popup -->
+        <!-- Native Android System Text Selection (ACTION_PROCESS_TEXT) & Share Sheet -->
+        <!-- Uses standard launchMode with no taskAffinity so setResult(RESULT_OK) returns replacement text! -->
         <activity
             android:name=".system.ProcessTextActivity"
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="@string/process_text_label"
-            android:launchMode="singleTask"
-            android:noHistory="true"
-            android:taskAffinity="com.ritalai.app.processtext"
+            android:launchMode="standard"
             android:theme="@style/Theme.RitalAI.Translucent"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -75,6 +77,16 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <!-- Dedicated singleTask overlay sheet for floating bubble & quick settings tile -->
+        <activity
+            android:name=".system.BubbleQuickActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.ritalai.app.bubble"
+            android:theme="@style/Theme.RitalAI.Translucent"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- Quick Settings Tile in Notification Shade -->
         <service

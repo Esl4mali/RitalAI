@@ -113,7 +113,7 @@ export const SettingsWindow: React.FC = () => {
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState("1.0.4");
+  const [appVersion, setAppVersion] = useState("1.1.0");
 
   const t = useStrings(settings.uiLanguage);
   const colors = resolveAccentColors(settings);
@@ -431,6 +431,7 @@ export const SettingsWindow: React.FC = () => {
                           modelByProvider: { ...settings.modelByProvider, [settings.selectedProvider]: trimmed },
                         });
                       }
+                      setTimeout(() => setShowDropdown(false), 120);
                     }}
                     placeholder={t.common.modelSearchPlaceholder}
                     className="flex-1 bg-transparent border-0 outline-none text-xs text-[var(--text-primary)]"
@@ -472,10 +473,15 @@ export const SettingsWindow: React.FC = () => {
                   <div className="obsidian-surface absolute top-11 start-0 end-11 max-h-56 overflow-y-auto rounded-xl p-1.5 z-30 shadow-2xl space-y-0.5">
                     <button
                       type="button"
-                      onClick={() => {
+                      onMouseDown={(e) => {
+                        e.preventDefault();
                         setModelInput("");
                         setModelSearch("");
                         setShowDropdown(false);
+                        updateSettings({
+                          activeSavedModelId: null,
+                          modelByProvider: { ...settings.modelByProvider, [settings.selectedProvider]: "" },
+                        });
                       }}
                       className="w-full px-2.5 py-2 rounded-lg text-start text-xs hover:bg-white/8 flex items-center justify-between cursor-pointer"
                     >
@@ -486,11 +492,13 @@ export const SettingsWindow: React.FC = () => {
                       <button
                         key={m.id}
                         type="button"
-                        onClick={() => {
+                        onMouseDown={(e) => {
+                          e.preventDefault();
                           setModelInput(m.id);
                           setModelSearch("");
                           setShowDropdown(false);
                           updateSettings({
+                            activeSavedModelId: null,
                             modelByProvider: { ...settings.modelByProvider, [settings.selectedProvider]: m.id },
                           });
                         }}
@@ -685,7 +693,7 @@ export const SettingsWindow: React.FC = () => {
                 <select
                   value={settings.defaultTranslateTarget}
                   onChange={(e) => updateSettings({ defaultTranslateTarget: e.target.value as TranslationLanguage })}
-                  className="obsidian-card rounded-lg px-3 py-1.5 text-xs bg-[#0E1420] text-white outline-none"
+                  className="obsidian-card rounded-lg px-3 py-1.5 text-xs bg-[var(--surface-bg)] text-[var(--text-primary)] outline-none"
                 >
                   {ALL_LANGUAGES.map((l) => (
                     <option key={l.id} value={l.id}>
@@ -750,7 +758,7 @@ export const SettingsWindow: React.FC = () => {
                     dir="ltr"
                     value={settings.quickPanelHotkey}
                     onChange={(e) => updateSettings({ quickPanelHotkey: e.target.value })}
-                    className="w-full obsidian-card rounded-lg px-2.5 py-1.5 text-xs font-mono bg-[#0E1420] text-white outline-none"
+                    className="w-full obsidian-card rounded-lg px-2.5 py-1.5 text-xs font-mono bg-[var(--surface-bg)] text-[var(--text-primary)] outline-none"
                   >
                     {["Ctrl+Shift+Space", "Alt+Q", "Alt+Space", "Ctrl+Alt+Space"].map((k) => (
                       <option key={k} value={k}>
@@ -767,7 +775,7 @@ export const SettingsWindow: React.FC = () => {
                     dir="ltr"
                     value={settings.radialHotkey}
                     onChange={(e) => updateSettings({ radialHotkey: e.target.value })}
-                    className="w-full obsidian-card rounded-lg px-2.5 py-1.5 text-xs font-mono bg-[#0E1420] text-white outline-none"
+                    className="w-full obsidian-card rounded-lg px-2.5 py-1.5 text-xs font-mono bg-[var(--surface-bg)] text-[var(--text-primary)] outline-none"
                   >
                     {["Alt+Shift+T", "Ctrl+Shift+T", "Alt+Shift+R", "Ctrl+Alt+T"].map((k) => (
                       <option key={k} value={k}>
@@ -1396,7 +1404,7 @@ export const SettingsWindow: React.FC = () => {
                   <select
                     value={newExtKind}
                     onChange={(e) => setNewExtKind(e.target.value as "urlTemplate" | "jsonAPI")}
-                    className="obsidian-card rounded-xl px-2 py-1.5 text-xs bg-[#0E1420] text-white outline-none"
+                    className="obsidian-card rounded-xl px-2 py-1.5 text-xs bg-[var(--surface-bg)] text-[var(--text-primary)] outline-none"
                   >
                     <option value="urlTemplate">URL</option>
                     <option value="jsonAPI">JSON API</option>

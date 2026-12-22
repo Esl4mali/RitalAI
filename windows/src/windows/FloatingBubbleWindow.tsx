@@ -11,6 +11,7 @@ export const FloatingBubbleWindow: React.FC = () => {
   const [hovered, setHovered] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [targeting, setTargeting] = useState(false);
+  const [hasTarget, setHasTarget] = useState(false);
 
   useEffect(() => {
     getSettings().then((s) => {
@@ -22,9 +23,10 @@ export const FloatingBubbleWindow: React.FC = () => {
         setSettings(s);
         applyThemeToDocument(s);
       }),
-      onEvent<{ dragging: boolean; targeting: boolean }>("rital://bubble-drag-state", (ev) => {
+      onEvent<{ dragging: boolean; targeting: boolean; hasTarget?: boolean }>("rital://bubble-drag-state", (ev) => {
         setDragging(Boolean(ev?.dragging));
         setTargeting(Boolean(ev?.targeting));
+        setHasTarget(Boolean(ev?.hasTarget));
       }),
     ];
     return () => {
@@ -70,12 +72,13 @@ export const FloatingBubbleWindow: React.FC = () => {
       >
         {targeting ? (
           <div
-            className="w-[46px] h-[46px] rounded-full flex items-center justify-center"
+            className="w-[46px] h-[46px] rounded-full flex items-center justify-center transition-all duration-150"
             style={{
-              background: "#0E1420",
-              border: `2.5px solid ${accent}`,
-              color: accent,
-              boxShadow: `0 0 18px ${accent}66`,
+              background: hasTarget ? "#0A1E1A" : "#0E1420",
+              border: `2.5px solid ${hasTarget ? "#10B981" : accent}`,
+              color: hasTarget ? "#10B981" : accent,
+              boxShadow: hasTarget ? "0 0 22px rgba(16,185,129,0.55)" : `0 0 18px ${accent}66`,
+              transform: hasTarget ? "scale(1.08)" : "scale(1)",
             }}
           >
             <Crosshair size={20} />

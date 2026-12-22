@@ -37,7 +37,6 @@ let package = Package(
                 .linkedFramework("Vision"),
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("Security"),
-                .linkedFramework("Translation"),
                 .linkedFramework("CoreServices"),
                 .linkedFramework("AVFoundation")
             ]

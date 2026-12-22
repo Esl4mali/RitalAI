@@ -25,6 +25,7 @@ public enum AppleSystemDictionary {
 public final class SpeechManager: NSObject, AVSpeechSynthesizerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
     private var currentText: String = ""
+    private var activeUtteranceID: ObjectIdentifier?
     public var onStateChanged: ((Bool) -> Void)?
 
     public override init() {
@@ -42,6 +43,7 @@ public final class SpeechManager: NSObject, AVSpeechSynthesizerDelegate {
 
         if synthesizer.isSpeaking {
             let wasSame = (currentText == trimmed)
+            activeUtteranceID = nil
             synthesizer.stopSpeaking(at: .immediate)
             currentText = ""
             onStateChanged?(false)
@@ -54,11 +56,13 @@ public final class SpeechManager: NSObject, AVSpeechSynthesizerDelegate {
         utterance.rate = 0.50
         utterance.pitchMultiplier = 1.0
         currentText = trimmed
+        activeUtteranceID = ObjectIdentifier(utterance)
         onStateChanged?(true)
         synthesizer.speak(utterance)
     }
 
     public func stop() {
+        activeUtteranceID = nil
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }
@@ -67,16 +71,22 @@ public final class SpeechManager: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     nonisolated public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
-            self?.currentText = ""
-            self?.onStateChanged?(false)
+            guard let self, self.activeUtteranceID == id else { return }
+            self.activeUtteranceID = nil
+            self.currentText = ""
+            self.onStateChanged?(false)
         }
     }
 
     nonisolated public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
-            self?.currentText = ""
-            self?.onStateChanged?(false)
+            guard let self, self.activeUtteranceID == id else { return }
+            self.activeUtteranceID = nil
+            self.currentText = ""
+            self.onStateChanged?(false)
         }
     }
 }
@@ -108,18 +118,35 @@ public enum AppleShortcutRunner {
                     }
                     try? stdinPipe.fileHandleForWriting.close()
 
-                    // Drain stdout and stderr concurrently to avoid pipe deadlocks on >64KB output
+                    // Drain stdout and stderr concurrently with lock protection to avoid data races & pipe deadlocks.
+                    let ioLock = NSLock()
                     var outData = Data()
                     var errData = Data()
+                    var resumed = false
+                    let resumeOnce: (Result<String, Error>) -> Void = { result in
+                        ioLock.lock()
+                        let shouldResume = !resumed
+                        resumed = true
+                        ioLock.unlock()
+                        guard shouldResume else { return }
+                        continuation.resume(with: result)
+                    }
+
                     let ioGroup = DispatchGroup()
                     ioGroup.enter()
                     DispatchQueue.global(qos: .userInitiated).async {
-                        outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+                        let d = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+                        ioLock.lock()
+                        outData = d
+                        ioLock.unlock()
                         ioGroup.leave()
                     }
                     ioGroup.enter()
                     DispatchQueue.global(qos: .userInitiated).async {
-                        errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+                        let d = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+                        ioLock.lock()
+                        errData = d
+                        ioLock.unlock()
                         ioGroup.leave()
                     }
 
@@ -132,22 +159,27 @@ public enum AppleShortcutRunner {
                     }
                     if exitGroup.wait(timeout: deadline) == .timedOut {
                         proc.terminate()
-                        continuation.resume(throwing: NSError(domain: "RitalAI.Shortcut", code: -2, userInfo: [NSLocalizedDescriptionKey: "Shortcut timed out."]))
+                        resumeOnce(.failure(NSError(domain: "RitalAI.Shortcut", code: -2, userInfo: [NSLocalizedDescriptionKey: "Shortcut timed out."])))
                         return
                     }
                     _ = ioGroup.wait(timeout: .now() + 2.0)
 
-                    let output = String(data: outData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    ioLock.lock()
+                    let finalOut = outData
+                    let finalErr = errData
+                    ioLock.unlock()
+
+                    let output = String(data: finalOut, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let errText = String(data: finalErr, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
                     if proc.terminationStatus == 0 {
-                        continuation.resume(returning: output.isEmpty ? "✓" : output)
+                        resumeOnce(.success(output.isEmpty ? "✓" : output))
                     } else {
-                        continuation.resume(throwing: NSError(
+                        resumeOnce(.failure(NSError(
                             domain: "RitalAI.Shortcut",
                             code: Int(proc.terminationStatus),
                             userInfo: [NSLocalizedDescriptionKey: errText.isEmpty ? "Shortcut failed (\(proc.terminationStatus))." : errText]
-                        ))
+                        )))
                     }
                 } catch {
                     continuation.resume(throwing: error)

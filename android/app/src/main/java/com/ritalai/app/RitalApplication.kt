@@ -11,8 +11,12 @@ import com.ritalai.app.data.SecureKeyStore
 import com.ritalai.app.data.SettingsStore
 import com.ritalai.app.system.MlKitTranslationService
 import com.ritalai.app.system.ReadAloudManager
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
 class RitalApplication : Application() {
+    lateinit var sharedHttpClient: OkHttpClient
+        private set
     lateinit var settingsStore: SettingsStore
         private set
     lateinit var secureKeyStore: SecureKeyStore
@@ -36,15 +40,40 @@ class RitalApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        sharedHttpClient = OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
         settingsStore = SettingsStore(this)
         secureKeyStore = SecureKeyStore(this)
         historyStore = HistoryStore(this)
         glossaryStore = GlossaryAndExtensionStore(this)
-        aiService = AIService()
-        freeTranslationService = FreeTranslationService()
+        aiService = AIService(
+            sharedHttpClient.newBuilder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(120, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .build()
+        )
+        freeTranslationService = FreeTranslationService(
+            sharedHttpClient.newBuilder()
+                .readTimeout(15, TimeUnit.SECONDS)
+                .build()
+        )
         mlKitTranslationService = MlKitTranslationService()
-        dictionaryService = DictionaryAndReferenceService()
-        updateService = UpdateService()
+        dictionaryService = DictionaryAndReferenceService(
+            sharedHttpClient.newBuilder()
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
+                .build()
+        )
+        updateService = UpdateService(
+            client = sharedHttpClient.newBuilder()
+                .readTimeout(15, TimeUnit.SECONDS)
+                .build()
+        )
         readAloudManager = ReadAloudManager(this)
     }
 

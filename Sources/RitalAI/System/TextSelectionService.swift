@@ -66,11 +66,26 @@ public enum TextSelectionService {
 
     private static var enhancedAXPIDs: Set<pid_t> = []
 
-    /// Fast synchronous AX probe under `cocoaPoint` with micro-grid tolerance and paragraph-default multi-granularity capture.
-    public static func probeTextElement(at cocoaPoint: CGPoint, preferredScope: TextScope = .paragraph) -> HoveredTextTarget? {
-        guard AXIsProcessTrusted() else { return nil }
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
-        guard primaryHeight > 0 else { return nil }
+    private static func asAXValue(_ ref: CFTypeRef) -> AXValue? {
+        CFGetTypeID(ref) == AXValueGetTypeID() ? (ref as! AXValue) : nil
+    }
+
+    private static func asAXUIElement(_ ref: CFTypeRef) -> AXUIElement? {
+        CFGetTypeID(ref) == AXUIElementGetTypeID() ? (ref as! AXUIElement) : nil
+    }
+
+    private static func configureTimeout(_ element: AXUIElement, seconds: Float = 0.25) {
+        AXUIElementSetMessagingTimeout(element, seconds)
+    }
+
+    /// Background-safe AX probe under `cocoaPoint` (never blocks @MainActor on sluggish Electron/PDF apps).
+    public nonisolated static func probeTextElementBackground(
+        at cocoaPoint: CGPoint,
+        preferredScope: TextScope = .paragraph,
+        primaryHeight: CGFloat,
+        screenSize: CGSize
+    ) -> HoveredTextTarget? {
+        guard AXIsProcessTrusted(), primaryHeight > 0 else { return nil }
 
         let offsets: [CGPoint] = [
             .zero,
@@ -81,6 +96,7 @@ public enum TextSelectionService {
         ]
 
         let systemWide = AXUIElementCreateSystemWide()
+        configureTimeout(systemWide, seconds: 0.25)
         for offset in offsets {
             let probePoint = CGPoint(x: cocoaPoint.x + offset.x, y: cocoaPoint.y + offset.y)
             let cgPoint = GeometryMath.cocoaPointToQuartz(probePoint, primaryScreenHeight: primaryHeight)
@@ -90,21 +106,18 @@ public enum TextSelectionService {
                   let hitEl = hitObj else {
                 continue
             }
+            configureTimeout(hitEl, seconds: 0.25)
 
-            let app = runningApp(for: hitEl)
-            if let pid = app?.processIdentifier {
-                enableEnhancedAccessibility(for: pid)
-            }
-
+            let app = runningAppNonisolated(for: hitEl)
             // 1. Parameterized word / sentence / paragraph range under cursor
             var pt = cgPoint
             if let axPt = AXValueCreate(.cgPoint, &pt) {
                 var rangeObj: CFTypeRef?
                 if AXUIElementCopyParameterizedAttributeValue(hitEl, kAXRangeForPositionParameterizedAttribute as CFString, axPt, &rangeObj) == .success,
-                   let rangeObj {
+                   let rangeObj, let axRange = asAXValueNonisolated(rangeObj) {
                     var charRange = CFRange(location: 0, length: 0)
-                    if AXValueGetValue(rangeObj as! AXValue, .cfRange, &charRange), charRange.location >= 0 {
-                        if let target = extractParameterizedTarget(
+                    if AXValueGetValue(axRange, .cfRange, &charRange), charRange.location >= 0 {
+                        if let target = extractParameterizedTargetNonisolated(
                             from: hitEl,
                             charIndex: charRange.location,
                             app: app,
@@ -117,19 +130,15 @@ public enum TextSelectionService {
                 }
             }
 
-            // 2. Element frame fallback (AXStaticText, AXTextField, AXTextArea, AXHeading, AXCell, AXLink)
+            // 2. Element frame fallback
             let skipRoles: Set<String> = ["AXWindow", "AXToolbar", "AXScrollBar", "AXMenuBar", "AXMenuBarItem", "AXApplication"]
-            let screenSize = NSScreen.screens.first(where: { $0.frame.contains(probePoint) })?.frame.size
-                ?? NSScreen.main?.frame.size
-                ?? CGSize(width: 1440, height: 900)
-
             var current: AXUIElement? = hitEl
             for _ in 0..<3 {
                 guard let el = current else { break }
-                let role = readRole(from: el) ?? ""
+                let role = readStringAttrNonisolated(kAXRoleAttribute, from: el) ?? ""
                 if !skipRoles.contains(role),
-                   let text = readAnyText(from: el),
-                   let quartzFrame = readElementQuartzFrame(el),
+                   let text = readAnyTextNonisolated(from: el),
+                   let quartzFrame = readElementQuartzFrameNonisolated(el),
                    quartzFrame.width >= 8, quartzFrame.height >= 8,
                    quartzFrame.width < screenSize.width * 0.94,
                    quartzFrame.height < screenSize.height * 0.82 {
@@ -141,7 +150,7 @@ public enum TextSelectionService {
                         cocoaFrame: cocoaFrame,
                         element: el,
                         app: app,
-                        isEditable: isEditable(el),
+                        isEditable: isEditableNonisolated(el),
                         characterRange: nil,
                         scopes: extracted.scopes,
                         isFromOCR: false
@@ -149,14 +158,182 @@ public enum TextSelectionService {
                 }
                 var parentObj: CFTypeRef?
                 if AXUIElementCopyAttributeValue(el, kAXParentAttribute as CFString, &parentObj) == .success,
-                   let parentObj {
-                    current = (parentObj as! AXUIElement)
+                   let parentObj, let parentEl = asAXUIElementNonisolated(parentObj) {
+                    configureTimeout(parentEl, seconds: 0.25)
+                    current = parentEl
                 } else {
                     current = nil
                 }
             }
         }
         return nil
+    }
+
+    private nonisolated static func asAXValueNonisolated(_ ref: CFTypeRef) -> AXValue? {
+        CFGetTypeID(ref) == AXValueGetTypeID() ? (ref as! AXValue) : nil
+    }
+
+    private nonisolated static func asAXUIElementNonisolated(_ ref: CFTypeRef) -> AXUIElement? {
+        CFGetTypeID(ref) == AXUIElementGetTypeID() ? (ref as! AXUIElement) : nil
+    }
+
+    private nonisolated static func runningAppNonisolated(for element: AXUIElement) -> NSRunningApplication? {
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(element, &pid) == .success, pid != 0 else { return nil }
+        guard pid != ProcessInfo.processInfo.processIdentifier else { return nil }
+        return NSRunningApplication(processIdentifier: pid)
+    }
+
+    private nonisolated static func readStringAttrNonisolated(_ attr: String, from element: AXUIElement) -> String? {
+        var obj: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attr as CFString, &obj) == .success,
+              let str = obj as? String else { return nil }
+        return str
+    }
+
+    private nonisolated static func readAnyTextNonisolated(from element: AXUIElement) -> String? {
+        for attr in [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute] {
+            if let str = readStringAttrNonisolated(attr, from: element) {
+                let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func isEditableNonisolated(_ element: AXUIElement) -> Bool {
+        if let role = readStringAttrNonisolated(kAXRoleAttribute, from: element), editableRoles.contains(role) {
+            return true
+        }
+        var settable = DarwinBoolean(false)
+        if AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success,
+           settable.boolValue {
+            let role = readStringAttrNonisolated(kAXRoleAttribute, from: element) ?? ""
+            return !nonTextInteractiveRoles.contains(role)
+        }
+        return false
+    }
+
+    private nonisolated static func readElementQuartzFrameNonisolated(_ element: AXUIElement) -> CGRect? {
+        var posObj: CFTypeRef?
+        var sizeObj: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posObj) == .success,
+              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeObj) == .success,
+              let posObj, let sizeObj,
+              let posVal = asAXValueNonisolated(posObj),
+              let sizeVal = asAXValueNonisolated(sizeObj) else {
+            return nil
+        }
+        var origin = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(posVal, .cgPoint, &origin),
+              AXValueGetValue(sizeVal, .cgSize, &size) else { return nil }
+        return CGRect(origin: origin, size: size)
+    }
+
+    private nonisolated static func extractParameterizedTargetNonisolated(
+        from element: AXUIElement,
+        charIndex: Int,
+        app: NSRunningApplication?,
+        primaryHeight: CGFloat,
+        preferredScope: TextScope
+    ) -> HoveredTextTarget? {
+        var targetRange: CFRange?
+        var extractedText: String?
+        var scopes = CapturedTextScopes(activeScope: preferredScope)
+
+        if let fullText = readStringAttrNonisolated(kAXValueAttribute, from: element), !fullText.isEmpty {
+            let ns = fullText as NSString
+            if charIndex < ns.length {
+                let extracted = TextScopeExtractor.extract(from: fullText, utf16Index: charIndex, preferredScope: preferredScope)
+                scopes = extracted.scopes
+                let chosenNSRange: NSRange?
+                switch preferredScope {
+                case .word: chosenNSRange = extracted.wordRange ?? extracted.sentenceRange ?? extracted.paragraphRange
+                case .sentence: chosenNSRange = extracted.sentenceRange ?? extracted.paragraphRange ?? extracted.wordRange
+                case .paragraph: chosenNSRange = extracted.paragraphRange ?? extracted.sentenceRange ?? extracted.wordRange
+                }
+                if let r = chosenNSRange, r.length > 0 {
+                    let sub = ns.substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !sub.isEmpty {
+                        targetRange = CFRange(location: r.location, length: r.length)
+                        extractedText = sub
+                    }
+                }
+            }
+        }
+
+        if targetRange == nil {
+            let idxNum = charIndex as CFNumber
+            var lineNumObj: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(element, kAXLineForIndexParameterizedAttribute as CFString, idxNum, &lineNumObj) == .success,
+               let lineNumObj {
+                var lineRangeObj: CFTypeRef?
+                if AXUIElementCopyParameterizedAttributeValue(element, kAXRangeForLineParameterizedAttribute as CFString, lineNumObj, &lineRangeObj) == .success,
+                   let lineRangeObj, let lrVal = asAXValueNonisolated(lineRangeObj) {
+                    var lr = CFRange(location: 0, length: 0)
+                    if AXValueGetValue(lrVal, .cfRange, &lr), lr.length > 0 {
+                        targetRange = lr
+                        if let axRange = AXValueCreate(.cfRange, &lr) {
+                            var strObj: CFTypeRef?
+                            if AXUIElementCopyParameterizedAttributeValue(element, kAXStringForRangeParameterizedAttribute as CFString, axRange, &strObj) == .success,
+                               let s = strObj as? String {
+                                let clean = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                                extractedText = clean
+                                let localIdx = max(0, charIndex - lr.location)
+                                scopes = TextScopeExtractor.extract(from: clean, utf16Index: localIdx, preferredScope: preferredScope).scopes
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        guard var finalRange = targetRange,
+              let finalText = extractedText, !finalText.isEmpty,
+              let axRangeVal = AXValueCreate(.cfRange, &finalRange) else {
+            return nil
+        }
+
+        var boundsObj: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(element, kAXBoundsForRangeParameterizedAttribute as CFString, axRangeVal, &boundsObj) == .success,
+              let boundsObj, let bVal = asAXValueNonisolated(boundsObj) else {
+            return nil
+        }
+        var quartzBounds = CGRect.zero
+        guard AXValueGetValue(bVal, .cgRect, &quartzBounds),
+              quartzBounds.width >= 8, quartzBounds.height >= 8 else {
+            return nil
+        }
+
+        let cocoaFrame = GeometryMath.quartzRectToCocoa(quartzBounds, primaryScreenHeight: primaryHeight)
+        return HoveredTextTarget(
+            text: finalText,
+            cocoaFrame: cocoaFrame,
+            element: element,
+            app: app,
+            isEditable: isEditableNonisolated(element),
+            characterRange: finalRange,
+            scopes: scopes,
+            isFromOCR: false
+        )
+    }
+
+    /// Fast synchronous AX probe under `cocoaPoint` with micro-grid tolerance and paragraph-default multi-granularity capture.
+    public static func probeTextElement(at cocoaPoint: CGPoint, preferredScope: TextScope = .paragraph) -> HoveredTextTarget? {
+        guard AXIsProcessTrusted() else { return nil }
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
+        guard primaryHeight > 0 else { return nil }
+
+        let screenSize = NSScreen.screens.first(where: { $0.frame.contains(cocoaPoint) })?.frame.size
+            ?? NSScreen.main?.frame.size
+            ?? CGSize(width: 1440, height: 900)
+        return probeTextElementBackground(
+            at: cocoaPoint,
+            preferredScope: preferredScope,
+            primaryHeight: primaryHeight,
+            screenSize: screenSize
+        )
     }
 
     /// Dwell live OCR fallback for PDFs, images, videos, and non-AX Electron surfaces.
@@ -266,7 +443,7 @@ public enum TextSelectionService {
                 if AXUIElementCopyParameterizedAttributeValue(element, kAXRangeForLineParameterizedAttribute as CFString, lineNumObj, &lineRangeObj) == .success,
                    let lineRangeObj {
                     var lr = CFRange(location: 0, length: 0)
-                    if AXValueGetValue(lineRangeObj as! AXValue, .cfRange, &lr), lr.length > 0 {
+                    if let lrVal = asAXValue(lineRangeObj), AXValueGetValue(lrVal, .cfRange, &lr), lr.length > 0 {
                         targetRange = lr
                         if let axRange = AXValueCreate(.cfRange, &lr) {
                             var strObj: CFTypeRef?
@@ -295,7 +472,7 @@ public enum TextSelectionService {
             return nil
         }
         var quartzBounds = CGRect.zero
-        guard AXValueGetValue(boundsObj as! AXValue, .cgRect, &quartzBounds),
+        guard let bVal = asAXValue(boundsObj), AXValueGetValue(bVal, .cgRect, &quartzBounds),
               quartzBounds.width >= 8, quartzBounds.height >= 8 else {
             return nil
         }
@@ -335,8 +512,9 @@ public enum TextSelectionService {
         }
         var origin = CGPoint.zero
         var size = CGSize.zero
-        guard AXValueGetValue(posObj as! AXValue, .cgPoint, &origin),
-              AXValueGetValue(sizeObj as! AXValue, .cgSize, &size) else {
+        guard let posVal = asAXValue(posObj), let sizeVal = asAXValue(sizeObj),
+              AXValueGetValue(posVal, .cgPoint, &origin),
+              AXValueGetValue(sizeVal, .cgSize, &size) else {
             return nil
         }
         return CGRect(origin: origin, size: size)
@@ -605,6 +783,7 @@ public enum TextSelectionService {
         let snapshot = snapshotPasteboard(pb)
         pb.clearContents()
         pb.setString(text, forType: .string)
+        let expectedChangeCount = pb.changeCount
 
         if let targetApp, !targetApp.isTerminated {
             targetApp.activate(options: [])
@@ -615,7 +794,10 @@ public enum TextSelectionService {
 
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 350_000_000)
-            restorePasteboard(pb, snapshot: snapshot)
+            // Only restore previous clipboard if user hasn't copied something else in the meantime.
+            if pb.changeCount == expectedChangeCount {
+                restorePasteboard(pb, snapshot: snapshot)
+            }
         }
         return true
     }
@@ -655,12 +837,13 @@ public enum TextSelectionService {
     private static func readViaAccessibility() -> String? {
         guard AXIsProcessTrusted() else { return nil }
         let systemWide = AXUIElementCreateSystemWide()
+        configureTimeout(systemWide, seconds: 0.25)
         var focusedObj: CFTypeRef?
         guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedObj) == .success,
-              let focusedObj else {
+              let focusedObj,
+              let focusedElement = asAXUIElement(focusedObj) else {
             return nil
         }
-        let focusedElement = focusedObj as! AXUIElement
         return readSelectedText(from: focusedElement)
     }
 
@@ -696,8 +879,8 @@ public enum TextSelectionService {
             }
             var parentObj: CFTypeRef?
             if AXUIElementCopyAttributeValue(el, kAXParentAttribute as CFString, &parentObj) == .success,
-               let parentObj {
-                current = (parentObj as! AXUIElement)
+               let parentObj, let parentEl = asAXUIElement(parentObj) {
+                current = parentEl
             } else {
                 current = nil
             }
@@ -729,8 +912,8 @@ public enum TextSelectionService {
             if predicate(el) { return el }
             var parentObj: CFTypeRef?
             if AXUIElementCopyAttributeValue(el, kAXParentAttribute as CFString, &parentObj) == .success,
-               let parentObj {
-                current = (parentObj as! AXUIElement)
+               let parentObj, let parentEl = asAXUIElement(parentObj) {
+                current = parentEl
             } else {
                 current = nil
             }
@@ -755,7 +938,7 @@ public enum TextSelectionService {
 
     // MARK: - Event Synthesis & Pasteboard
     private static func sendKeyCombo(keyCode: CGKeyCode, flags: CGEventFlags) {
-        guard let source = CGEventSource(stateID: .hidSystemState) else { return }
+        guard let source = CGEventSource(stateID: .privateState) else { return }
         let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)
         down?.flags = flags
         let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
@@ -765,13 +948,13 @@ public enum TextSelectionService {
     }
 
     private static func sendMouseMove(to cgPoint: CGPoint) {
-        guard let source = CGEventSource(stateID: .hidSystemState) else { return }
+        guard let source = CGEventSource(stateID: .privateState) else { return }
         let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: cgPoint, mouseButton: .left)
         move?.post(tap: .cghidEventTap)
     }
 
     private static func sendTimedClicks(at cgPoint: CGPoint, count: Int64) async {
-        guard let source = CGEventSource(stateID: .hidSystemState) else { return }
+        guard let source = CGEventSource(stateID: .privateState) else { return }
         for state in 1...count {
             let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: cgPoint, mouseButton: .left)
             down?.setIntegerValueField(.mouseEventClickState, value: state)

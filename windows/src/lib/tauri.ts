@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen, UnlistenFn } from "@tauri-apps/api/event";
+import { writeText as tauriWriteClipboard } from "@tauri-apps/plugin-clipboard-manager";
 import { open as shellOpen } from "@tauri-apps/plugin-shell";
 import {
   AIProvider,
@@ -40,7 +41,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   customAccentRgb: { r: 34, g: 211, b: 238 },
   radialPopupScale: 1.0,
   translationEngine: "googleDirect",
-  enabledTranslationEngines: ["googleDirect", "myMemory", "libreTranslate", "aiModel"],
+  enabledTranslationEngines: ["googleDirect", "myMemory", "aiModel"],
   libreTranslateUrl: "http://localhost:5000",
   enabledBuiltInExtensions: ["dictionary", "wikipedia", "readAloud", "smartConverter", "webSearch"],
   externalExtensions: [
@@ -237,11 +238,22 @@ export async function replaceSelectedText(text: string): Promise<void> {
   await invoke("replace_selected_text", { text });
 }
 
-export async function openExternalUrl(url: string): Promise<void> {
+export async function copyToClipboard(text: string): Promise<void> {
+  if (!text) return;
   if (isTauriRuntime()) {
-    await shellOpen(url);
+    await tauriWriteClipboard(text);
+    return;
+  }
+  await navigator.clipboard?.writeText(text);
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  const trimmed = url.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return;
+  if (isTauriRuntime()) {
+    await shellOpen(trimmed);
   } else {
-    window.open(url, "_blank", "noopener,noreferrer");
+    window.open(trimmed, "_blank", "noopener,noreferrer");
   }
 }
 
@@ -296,7 +308,7 @@ export async function resizeRadialWindow(width: number, height: number): Promise
 }
 
 export async function getAppVersion(): Promise<string> {
-  if (!isTauriRuntime()) return "1.0.4";
+  if (!isTauriRuntime()) return "1.1.0";
   return invoke<string>("get_app_version");
 }
 

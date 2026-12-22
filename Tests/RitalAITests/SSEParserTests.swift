@@ -12,8 +12,10 @@ struct SSEParserTests {
     }
 
     @Test func geminiSSEParsing() {
-        let line = #"data: {"candidates":[{"content":{"parts":[{"text":"أهلاً بك"}]}}]}"#
+        let line = #"data: {"candidates":[{"content":{"parts":[{"text":"internal reasoning","thought":true},{"text":"أهلاً بك"}]}}]}"#
         #expect(SSEParser.parseLine(line, style: .gemini) == .delta("أهلاً بك"))
+        let thoughtOnly = #"data: {"candidates":[{"content":{"parts":[{"text":"reasoning","thought":true}]}}]}"#
+        #expect(SSEParser.parseLine(thoughtOnly, style: .gemini) == .ignore)
     }
 
     @Test func anthropicSSEParsing() {

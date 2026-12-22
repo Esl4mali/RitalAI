@@ -1,7 +1,20 @@
 use crate::models::{TranslationEngine, TranslationLanguage};
 use lru::LruCache;
 use std::num::NonZeroUsize;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+
+fn translate_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(12))
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
 
 pub struct TranslationCache {
     inner: Mutex<LruCache<String, String>>,
@@ -20,11 +33,11 @@ impl TranslationCache {
     }
 
     pub fn get(&self, key: &str) -> Option<String> {
-        self.inner.lock().unwrap().get(key).cloned()
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned()
     }
 
     pub fn put(&self, key: String, val: String) {
-        self.inner.lock().unwrap().put(key, val);
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).put(key, val);
     }
 }
 
@@ -82,10 +95,7 @@ pub async fn translate_free(
     }
 
     let tl = resolve_target_code(clean, target);
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = translate_client()?;
 
     let translated = match engine {
         TranslationEngine::GoogleDirect => translate_google_direct(&client, clean, tl).await?,
@@ -105,6 +115,42 @@ pub async fn translate_free(
     Ok(translated)
 }
 
+pub fn parse_google_clients5_json(json: &serde_json::Value) -> Option<String> {
+    let arr = json.as_array()?;
+    let mut out = String::new();
+    let has_nested = arr.iter().any(|item| item.is_array());
+    if has_nested {
+        for item in arr {
+            if let Some(inner) = item.as_array().and_then(|a| a.first()).and_then(|v| v.as_str()) {
+                out.push_str(inner);
+            }
+        }
+    } else if arr.len() == 2 {
+        if let (Some(first), Some(second)) = (arr[0].as_str(), arr[1].as_str()) {
+            let is_lang_tag = (2..=5).contains(&second.len())
+                && second.chars().all(|c| c.is_ascii_alphabetic() || c == '-');
+            if is_lang_tag {
+                out.push_str(first);
+            } else {
+                out.push_str(first);
+                out.push_str(second);
+            }
+        }
+    } else {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                out.push_str(s);
+            }
+        }
+    }
+    let trimmed = out.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 async fn translate_google_direct(
     client: &reqwest::Client,
     text: &str,
@@ -122,19 +168,8 @@ async fn translate_google_direct(
     {
         if resp.status().is_success() {
             if let Ok(json) = resp.json::<serde_json::Value>().await {
-                if let Some(arr) = json.as_array() {
-                    let mut out = String::new();
-                    for item in arr {
-                        if let Some(s) = item.as_str() {
-                            out.push_str(s);
-                        } else if let Some(inner) = item.as_array().and_then(|a| a.first()).and_then(|v| v.as_str()) {
-                            out.push_str(inner);
-                        }
-                    }
-                    let trimmed = out.trim();
-                    if !trimmed.is_empty() {
-                        return Ok(trimmed.to_string());
-                    }
+                if let Some(parsed) = parse_google_clients5_json(&json) {
+                    return Ok(parsed);
                 }
             }
         }
@@ -179,33 +214,105 @@ fn decode_basic_html_entities(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
+fn chunk_text(text: &str, max_len: usize) -> Vec<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return vec![];
+    }
+    if trimmed.chars().count() <= max_len {
+        return vec![trimmed.to_string()];
+    }
+    let mut chunks = Vec::new();
+    let mut current = String::new();
+    for para in trimmed.split('\n') {
+        let candidate = if current.is_empty() {
+            para.to_string()
+        } else {
+            format!("{current}\n{para}")
+        };
+        if candidate.chars().count() <= max_len {
+            current = candidate;
+            continue;
+        }
+        if !current.is_empty() {
+            chunks.push(std::mem::take(&mut current));
+        }
+        if para.chars().count() <= max_len {
+            current = para.to_string();
+        } else {
+            for word in para.split(' ') {
+                let next = if current.is_empty() {
+                    word.to_string()
+                } else {
+                    format!("{current} {word}")
+                };
+                if next.chars().count() <= max_len {
+                    current = next;
+                } else {
+                    if !current.is_empty() {
+                        chunks.push(std::mem::take(&mut current));
+                    }
+                    if word.chars().count() > max_len {
+                        let chars: Vec<char> = word.chars().collect();
+                        for part in chars.chunks(max_len) {
+                            chunks.push(part.iter().collect());
+                        }
+                    } else {
+                        current = word.to_string();
+                    }
+                }
+            }
+        }
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    chunks
+}
+
 async fn translate_mymemory(
     client: &reqwest::Client,
     text: &str,
     tl: &str,
 ) -> Result<String, String> {
-    let mut sl = if detect_is_arabic(text) { "ar" } else { "en" };
-    if sl == tl {
-        sl = if tl == "ar" { "en" } else { "ar" };
+    let sl = if detect_is_arabic(text) {
+        if tl == "ar" { "en" } else { "ar" }
+    } else if tl == "en" {
+        "autodetect"
+    } else {
+        "en"
+    };
+
+    let chunks = chunk_text(text, 450);
+    let mut parts = Vec::with_capacity(chunks.len());
+    for chunk in chunks {
+        let encoded = urlencoding::encode(&chunk);
+        let url = format!("https://api.mymemory.translated.net/get?q={encoded}&langpair={sl}|{tl}");
+        let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("MyMemory HTTP {}", resp.status().as_u16()));
+        }
+        let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        let status = match json.get("responseStatus") {
+            Some(v) if v.is_i64() => v.as_i64().unwrap_or(200),
+            Some(v) if v.is_f64() => v.as_f64().unwrap_or(200.0) as i64,
+            Some(v) if v.is_string() => v.as_str().unwrap_or("200").trim().parse::<i64>().unwrap_or(200),
+            _ => 200,
+        };
+        if status != 200 {
+            let detail = json.get("responseDetails").and_then(|v| v.as_str()).unwrap_or("");
+            return Err(format!("MyMemory ({status}): {detail}"));
+        }
+        let part = json
+            .get("responseData")
+            .and_then(|d| d.get("translatedText"))
+            .and_then(|s| s.as_str())
+            .map(|s| decode_basic_html_entities(s).trim().to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "MyMemory لم يُعد نصاً مترجماً.".to_string())?;
+        parts.push(part);
     }
-    let encoded = urlencoding::encode(text);
-    let url = format!("https://api.mymemory.translated.net/get?q={encoded}&langpair={sl}|{tl}");
-    let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Err(format!("MyMemory HTTP {}", resp.status().as_u16()));
-    }
-    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-    let status = json.get("responseStatus").and_then(|v| v.as_i64()).unwrap_or(200);
-    if status != 200 {
-        let detail = json.get("responseDetails").and_then(|v| v.as_str()).unwrap_or("");
-        return Err(format!("MyMemory ({status}): {detail}"));
-    }
-    json.get("responseData")
-        .and_then(|d| d.get("translatedText"))
-        .and_then(|s| s.as_str())
-        .map(|s| decode_basic_html_entities(s).trim().to_string())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "MyMemory لم يُعد نصاً مترجماً.".into())
+    Ok(parts.join("\n"))
 }
 
 async fn translate_libre(
@@ -265,5 +372,14 @@ mod tests {
         assert_eq!(cache.get(&key), None);
         cache.put(key.clone(), "مرحباً".into());
         assert_eq!(cache.get(&key).as_deref(), Some("مرحباً"));
+    }
+
+    #[test]
+    fn parses_clients5_flat_and_nested_without_trailing_lang_code() {
+        let flat = serde_json::json!(["مرحبا", "en"]);
+        assert_eq!(parse_google_clients5_json(&flat).as_deref(), Some("مرحبا"));
+
+        let nested = serde_json::json!([["مرحبا ", "en"], ["بك", "en"]]);
+        assert_eq!(parse_google_clients5_json(&nested).as_deref(), Some("مرحبا بك"));
     }
 }

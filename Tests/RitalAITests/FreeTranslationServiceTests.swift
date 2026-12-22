@@ -8,6 +8,9 @@ struct FreeTranslationServiceTests {
         let c5 = #"[["مرحبا بالعالم","en"]]"#.data(using: .utf8)!
         #expect(try FreeTranslationService.parseGoogleClients5Response(c5) == "مرحبا بالعالم")
 
+        let c5LangTag = #"["مرحبا","en"]"#.data(using: .utf8)!
+        #expect(try FreeTranslationService.parseGoogleClients5Response(c5LangTag) == "مرحبا")
+
         let c5Flat = #"["Hello world"]"#.data(using: .utf8)!
         #expect(try FreeTranslationService.parseGoogleClients5Response(c5Flat) == "Hello world")
 
@@ -22,6 +25,11 @@ struct FreeTranslationServiceTests {
         let mmErr = #"{"responseStatus":403,"responseDetails":"Limit exceeded"}"#.data(using: .utf8)!
         #expect(throws: FreeTranslationError.httpError(403, "Limit exceeded")) {
             try FreeTranslationService.parseMyMemoryResponse(mmErr)
+        }
+
+        let mmErrStr = #"{"responseStatus":"403","responseDetails":"Limit exceeded"}"#.data(using: .utf8)!
+        #expect(throws: FreeTranslationError.httpError(403, "Limit exceeded")) {
+            try FreeTranslationService.parseMyMemoryResponse(mmErrStr)
         }
 
         let libre = #"{"translatedText":"أهلاً بكم"}"#.data(using: .utf8)!

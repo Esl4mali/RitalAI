@@ -21,6 +21,7 @@ import com.ritalai.app.core.model.SavedModelProfile
 import com.ritalai.app.core.model.TranslationEngine
 import com.ritalai.app.core.model.TranslationLanguage
 import com.ritalai.app.core.model.WritingAction
+import com.ritalai.app.core.service.optStringOrEmpty
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
@@ -39,7 +40,12 @@ data class RitalSettings(
     val uiLanguage: AppLanguage = AppLanguage.ARABIC,
     val defaultTranslateTarget: TranslationLanguage = TranslationLanguage.AUTO,
     val translationEngine: TranslationEngine = TranslationEngine.GOOGLE_DIRECT,
-    val enabledTranslationEngines: List<TranslationEngine> = TranslationEngine.entries,
+    val enabledTranslationEngines: List<TranslationEngine> = listOf(
+        TranslationEngine.GOOGLE_DIRECT,
+        TranslationEngine.MLKIT_ON_DEVICE,
+        TranslationEngine.MY_MEMORY,
+        TranslationEngine.AI_MODEL,
+    ),
     val libreTranslateURL: String = "https://libretranslate.com",
     val pinnedTranslationLanguages: List<TranslationLanguage> = TranslationLanguage.defaultPinned,
     val recentTranslationLanguages: List<TranslationLanguage> = emptyList(),
@@ -134,7 +140,14 @@ class SettingsStore(private val context: Context) {
         enabledTranslationEngines = decodeStringList(p[Keys.enabledEngines])
             .map { TranslationEngine.fromRaw(it) }
             .distinct()
-            .ifEmpty { TranslationEngine.entries },
+            .ifEmpty {
+                listOf(
+                    TranslationEngine.GOOGLE_DIRECT,
+                    TranslationEngine.MLKIT_ON_DEVICE,
+                    TranslationEngine.MY_MEMORY,
+                    TranslationEngine.AI_MODEL,
+                )
+            },
         libreTranslateURL = p[Keys.libreURL] ?: "https://libretranslate.com",
         pinnedTranslationLanguages = decodeStringList(p[Keys.pinnedLangs])
             .map { TranslationLanguage.fromRaw(it) }
@@ -208,7 +221,7 @@ class SettingsStore(private val context: Context) {
     private fun encodeStringMap(map: Map<String, String>): String = JSONObject(map).toString()
     private fun decodeStringMap(raw: String?): Map<String, String> = try {
         val obj = JSONObject(raw ?: return emptyMap())
-        obj.keys().asSequence().associateWith { obj.optString(it, "") }
+        obj.keys().asSequence().associateWith { obj.optStringOrEmpty(it) }
     } catch (_: Exception) {
         emptyMap()
     }
@@ -216,7 +229,7 @@ class SettingsStore(private val context: Context) {
     private fun encodeStringList(list: List<String>): String = JSONArray(list).toString()
     private fun decodeStringList(raw: String?): List<String> = try {
         val arr = JSONArray(raw ?: return emptyList())
-        List(arr.length()) { arr.optString(it) }.filter { it.isNotEmpty() }
+        List(arr.length()) { arr.optStringOrEmpty(it) }.filter { it.isNotEmpty() }
     } catch (_: Exception) {
         emptyList()
     }
@@ -239,8 +252,8 @@ class SettingsStore(private val context: Context) {
                 put(k, buildList {
                     for (i in 0 until arr.length()) {
                         val o = arr.optJSONObject(i) ?: continue
-                        val id = o.optString("id", "")
-                        if (id.isNotEmpty()) add(ModelInfo(id, o.optString("displayName", id)))
+                        val id = o.optStringOrEmpty("id")
+                        if (id.isNotEmpty()) add(ModelInfo(id, o.optStringOrEmpty("displayName", id)))
                     }
                 })
             }
@@ -273,11 +286,11 @@ class SettingsStore(private val context: Context) {
                 val o = arr.optJSONObject(i) ?: continue
                 add(
                     SavedModelProfile(
-                        id = o.optString("id"),
-                        name = o.optString("name"),
-                        provider = AIProvider.fromRaw(o.optString("provider")),
-                        modelId = o.optString("modelId"),
-                        baseURL = o.optString("baseURL", "").ifEmpty { null },
+                        id = o.optStringOrEmpty("id"),
+                        name = o.optStringOrEmpty("name"),
+                        provider = AIProvider.fromRaw(o.optStringOrEmpty("provider")),
+                        modelId = o.optStringOrEmpty("modelId"),
+                        baseURL = o.optStringOrEmpty("baseURL").ifEmpty { null },
                         isAutoFree = o.optBoolean("isAutoFree", false),
                         createdAtEpochMs = o.optLong("createdAt", 0L),
                     )
@@ -299,7 +312,7 @@ class SettingsStore(private val context: Context) {
         buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                add(CustomPrompt(o.optString("id"), o.optString("title"), o.optString("instruction")))
+                add(CustomPrompt(o.optStringOrEmpty("id"), o.optStringOrEmpty("title"), o.optStringOrEmpty("instruction")))
             }
         }
     } catch (_: Exception) {

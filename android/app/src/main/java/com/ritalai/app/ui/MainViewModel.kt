@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ritalai.app.BuildConfig
 import com.ritalai.app.RitalApplication
 import com.ritalai.app.core.model.AIProvider
 import com.ritalai.app.core.model.ChatMessage
@@ -37,9 +38,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
+
+sealed interface LastExecutedTask {
+    data class Action(val action: WritingAction, val tone: WritingTone?, val question: String?) : LastExecutedTask
+    data object Dictionary : LastExecutedTask
+    data object Wikipedia : LastExecutedTask
+    data class CustomPromptTask(val prompt: CustomPrompt) : LastExecutedTask
+    data class ExtensionTask(val extension: ExternalExtension) : LastExecutedTask
+}
 
 data class WorkbenchUiState(
     val inputText: String = "",
@@ -78,6 +89,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val settings: StateFlow<RitalSettings> = app.settingsStore.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, RitalSettings())
 
+    private val _settingsReady = MutableStateFlow(false)
+    val settingsReady: StateFlow<Boolean> = _settingsReady.asStateFlow()
+
     val history: StateFlow<List<HistoryItem>> = app.historyStore.items
     val glossaries: StateFlow<List<CustomGlossaryEntry>> = app.glossaryStore.glossaries
     val extensions: StateFlow<List<ExternalExtension>> = app.glossaryStore.extensions
@@ -87,8 +101,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val ui: StateFlow<WorkbenchUiState> = _ui.asStateFlow()
 
     private var activeJob: Job? = null
+    private var fetchModelsJob: Job? = null
+    private var testModelJob: Job? = null
+    private var lastTask: LastExecutedTask? = null
 
     init {
+        viewModelScope.launch {
+            val first = app.settingsStore.settings.first()
+            _settingsReady.value = true
+            _ui.update { cur ->
+                if (cur.outputText.isEmpty() && !cur.isLoading) {
+                    cur.copy(activeEngine = first.translationEngine, targetLanguage = first.defaultTranslateTarget)
+                } else cur
+            }
+            if (first.autoCheckUpdates) {
+                checkForUpdates(BuildConfig.VERSION_NAME)
+            }
+        }
         viewModelScope.launch {
             settings.collect { s ->
                 _ui.update { cur ->
@@ -132,6 +161,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(isLoading = false) }
     }
 
+    fun retryLast() {
+        when (val task = lastTask) {
+            is LastExecutedTask.Dictionary -> lookupDictionary()
+            is LastExecutedTask.Wikipedia -> lookupWikipedia()
+            is LastExecutedTask.CustomPromptTask -> runCustomPrompt(task.prompt)
+            is LastExecutedTask.ExtensionTask -> runExtension(task.extension)
+            is LastExecutedTask.Action -> runAction(task.action, tone = task.tone, question = task.question)
+            null -> runAction(_ui.value.activeAction ?: WritingAction.TRANSLATE, tone = _ui.value.activeTone)
+        }
+    }
+
     fun runAction(
         action: WritingAction,
         tone: WritingTone? = null,
@@ -152,6 +192,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (text.isEmpty() && promptQuestion.isNullOrEmpty() && attachedImg.isNullOrEmpty()) return
 
+        lastTask = LastExecutedTask.Action(action, tone, promptQuestion)
         val engine = engineOverride ?: _ui.value.activeEngine
         val target = languageOverride ?: _ui.value.targetLanguage
 
@@ -161,6 +202,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isLoading = true,
                 outputText = "",
                 errorMessage = null,
+                conversation = if (action == WritingAction.TRANSLATE && engine != TranslationEngine.AI_MODEL) emptyList() else it.conversation,
                 infoMessage = if (action == WritingAction.TRANSLATE && engine == TranslationEngine.MLKIT_ON_DEVICE) {
                     if (s.uiLanguage.rawValue == "ar") "ترجمة محلية ML Kit (دون إنترنت)" else "Offline ML Kit Translation"
                 } else null,
@@ -209,6 +251,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun runCustomPrompt(prompt: CustomPrompt) {
+        lastTask = LastExecutedTask.CustomPromptTask(prompt)
         val text = _ui.value.inputText.trim()
         val built = PromptBuilder.buildCustom(prompt.instruction, text)
         cancelActive()
@@ -289,37 +332,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         cancelActive()
         _ui.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
         activeJob = viewModelScope.launch {
+            val isAr = settings.value.uiLanguage.rawValue == "ar"
+            var encodedBase64: String? = null
             try {
-                val base64 = OcrService.encodeUriToResizedBase64(app, uri)
+                encodedBase64 = OcrService.encodeUriToResizedBase64(app, uri)
                 val text = OcrService.recognizeTextFromUri(app, uri)
                 _ui.update {
                     it.copy(
                         isLoading = false,
-                        pendingImageBase64 = base64,
+                        pendingImageBase64 = encodedBase64,
                         inputText = if (text.isNotBlank()) text else it.inputText,
                         smartContext = if (text.isNotBlank()) SmartContextDetector.detect(text, settings.value.uiLanguage) else it.smartContext,
                         infoMessage = if (text.isBlank()) {
-                            if (settings.value.uiLanguage.rawValue == "ar") "تم إرفاق الصورة — اضغط تحليل بالذكاء" else "Image attached — tap Analyze with AI"
+                            if (isAr) "تم إرفاق الصورة — OCR المحلي للنص اللاتيني؛ اضغط «تحليل بالذكاء» للنص العربي"
+                            else "Image attached — local OCR is Latin-only; tap Analyze with AI for other scripts"
                         } else null,
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _ui.update { it.copy(isLoading = false, errorMessage = e.message ?: "OCR failed") }
+                // Preserve already-encoded base64 so Vision AI still works even if local OCR fails.
+                _ui.update {
+                    it.copy(
+                        isLoading = false,
+                        pendingImageBase64 = encodedBase64 ?: it.pendingImageBase64,
+                        errorMessage = if (encodedBase64 != null) null else (e.message ?: "OCR failed"),
+                        infoMessage = if (encodedBase64 != null) {
+                            if (isAr) "تم إرفاق الصورة — اضغط «تحليل بالذكاء» لقراءتها" else "Image attached — tap Analyze with AI to read it"
+                        } else null,
+                    )
+                }
             }
         }
     }
 
     fun analyzePendingImage() {
         if (_ui.value.pendingImageBase64.isNullOrEmpty()) return
-        runAction(WritingAction.VISION_SEARCH, question = _ui.value.inputText.ifBlank { null })
+        // PromptBuilder.build already reads inputText, so do not duplicate it inside question.
+        runAction(WritingAction.VISION_SEARCH, question = null)
     }
 
     // Reference & Extensions
     fun lookupDictionary() {
         val text = _ui.value.inputText.trim()
         if (text.isEmpty()) return
+        lastTask = LastExecutedTask.Dictionary
         cancelActive()
-        _ui.update { it.copy(isLoading = true, errorMessage = null, dictionaryResult = null, outputText = "", showLanguageStrip = false) }
+        _ui.update { it.copy(isLoading = true, errorMessage = null, dictionaryResult = null, outputText = "", conversation = emptyList(), showLanguageStrip = false) }
         activeJob = viewModelScope.launch {
             val result = app.dictionaryService.lookupDictionary(text, glossaries.value, settings.value.uiLanguage)
             if (result != null) {
@@ -338,8 +398,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun lookupWikipedia() {
         val text = _ui.value.inputText.trim()
         if (text.isEmpty()) return
+        lastTask = LastExecutedTask.Wikipedia
         cancelActive()
-        _ui.update { it.copy(isLoading = true, errorMessage = null, dictionaryResult = null, outputText = "", showLanguageStrip = false) }
+        _ui.update { it.copy(isLoading = true, errorMessage = null, dictionaryResult = null, outputText = "", conversation = emptyList(), showLanguageStrip = false) }
         activeJob = viewModelScope.launch {
             val result = app.dictionaryService.lookupWikipedia(text, settings.value.uiLanguage)
             if (result != null) {
@@ -362,12 +423,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             SystemHelpers.openUrl(app, DictionaryAndReferenceService.formatExtensionUrl(ext, text))
             return
         }
+        lastTask = LastExecutedTask.ExtensionTask(ext)
         cancelActive()
-        _ui.update { it.copy(isLoading = true, outputText = "", errorMessage = null, dictionaryResult = null) }
+        _ui.update { it.copy(isLoading = true, outputText = "", errorMessage = null, dictionaryResult = null, conversation = emptyList()) }
         activeJob = viewModelScope.launch {
             try {
                 val out = app.dictionaryService.executeJSONAPIExtension(ext, text)
                 _ui.update { it.copy(isLoading = false, outputText = out, infoMessage = ext.name) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _ui.update { it.copy(isLoading = false, errorMessage = e.message ?: "Extension error") }
             }
@@ -456,6 +520,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         targetLanguageRaw = target.rawValue,
                     )
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _ui.update { it.copy(isLoading = false, errorMessage = e.message ?: "ML Kit translation failed") }
             }
@@ -489,6 +555,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         targetLanguageRaw = target.rawValue,
                     )
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _ui.update { it.copy(isLoading = false, errorMessage = e.message ?: "Translation failed") }
             }
@@ -590,8 +658,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val s = settings.value
         val key = app.secureKeyStore.getApiKey(provider)
         val base = s.baseUrlFor(provider)
+        fetchModelsJob?.cancel()
         _ui.update { it.copy(isFetchingModels = true, modelsStatus = null) }
-        viewModelScope.launch {
+        fetchModelsJob = viewModelScope.launch {
             try {
                 val list: List<ModelInfo> = ModelCatalogService.fetchLiveModels(provider, key, base)
                 if (list.isNotEmpty()) {
@@ -600,31 +669,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         nextCache[provider.rawValue] = list
                         cur.copy(cachedModelsByProvider = nextCache)
                     }
-                    _ui.update { it.copy(isFetchingModels = false, modelsStatus = "${list.size} models") }
+                    if (settings.value.selectedProvider == provider) {
+                        _ui.update { it.copy(isFetchingModels = false, modelsStatus = "${list.size} models") }
+                    } else {
+                        _ui.update { it.copy(isFetchingModels = false) }
+                    }
                 } else {
                     _ui.update { it.copy(isFetchingModels = false, modelsStatus = "No models returned") }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _ui.update { it.copy(isFetchingModels = false, modelsStatus = e.message) }
+                if (settings.value.selectedProvider == provider) {
+                    _ui.update { it.copy(isFetchingModels = false, modelsStatus = e.message) }
+                } else {
+                    _ui.update { it.copy(isFetchingModels = false) }
+                }
             }
         }
     }
 
     fun applyAutoFreeModel(provider: AIProvider) {
-        val s = settings.value
-        val best = ModelCatalogService.selectBestFreeModel(provider, s.modelsFor(provider))
         clearModelTestState()
         updateSettings { cur ->
             cur.copy(
                 selectedProvider = provider,
-                modelByProvider = cur.modelByProvider + (provider.rawValue to best),
+                activeSavedModelId = null,
+                modelByProvider = cur.modelByProvider + (provider.rawValue to ""),
             )
         }
     }
 
     fun clearModelTestState() {
+        testModelJob?.cancel()
+        testModelJob = null
         _ui.update {
             it.copy(
+                isTestingModel = false,
                 testModelMessage = null,
                 testModelIsError = false,
                 lastTestedSuccess = false,
@@ -644,6 +725,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val effectiveKey = apiKeyDraft.trim().ifEmpty { app.secureKeyStore.getApiKey(provider) }
         val effectiveBase = baseURLDraft.trim().ifEmpty { s.baseUrlFor(provider) }
 
+        testModelJob?.cancel()
         _ui.update {
             it.copy(
                 isTestingModel = true,
@@ -655,7 +737,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        viewModelScope.launch {
+        testModelJob = viewModelScope.launch {
             try {
                 var targetModel = rawModelInput.trim()
                 if (targetModel.isEmpty()) {
@@ -678,6 +760,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     apiKey = effectiveKey,
                     baseURL = effectiveBase,
                 )
+                if (settings.value.selectedProvider != provider) return@launch
                 _ui.update {
                     it.copy(
                         isTestingModel = false,
@@ -688,7 +771,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         lastTestedProvider = provider,
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                if (settings.value.selectedProvider != provider) return@launch
                 _ui.update {
                     it.copy(
                         isTestingModel = false,
@@ -748,6 +834,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         updateStatus = if (newer) "v${release.version}" else "latest",
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _ui.update { it.copy(isCheckingUpdate = false, updateStatus = e.message) }
             }

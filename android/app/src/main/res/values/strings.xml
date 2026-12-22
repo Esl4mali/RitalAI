@@ -2,9 +2,13 @@
     <string name="app_name">RitalAI</string>
     <string name="process_text_label">RitalAI</string>
     <string name="tile_label">RitalAI</string>
-    <string name="bubble_channel_name">الفقاعة العائمة — RitalAI</string>
-    <string name="bubble_notification_title">RitalAI جاهز للاستخدام</string>
-    <string name="bubble_notification_text">اضغط لفتح الإعدادات أو إيقاف الفقاعة العائمة</string>
-    <string name="bubble_action_stop">إيقاف</string>
-    <string name="accessibility_service_description">خدمة اختيارية لمساعدة RitalAI على قراءة النص المحدّد واستبداله في التطبيقات التي لا تدعم قائمة النص العائمة.</string>
+    <string name="bubble_channel_name">Floating Bubble — RitalAI</string>
+    <string name="bubble_notification_title">RitalAI is ready</string>
+    <string name="bubble_notification_text">Tap to open settings or stop the floating bubble</string>
+    <string name="bubble_action_stop">Stop</string>
+    <string name="accessibility_service_description">Optional service that helps RitalAI read and replace text across apps that do not support the floating selection menu.</string>
+    <string name="update_ready_title">RitalAI update ready</string>
+    <string name="update_ready_text">Tap to install the downloaded update</string>
+    <string name="restore_bubble_title">Floating bubble paused after restart</string>
+    <string name="restore_bubble_text">Tap to restore the RitalAI floating bubble</string>
 </resources>

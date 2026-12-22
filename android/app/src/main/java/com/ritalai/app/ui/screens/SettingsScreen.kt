@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,6 +57,8 @@ import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -90,6 +93,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -118,6 +122,7 @@ import com.ritalai.app.system.SystemHelpers
 import com.ritalai.app.ui.MainViewModel
 import com.ritalai.app.ui.WorkbenchUiState
 import com.ritalai.app.ui.components.RitalLogo
+import com.ritalai.app.ui.components.SmartLanguagePickerSheet
 import com.ritalai.app.ui.theme.LocalRitalColors
 
 @Composable
@@ -222,6 +227,7 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
     val provider = settings.selectedProvider
 
     var apiKeyText by remember(provider) { mutableStateOf(vm.getApiKey(provider)) }
+    var showApiKey by remember(provider) { mutableStateOf(false) }
     var modelInput by remember(provider, settings.activeSavedModelId) { mutableStateOf(settings.modelByProvider[provider.rawValue].orEmpty()) }
     var baseInput by remember(provider, settings.activeSavedModelId) { mutableStateOf(settings.baseUrlFor(provider)) }
     var showModelSheet by remember { mutableStateOf(false) }
@@ -231,6 +237,19 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
     var editProfName by remember { mutableStateOf("") }
     var editProfModel by remember { mutableStateOf("") }
     var editProfBase by remember { mutableStateOf("") }
+
+    val persistedModelForProvider = settings.modelByProvider[provider.rawValue].orEmpty()
+    val persistedBaseForProvider = settings.baseUrlFor(provider)
+    LaunchedEffect(persistedModelForProvider) {
+        if (settings.activeSavedModelId != null && modelInput != persistedModelForProvider) {
+            modelInput = persistedModelForProvider
+        }
+    }
+    LaunchedEffect(persistedBaseForProvider) {
+        if (settings.activeSavedModelId != null && baseInput != persistedBaseForProvider) {
+            baseInput = persistedBaseForProvider
+        }
+    }
 
     LaunchedEffect(ui.lastTestedSuccess, ui.lastTestedResolvedModel, ui.lastTestedProvider) {
         if (ui.lastTestedSuccess && ui.lastTestedResolvedModel.isNotBlank()) {
@@ -289,7 +308,16 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
             },
             label = { Text(l10n.apiKey) },
             supportingText = { Text(l10n.encryptedHint, fontSize = 11.sp, color = colors.textSecondary) },
-            visualTransformation = PasswordVisualTransformation(),
+            visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { showApiKey = !showApiKey }) {
+                    Icon(
+                        imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                    )
+                }
+            },
             singleLine = true,
             colors = fieldColors(),
             modifier = Modifier.fillMaxWidth(),
@@ -369,12 +397,8 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
             }
             OutlinedButton(
                 onClick = {
-                    val best = com.ritalai.app.core.service.ModelCatalogService.selectBestFreeModel(provider, settings.modelsFor(provider))
                     modelInput = ""
-                    vm.clearModelTestState()
-                    vm.updateSettings { cur ->
-                        cur.copy(activeSavedModelId = null, modelByProvider = cur.modelByProvider + (provider.rawValue to best))
-                    }
+                    vm.applyAutoFreeModel(provider)
                 },
                 modifier = Modifier.weight(1f),
             ) {
@@ -544,7 +568,14 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
                     Icon(Icons.Outlined.Edit, l10n.editModel, tint = colors.accent, modifier = Modifier.size(16.dp))
                 }
                 IconButton(
-                    onClick = { vm.updateSettings { cur -> cur.copy(savedModels = cur.savedModels.filterNot { it.id == profile.id }) } },
+                    onClick = {
+                        vm.updateSettings { cur ->
+                            cur.copy(
+                                savedModels = cur.savedModels.filterNot { it.id == profile.id },
+                                activeSavedModelId = if (cur.activeSavedModelId == profile.id) null else cur.activeSavedModelId,
+                            )
+                        }
+                    },
                     modifier = Modifier.size(30.dp),
                 ) {
                     Icon(Icons.Outlined.DeleteOutline, l10n.delete, tint = colors.danger, modifier = Modifier.size(17.dp))
@@ -561,11 +592,7 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
             l10n = l10n,
             onSelectAuto = {
                 modelInput = ""
-                vm.clearModelTestState()
-                vm.updateSettings { cur ->
-                    val best = com.ritalai.app.core.service.ModelCatalogService.selectBestFreeModel(provider, cur.modelsFor(provider))
-                    cur.copy(activeSavedModelId = null, modelByProvider = cur.modelByProvider + (provider.rawValue to best))
-                }
+                vm.applyAutoFreeModel(provider)
                 showModelSheet = false
             },
             onSelectModel = { id ->
@@ -664,6 +691,7 @@ private fun ModelPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -873,8 +901,13 @@ private fun EnginesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainVi
     }
 
     SectionCard(l10n.defaultTargetLang) {
+        var showAllLangs by remember { mutableStateOf(false) }
+        val previewLangs = remember(settings.pinnedTranslationLanguages, settings.defaultTranslateTarget) {
+            (listOf(TranslationLanguage.AUTO, settings.defaultTranslateTarget) + settings.pinnedTranslationLanguages)
+                .distinct()
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            TranslationLanguage.entries.take(12).forEach { lang ->
+            previewLangs.forEach { lang ->
                 val active = settings.defaultTranslateTarget == lang
                 Text(
                     text = "${lang.flagEmoji} ${if (settings.uiLanguage == AppLanguage.ARABIC) lang.arabicName else lang.englishName}",
@@ -887,6 +920,35 @@ private fun EnginesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainVi
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
+            Text(
+                text = l10n.allLanguages,
+                color = colors.accent,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.accent.copy(alpha = 0.14f))
+                    .border(0.8.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    .clickable { showAllLangs = true }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+        if (showAllLangs) {
+            SmartLanguagePickerSheet(
+                selected = settings.defaultTranslateTarget,
+                pinned = settings.pinnedTranslationLanguages,
+                uiLanguage = settings.uiLanguage,
+                l10n = l10n,
+                onSelect = { lang -> vm.updateSettings { it.copy(defaultTranslateTarget = lang) } },
+                onTogglePin = { lang ->
+                    vm.updateSettings { cur ->
+                        val next = if (lang in cur.pinnedTranslationLanguages) cur.pinnedTranslationLanguages - lang
+                        else cur.pinnedTranslationLanguages + lang
+                        cur.copy(pinnedTranslationLanguages = next.ifEmpty { listOf(TranslationLanguage.AUTO) })
+                    }
+                },
+                onDismiss = { showAllLangs = false },
+            )
         }
     }
 }
@@ -1068,7 +1130,9 @@ private fun ServicesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainV
                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
             ) { Text("+") }
         }
-        glossaries.take(20).forEach { entry ->
+        var showAllGlossaries by remember { mutableStateOf(false) }
+        val displayedGlossaries = if (showAllGlossaries) glossaries else glossaries.take(20)
+        displayedGlossaries.forEach { entry ->
             Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(entry.term, color = colors.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
@@ -1077,6 +1141,14 @@ private fun ServicesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainV
                 IconButton(onClick = { vm.deleteGlossaryEntry(entry.id) }, modifier = Modifier.size(28.dp)) {
                     Icon(Icons.Outlined.DeleteOutline, null, tint = colors.danger, modifier = Modifier.size(16.dp))
                 }
+            }
+        }
+        if (glossaries.size > 20) {
+            TextButton(onClick = { showAllGlossaries = !showAllGlossaries }) {
+                Text(
+                    text = if (showAllGlossaries) l10n.close else "+${glossaries.size - 20}",
+                    color = colors.accent,
+                )
             }
         }
     }
@@ -1305,13 +1377,30 @@ private fun AppearanceTab(settings: RitalSettings, vm: MainViewModel, l10n: L10n
 
         if (settings.accentTheme == AccentTheme.CUSTOM) {
             Spacer(Modifier.height(10.dp))
-            val c = settings.customAccentRGB
+            var rVal by remember(settings.customAccentRGB.r) { mutableStateOf(settings.customAccentRGB.r) }
+            var gVal by remember(settings.customAccentRGB.g) { mutableStateOf(settings.customAccentRGB.g) }
+            var bVal by remember(settings.customAccentRGB.b) { mutableStateOf(settings.customAccentRGB.b) }
             Text("R", color = colors.textSecondary, fontSize = 11.sp)
-            Slider(value = c.r, onValueChange = { r -> vm.updateSettings { it.copy(customAccentRGB = RGBColor(r, c.g, c.b)) } }, colors = SliderDefaults.colors(thumbColor = Color.Red, activeTrackColor = Color.Red))
+            Slider(
+                value = rVal,
+                onValueChange = { rVal = it },
+                onValueChangeFinished = { vm.updateSettings { it.copy(customAccentRGB = RGBColor(rVal, gVal, bVal)) } },
+                colors = SliderDefaults.colors(thumbColor = Color.Red, activeTrackColor = Color.Red),
+            )
             Text("G", color = colors.textSecondary, fontSize = 11.sp)
-            Slider(value = c.g, onValueChange = { g -> vm.updateSettings { it.copy(customAccentRGB = RGBColor(c.r, g, c.b)) } }, colors = SliderDefaults.colors(thumbColor = Color.Green, activeTrackColor = Color.Green))
+            Slider(
+                value = gVal,
+                onValueChange = { gVal = it },
+                onValueChangeFinished = { vm.updateSettings { it.copy(customAccentRGB = RGBColor(rVal, gVal, bVal)) } },
+                colors = SliderDefaults.colors(thumbColor = Color.Green, activeTrackColor = Color.Green),
+            )
             Text("B", color = colors.textSecondary, fontSize = 11.sp)
-            Slider(value = c.b, onValueChange = { b -> vm.updateSettings { it.copy(customAccentRGB = RGBColor(c.r, c.g, b)) } }, colors = SliderDefaults.colors(thumbColor = Color.Blue, activeTrackColor = Color.Blue))
+            Slider(
+                value = bVal,
+                onValueChange = { bVal = it },
+                onValueChangeFinished = { vm.updateSettings { it.copy(customAccentRGB = RGBColor(rVal, gVal, bVal)) } },
+                colors = SliderDefaults.colors(thumbColor = Color.Blue, activeTrackColor = Color.Blue),
+            )
         }
     }
 
@@ -1418,18 +1507,22 @@ private fun SystemTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainVie
                 )
             }
         }
+        var bubbleRatioDraft by remember(settings.bubbleVerticalRatio) { mutableStateOf(settings.bubbleVerticalRatio) }
+        var bubbleOpacityDraft by remember(settings.bubbleIdleOpacity) { mutableStateOf(settings.bubbleIdleOpacity) }
         Spacer(Modifier.height(8.dp))
-        Text("${l10n.bubblePosition}: ${(settings.bubbleVerticalRatio * 100).toInt()}%", color = colors.textSecondary, fontSize = 11.5.sp)
+        Text("${l10n.bubblePosition}: ${(bubbleRatioDraft * 100).toInt()}%", color = colors.textSecondary, fontSize = 11.5.sp)
         Slider(
-            value = settings.bubbleVerticalRatio,
-            onValueChange = { r -> vm.updateSettings { it.copy(bubbleVerticalRatio = r) } },
+            value = bubbleRatioDraft,
+            onValueChange = { bubbleRatioDraft = it },
+            onValueChangeFinished = { vm.updateSettings { it.copy(bubbleVerticalRatio = bubbleRatioDraft) } },
             valueRange = 0.12f..0.88f,
             colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent),
         )
-        Text("${l10n.bubbleIdleOpacity}: ${(settings.bubbleIdleOpacity * 100).toInt()}%", color = colors.textSecondary, fontSize = 11.5.sp)
+        Text("${l10n.bubbleIdleOpacity}: ${(bubbleOpacityDraft * 100).toInt()}%", color = colors.textSecondary, fontSize = 11.5.sp)
         Slider(
-            value = settings.bubbleIdleOpacity,
-            onValueChange = { op -> vm.updateSettings { it.copy(bubbleIdleOpacity = op) } },
+            value = bubbleOpacityDraft,
+            onValueChange = { bubbleOpacityDraft = it },
+            onValueChangeFinished = { vm.updateSettings { it.copy(bubbleIdleOpacity = bubbleOpacityDraft) } },
             valueRange = 0.25f..1.0f,
             colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent),
         )

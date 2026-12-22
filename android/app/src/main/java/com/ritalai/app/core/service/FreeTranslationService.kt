@@ -6,6 +6,7 @@ import com.ritalai.app.core.model.TranslationLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
+import kotlin.coroutines.cancellation.CancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -55,6 +56,8 @@ class FreeTranslationService(
         val resolved = target.resolvedTarget(text)
         try {
             postGoogleClients5(text, resolved.googleCode)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             postGoogleGTX(text, resolved.googleCode)
         }
@@ -107,9 +110,13 @@ class FreeTranslationService(
 
     suspend fun translateWithMyMemory(text: String, target: TranslationLanguage): String = withContext(Dispatchers.IO) {
         val resolved = target.resolvedTarget(text)
-        var src = LanguageDetector.detectSourceISO(text)
+        val detected = LanguageDetector.detectSourceISO(text)
         val dst = resolved.myMemoryCode
-        if (src == dst) src = if (dst == "ar") "en" else "ar"
+        val src = when {
+            detected == "en" && dst == "en" -> "autodetect"
+            detected == dst -> if (dst == "ar") "en" else "ar"
+            else -> detected
+        }
 
         val chunks = chunkText(text, maxLength = 450)
         val outParts = mutableListOf<String>()
@@ -159,11 +166,16 @@ class FreeTranslationService(
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 val detail = try {
-                    JSONObject(raw).optString("error", "")
+                    JSONObject(raw).optStringOrEmpty("error")
                 } catch (_: Exception) {
                     ""
                 }
-                throw FreeTranslationException.HttpError(resp.code, detail)
+                val friendlyDetail = if (resp.code == 400 &&
+                    (detail.contains("api key", ignoreCase = true) || detail.contains("portal.libretranslate.com", ignoreCase = true))
+                ) {
+                    "$detail — استخدم خادم LibreTranslate ذاتي الاستضافة أو محرك Google Direct / Use a self-hosted LibreTranslate URL or Google Direct."
+                } else detail
+                throw FreeTranslationException.HttpError(resp.code, friendlyDetail)
             }
             parseLibreTranslateResponse(raw)
         }
@@ -177,13 +189,26 @@ class FreeTranslationService(
                 throw FreeTranslationException.InvalidResponse
             }
             val sb = StringBuilder()
-            for (i in 0 until arr.length()) {
-                when (val item = arr.opt(i)) {
-                    is JSONArray -> {
-                        val first = item.optString(0, "")
+            val hasNestedArray = (0 until arr.length()).any { arr.opt(it) is JSONArray }
+            if (hasNestedArray) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.opt(i)
+                    if (item is JSONArray) {
+                        val first = item.optStringOrEmpty(0)
                         if (first.isNotEmpty()) sb.append(first)
                     }
-                    is String -> sb.append(item)
+                }
+            } else if (arr.length() == 2 && arr.opt(0) is String && arr.opt(1) is String) {
+                val second = arr.optStringOrEmpty(1)
+                if (second.length in 2..5 && second.all { it.isLetter() || it == '-' }) {
+                    sb.append(arr.optStringOrEmpty(0))
+                } else {
+                    for (i in 0 until arr.length()) sb.append(arr.optStringOrEmpty(i))
+                }
+            } else {
+                for (i in 0 until arr.length()) {
+                    val item = arr.opt(i)
+                    if (item is String && !arr.isNull(i)) sb.append(item)
                 }
             }
             val result = sb.toString().trim()
@@ -201,7 +226,7 @@ class FreeTranslationService(
             val sb = StringBuilder()
             for (i in 0 until outer.length()) {
                 val row = outer.optJSONArray(i) ?: continue
-                val segment = row.optString(0, "")
+                val segment = row.optStringOrEmpty(0)
                 if (segment.isNotEmpty()) sb.append(segment)
             }
             val result = sb.toString().trim()
@@ -215,11 +240,16 @@ class FreeTranslationService(
             } catch (_: Exception) {
                 throw FreeTranslationException.InvalidResponse
             }
-            val status = json.optInt("responseStatus", 200)
-            if (status != 200) {
-                throw FreeTranslationException.HttpError(status, json.optString("responseDetails", ""))
+            val rawStatus = json.opt("responseStatus")
+            val status = when (rawStatus) {
+                is Number -> rawStatus.toInt()
+                is String -> rawStatus.trim().toIntOrNull() ?: 200
+                else -> 200
             }
-            val translated = json.optJSONObject("responseData")?.optString("translatedText", "")
+            if (status != 200) {
+                throw FreeTranslationException.HttpError(status, json.optStringOrEmpty("responseDetails"))
+            }
+            val translated = json.optJSONObject("responseData")?.optStringOrEmpty("translatedText")
                 ?: throw FreeTranslationException.InvalidResponse
             val decoded = decodeBasicHTMLEntities(translated).trim()
             if (decoded.isEmpty()) throw FreeTranslationException.InvalidResponse
@@ -232,9 +262,14 @@ class FreeTranslationService(
             } catch (_: Exception) {
                 throw FreeTranslationException.InvalidResponse
             }
-            val err = json.optString("error", "")
-            if (err.isNotEmpty()) throw FreeTranslationException.HttpError(400, err)
-            val translated = json.optString("translatedText", "").trim()
+            val err = json.optStringOrEmpty("error")
+            if (err.isNotEmpty()) {
+                val friendlyErr = if (err.contains("api key", ignoreCase = true) || err.contains("portal.libretranslate.com", ignoreCase = true)) {
+                    "$err — استخدم خادم LibreTranslate ذاتي الاستضافة أو محرك Google Direct."
+                } else err
+                throw FreeTranslationException.HttpError(400, friendlyErr)
+            }
+            val translated = json.optStringOrEmpty("translatedText").trim()
             if (translated.isEmpty()) throw FreeTranslationException.InvalidResponse
             return translated
         }

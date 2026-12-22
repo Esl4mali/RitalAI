@@ -64,12 +64,12 @@ object GlossaryParser {
         val out = mutableListOf<CustomGlossaryEntry>()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
-            val term = obj.optString("term", "").trim()
-            val def = obj.optString("definition", "").trim()
+            val term = obj.optStringOrEmpty("term").trim()
+            val def = obj.optStringOrEmpty("definition").trim()
             if (term.isEmpty() || def.isEmpty()) continue
-            val cat = obj.optString("category", "").trim().ifEmpty { null }
-            val ex = obj.optString("example", "").trim().ifEmpty { null }
-            val id = obj.optString("id", "").trim().ifEmpty { java.util.UUID.randomUUID().toString() }
+            val cat = obj.optStringOrEmpty("category").trim().ifEmpty { null }
+            val ex = obj.optStringOrEmpty("example").trim().ifEmpty { null }
+            val id = obj.optStringOrEmpty("id").trim().ifEmpty { java.util.UUID.randomUUID().toString() }
             out.add(CustomGlossaryEntry(id = id, term = term, definition = def, category = cat, example = ex))
         }
         if (out.isEmpty()) throw GlossaryParserException("File contains no valid glossary entries.")
@@ -213,40 +213,40 @@ class DictionaryAndReferenceService(
                 if (!resp.isSuccessful) return null
                 val arr = JSONArray(resp.body?.string().orEmpty())
                 val first = arr.optJSONObject(0) ?: return null
-                val headword = first.optString("word", word)
-                var phonetic = first.optString("phonetic", "").ifEmpty { null }
+                val headword = first.optStringOrEmpty("word", word)
+                var phonetic = first.optStringOrEmpty("phonetic").ifEmpty { null }
                 var audioUrl: String? = null
                 first.optJSONArray("phonetics")?.let { ph ->
                     for (i in 0 until ph.length()) {
                         val item = ph.optJSONObject(i) ?: continue
-                        if (phonetic == null) phonetic = item.optString("text", "").ifEmpty { null }
-                        if (audioUrl == null) audioUrl = item.optString("audio", "").ifEmpty { null }
+                        if (phonetic == null) phonetic = item.optStringOrEmpty("text").ifEmpty { null }
+                        if (audioUrl == null) audioUrl = item.optStringOrEmpty("audio").ifEmpty { null }
                     }
                 }
                 val entries = mutableListOf<DictionaryEntry>()
                 first.optJSONArray("meanings")?.let { meanings ->
                     for (i in 0 until minOf(meanings.length(), 3)) {
                         val m = meanings.optJSONObject(i) ?: continue
-                        val pos = m.optString("partOfSpeech", "")
+                        val pos = m.optStringOrEmpty("partOfSpeech")
                         val defsArr = m.optJSONArray("definitions") ?: continue
                         val defs = mutableListOf<String>()
                         val examples = mutableListOf<String>()
                         for (j in 0 until minOf(defsArr.length(), 2)) {
                             val d = defsArr.optJSONObject(j) ?: continue
-                            d.optString("definition", "").takeIf { it.isNotEmpty() }?.let { defs.add(it) }
-                            d.optString("example", "").takeIf { it.isNotEmpty() }?.let { examples.add(it) }
+                            d.optStringOrEmpty("definition").takeIf { it.isNotEmpty() }?.let { defs.add(it) }
+                            d.optStringOrEmpty("example").takeIf { it.isNotEmpty() }?.let { examples.add(it) }
                         }
                         val syns = mutableListOf<String>()
                         m.optJSONArray("synonyms")?.let { sArr ->
                             for (j in 0 until minOf(sArr.length(), 5)) {
-                                sArr.optString(j).takeIf { it.isNotEmpty() }?.let { syns.add(it) }
+                                sArr.optStringOrEmpty(j).takeIf { it.isNotEmpty() }?.let { syns.add(it) }
                             }
                         }
                         if (defs.isNotEmpty()) entries.add(DictionaryEntry(pos, defs, syns, examples))
                     }
                 }
                 if (entries.isEmpty()) return null
-                val sourceUrl = first.optJSONArray("sourceUrls")?.optString(0)?.ifEmpty { null }
+                val sourceUrl = first.optJSONArray("sourceUrls")?.optStringOrEmpty(0)?.ifEmpty { null }
                 DictionaryResult(headword, phonetic, audioUrl, "Free Dictionary", entries, null, sourceUrl)
             }
         } catch (_: Exception) {
@@ -274,13 +274,13 @@ class DictionaryAndReferenceService(
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
                 val obj = JSONObject(resp.body?.string().orEmpty())
-                val extract = obj.optString("extract", "").trim()
+                val extract = obj.optStringOrEmpty("extract").trim()
                 if (extract.isEmpty()) return null
-                val title = obj.optString("title", term)
-                val desc = obj.optString("description", "").ifEmpty { null }
+                val title = obj.optStringOrEmpty("title", term)
+                val desc = obj.optStringOrEmpty("description").ifEmpty { null }
                 val pageUrl = obj.optJSONObject("content_urls")
                     ?.optJSONObject("desktop")
-                    ?.optString("page", "")
+                    ?.optStringOrEmpty("page")
                     ?.ifEmpty { null }
                 DictionaryResult(
                     word = title,

@@ -336,7 +336,6 @@ impl Default for AppSettings {
             enabled_translation_engines: vec![
                 TranslationEngine::GoogleDirect,
                 TranslationEngine::MyMemory,
-                TranslationEngine::LibreTranslate,
                 TranslationEngine::AiModel,
             ],
             libre_translate_url: "http://localhost:5000".into(),

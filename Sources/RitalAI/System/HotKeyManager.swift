@@ -9,7 +9,7 @@ public final class HotKeyManager {
         case screenCapture = 2
     }
 
-    private static var sharedInstance: HotKeyManager?
+    private static weak var sharedInstance: HotKeyManager?
 
     private var eventHandlerRef: EventHandlerRef?
     private var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]

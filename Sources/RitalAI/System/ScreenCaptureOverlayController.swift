@@ -48,7 +48,7 @@ public final class ScreenCaptureOverlayController {
             window.makeKeyAndOrderFront(nil)
         }
 
-        NSApp.activate(ignoringOtherApps: false)
+        NSApp.activate(ignoringOtherApps: true)
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 { // Esc

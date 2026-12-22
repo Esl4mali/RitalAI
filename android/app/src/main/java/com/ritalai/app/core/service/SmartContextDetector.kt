@@ -28,7 +28,8 @@ object SmartContextDetector {
     private val currSymRegex = Regex("^([$€£])\\s*(\\d+(?:,\\d{3})*(?:\\.\\d+)?)$")
     private val currCodeRegex = Regex("^(\\d+(?:,\\d{3})*(?:\\.\\d+)?)\\s*(USD|EUR|GBP|SAR|AED|EGP|KWD|TRY)$", RegexOption.IGNORE_CASE)
     private val negNumRegex = Regex("^-\\d+(?:\\.\\d+)?$")
-    private val dateRegex = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+    private val dateRegex = Regex("^\\d{2,4}-\\d{1,2}-\\d{2,4}$")
+    private val phoneHyphenRegex = Regex("^\\+?\\d{2,4}(?:-\\d{2,5}){2,}$")
 
     fun detect(
         text: String,
@@ -196,7 +197,7 @@ object SmartContextDetector {
         val allowed = "0123456789+-*/(). "
         if (!normalized.all { it in allowed }) return null
         if (normalized.none { it.isDigit() } || normalized.none { it in "+-*/" }) return null
-        if (negNumRegex.matches(normalized) || dateRegex.matches(normalized)) return null
+        if (negNumRegex.matches(normalized) || dateRegex.matches(normalized) || phoneHyphenRegex.matches(normalized.replace(" ", ""))) return null
 
         val result = MathParser(normalized).parse() ?: return null
         if (!result.isFinite()) return null
@@ -211,6 +212,8 @@ object SmartContextDetector {
 
     private class MathParser(private val input: String) {
         private var pos = 0
+        private var depth = 0
+        private val maxDepth = 40
 
         fun parse(): Double? {
             skipSpaces()
@@ -224,18 +227,23 @@ object SmartContextDetector {
         }
 
         private fun parseExpr(): Double? {
-            var lhs = parseTerm() ?: return null
-            while (true) {
-                skipSpaces()
-                if (pos >= input.length) break
-                val ch = input[pos]
-                if (ch == '+' || ch == '-') {
-                    pos++
-                    val rhs = parseTerm() ?: return null
-                    lhs = if (ch == '+') lhs + rhs else lhs - rhs
-                } else break
+            if (++depth > maxDepth) { depth--; return null }
+            try {
+                var lhs = parseTerm() ?: return null
+                while (true) {
+                    skipSpaces()
+                    if (pos >= input.length) break
+                    val ch = input[pos]
+                    if (ch == '+' || ch == '-') {
+                        pos++
+                        val rhs = parseTerm() ?: return null
+                        lhs = if (ch == '+') lhs + rhs else lhs - rhs
+                    } else break
+                }
+                return lhs
+            } finally {
+                depth--
             }
-            return lhs
         }
 
         private fun parseTerm(): Double? {
@@ -259,20 +267,25 @@ object SmartContextDetector {
         }
 
         private fun parseFactor(): Double? {
-            skipSpaces()
-            if (pos >= input.length) return null
-            return when (input[pos]) {
-                '+' -> { pos++; parseFactor() }
-                '-' -> { pos++; parseFactor()?.unaryMinus() }
-                '(' -> {
-                    pos++
-                    val inner = parseExpr() ?: return null
-                    skipSpaces()
-                    if (pos >= input.length || input[pos] != ')') return null
-                    pos++
-                    inner
+            if (++depth > maxDepth) { depth--; return null }
+            try {
+                skipSpaces()
+                if (pos >= input.length) return null
+                return when (input[pos]) {
+                    '+' -> { pos++; parseFactor() }
+                    '-' -> { pos++; parseFactor()?.unaryMinus() }
+                    '(' -> {
+                        pos++
+                        val inner = parseExpr() ?: return null
+                        skipSpaces()
+                        if (pos >= input.length || input[pos] != ')') return null
+                        pos++
+                        inner
+                    }
+                    else -> parseNumber()
                 }
-                else -> parseNumber()
+            } finally {
+                depth--
             }
         }
 

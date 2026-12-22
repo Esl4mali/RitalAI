@@ -26,7 +26,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -39,6 +39,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,7 +83,7 @@ import com.ritalai.app.ui.theme.RitalTheme
  * - Share sheet (`ACTION_SEND`)
  * - Floating edge-peek bubble (`ACTION_BUBBLE_QUICK`, tap or drag-and-drop paragraph capture)
  */
-class ProcessTextActivity : ComponentActivity() {
+open class ProcessTextActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
 
     private data class LaunchPayload(
@@ -89,6 +92,7 @@ class ProcessTextActivity : ComponentActivity() {
         val dragDropMode: Boolean,
         val a11yMissing: Boolean,
         val incomingText: String,
+        val capturedPackage: String?,
         val canReplaceProcessText: Boolean,
         val canReplaceAccessibility: Boolean,
     )
@@ -103,12 +107,13 @@ class ProcessTextActivity : ComponentActivity() {
         val isReadOnly = intent?.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true) ?: true
         val capturedEditable = intent?.getBooleanExtra(EXTRA_CAPTURED_EDITABLE, false) == true
         val capturedExtra = intent?.getStringExtra(EXTRA_CAPTURED_TEXT)?.trim()
+        val capturedPkg = intent?.getStringExtra(EXTRA_CAPTURED_PACKAGE)?.trim()?.ifEmpty { null }
 
         val incomingText = when {
             !capturedExtra.isNullOrEmpty() -> capturedExtra
             intent?.action == Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
             intent?.action == Intent.ACTION_SEND -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-            fromBubble && !dragDropMode -> RitalAccessibilityService.lastSelectedText.value
+            fromBubble && !dragDropMode -> RitalAccessibilityService.freshSelectedText()
             else -> null
         }?.trim().orEmpty()
 
@@ -118,6 +123,7 @@ class ProcessTextActivity : ComponentActivity() {
             dragDropMode = dragDropMode,
             a11yMissing = a11yMissing,
             incomingText = incomingText,
+            capturedPackage = capturedPkg,
             canReplaceProcessText = intent?.action == Intent.ACTION_PROCESS_TEXT && !isReadOnly,
             canReplaceAccessibility = fromBubble && capturedEditable && RitalAccessibilityService.isEnabled(this),
         )
@@ -137,13 +143,17 @@ class ProcessTextActivity : ComponentActivity() {
         setContent {
             val payload = payloadState ?: return@setContent
             val settings by vm.settings.collectAsState()
+            val settingsReady by vm.settingsReady.collectAsState()
             val ui by vm.ui.collectAsState()
             val isSpeaking by vm.isSpeaking.collectAsState()
             val l10n = remember(settings.uiLanguage) { L10n(settings.uiLanguage) }
             val context = LocalContext.current
+            val screenHeightDp = LocalConfiguration.current.screenHeightDp
             var showLangPicker by remember { mutableStateOf(false) }
             var showToneSheet by remember { mutableStateOf(false) }
             var sheetVisible by remember { mutableStateOf(false) }
+            var expandAllTiles by remember(payload.id) { mutableStateOf(payload.fromBubble) }
+            var autoTriggeredId by remember { mutableStateOf(-1L) }
 
             val canReplace = payload.canReplaceProcessText || payload.canReplaceAccessibility
 
@@ -151,10 +161,18 @@ class ProcessTextActivity : ComponentActivity() {
                 sheetVisible = true
                 if (payload.incomingText.isNotEmpty()) {
                     vm.setInputText(payload.incomingText)
-                    vm.runAction(WritingAction.TRANSLATE)
                 } else {
                     vm.clearWorkspace()
                     vm.setLanguageStripVisible(true)
+                }
+            }
+
+            // Wait for DataStore first emission before auto-translating so user's engine & target language are honored.
+            LaunchedEffect(payload.id, settingsReady) {
+                if (settingsReady && payload.incomingText.isNotEmpty() && autoTriggeredId != payload.id) {
+                    autoTriggeredId = payload.id
+                    vm.setInputText(payload.incomingText)
+                    vm.runAction(WritingAction.TRANSLATE)
                 }
             }
 
@@ -164,7 +182,6 @@ class ProcessTextActivity : ComponentActivity() {
                     modifier = Modifier
                         .fillMaxSize()
                         .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .imePadding()
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -181,6 +198,7 @@ class ProcessTextActivity : ComponentActivity() {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(max = (screenHeightDp * 0.82f).dp)
                                 .padding(horizontal = 12.dp, vertical = 14.dp)
                                 .clip(RoundedCornerShape(24.dp))
                                 .background(colors.surface.copy(alpha = 0.96f))
@@ -307,8 +325,10 @@ class ProcessTextActivity : ComponentActivity() {
                                 onOpenFullPicker = { showLangPicker = true },
                             )
 
+                            val allVisible = settings.visibleServices()
+                            val shownServices = allVisible.take(if (expandAllTiles) 10 else 5)
                             ServiceTileGrid(
-                                actions = settings.visibleServices().take(if (payload.fromBubble) 10 else 5),
+                                actions = shownServices,
                                 activeAction = ui.activeAction,
                                 customTitles = settings.customServiceTitles,
                                 l10n = l10n,
@@ -326,6 +346,24 @@ class ProcessTextActivity : ComponentActivity() {
                                     }
                                 },
                             )
+                            if (!payload.fromBubble && allVisible.size > 5) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { expandAllTiles = !expandAllTiles }
+                                        .padding(vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = if (expandAllTiles) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
 
                             if (ui.isLoading || ui.outputText.isNotEmpty() || ui.errorMessage != null) {
                                 ResultCard(
@@ -351,14 +389,18 @@ class ProcessTextActivity : ComponentActivity() {
                                                 val result = Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, ui.outputText)
                                                 setResult(Activity.RESULT_OK, result)
                                             } else if (payload.canReplaceAccessibility) {
-                                                RitalAccessibilityService.replaceFocusedText(ui.outputText)
+                                                RitalAccessibilityService.schedulePendingReplace(
+                                                    originalText = payload.incomingText,
+                                                    replacementText = ui.outputText,
+                                                    targetPackage = payload.capturedPackage,
+                                                )
                                             }
                                             finish()
                                         }
                                     } else null,
                                     onShare = { SystemHelpers.shareText(context, ui.outputText) },
                                     onToggleSpeak = { vm.toggleSpeak(ui.outputText) },
-                                    onRetry = { vm.runAction(ui.activeAction ?: WritingAction.TRANSLATE, tone = ui.activeTone) },
+                                    onRetry = vm::retryLast,
                                     onStop = vm::cancelActive,
                                     onOpenExternal = { SystemHelpers.openUrl(context, it) },
                                 )
@@ -450,6 +492,7 @@ class ProcessTextActivity : ComponentActivity() {
         const val EXTRA_DRAG_DROP_MODE = "extra_drag_drop_mode"
         const val EXTRA_CAPTURED_TEXT = "extra_captured_text"
         const val EXTRA_CAPTURED_EDITABLE = "extra_captured_editable"
+        const val EXTRA_CAPTURED_PACKAGE = "extra_captured_package"
         const val EXTRA_A11Y_MISSING = "extra_a11y_missing"
     }
 }

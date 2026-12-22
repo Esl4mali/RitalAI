@@ -66,7 +66,7 @@ object ModelCatalogService {
                 val out = mutableListOf<ModelInfo>()
                 for (i in 0 until models.length()) {
                     val item = models.optJSONObject(i) ?: continue
-                    val rawName = item.optString("name", "")
+                    val rawName = item.optStringOrEmpty("name")
                     if (rawName.isEmpty()) continue
                     val id = rawName.removePrefix("models/")
                     val lower = id.lowercase()
@@ -75,12 +75,12 @@ object ModelCatalogService {
                     if (methods != null) {
                         var hasGenerate = false
                         for (j in 0 until methods.length()) {
-                            if (methods.optString(j) == "generateContent") hasGenerate = true
+                            if (methods.optStringOrEmpty(j) == "generateContent") hasGenerate = true
                         }
                         if (!hasGenerate) continue
                     }
                     if (seen.add(id)) {
-                        val display = item.optString("displayName", "").ifBlank { id }
+                        val display = item.optStringOrEmpty("displayName").ifBlank { id }
                         out.add(ModelInfo(id = id, displayName = display))
                     }
                 }
@@ -96,9 +96,9 @@ object ModelCatalogService {
                 buildList {
                     for (i in 0 until list.length()) {
                         val item = list.optJSONObject(i) ?: continue
-                        val id = item.optString("id", "")
+                        val id = item.optStringOrEmpty("id")
                         if (id.isNotEmpty() && seen.add(id)) {
-                            add(ModelInfo(id, item.optString("display_name", "").ifBlank { id }))
+                            add(ModelInfo(id, item.optStringOrEmpty("display_name").ifBlank { id }))
                         }
                     }
                 }
@@ -114,7 +114,7 @@ object ModelCatalogService {
                 val rows = mutableListOf<Pair<ModelInfo, Long>>()
                 for (i in 0 until list.length()) {
                     val item = list.optJSONObject(i) ?: continue
-                    val id = item.optString("id", "")
+                    val id = item.optStringOrEmpty("id")
                     if (id.isEmpty()) continue
                     val lower = id.lowercase()
                     val isChat = lower.startsWith("gpt-") || lower.startsWith("chatgpt-") ||
@@ -139,7 +139,7 @@ object ModelCatalogService {
                     val rows = mutableListOf<Pair<ModelInfo, Long>>()
                     for (i in 0 until list.length()) {
                         val item = list.optJSONObject(i) ?: continue
-                        val id = item.optString("id", "")
+                        val id = item.optStringOrEmpty("id")
                         if (id.isEmpty()) continue
                         if (provider == AIProvider.OPENROUTER) {
                             val lower = id.lowercase()
@@ -147,7 +147,7 @@ object ModelCatalogService {
                             if (openRouterExcluded.any { lower.contains(it) }) continue
                         }
                         if (seen.add(id)) {
-                            val name = item.optString("name", "").ifBlank { id }
+                            val name = item.optStringOrEmpty("name").ifBlank { id }
                             rows.add(ModelInfo(id, name) to item.optLong("created", 0L))
                         }
                     }
@@ -161,7 +161,7 @@ object ModelCatalogService {
                 val seen = mutableSetOf<String>()
                 buildList {
                     for (i in 0 until ollamaModels.length()) {
-                        val name = ollamaModels.optJSONObject(i)?.optString("name", "").orEmpty()
+                        val name = ollamaModels.optJSONObject(i)?.optStringOrEmpty("name").orEmpty()
                         if (name.isNotEmpty() && seen.add(name)) add(ModelInfo(name, name))
                     }
                 }

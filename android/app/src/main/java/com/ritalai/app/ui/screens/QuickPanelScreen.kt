@@ -371,10 +371,7 @@ fun QuickPanelScreen(
                 onReplace = null,
                 onShare = { SystemHelpers.shareText(context, ui.outputText) },
                 onToggleSpeak = { vm.toggleSpeak(ui.outputText) },
-                onRetry = {
-                    val act = ui.activeAction ?: WritingAction.TRANSLATE
-                    vm.runAction(act, tone = ui.activeTone)
-                },
+                onRetry = vm::retryLast,
                 onStop = vm::cancelActive,
                 onOpenExternal = { SystemHelpers.openUrl(context, it) },
             )

@@ -50,6 +50,9 @@ public struct QuickPanelView: View {
     private var l10n: L10n { settings.l10n }
     private var themePrimary: Color { settings.resolvedPrimaryColor }
     private var themeSecondary: Color { settings.resolvedSecondaryColor }
+    #if canImport(Translation)
+    @State private var appleTranslationConfig: Any? = nil
+    #endif
 
     private var isCompactActive: Bool {
         state.isCompactMode && !state.showHistory && state.capturedImage == nil
@@ -80,6 +83,8 @@ public struct QuickPanelView: View {
                         onRunWikipedia: onRunWikipedia,
                         onShowSmartCard: onShowSmartCard,
                         onRunExternalExtension: onRunExternalExtension,
+                        onRunCustomPrompt: onRunCustomPrompt,
+                        onCircleToSearch: onCircleToSearch,
                         onSwitchScope: onSwitchScope,
                         onToggleSpeak: onToggleSpeak,
                         onRequestAccessibility: onRequestAccessibility,
@@ -106,31 +111,45 @@ public struct QuickPanelView: View {
     private func appleTranslationHost<Content: View>(_ content: Content) -> some View {
         #if canImport(Translation)
         if #available(macOS 15.0, *) {
-            let appleConfig: TranslationSession.Configuration? = {
-                guard state.appleTranslationRequestID != nil,
-                      let src = state.pendingAppleSourceCode,
-                      let dst = state.pendingAppleTargetCode else {
-                    return nil
-                }
-                return TranslationSession.Configuration(
-                    source: Locale.Language(identifier: src),
-                    target: Locale.Language(identifier: dst)
-                )
-            }()
-            content.translationTask(appleConfig) { session in
-                let input = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !input.isEmpty else { return }
-                do {
-                    let response = try await session.translate(input)
-                    await MainActor.run {
-                        onCompleteAppleTranslation(.success(response.targetText))
+            content
+                .onChange(of: state.appleTranslationRequestID) { _, newID in
+                    guard newID != nil,
+                          let src = state.pendingAppleSourceCode,
+                          let dst = state.pendingAppleTargetCode else {
+                        appleTranslationConfig = nil
+                        return
                     }
-                } catch {
-                    await MainActor.run {
-                        onCompleteAppleTranslation(.failure(error))
+                    appleTranslationConfig = TranslationSession.Configuration(
+                        source: Locale.Language(identifier: src),
+                        target: Locale.Language(identifier: dst)
+                    )
+                }
+                .translationTask(appleTranslationConfig as? TranslationSession.Configuration) { session in
+                    let input = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !input.isEmpty else {
+                        await MainActor.run {
+                            appleTranslationConfig = nil
+                            onCompleteAppleTranslation(.failure(NSError(
+                                domain: "RitalAI.AppleTranslation",
+                                code: -1,
+                                userInfo: [NSLocalizedDescriptionKey: l10n.selectedTextPlaceholder]
+                            )))
+                        }
+                        return
+                    }
+                    do {
+                        let response = try await session.translate(input)
+                        await MainActor.run {
+                            appleTranslationConfig = nil
+                            onCompleteAppleTranslation(.success(response.targetText))
+                        }
+                    } catch {
+                        await MainActor.run {
+                            appleTranslationConfig = nil
+                            onCompleteAppleTranslation(.failure(error))
+                        }
                     }
                 }
-            }
         } else {
             content
         }
@@ -581,7 +600,7 @@ public struct QuickPanelView: View {
                     if state.showTonePicker {
                         tonePickerStrip
                     }
-                    if state.showLanguagePicker {
+                    if state.showLanguagePicker && !(state.lastActionWasTranslate && (state.isStreaming || !state.outputText.isEmpty)) {
                         languagePickerStrip
                     }
                     outputSection

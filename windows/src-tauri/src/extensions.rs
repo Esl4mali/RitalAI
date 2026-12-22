@@ -3,6 +3,20 @@ use crate::models::{
     SmartContextDetection, SmartContextKind,
 };
 use crate::translate::detect_is_arabic;
+use std::sync::OnceLock;
+
+fn ext_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(12))
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
 
 pub fn detect_smart_context(text: &str) -> Option<SmartContextDetection> {
     let trimmed = text.trim();
@@ -133,6 +147,9 @@ fn detect_currency(text: &str) -> Option<SmartContextDetection> {
     };
 
     // Offline reference rates against USD
+    if !amount.is_finite() || amount < 0.0 {
+        return None;
+    }
     let rate_to_usd = match code {
         "USD" => 1.0,
         "EUR" => 1.08,
@@ -200,32 +217,44 @@ fn detect_unit(text: &str) -> Option<SmartContextDetection> {
     })
 }
 
-// Safe recursive-descent arithmetic parser (+ - * / parentheses)
+// Safe recursive-descent arithmetic parser (+ - * / parentheses) with recursion depth cap
 struct MathParser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> MathParser<'a> {
+    const MAX_DEPTH: usize = 40;
+
     fn skip_ws(&mut self) {
         while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
             self.pos += 1;
         }
     }
     fn parse_expr(&mut self) -> Option<f64> {
-        let mut left = self.parse_term()?;
-        loop {
-            self.skip_ws();
-            if self.pos >= self.bytes.len() {
-                break;
-            }
-            match self.bytes[self.pos] {
-                b'+' => { self.pos += 1; left += self.parse_term()?; }
-                b'-' => { self.pos += 1; left -= self.parse_term()?; }
-                _ => break,
-            }
+        self.depth += 1;
+        if self.depth > Self::MAX_DEPTH {
+            self.depth -= 1;
+            return None;
         }
-        Some(left)
+        let res = (|| {
+            let mut left = self.parse_term()?;
+            loop {
+                self.skip_ws();
+                if self.pos >= self.bytes.len() {
+                    break;
+                }
+                match self.bytes[self.pos] {
+                    b'+' => { self.pos += 1; left += self.parse_term()?; }
+                    b'-' => { self.pos += 1; left -= self.parse_term()?; }
+                    _ => break,
+                }
+            }
+            Some(left)
+        })();
+        self.depth -= 1;
+        res
     }
     fn parse_term(&mut self) -> Option<f64> {
         let mut left = self.parse_factor()?;
@@ -248,29 +277,48 @@ impl<'a> MathParser<'a> {
         Some(left)
     }
     fn parse_factor(&mut self) -> Option<f64> {
-        self.skip_ws();
-        if self.pos >= self.bytes.len() { return None; }
-        if self.bytes[self.pos] == b'(' {
-            self.pos += 1;
-            let val = self.parse_expr()?;
-            self.skip_ws();
-            if self.pos < self.bytes.len() && self.bytes[self.pos] == b')' {
-                self.pos += 1;
-                return Some(val);
-            }
+        self.depth += 1;
+        if self.depth > Self::MAX_DEPTH {
+            self.depth -= 1;
             return None;
         }
-        if self.bytes[self.pos] == b'-' {
-            self.pos += 1;
-            return Some(-self.parse_factor()?);
-        }
-        let start = self.pos;
-        while self.pos < self.bytes.len() && (self.bytes[self.pos].is_ascii_digit() || self.bytes[self.pos] == b'.') {
-            self.pos += 1;
-        }
-        if self.pos == start { return None; }
-        std::str::from_utf8(&self.bytes[start..self.pos]).ok()?.parse::<f64>().ok()
+        let res = (|| {
+            self.skip_ws();
+            if self.pos >= self.bytes.len() { return None; }
+            if self.bytes[self.pos] == b'(' {
+                self.pos += 1;
+                let val = self.parse_expr()?;
+                self.skip_ws();
+                if self.pos < self.bytes.len() && self.bytes[self.pos] == b')' {
+                    self.pos += 1;
+                    return Some(val);
+                }
+                return None;
+            }
+            if self.bytes[self.pos] == b'-' {
+                self.pos += 1;
+                return Some(-self.parse_factor()?);
+            }
+            let start = self.pos;
+            while self.pos < self.bytes.len() && (self.bytes[self.pos].is_ascii_digit() || self.bytes[self.pos] == b'.') {
+                self.pos += 1;
+            }
+            if self.pos == start { return None; }
+            std::str::from_utf8(&self.bytes[start..self.pos]).ok()?.parse::<f64>().ok()
+        })();
+        self.depth -= 1;
+        res
     }
+}
+
+fn is_date_or_phone_like(s: &str) -> bool {
+    let compact: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.starts_with('-') && compact[1..].chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return true;
+    }
+    let body = compact.strip_prefix('+').unwrap_or(&compact);
+    let parts: Vec<&str> = body.split('-').collect();
+    parts.len() >= 3 && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
 }
 
 pub fn eval_math_expression(expr: &str) -> Option<f64> {
@@ -278,7 +326,10 @@ pub fn eval_math_expression(expr: &str) -> Option<f64> {
     if !trimmed.chars().any(|c| matches!(c, '+' | '-' | '*' | '/')) {
         return None;
     }
-    let mut parser = MathParser { bytes: trimmed.as_bytes(), pos: 0 };
+    if is_date_or_phone_like(&trimmed) {
+        return None;
+    }
+    let mut parser = MathParser { bytes: trimmed.as_bytes(), pos: 0, depth: 0 };
     let val = parser.parse_expr()?;
     parser.skip_ws();
     if parser.pos == parser.bytes.len() && val.is_finite() {
@@ -338,10 +389,7 @@ pub async fn lookup_dictionary(word: &str, glossaries: &[CustomGlossaryEntry]) -
     }
 
     let url = format!("https://api.dictionaryapi.dev/api/v2/entries/en/{}", urlencoding::encode(clean));
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = ext_client()?;
     let json: serde_json::Value = client
         .get(&url)
         .send()
@@ -389,10 +437,7 @@ pub async fn lookup_wikipedia(query: &str) -> Result<DictionaryResult, String> {
     let clean = query.trim();
     let lang = if detect_is_arabic(clean) { "ar" } else { "en" };
     let url = format!("https://{lang}.wikipedia.org/api/rest_v1/page/summary/{}", urlencoding::encode(clean));
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = ext_client()?;
     let json: serde_json::Value = client
         .get(&url)
         .header("User-Agent", "RitalAI/1.0")
@@ -424,11 +469,12 @@ pub async fn lookup_wikipedia(query: &str) -> Result<DictionaryResult, String> {
 }
 
 pub async fn run_json_api_extension(endpoint: &str, json_path: Option<&str>, text: &str) -> Result<String, String> {
-    let url = endpoint.replace("{text}", &urlencoding::encode(text.trim()));
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let trimmed_ep = endpoint.trim();
+    if !(trimmed_ep.starts_with("http://") || trimmed_ep.starts_with("https://")) {
+        return Err("Only http:// and https:// extension URLs are allowed.".into());
+    }
+    let url = trimmed_ep.replace("{text}", &urlencoding::encode(text.trim()));
+    let client = ext_client()?;
     let json: serde_json::Value = client
         .get(&url)
         .send()
@@ -480,5 +526,15 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].term, "ترتيل");
         assert_eq!(entries[1].term, "RitalAI");
+    }
+
+    #[test]
+    fn rejects_deep_math_dates_phones_and_nan_currency() {
+        let deep = format!("{}1{}", "(".repeat(80), ")".repeat(80));
+        assert!(eval_math_expression(&deep).is_none());
+        assert!(eval_math_expression("2026-12-22").is_none());
+        assert!(eval_math_expression("010-1234-5678").is_none());
+        assert!(detect_smart_context("$NaN").is_none());
+        assert!(detect_smart_context("$-50").is_none());
     }
 }

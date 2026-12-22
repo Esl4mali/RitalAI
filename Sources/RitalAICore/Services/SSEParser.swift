@@ -48,7 +48,10 @@ public enum SSEParser {
                let first = candidates.first,
                let content = first["content"] as? [String: Any],
                let parts = content["parts"] as? [[String: Any]] {
-                let text = parts.compactMap { $0["text"] as? String }.joined()
+                let text = parts
+                    .filter { ($0["thought"] as? Bool) != true }
+                    .compactMap { $0["text"] as? String }
+                    .joined()
                 return text.isEmpty ? .ignore : .delta(text)
             }
             return .ignore

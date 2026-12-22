@@ -75,21 +75,21 @@ class UpdateService(
             val obj = JSONObject(raw)
             val tag = obj.getString("tag_name")
             val version = tag.removePrefix("v").removePrefix("V")
-            val title = obj.optString("name", "RitalAI $tag").ifBlank { "RitalAI $tag" }
-            val body = obj.optString("body", "")
-            val htmlUrl = obj.optString("html_url", "https://github.com/$fallbackRepo/releases/latest")
+        val title = obj.optStringOrEmpty("name", "RitalAI $tag").ifBlank { "RitalAI $tag" }
+        val body = obj.optStringOrEmpty("body")
+        val htmlUrl = obj.optStringOrEmpty("html_url", "https://github.com/$fallbackRepo/releases/latest")
 
-            val apkAssets = mutableListOf<Pair<String, String>>()
-            obj.optJSONArray("assets")?.let { assets ->
-                for (i in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(i) ?: continue
-                    val name = asset.optString("name", "")
-                    val url = asset.optString("browser_download_url", "")
-                    if (name.lowercase().endsWith(".apk") && url.isNotEmpty()) {
-                        apkAssets.add(name to url)
-                    }
+        val apkAssets = mutableListOf<Pair<String, String>>()
+        obj.optJSONArray("assets")?.let { assets ->
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optStringOrEmpty("name")
+                val url = asset.optStringOrEmpty("browser_download_url")
+                if (name.lowercase().endsWith(".apk") && url.isNotEmpty()) {
+                    apkAssets.add(name to url)
                 }
             }
+        }
 
             val selected = preferredAbis.firstNotNullOfOrNull { abi ->
                 val target = abi.lowercase()

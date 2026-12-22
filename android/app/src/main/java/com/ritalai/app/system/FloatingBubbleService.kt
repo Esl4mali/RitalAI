@@ -10,6 +10,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -19,6 +20,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -90,7 +92,10 @@ class FloatingBubbleService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        startForegroundSafely()
+        if (!startForegroundSafely()) {
+            stopSelf()
+            return
+        }
         if (!Settings.canDrawOverlays(this)) {
             stopSelf()
             return
@@ -98,6 +103,13 @@ class FloatingBubbleService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         attachBubble()
         observeSettings()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!isDragging) {
+            applyPosition(currentEdge, currentRatio, animated = false)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -112,7 +124,7 @@ class FloatingBubbleService : Service() {
         return START_STICKY
     }
 
-    private fun startForegroundSafely() {
+    private fun startForegroundSafely(): Boolean {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
@@ -138,11 +150,13 @@ class FloatingBubbleService : Service() {
             .addAction(0, getString(R.string.bubble_action_stop), stopIntent)
             .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIF_ID, notification)
-        }
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIF_ID, notification)
+            }
+        }.isSuccess
     }
 
     private fun createNotificationChannel() {
@@ -218,7 +232,13 @@ class FloatingBubbleService : Service() {
             gravity = Gravity.TOP or Gravity.START
             x = edgeXFor(currentEdge, screenW, sizePx)
             y = (screenH * currentRatio).toInt()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
         }
+
+        // Attach HoverHighlightView FIRST so it is always permanently underneath the bubble orb (no Z-order clash / no add-remove churn).
+        attachHighlightOverlay()
 
         val view = RitalBubbleOrbView(this)
         var startX = 0
@@ -226,6 +246,7 @@ class FloatingBubbleService : Service() {
         var touchX = 0f
         var touchY = 0f
         var dragged = false
+        val dropReuseDistPx = dp(18f).toFloat()
 
         view.setOnTouchListener { _, event ->
             val wm = windowManager ?: return@setOnTouchListener false
@@ -265,7 +286,7 @@ class FloatingBubbleService : Service() {
                     if (targeting) {
                         val now = SystemClock.uptimeMillis()
                         val moved = abs(event.rawX - lastHoverX) >= hoverStepPx || abs(event.rawY - lastHoverY) >= hoverStepPx
-                        if (moved && now - lastHoverCheckMs >= 90L) {
+                        if (moved && now - lastHoverCheckMs >= 80L) {
                             lastHoverCheckMs = now
                             lastHoverX = event.rawX
                             lastHoverY = event.rawY
@@ -281,14 +302,20 @@ class FloatingBubbleService : Service() {
                                     )
                                 }
                                 if (isDragging) {
+                                    val changed = found?.text != lastHoveredTarget?.text
                                     lastHoveredTarget = found
-                                    updateHighlight(found?.bounds)
+                                    view.setHasLockedTarget(found != null)
+                                    updateHighlight(found)
+                                    if (found != null && changed) {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    }
                                 }
                             }
                         }
                     } else {
                         hoverJob?.cancel()
                         lastHoveredTarget = null
+                        view.setHasLockedTarget(false)
                         updateHighlight(null)
                     }
                     true
@@ -296,16 +323,23 @@ class FloatingBubbleService : Service() {
 
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
+                    val dropX = event.rawX
+                    val dropY = event.rawY
+                    val cachedHover = lastHoveredTarget
+                    val hoverDist = hypot(dropX - lastHoverX, dropY - lastHoverY)
+
                     isDragging = false
                     hoverJob?.cancel()
                     view.setTargeting(false)
+                    view.setHasLockedTarget(false)
                     view.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
-                    hideHighlight()
+                    updateHighlight(null)
 
                     val (curW, curH) = screenBounds()
                     if (cancelled) {
                         applyPosition(currentEdge, currentRatio, animated = true)
                         scheduleFade()
+                        lastHoveredTarget = null
                         return@setOnTouchListener true
                     }
 
@@ -314,34 +348,56 @@ class FloatingBubbleService : Service() {
                             dragDropMode = false,
                             capturedText = null,
                             capturedEditable = false,
+                            capturedPackage = null,
                             a11yMissing = false,
                         )
                         scheduleFade()
+                        lastHoveredTarget = null
                         return@setOnTouchListener true
                     }
 
-                    val inEdge = SmartParagraphExtractor.isPointInEdgeDockZone(event.rawX, curW.toFloat(), edgeZonePx)
+                    val inEdge = SmartParagraphExtractor.isPointInEdgeDockZone(dropX, curW.toFloat(), edgeZonePx)
                     if (!inEdge && dragToSelectEnabled) {
-                        // Drop over content: smartly capture the paragraph under the finger!
                         val a11yEnabled = RitalAccessibilityService.isEnabled(this)
-                        val dropTarget = if (a11yEnabled) {
-                            RitalAccessibilityService.findTextTargetAtPoint(
-                                screenX = event.rawX.toInt(),
-                                screenY = event.rawY.toInt(),
-                                ignorePackage = packageName,
-                            ) ?: lastHoveredTarget
-                        } else null
-
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        // Smoothly return bubble to its docked edge so it never blocks the popup
+                        // Return bubble immediately to its docked edge so it never blocks the popup
                         applyPosition(currentEdge, currentRatio, animated = true)
 
-                        openQuickPopup(
-                            dragDropMode = true,
-                            capturedText = dropTarget?.text,
-                            capturedEditable = dropTarget?.isEditable ?: false,
-                            a11yMissing = !a11yEnabled,
-                        )
+                        if (!a11yEnabled) {
+                            openQuickPopup(
+                                dragDropMode = true,
+                                capturedText = null,
+                                capturedEditable = false,
+                                capturedPackage = null,
+                                a11yMissing = true,
+                            )
+                        } else if (cachedHover != null && hoverDist <= dropReuseDistPx) {
+                            openQuickPopup(
+                                dragDropMode = true,
+                                capturedText = cachedHover.text,
+                                capturedEditable = cachedHover.isEditable,
+                                capturedPackage = cachedHover.packageName,
+                                a11yMissing = false,
+                            )
+                        } else {
+                            // Perform final drop hit-test off the main thread to avoid UI jank
+                            scope.launch {
+                                val resolved = withContext(Dispatchers.Default) {
+                                    RitalAccessibilityService.findTextTargetAtPoint(
+                                        screenX = dropX.toInt(),
+                                        screenY = dropY.toInt(),
+                                        ignorePackage = packageName,
+                                    )
+                                } ?: cachedHover
+                                openQuickPopup(
+                                    dragDropMode = true,
+                                    capturedText = resolved?.text,
+                                    capturedEditable = resolved?.isEditable ?: false,
+                                    capturedPackage = resolved?.packageName,
+                                    a11yMissing = false,
+                                )
+                            }
+                        }
                     } else {
                         // Dock repositioning: snap smoothly to nearest edge & persist
                         val snapRight = params.x + sizePx / 2 >= curW / 2
@@ -371,35 +427,42 @@ class FloatingBubbleService : Service() {
         scheduleFade()
     }
 
-    private fun updateHighlight(bounds: Rect?) {
+    private fun attachHighlightOverlay() {
         val wm = windowManager ?: return
-        if (bounds == null || bounds.isEmpty) {
-            highlightView?.setTargetRect(null)
-            return
-        }
-        val hv = highlightView ?: HoverHighlightView(this).also { created ->
-            val p = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                PixelFormat.TRANSLUCENT,
-            ).apply {
-                gravity = Gravity.TOP or Gravity.START
-            }
-            if (runCatching { wm.addView(created, p) }.isSuccess) {
-                highlightView = created
-            } else {
-                return
+        if (highlightView != null) return
+        val hv = HoverHighlightView(this).apply { visibility = View.GONE }
+        val p = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             }
         }
-        hv.setTargetRect(bounds)
+        if (runCatching { wm.addView(hv, p) }.isSuccess) {
+            highlightView = hv
+        }
     }
 
-    private fun hideHighlight() {
+    private fun updateHighlight(target: CapturedTextTarget?) {
+        val hv = highlightView ?: return
+        if (target == null || target.bounds.isEmpty) {
+            hv.setTarget(null, null)
+            hv.visibility = View.GONE
+            return
+        }
+        hv.visibility = View.VISIBLE
+        hv.setTarget(target.bounds, target.text)
+    }
+
+    private fun detachHighlightOverlay() {
         val hv = highlightView ?: return
         highlightView = null
         runCatching { windowManager?.removeView(hv) }
@@ -451,20 +514,24 @@ class FloatingBubbleService : Service() {
         dragDropMode: Boolean,
         capturedText: String?,
         capturedEditable: Boolean,
+        capturedPackage: String?,
         a11yMissing: Boolean,
     ) {
-        val intent = Intent(this, ProcessTextActivity::class.java).apply {
+        val intent = Intent(this, BubbleQuickActivity::class.java).apply {
             action = ProcessTextActivity.ACTION_BUBBLE_QUICK
             putExtra(ProcessTextActivity.EXTRA_FROM_BUBBLE, true)
             putExtra(ProcessTextActivity.EXTRA_DRAG_DROP_MODE, dragDropMode)
             putExtra(ProcessTextActivity.EXTRA_CAPTURED_EDITABLE, capturedEditable)
             putExtra(ProcessTextActivity.EXTRA_A11Y_MISSING, a11yMissing)
+            if (!capturedPackage.isNullOrBlank()) {
+                putExtra(ProcessTextActivity.EXTRA_CAPTURED_PACKAGE, capturedPackage)
+            }
             if (!capturedText.isNullOrBlank()) {
                 putExtra(ProcessTextActivity.EXTRA_CAPTURED_TEXT, capturedText)
             }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
-        startActivity(intent)
+        runCatching { startActivity(intent) }
     }
 
     private fun dp(value: Float): Int = TypedValue.applyDimension(
@@ -477,7 +544,7 @@ class FloatingBubbleService : Service() {
         hoverJob?.cancel()
         snapAnimator?.cancel()
         handler.removeCallbacksAndMessages(null)
-        hideHighlight()
+        detachHighlightOverlay()
         bubbleView?.let { v -> runCatching { windowManager?.removeView(v) } }
         bubbleView = null
         scope.cancel()
@@ -485,38 +552,133 @@ class FloatingBubbleService : Service() {
     }
 
     private class HoverHighlightView(context: Context) : View(context) {
-        private var rectF: RectF? = null
-        private val pad = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 5f, resources.displayMetrics)
+        private var currentRect: RectF? = null
+        private var animStartRect: RectF? = null
+        private var animEndRect: RectF? = null
+        private var rectAnimator: ValueAnimator? = null
+        private var previewText: String = ""
+        private val windowOrigin = IntArray(2)
+
+        private val pad = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 6f, resources.displayMetrics)
         private val radius = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 12f, resources.displayMetrics)
+        private val pillPadH = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 10f, resources.displayMetrics)
+        private val pillHeight = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 24f, resources.displayMetrics)
+        private val pillGap = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 7f, resources.displayMetrics)
+
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(42, 34, 211, 238)
+            color = Color.argb(44, 34, 211, 238)
             style = Paint.Style.FILL
         }
         private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(200, 34, 211, 238)
+            color = Color.argb(220, 34, 211, 238)
             style = Paint.Style.STROKE
-            strokeWidth = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1.8f, resources.displayMetrics)
+            strokeWidth = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 2f, resources.displayMetrics)
+        }
+        private val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(232, 12, 18, 30)
+            style = Paint.Style.FILL
+        }
+        private val pillBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(175, 34, 211, 238)
+            style = Paint.Style.STROKE
+            strokeWidth = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1f, resources.displayMetrics)
+        }
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, resources.displayMetrics)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
 
-        fun setTargetRect(rect: Rect?) {
-            rectF = if (rect == null || rect.isEmpty) null else RectF(
-                rect.left - pad,
-                rect.top - pad,
-                rect.right + pad,
-                rect.bottom + pad,
+        fun setTarget(screenRect: Rect?, text: String?) {
+            if (screenRect == null || screenRect.isEmpty) {
+                rectAnimator?.cancel()
+                currentRect = null
+                previewText = ""
+                invalidate()
+                return
+            }
+
+            // Subtract this overlay window's real screen origin to fix Android 15/16 cutout/statusBar Y offset.
+            getLocationOnScreen(windowOrigin)
+            val ox = windowOrigin[0].toFloat()
+            val oy = windowOrigin[1].toFloat()
+            val targetLocal = RectF(
+                screenRect.left - ox - pad,
+                screenRect.top - oy - pad,
+                screenRect.right - ox + pad,
+                screenRect.bottom - oy + pad,
             )
-            invalidate()
+
+            val cleaned = text.orEmpty().replace('\n', ' ').trim()
+            previewText = if (cleaned.length > 38) cleaned.take(38) + "…" else cleaned
+
+            val prev = currentRect
+            if (prev == null) {
+                currentRect = targetLocal
+                invalidate()
+                return
+            }
+            if (prev == targetLocal) {
+                invalidate()
+                return
+            }
+            animStartRect = RectF(prev)
+            animEndRect = targetLocal
+            rectAnimator?.cancel()
+            rectAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 95L
+                interpolator = DecelerateInterpolator(1.5f)
+                addUpdateListener { anim ->
+                    val t = anim.animatedValue as Float
+                    val s = animStartRect ?: return@addUpdateListener
+                    val e = animEndRect ?: return@addUpdateListener
+                    currentRect = RectF(
+                        s.left + (e.left - s.left) * t,
+                        s.top + (e.top - s.top) * t,
+                        s.right + (e.right - s.right) * t,
+                        s.bottom + (e.bottom - s.bottom) * t,
+                    )
+                    invalidate()
+                }
+                start()
+            }
         }
 
         override fun onDraw(canvas: Canvas) {
-            val r = rectF ?: return
+            val r = currentRect ?: return
             canvas.drawRoundRect(r, radius, radius, fillPaint)
             canvas.drawRoundRect(r, radius, radius, strokePaint)
+
+            if (previewText.isNotEmpty()) {
+                val tw = textPaint.measureText(previewText)
+                val maxW = (width - pad * 4).coerceAtLeast(100f)
+                val pillW = (tw + pillPadH * 2).coerceAtMost(maxW)
+                val pillX = r.left.coerceIn(pad * 2, (width - pillW - pad * 2).coerceAtLeast(pad * 2))
+                val pillY = if (r.top - pillHeight - pillGap > pad * 3) {
+                    r.top - pillHeight - pillGap
+                } else {
+                    r.bottom + pillGap
+                }
+                val pillRect = RectF(pillX, pillY, pillX + pillW, pillY + pillHeight)
+                canvas.drawRoundRect(pillRect, pillHeight / 2f, pillHeight / 2f, pillBgPaint)
+                canvas.drawRoundRect(pillRect, pillHeight / 2f, pillHeight / 2f, pillBorderPaint)
+                val baseline = pillRect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.save()
+                canvas.clipRect(pillRect.left + pillPadH, pillRect.top, pillRect.right - pillPadH, pillRect.bottom)
+                canvas.drawText(previewText, pillRect.left + pillPadH, baseline, textPaint)
+                canvas.restore()
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            rectAnimator?.cancel()
+            super.onDetachedFromWindow()
         }
     }
 
     private class RitalBubbleOrbView(context: Context) : View(context) {
         private var isTargeting: Boolean = false
+        private var hasLockedTarget: Boolean = false
 
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -553,6 +715,13 @@ class FloatingBubbleService : Service() {
             }
         }
 
+        fun setHasLockedTarget(locked: Boolean) {
+            if (hasLockedTarget != locked) {
+                hasLockedTarget = locked
+                invalidate()
+            }
+        }
+
         override fun onDraw(canvas: Canvas) {
             val w = width.toFloat()
             val h = height.toFloat()
@@ -561,12 +730,14 @@ class FloatingBubbleService : Service() {
             val r = minOf(w, h) / 2f - 4f
 
             if (isTargeting) {
-                // Sleek crosshair targeting ring while dragging over text
+                val activeColor = if (hasLockedTarget) Color.rgb(16, 185, 129) else Color.rgb(34, 211, 238)
+                crosshairPaint.color = activeColor
+                sparkPaint.color = activeColor
                 bgPaint.shader = null
-                bgPaint.color = Color.argb(165, 12, 18, 30)
+                bgPaint.color = if (hasLockedTarget) Color.argb(195, 10, 28, 24) else Color.argb(165, 12, 18, 30)
                 canvas.drawCircle(cx, cy, r, bgPaint)
                 canvas.drawCircle(cx, cy, r * 0.88f, crosshairPaint)
-                canvas.drawCircle(cx, cy, r * 0.20f, sparkPaint)
+                canvas.drawCircle(cx, cy, r * 0.22f, sparkPaint)
                 val gap = r * 0.42f
                 val tip = r * 0.96f
                 canvas.drawLine(cx - tip, cy, cx - gap, cy, crosshairPaint)
@@ -575,6 +746,8 @@ class FloatingBubbleService : Service() {
                 canvas.drawLine(cx, cy + gap, cx, cy + tip, crosshairPaint)
                 return
             }
+
+            sparkPaint.color = Color.rgb(34, 211, 238)
 
             bgPaint.shader = LinearGradient(
                 0f, 0f, w, h,
@@ -619,10 +792,13 @@ class FloatingBubbleService : Service() {
         const val NOTIF_ID = 4102
         const val ACTION_STOP = "com.ritalai.app.action.STOP_BUBBLE"
 
-        fun start(context: Context) {
-            if (!Settings.canDrawOverlays(context)) return
+        fun start(context: Context): Boolean {
+            if (!Settings.canDrawOverlays(context)) return false
             val intent = Intent(context, FloatingBubbleService::class.java)
-            context.startForegroundService(intent)
+            return runCatching {
+                context.startForegroundService(intent)
+                true
+            }.getOrDefault(false)
         }
 
         fun stop(context: Context) {

@@ -39,19 +39,29 @@ impl SettingsManager {
         }
     }
 
+    fn atomic_write(path: &PathBuf, contents: &str) -> Result<(), String> {
+        let tmp = path.with_extension("tmp");
+        fs::write(&tmp, contents).map_err(|e| e.to_string())?;
+        if fs::rename(&tmp, path).is_err() {
+            fs::write(path, contents).map_err(|e| e.to_string())?;
+            let _ = fs::remove_file(&tmp);
+        }
+        Ok(())
+    }
+
     pub fn get_settings(&self) -> AppSettings {
-        self.settings.lock().unwrap().clone()
+        self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn save_settings(&self, next: AppSettings) -> Result<(), String> {
         let json = serde_json::to_string_pretty(&next).map_err(|e| e.to_string())?;
-        fs::write(&self.settings_path, json).map_err(|e| e.to_string())?;
-        *self.settings.lock().unwrap() = next;
+        Self::atomic_write(&self.settings_path, &json)?;
+        *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = next;
         Ok(())
     }
 
     pub fn get_history(&self) -> Vec<HistoryItem> {
-        self.history.lock().unwrap().clone()
+        self.history.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn add_history(&self, action_title: String, input_text: String, output_text: String) -> Result<(), String> {
@@ -67,20 +77,22 @@ impl SettingsManager {
             output_text: clean_out,
             created_at: chrono::Utc::now().to_rfc3339(),
         };
-        let mut guard = self.history.lock().unwrap();
-        guard.insert(0, item);
-        if guard.len() > 30 {
-            guard.truncate(30);
-        }
-        let json = serde_json::to_string_pretty(&*guard).map_err(|e| e.to_string())?;
-        fs::write(&self.history_path, json).map_err(|e| e.to_string())?;
+        let json = {
+            let mut guard = self.history.lock().unwrap_or_else(|e| e.into_inner());
+            guard.insert(0, item);
+            if guard.len() > 30 {
+                guard.truncate(30);
+            }
+            serde_json::to_string_pretty(&*guard).map_err(|e| e.to_string())?
+        };
+        Self::atomic_write(&self.history_path, &json)?;
         Ok(())
     }
 
     pub fn clear_history(&self) -> Result<(), String> {
-        let mut guard = self.history.lock().unwrap();
+        let mut guard = self.history.lock().unwrap_or_else(|e| e.into_inner());
         guard.clear();
-        fs::write(&self.history_path, "[]").map_err(|e| e.to_string())?;
+        Self::atomic_write(&self.history_path, "[]")?;
         Ok(())
     }
 
@@ -94,7 +106,7 @@ impl SettingsManager {
         }
         self.fallback_keys
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(account)
             .cloned()
             .unwrap_or_default()
@@ -102,19 +114,29 @@ impl SettingsManager {
 
     pub fn save_api_key(&self, account: &str, key: &str) -> Result<(), String> {
         let trimmed = key.trim();
-        if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, account) {
+        let keyring_res = keyring::Entry::new(KEYRING_SERVICE, account).and_then(|entry| {
             if trimmed.is_empty() {
                 let _ = entry.delete_credential();
-            } else if entry.set_password(trimmed).is_ok() {
-                return Ok(());
+                Ok(())
+            } else {
+                entry.set_password(trimmed)
+            }
+        });
+        match keyring_res {
+            Ok(()) => {
+                self.fallback_keys.lock().unwrap_or_else(|e| e.into_inner()).remove(account);
+                Ok(())
+            }
+            Err(err) => {
+                let mut fallback = self.fallback_keys.lock().unwrap_or_else(|e| e.into_inner());
+                if trimmed.is_empty() {
+                    fallback.remove(account);
+                    Ok(())
+                } else {
+                    fallback.insert(account.to_string(), trimmed.to_string());
+                    Err(format!("Saved in memory for this session only (OS Credential Manager unavailable): {err}"))
+                }
             }
         }
-        let mut fallback = self.fallback_keys.lock().unwrap();
-        if trimmed.is_empty() {
-            fallback.remove(account);
-        } else {
-            fallback.insert(account.to_string(), trimmed.to_string());
-        }
-        Ok(())
     }
 }

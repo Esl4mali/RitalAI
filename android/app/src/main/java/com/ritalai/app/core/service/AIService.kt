@@ -8,12 +8,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.cancellation.CancellationException
 
 class AIServiceException(message: String) : Exception(message)
@@ -21,12 +23,10 @@ class AIServiceException(message: String) : Exception(message)
 class AIService(
     private val client: OkHttpClient = defaultClient(),
 ) {
-    @Volatile
-    private var activeCall: Call? = null
+    private val activeCall = AtomicReference<Call?>(null)
 
     fun cancelCurrent() {
-        activeCall?.cancel()
-        activeCall = null
+        activeCall.getAndSet(null)?.cancel()
     }
 
     fun stream(
@@ -83,7 +83,10 @@ class AIService(
         )
 
         val call = client.newCall(request)
-        activeCall = call
+        activeCall.set(call)
+        val completionHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+            if (cause != null) call.cancel()
+        }
         try {
             call.execute().use { response ->
                 val body = response.body ?: throw AIServiceException("Empty response body.")
@@ -109,7 +112,8 @@ class AIService(
             if (call.isCanceled()) throw CancellationException("Request cancelled")
             throw e
         } finally {
-            if (activeCall === call) activeCall = null
+            completionHandle.dispose()
+            activeCall.compareAndSet(call, null)
             call.cancel()
         }
     }
@@ -123,33 +127,44 @@ class AIService(
         apiKey: String,
         baseURL: String,
     ): String = withContext(Dispatchers.IO) {
-        val request = AIRequestBuilder.makeStreamingRequest(
-            provider = provider,
-            model = model,
-            apiKey = apiKey,
-            baseURL = baseURL,
-            systemPrompt = "Reply with OK.",
-            messages = listOf(ChatMessage(role = ChatMessage.Role.USER, text = "Ping")),
-            stream = false,
-            isFastTask = false,
-        )
+        val request = try {
+            AIRequestBuilder.makeStreamingRequest(
+                provider = provider,
+                model = model,
+                apiKey = apiKey,
+                baseURL = baseURL,
+                systemPrompt = "Reply with OK.",
+                messages = listOf(ChatMessage(role = ChatMessage.Role.USER, text = "Ping")),
+                stream = false,
+                isFastTask = false,
+            )
+        } catch (e: IllegalArgumentException) {
+            throw AIServiceException(e.message ?: "Invalid server URL.")
+        }
 
         val startNanos = System.nanoTime()
-        client.newCall(request).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
-            val elapsedMs = maxOf(1L, (System.nanoTime() - startNanos) / 1_000_000L)
-            if (!response.isSuccessful) {
-                throw AIServiceException(SSEParser.extractErrorMessage(raw, response.code))
+        val call = client.newCall(request)
+        val completionHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+            if (cause != null) call.cancel()
+        }
+        try {
+            call.execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                val elapsedMs = maxOf(1L, (System.nanoTime() - startNanos) / 1_000_000L)
+                if (!response.isSuccessful) {
+                    throw AIServiceException(SSEParser.extractErrorMessage(raw, response.code))
+                }
+                val obj = try {
+                    JSONObject(raw.trim())
+                } catch (_: Exception) {
+                    throw AIServiceException("Unexpected non-JSON response from server.")
+                }
+                val errMsg = obj.optJSONObject("error")?.optStringOrEmpty("message").orEmpty()
+                if (errMsg.isNotBlank()) throw AIServiceException(errMsg)
+                "$model • ${elapsedMs} ms"
             }
-            if (raw.isNotBlank()) {
-                runCatching {
-                    val obj = JSONObject(raw)
-                    val errObj = obj.optJSONObject("error")
-                    val errMsg = errObj?.optString("message").orEmpty()
-                    if (errMsg.isNotBlank()) throw AIServiceException(errMsg)
-                }.onFailure { if (it is AIServiceException) throw it }
-            }
-            "$model • ${elapsedMs} ms"
+        } finally {
+            completionHandle.dispose()
         }
     }
 

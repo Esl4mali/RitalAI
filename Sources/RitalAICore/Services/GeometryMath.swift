@@ -258,8 +258,9 @@ public enum GeometryMath {
         let s = CGFloat(min(max(scale, 0.75), 1.35))
         let width = round(436.0 * s)
         let bannerH: CGFloat = hasBanner ? 30.0 : 0.0
-        let height = round(184.0 * s) + bannerH
-        return CGSize(width: max(360.0, width), height: max(156.0, height))
+        // Matches 2 * (66*s) + 8*s gap + 20*s tray padding + 20 outer padding cleanly at all scales
+        let height = round(184.0 * s) + 20.0 + bannerH
+        return CGSize(width: max(336.0, width), height: max(158.0, height))
     }
 
     public static func radialMoreToolsCardSize(
@@ -267,8 +268,8 @@ public enum GeometryMath {
         hasExternalExtensions: Bool
     ) -> CGSize {
         let extraStrip: CGFloat = (hasCustomPrompts || hasExternalExtensions) ? 42.0 : 0.0
-        // 444x284 sleek 5-column dark tile card (including outer shadow margins)
-        return CGSize(width: 444.0, height: 284.0 + extraStrip)
+        // 444x224 sleek 5-column dark tile card sized for deduplicated tools + outer margins
+        return CGSize(width: 444.0, height: 224.0 + extraStrip)
     }
 
     public static func anchorRadialMenuCentered(

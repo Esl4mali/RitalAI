@@ -3,10 +3,14 @@ package com.ritalai.app.data
 import android.content.Context
 import com.ritalai.app.core.model.CustomGlossaryEntry
 import com.ritalai.app.core.model.ExternalExtension
+import com.ritalai.app.core.service.optStringOrEmpty
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -15,12 +19,20 @@ import java.io.File
 class GlossaryAndExtensionStore(context: Context) {
     private val glossaryFile = File(context.filesDir, "custom_glossary.json")
     private val extensionFile = File(context.filesDir, "external_extensions.json")
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val _glossaries = MutableStateFlow(loadGlossaries())
+    private val _glossaries = MutableStateFlow<List<CustomGlossaryEntry>>(emptyList())
     val glossaries: StateFlow<List<CustomGlossaryEntry>> = _glossaries.asStateFlow()
 
-    private val _extensions = MutableStateFlow(loadExtensions())
+    private val _extensions = MutableStateFlow(ExternalExtension.curatedDefaults)
     val extensions: StateFlow<List<ExternalExtension>> = _extensions.asStateFlow()
+
+    init {
+        ioScope.launch {
+            _glossaries.value = loadGlossaries()
+            _extensions.value = loadExtensions()
+        }
+    }
 
     private fun loadGlossaries(): List<CustomGlossaryEntry> {
         return try {
@@ -29,16 +41,16 @@ class GlossaryAndExtensionStore(context: Context) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
-                    val term = o.optString("term", "").trim()
-                    val def = o.optString("definition", "").trim()
+                    val term = o.optStringOrEmpty("term").trim()
+                    val def = o.optStringOrEmpty("definition").trim()
                     if (term.isEmpty() || def.isEmpty()) continue
                     add(
                         CustomGlossaryEntry(
-                            id = o.optString("id").ifEmpty { java.util.UUID.randomUUID().toString() },
+                            id = o.optStringOrEmpty("id").ifEmpty { java.util.UUID.randomUUID().toString() },
                             term = term,
                             definition = def,
-                            category = o.optString("category", "").ifEmpty { null },
-                            example = o.optString("example", "").ifEmpty { null },
+                            category = o.optStringOrEmpty("category").ifEmpty { null },
+                            example = o.optStringOrEmpty("example").ifEmpty { null },
                         )
                     )
                 }
@@ -55,17 +67,17 @@ class GlossaryAndExtensionStore(context: Context) {
             val parsed = buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
-                    val name = o.optString("name", "").trim()
-                    val endpoint = o.optString("endpoint", "").trim()
+                    val name = o.optStringOrEmpty("name").trim()
+                    val endpoint = o.optStringOrEmpty("endpoint").trim()
                     if (name.isEmpty() || endpoint.isEmpty()) continue
                     add(
                         ExternalExtension(
-                            id = o.optString("id").ifEmpty { java.util.UUID.randomUUID().toString() },
+                            id = o.optStringOrEmpty("id").ifEmpty { java.util.UUID.randomUUID().toString() },
                             name = name,
-                            subtitle = o.optString("subtitle", ""),
-                            kind = ExternalExtension.Kind.fromRaw(o.optString("kind")),
+                            subtitle = o.optStringOrEmpty("subtitle"),
+                            kind = ExternalExtension.Kind.fromRaw(o.optStringOrEmpty("kind")),
                             endpoint = endpoint,
-                            jsonResponsePath = o.optString("jsonResponsePath", "").ifEmpty { null },
+                            jsonResponsePath = o.optStringOrEmpty("jsonResponsePath").ifEmpty { null },
                             isEnabled = o.optBoolean("isEnabled", true),
                         )
                     )
@@ -128,16 +140,16 @@ class GlossaryAndExtensionStore(context: Context) {
 
     fun parseExtensionFile(rawJson: String): ExternalExtension? = try {
         val o = JSONObject(rawJson.trim())
-        val name = o.optString("name", "").trim()
-        val endpoint = o.optString("endpoint", "").trim()
+        val name = o.optStringOrEmpty("name").trim()
+        val endpoint = o.optStringOrEmpty("endpoint").trim()
         if (name.isEmpty() || endpoint.isEmpty()) null
         else ExternalExtension(
-            id = o.optString("id").ifEmpty { java.util.UUID.randomUUID().toString() },
+            id = o.optStringOrEmpty("id").ifEmpty { java.util.UUID.randomUUID().toString() },
             name = name,
-            subtitle = o.optString("subtitle", ""),
-            kind = ExternalExtension.Kind.fromRaw(o.optString("kind")),
+            subtitle = o.optStringOrEmpty("subtitle"),
+            kind = ExternalExtension.Kind.fromRaw(o.optStringOrEmpty("kind")),
             endpoint = endpoint,
-            jsonResponsePath = o.optString("jsonResponsePath", "").ifEmpty { null },
+            jsonResponsePath = o.optStringOrEmpty("jsonResponsePath").ifEmpty { null },
             isEnabled = o.optBoolean("isEnabled", true),
         )
     } catch (_: Exception) {
@@ -156,7 +168,7 @@ class GlossaryAndExtensionStore(context: Context) {
                     .put("example", e.example ?: "")
             )
         }
-        glossaryFile.writeText(arr.toString())
+        writeAtomically(glossaryFile, arr.toString())
     }
 
     private suspend fun saveExtensions(list: List<ExternalExtension>) = withContext(Dispatchers.IO) {
@@ -173,6 +185,15 @@ class GlossaryAndExtensionStore(context: Context) {
                     .put("isEnabled", ext.isEnabled)
             )
         }
-        extensionFile.writeText(arr.toString())
+        writeAtomically(extensionFile, arr.toString())
+    }
+
+    private fun writeAtomically(target: File, content: String) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeText(content)
+        if (!tmp.renameTo(target)) {
+            target.writeText(content)
+            tmp.delete()
+        }
     }
 }

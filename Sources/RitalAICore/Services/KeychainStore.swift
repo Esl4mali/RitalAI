@@ -93,14 +93,21 @@ public enum KeychainStore {
         var map = loadFallbackMap()
         map.removeValue(forKey: provider.rawValue)
         saveFallbackMap(map)
+        removeFromLegacyFallbackMaps(key: provider.rawValue)
 
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account(for: provider)
-        ]
-        let status = SecItemDelete(query as CFDictionary)
-        return status == errSecSuccess || status == errSecItemNotFound
+        var ok = true
+        for svc in [service] + legacyServices {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: svc,
+                kSecAttrAccount as String: account(for: provider)
+            ]
+            let status = SecItemDelete(query as CFDictionary)
+            if status != errSecSuccess && status != errSecItemNotFound {
+                ok = false
+            }
+        }
+        return ok
     }
 
     public static func loadProfileKey(id: UUID) -> String {
@@ -160,14 +167,31 @@ public enum KeychainStore {
         var map = loadFallbackMap()
         map.removeValue(forKey: acct)
         saveFallbackMap(map)
+        removeFromLegacyFallbackMaps(key: acct)
 
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: acct
-        ]
-        let status = SecItemDelete(query as CFDictionary)
-        return status == errSecSuccess || status == errSecItemNotFound
+        var ok = true
+        for svc in [service] + legacyServices {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: svc,
+                kSecAttrAccount as String: acct
+            ]
+            let status = SecItemDelete(query as CFDictionary)
+            if status != errSecSuccess && status != errSecItemNotFound {
+                ok = false
+            }
+        }
+        return ok
+    }
+
+    private static func removeFromLegacyFallbackMaps(key: String) {
+        let fm = FileManager.default
+        for url in legacyFallbackFileURLs where fm.fileExists(atPath: url.path) {
+            var map = loadFallbackMap(from: url)
+            if map.removeValue(forKey: key) != nil {
+                writePrivateJSON(map, to: url)
+            }
+        }
     }
 
     private static func loadFallbackMap(from url: URL? = nil) -> [String: String] {
@@ -180,9 +204,19 @@ public enum KeychainStore {
     }
 
     private static func saveFallbackMap(_ map: [String: String]) {
-        let url = fallbackFileURL
+        writePrivateJSON(map, to: fallbackFileURL)
+    }
+
+    private static func writePrivateJSON(_ map: [String: String], to url: URL) {
         guard let data = try? JSONEncoder().encode(map) else { return }
-        try? data.write(to: url, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        let fm = FileManager.default
+        let tmp = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+        fm.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: 0o600])
+        if fm.fileExists(atPath: url.path) {
+            _ = try? fm.replaceItemAt(url, withItemAt: tmp)
+        } else {
+            try? fm.moveItem(at: tmp, to: url)
+        }
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 }

@@ -26,6 +26,7 @@ import {
   buildSystemPrompt,
   cancelAiStream,
   clearHistory,
+  copyToClipboard,
   DEFAULT_SETTINGS,
   getApiKey,
   getHistory,
@@ -58,6 +59,13 @@ export const QuickPanelWindow: React.FC = () => {
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [lastWasTranslate, setLastWasTranslate] = useState(false);
   const activeReqId = useRef<string | null>(null);
+  const streamOutputRef = useRef("");
+  const inputTextRef = useRef("");
+  const lastActionTitleRef = useRef("AI");
+
+  useEffect(() => {
+    inputTextRef.current = inputText;
+  }, [inputText]);
 
   const t = useStrings(settings.uiLanguage);
   const primaryHex = rgbToHex(resolveAccentColors(settings).primary);
@@ -66,6 +74,7 @@ export const QuickPanelWindow: React.FC = () => {
   useEffect(() => {
     getSettings().then((s) => {
       setSettings(s);
+      setActiveTargetLang(s.defaultTranslateTarget || "auto");
       applyThemeToDocument(s);
     });
     getHistory().then(setHistory).catch(() => {});
@@ -81,13 +90,23 @@ export const QuickPanelWindow: React.FC = () => {
         setErrorMsg(null);
       }),
       onEvent<{ requestId: string; chunk: string }>("rital://ai-chunk", ({ requestId, chunk }) => {
-        if (activeReqId.current === requestId) setOutputText((prev) => prev + chunk);
+        if (activeReqId.current === requestId) {
+          streamOutputRef.current += chunk;
+          setOutputText(streamOutputRef.current);
+        }
       }),
       onEvent<{ requestId: string }>("rital://ai-done", ({ requestId }) => {
         if (activeReqId.current === requestId) {
+          const finalOut = streamOutputRef.current.trim();
           setIsStreaming(false);
           activeReqId.current = null;
-          getHistory().then(setHistory).catch(() => {});
+          if (finalOut) {
+            void addHistory(lastActionTitleRef.current, inputTextRef.current, finalOut).then(() =>
+              getHistory().then(setHistory).catch(() => {})
+            );
+          } else {
+            getHistory().then(setHistory).catch(() => {});
+          }
         }
       }),
       onEvent<{ requestId: string; error: string }>("rital://ai-error", ({ requestId, error }) => {
@@ -109,24 +128,31 @@ export const QuickPanelWindow: React.FC = () => {
     };
   }, []);
 
-  const runAction = async (action: WritingAction, customPrompt?: string, langOverride?: TranslationLanguage) => {
+  const runAction = async (
+    action: WritingAction,
+    customPrompt?: string,
+    langOverride?: TranslationLanguage,
+    engineOverride?: TranslationEngine
+  ) => {
     const cleanInput = inputText.trim();
     if (!cleanInput && !customPrompt) return;
     const targetLang = langOverride ?? activeTargetLang ?? settings.defaultTranslateTarget;
+    const effectiveEngine = engineOverride ?? settings.translationEngine;
     if (action === "translate") setActiveTargetLang(targetLang);
+    lastActionTitleRef.current = settings.customServiceTitles?.[action]?.trim() || t.actions[action];
     setErrorMsg(null);
     setOutputText("");
     setShowHistory(false);
     setShowLangPicker(false);
     setLastWasTranslate(action === "translate");
 
-    if (action === "translate" && settings.translationEngine !== "aiModel" && !customPrompt) {
+    if (action === "translate" && effectiveEngine !== "aiModel" && !customPrompt) {
       setIsStreaming(true);
       try {
         const res = await translateFree(
           cleanInput,
           targetLang,
-          settings.translationEngine,
+          effectiveEngine,
           settings.libreTranslateUrl
         );
         setOutputText(res);
@@ -151,6 +177,7 @@ export const QuickPanelWindow: React.FC = () => {
     const serviceOverride = settings.customServicePrompts?.[action]?.trim();
     const reqId = crypto.randomUUID();
     activeReqId.current = reqId;
+    streamOutputRef.current = "";
     setIsStreaming(true);
 
     try {
@@ -174,7 +201,7 @@ export const QuickPanelWindow: React.FC = () => {
     const updated = { ...settings, translationEngine: engine };
     setSettings(updated);
     await saveSettings(updated);
-    if (inputText.trim()) await runAction("translate");
+    if (inputText.trim()) await runAction("translate", undefined, undefined, engine);
   };
 
   const activeProfile = settings.savedModels.find((m) => m.id === settings.activeSavedModelId);
@@ -423,7 +450,7 @@ export const QuickPanelWindow: React.FC = () => {
                     type="button"
                     onClick={async () => {
                       if (!outputText) return;
-                      await navigator.clipboard.writeText(outputText);
+                      await copyToClipboard(outputText);
                       setCopied(true);
                       setTimeout(() => setCopied(false), 1400);
                     }}
@@ -461,7 +488,12 @@ export const QuickPanelWindow: React.FC = () => {
                   {isStreaming && (
                     <button
                       type="button"
-                      onClick={() => activeReqId.current && cancelAiStream(activeReqId.current)}
+                      onClick={() => {
+                        const id = activeReqId.current;
+                        activeReqId.current = null;
+                        setIsStreaming(false);
+                        if (id) void cancelAiStream(id);
+                      }}
                       className="w-7 h-7 rounded-lg obsidian-card flex items-center justify-center cursor-pointer text-rose-400"
                     >
                       <Square size={12} />

@@ -15,7 +15,13 @@ import kotlin.coroutines.resumeWithException
 class MlKitTranslationService {
     private val modelManager = RemoteModelManager.getInstance()
 
-    fun mlKitCode(lang: TranslationLanguage): String? = TranslateLanguage.fromLanguageTag(lang.isoCode)
+    fun mlKitCode(lang: TranslationLanguage): String? {
+        val tag = when (lang.isoCode.lowercase()) {
+            "zh-cn", "zh-tw", "zh-hans", "zh-hant" -> "zh"
+            else -> lang.isoCode
+        }
+        return TranslateLanguage.fromLanguageTag(tag)
+    }
 
     fun isSupported(lang: TranslationLanguage): Boolean =
         lang == TranslationLanguage.AUTO || mlKitCode(lang) != null
@@ -57,6 +63,7 @@ class MlKitTranslationService {
 
         val resolvedTarget = target.resolvedTarget(trimmed)
         var sourceCode = LanguageDetector.detectSourceISO(trimmed)
+        if (sourceCode.lowercase().startsWith("zh")) sourceCode = "zh"
         val targetCode = mlKitCode(resolvedTarget)
             ?: throw IllegalArgumentException("Offline ML Kit doesn't support ${resolvedTarget.englishName}")
         if (sourceCode == targetCode) {

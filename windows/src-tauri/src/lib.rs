@@ -14,7 +14,7 @@ use models::{
 use settings::SettingsManager;
 use std::sync::{
     atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering},
-    Arc,
+    Arc, Mutex, OnceLock,
 };
 use tauri::{
     menu::{Menu, MenuItem},
@@ -28,6 +28,11 @@ use win_system::HookSharedState;
 
 const CLIPBOARD_SENTINEL: &str = "__RITALAI_CLIP_PROBE__";
 
+fn clipboard_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
 pub struct AppState {
     pub settings_mgr: SettingsManager,
     pub cache: TranslationCache,
@@ -35,7 +40,14 @@ pub struct AppState {
     pub hooks: HookSharedState,
 }
 
+fn work_area_for_point(x: i32, y: i32) -> (i32, i32, i32, i32) {
+    win_system::get_monitor_work_area_for_point(x, y)
+}
+
 fn primary_monitor_bounds(app: &AppHandle) -> (i32, i32, i32, i32) {
+    if let Some((cx, cy)) = win_system::get_cursor_pos() {
+        return work_area_for_point(cx, cy);
+    }
     if let Some(win) = app.get_webview_window("bubble") {
         if let Ok(Some(mon)) = win.primary_monitor() {
             let p = mon.position();
@@ -50,7 +62,11 @@ fn position_bubble_at_edge(app: &AppHandle, edge: &str, vertical_ratio: f64, vis
     let Some(bubble) = app.get_webview_window("bubble") else {
         return;
     };
-    let (mx, my, mw, mh) = primary_monitor_bounds(app);
+    let (mx, my, mw, mh) = if let Ok(pos) = bubble.outer_position() {
+        work_area_for_point(pos.x, pos.y)
+    } else {
+        primary_monitor_bounds(app)
+    };
     let win_size = bubble.outer_size().unwrap_or(tauri::PhysicalSize { width: 84, height: 84 });
     let ww = win_size.width as i32;
     let wh = win_size.height as i32;
@@ -66,15 +82,37 @@ fn position_bubble_at_edge(app: &AppHandle, edge: &str, vertical_ratio: f64, vis
 }
 
 fn capture_selected_text_safely(app: &AppHandle) -> String {
+    // 1. UIA selection read first: instant, zero clipboard mutation, zero terminal SIGINT risk.
+    if let Some(uia_text) = win_system::read_selected_text_via_uia() {
+        let clean = uia_text.trim().to_string();
+        if !clean.is_empty() {
+            return clean;
+        }
+    }
+
+    // 2. Never send synthetic Ctrl+C into terminals (would kill running command with SIGINT).
+    if win_system::is_foreground_terminal_app() {
+        return String::new();
+    }
+
+    // 3. Never clobber non-text clipboard contents (images, files, RTF-only).
+    if !win_system::can_safely_probe_clipboard_text() {
+        return String::new();
+    }
+
+    let _guard = clipboard_lock().lock().unwrap_or_else(|e| e.into_inner());
     let prev = app.clipboard().read_text().ok();
     let _ = app.clipboard().write_text(CLIPBOARD_SENTINEL.to_string());
+    let seq_after_probe = win_system::get_clipboard_sequence();
     win_system::trigger_copy_shortcut();
     std::thread::sleep(std::time::Duration::from_millis(95));
     let copied = app.clipboard().read_text().unwrap_or_default();
-    if let Some(orig) = prev {
-        let _ = app.clipboard().write_text(orig);
-    } else {
-        let _ = app.clipboard().write_text(String::new());
+    if win_system::get_clipboard_sequence() != seq_after_probe || copied == CLIPBOARD_SENTINEL {
+        if let Some(orig) = prev {
+            let _ = app.clipboard().write_text(orig);
+        } else {
+            let _ = app.clipboard().write_text(String::new());
+        }
     }
     let clean = copied.trim().to_string();
     if clean == CLIPBOARD_SENTINEL || clean.is_empty() {
@@ -85,7 +123,8 @@ fn capture_selected_text_safely(app: &AppHandle) -> String {
 }
 
 fn show_radial_at(app: &AppHandle, text: String, x: i32, y: i32) {
-    let (mx, my, mw, mh) = primary_monitor_bounds(app);
+    let fg = win_system::get_foreground_hwnd();
+    let (mx, my, mw, mh) = work_area_for_point(x, y);
     let smart_context = extensions::detect_smart_context(&text);
     if let Some(radial) = app.get_webview_window("radial") {
         let sz = radial.outer_size().unwrap_or(tauri::PhysicalSize { width: 260, height: 270 });
@@ -96,6 +135,9 @@ fn show_radial_at(app: &AppHandle, text: String, x: i32, y: i32) {
         let _ = radial.set_position(PhysicalPosition::new(clamped_x, clamped_y));
         let _ = radial.show();
         if let Some(state) = app.try_state::<AppState>() {
+            if fg != 0 {
+                state.hooks.prev_foreground_hwnd.store(fg, Ordering::Relaxed);
+            }
             state.hooks.radial_visible.store(true, Ordering::Relaxed);
             state.hooks.radial_pinned.store(false, Ordering::Relaxed);
             state.hooks.radial_typing.store(false, Ordering::Relaxed);
@@ -122,6 +164,8 @@ fn hide_radial(app: &AppHandle) {
         let _ = radial.hide();
     }
     if let Some(state) = app.try_state::<AppState>() {
+        let hwnd_raw = state.hooks.radial_hwnd.load(Ordering::Relaxed);
+        win_system::set_window_no_activate(hwnd_raw, true);
         state.hooks.radial_visible.store(false, Ordering::Relaxed);
         state.hooks.radial_typing.store(false, Ordering::Relaxed);
     }
@@ -135,10 +179,16 @@ fn register_global_hotkeys(app: &AppHandle, settings: &AppSettings) {
         let app_for_hotkey = app.clone();
         let _ = app.global_shortcut().on_shortcut(quick_key.as_str(), move |_app, _sc, event| {
             if event.state == ShortcutState::Pressed {
+                let fg = win_system::get_foreground_hwnd();
+                if let Some(state) = app_for_hotkey.try_state::<AppState>() {
+                    if fg != 0 {
+                        state.hooks.prev_foreground_hwnd.store(fg, Ordering::Relaxed);
+                    }
+                }
                 let selected = capture_selected_text_safely(&app_for_hotkey);
                 if let Some(w) = app_for_hotkey.get_webview_window("quick") {
                     if let Some((cx, cy)) = win_system::get_cursor_pos() {
-                        let (mx, my, mw, mh) = primary_monitor_bounds(&app_for_hotkey);
+                        let (mx, my, mw, mh) = work_area_for_point(cx, cy);
                         let sz = w.outer_size().unwrap_or(tauri::PhysicalSize { width: 520, height: 600 });
                         let px = (cx + 14).clamp(mx + 12, (mx + mw - sz.width as i32 - 12).max(mx + 12));
                         let py = (cy - 40).clamp(my + 12, (my + mh - sz.height as i32 - 12).max(my + 12));
@@ -254,6 +304,8 @@ async fn run_ai_stream(
 ) -> Result<(), String> {
     let app_clone = app.clone();
     let req_id_clone = request_id.clone();
+    let token_cell = Arc::new(AtomicU64::new(0));
+    let token_for_task = token_cell.clone();
     let task = tokio::spawn(async move {
         if let Err(err) = ai::stream_ai_request(
             app_clone.clone(),
@@ -272,9 +324,13 @@ async fn run_ai_stream(
                 serde_json::json!({ "requestId": req_id_clone, "error": err }),
             );
         }
-        app_clone.state::<AppState>().streams.remove(&req_id_clone);
+        let tok = token_for_task.load(Ordering::Acquire);
+        if tok != 0 {
+            app_clone.state::<AppState>().streams.remove_if_token(&req_id_clone, tok);
+        }
     });
-    state.streams.insert(request_id, task.abort_handle());
+    let tok = state.streams.insert(request_id, task.abort_handle());
+    token_cell.store(tok, Ordering::Release);
     Ok(())
 }
 
@@ -386,16 +442,34 @@ fn set_radial_pinned(state: State<'_, AppState>, pinned: bool) {
 }
 
 #[tauri::command]
-fn set_radial_typing(state: State<'_, AppState>, typing: bool) {
+fn set_radial_typing(app: AppHandle, state: State<'_, AppState>, typing: bool) {
     state.hooks.radial_typing.store(typing, Ordering::Relaxed);
+    let hwnd_raw = state.hooks.radial_hwnd.load(Ordering::Relaxed);
+    win_system::set_window_no_activate(hwnd_raw, !typing);
+    if typing {
+        if let Some(radial) = app.get_webview_window("radial") {
+            let _ = radial.set_focus();
+        }
+    }
 }
 
 #[tauri::command]
 fn resize_radial_window(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
     if let Some(radial) = app.get_webview_window("radial") {
-        let w = width.clamp(160.0, 560.0);
-        let h = height.clamp(140.0, 560.0);
+        let w = width.clamp(160.0, 640.0);
+        let h = height.clamp(140.0, 620.0);
         let _ = radial.set_size(LogicalSize::new(w, h));
+        // Re-clamp window position inside active monitor work area so expanding menus never clip off-screen!
+        if let (Ok(pos), Ok(sz)) = (radial.outer_position(), radial.outer_size()) {
+            let (mx, my, mw, mh) = work_area_for_point(pos.x, pos.y);
+            let rw = sz.width as i32;
+            let rh = sz.height as i32;
+            let cx = pos.x.clamp(mx + 8, (mx + mw - rw - 8).max(mx + 8));
+            let cy = pos.y.clamp(my + 8, (my + mh - rh - 8).max(my + 8));
+            if cx != pos.x || cy != pos.y {
+                let _ = radial.set_position(PhysicalPosition::new(cx, cy));
+            }
+        }
     }
     Ok(())
 }
@@ -415,6 +489,8 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
         let half_h = win_size.height as i32 / 2;
         let mut dragged = false;
         let mut last = start;
+        let mut last_probe_ms: u64 = 0;
+        let mut last_has_target = false;
 
         let drag_to_select = app_clone
             .try_state::<AppState>()
@@ -435,11 +511,31 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
                     }
                     let _ = bubble.emit(
                         "rital://bubble-drag-state",
-                        serde_json::json!({ "dragging": true, "targeting": drag_to_select }),
+                        serde_json::json!({ "dragging": true, "targeting": drag_to_select, "hasTarget": false }),
                     );
                 }
                 if dragged {
                     let _ = bubble.set_position(PhysicalPosition::new(cx - half_w, cy - half_h));
+                    if drag_to_select {
+                        let now_ms = win_system::now_epoch_ms();
+                        if now_ms.saturating_sub(last_probe_ms) >= 120 {
+                            last_probe_ms = now_ms;
+                            let preview = win_system::probe_hover_target_at_point(cx + half_w + 6, cy);
+                            let has_target = preview.is_some();
+                            if has_target != last_has_target {
+                                last_has_target = has_target;
+                                let _ = bubble.emit(
+                                    "rital://bubble-drag-state",
+                                    serde_json::json!({
+                                        "dragging": true,
+                                        "targeting": true,
+                                        "hasTarget": has_target,
+                                        "preview": preview.unwrap_or_default()
+                                    }),
+                                );
+                            }
+                        }
+                    }
                 }
             }
             std::thread::sleep(std::time::Duration::from_millis(8));
@@ -450,14 +546,20 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
         }
         let _ = bubble.emit(
             "rital://bubble-drag-state",
-            serde_json::json!({ "dragging": false, "targeting": false }),
+            serde_json::json!({ "dragging": false, "targeting": false, "hasTarget": false }),
         );
 
         let (rx, ry) = last;
-        let (mx, my, mw, mh) = primary_monitor_bounds(&app_clone);
+        let (mx, my, mw, mh) = work_area_for_point(rx, ry);
 
         if !dragged {
             // Single click -> open Quick Panel beside the bubble
+            let fg = win_system::get_foreground_hwnd();
+            if let Some(state) = app_clone.try_state::<AppState>() {
+                if fg != 0 {
+                    state.hooks.prev_foreground_hwnd.store(fg, Ordering::Relaxed);
+                }
+            }
             let selected = capture_selected_text_safely(&app_clone);
             if let Some(quick) = app_clone.get_webview_window("quick") {
                 let s = app_clone
@@ -501,19 +603,27 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
         std::thread::sleep(std::time::Duration::from_millis(24));
 
         let mut captured = win_system::capture_paragraph_at_point(rx, ry).unwrap_or_default();
-        if captured.trim().is_empty() {
-            // Fallback: triple-click + clipboard-preserving Ctrl+C to grab paragraph in browsers/PDFs
+        if captured.trim().is_empty()
+            && !win_system::is_point_interactive_control(rx, ry)
+            && !win_system::is_foreground_terminal_app()
+            && win_system::can_safely_probe_clipboard_text()
+        {
+            // Safe fallback: triple-click + serialized clipboard-preserving Ctrl+C on non-interactive text
+            let _guard = clipboard_lock().lock().unwrap_or_else(|e| e.into_inner());
             let prev = app_clone.clipboard().read_text().ok();
             let _ = app_clone.clipboard().write_text(CLIPBOARD_SENTINEL.to_string());
+            let seq_after_probe = win_system::get_clipboard_sequence();
             win_system::send_triple_click_at(rx, ry);
             std::thread::sleep(std::time::Duration::from_millis(60));
             win_system::trigger_copy_shortcut();
             std::thread::sleep(std::time::Duration::from_millis(110));
             let next = app_clone.clipboard().read_text().unwrap_or_default();
-            if let Some(orig) = prev {
-                let _ = app_clone.clipboard().write_text(orig);
-            } else {
-                let _ = app_clone.clipboard().write_text(String::new());
+            if win_system::get_clipboard_sequence() != seq_after_probe || next == CLIPBOARD_SENTINEL {
+                if let Some(orig) = prev {
+                    let _ = app_clone.clipboard().write_text(orig);
+                } else {
+                    let _ = app_clone.clipboard().write_text(String::new());
+                }
             }
             let clean = next.trim().to_string();
             if !clean.is_empty() && clean != CLIPBOARD_SENTINEL {
@@ -536,10 +646,16 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 async fn capture_paragraph_at_cursor(app: AppHandle, x: i32, y: i32) -> Result<(), String> {
-    let mut text = win_system::capture_paragraph_at_point(x, y).unwrap_or_default();
-    if text.trim().is_empty() {
-        text = capture_selected_text_safely(&app);
-    }
+    let app_clone = app.clone();
+    let text = tokio::task::spawn_blocking(move || {
+        let mut t = win_system::capture_paragraph_at_point(x, y).unwrap_or_default();
+        if t.trim().is_empty() {
+            t = capture_selected_text_safely(&app_clone);
+        }
+        t
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     if !text.trim().is_empty() {
         show_radial_at(&app, text, x, y);
     }
@@ -547,17 +663,37 @@ async fn capture_paragraph_at_cursor(app: AppHandle, x: i32, y: i32) -> Result<(
 }
 
 #[tauri::command]
-async fn replace_selected_text(app: AppHandle, text: String) -> Result<(), String> {
-    let prev = app.clipboard().read_text().ok();
-    app.clipboard()
-        .write_text(text)
-        .map_err(|e| e.to_string())?;
+async fn replace_selected_text(app: AppHandle, state: State<'_, AppState>, text: String) -> Result<(), String> {
+    let prev_hwnd = state.hooks.prev_foreground_hwnd.load(Ordering::Relaxed);
+    let can_restore = win_system::can_safely_probe_clipboard_text();
+    let prev_text = if can_restore {
+        app.clipboard().read_text().ok()
+    } else {
+        None
+    };
+
+    {
+        let _guard = clipboard_lock().lock().unwrap_or_else(|e| e.into_inner());
+        app.clipboard()
+            .write_text(text)
+            .map_err(|e| e.to_string())?;
+    }
+    let seq_after_write = win_system::get_clipboard_sequence();
+
     hide_radial(&app);
-    std::thread::sleep(std::time::Duration::from_millis(85));
+    if let Some(quick) = app.get_webview_window("quick") {
+        let _ = quick.hide();
+    }
+    win_system::restore_foreground_hwnd(prev_hwnd);
+    tokio::time::sleep(std::time::Duration::from_millis(95)).await;
     win_system::trigger_paste_shortcut();
-    std::thread::sleep(std::time::Duration::from_millis(160));
-    if let Some(orig) = prev {
-        let _ = app.clipboard().write_text(orig);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    if let Some(orig) = prev_text {
+        if win_system::get_clipboard_sequence() == seq_after_write {
+            let _guard = clipboard_lock().lock().unwrap_or_else(|e| e.into_inner());
+            let _ = app.clipboard().write_text(orig);
+        }
     }
     Ok(())
 }
@@ -596,6 +732,7 @@ pub fn run() {
                 radial_typing: Arc::new(AtomicBool::new(false)),
                 radial_hwnd: Arc::new(AtomicIsize::new(0)),
                 radial_shown_ms: Arc::new(AtomicU64::new(0)),
+                prev_foreground_hwnd: Arc::new(AtomicIsize::new(0)),
             };
 
             app.manage(AppState {

@@ -266,11 +266,15 @@ public enum SmartContextDetector {
               normalized.unicodeScalars.contains(where: { ops.contains($0) }) else {
             return nil
         }
-        // Avoid matching single negative numbers like "-5" or phone-like date fragments "2026-12-19"
+        // Avoid matching single negative numbers like "-5", dates like "2026-12-19" / "19-12-2026", or phone numbers like "010-1234-5678"
         if normalized.range(of: "^-\\d+(?:\\.\\d+)?$", options: .regularExpression) != nil {
             return nil
         }
-        if normalized.range(of: "^\\d{4}-\\d{2}-\\d{2}$", options: .regularExpression) != nil {
+        if normalized.range(of: "^\\d{2,4}-\\d{1,2}-\\d{2,4}$", options: .regularExpression) != nil {
+            return nil
+        }
+        let compact = normalized.replacingOccurrences(of: " ", with: "")
+        if compact.range(of: "^\\+?\\d{2,4}(?:-\\d{2,5}){2,}$", options: .regularExpression) != nil {
             return nil
         }
 
@@ -289,6 +293,8 @@ public enum SmartContextDetector {
     private struct MathParser {
         private let chars: [Character]
         private var pos: Int = 0
+        private var depth: Int = 0
+        private let maxDepth: Int = 40
 
         init(_ input: String) {
             self.chars = Array(input)
@@ -309,6 +315,9 @@ public enum SmartContextDetector {
         }
 
         private mutating func parseExpression() -> Double? {
+            depth += 1
+            defer { depth -= 1 }
+            guard depth <= maxDepth else { return nil }
             guard var lhs = parseTerm() else { return nil }
             while true {
                 skipSpaces()
@@ -348,6 +357,9 @@ public enum SmartContextDetector {
         }
 
         private mutating func parseFactor() -> Double? {
+            depth += 1
+            defer { depth -= 1 }
+            guard depth <= maxDepth else { return nil }
             skipSpaces()
             guard pos < chars.count else { return nil }
             if chars[pos] == "+" {

@@ -306,7 +306,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             let cleanPreDrag = preDragSelection?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !cleanPreDrag.isEmpty {
-                let matchesHover = hoveredTarget == nil || hoveredTarget!.text.localizedCaseInsensitiveContains(cleanPreDrag)
+                let sameApp = hoveredTarget?.app?.processIdentifier == preDragApp?.processIdentifier
+                let matchesHover = hoveredTarget != nil
+                    ? (sameApp && hoveredTarget!.text.localizedCaseInsensitiveContains(cleanPreDrag))
+                    : false
                 if matchesHover {
                     self.bubbleController.restoreAfterDrop()
                     self.quickPanelController.showDropIconDock(

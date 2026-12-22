@@ -30,7 +30,7 @@ object SSEParser {
             return SSEParseResult.Ignore
         }
 
-        json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotEmpty() }?.let {
+        json.optJSONObject("error")?.optStringOrEmpty("message")?.takeIf { it.isNotEmpty() }?.let {
             return SSEParseResult.Error(it)
         }
 
@@ -39,7 +39,7 @@ object SSEParser {
                 val choices = json.optJSONArray("choices") ?: return SSEParseResult.Ignore
                 val first = choices.optJSONObject(0) ?: return SSEParseResult.Ignore
                 val delta = first.optJSONObject("delta") ?: return SSEParseResult.Ignore
-                val content = delta.optString("content", "")
+                val content = delta.optStringOrEmpty("content")
                 if (content.isNotEmpty()) SSEParseResult.Delta(content) else SSEParseResult.Ignore
             }
 
@@ -51,17 +51,18 @@ object SSEParser {
                 val sb = StringBuilder()
                 for (i in 0 until parts.length()) {
                     val part = parts.optJSONObject(i) ?: continue
-                    val text = part.optString("text", "")
+                    if (part.optBoolean("thought", false)) continue
+                    val text = part.optStringOrEmpty("text")
                     if (text.isNotEmpty()) sb.append(text)
                 }
                 if (sb.isNotEmpty()) SSEParseResult.Delta(sb.toString()) else SSEParseResult.Ignore
             }
 
             SSEStyle.ANTHROPIC -> {
-                val eventType = json.optString("type", "")
+                val eventType = json.optStringOrEmpty("type")
                 if (eventType == "message_stop") return SSEParseResult.Done
                 if (eventType == "content_block_delta") {
-                    val text = json.optJSONObject("delta")?.optString("text", "").orEmpty()
+                    val text = json.optJSONObject("delta")?.optStringOrEmpty("text").orEmpty()
                     return if (text.isNotEmpty()) SSEParseResult.Delta(text) else SSEParseResult.Ignore
                 }
                 SSEParseResult.Ignore
@@ -72,10 +73,10 @@ object SSEParser {
     fun extractErrorMessage(body: String, statusCode: Int): String {
         try {
             val json = JSONObject(body)
-            json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotEmpty() }?.let {
+            json.optJSONObject("error")?.optStringOrEmpty("message")?.takeIf { it.isNotEmpty() }?.let {
                 return "HTTP $statusCode: $it"
             }
-            json.optString("message").takeIf { it.isNotEmpty() }?.let {
+            json.optStringOrEmpty("message").takeIf { it.isNotEmpty() }?.let {
                 return "HTTP $statusCode: $it"
             }
         } catch (_: Exception) {

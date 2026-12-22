@@ -16,10 +16,10 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 object OcrService {
-    suspend fun recognizeTextFromUri(context: Context, uri: Uri): String {
+    suspend fun recognizeTextFromUri(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
         val image = InputImage.fromFilePath(context, uri)
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        return try {
+        try {
             suspendCancellableCoroutine { cont ->
                 recognizer.process(image)
                     .addOnSuccessListener { visionText ->

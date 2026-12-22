@@ -1,5 +1,28 @@
 # Changelog — سجل التحديثات
 
+## [1.1.0] — 2026-12-22
+
+### Fixed, Hardened & Upgraded Across All 3 Platforms / إصلاحات وتحسينات شاملة على المنصات الثلاث
+- **مشترك (macOS & Windows & Android):**
+  - تصفية أجزاء التفكير `thought: true` في بث `Gemini 2.5` لمنع تسرب نصوص التفكير الداخلية.
+  - إضافة حد أقصى لعمق `MathParser` لمنع انهيار `StackOverflowError` وتجاهل أرقام الهواتف والتواريخ والعملات غير الصالحة (`$NaN`).
+  - تحسين `MyMemory` (قبول `responseStatus` كنص أو رقم، وتقسيم الفقرات الطويلة، وتفادي قلب لغة المصدر)، وإيقاف تفعيل `LibreTranslate` المعطّل افتراضياً (مع إبقائه متاحاً للخوادم الذاتية)، وإعادة تمرير خطأ الإلغاء في `Google Direct`.
+  - تقييد الروابط الخارجية `.auraext` ونتائج القاموس ببروتوكولي `http`/`https` فقط، وإزالة تكرار `reqwest::Client`/`OkHttpClient`.
+- **Android (`v1.1.0` / `versionCode 10100`):**
+  - **إصلاح `org.json` `"null"`** عبر `optStringOrEmpty` في جميع محلّلات JSON والبث.
+  - **إصلاح زر «استبدال» بالكامل:** فصل `ProcessTextActivity` (`standard` بدون `taskAffinity`) عن `BubbleQuickActivity` (`singleTask`) مع استبدال جزئي مؤجّل للفقرة عبر `RitalAccessibilityService`.
+  - **السحب والإفلات والتحديد الحي:** إصلاح إزاحة `110px` تحت شريط الحالة/النوتش (`LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` وطرح `getLocationOnScreen`)، وإبقاء الإبراز أسفل الفقاعة دائماً مع حركة انتقال سلسة وشريط معاينة نصي وتغيير لون المؤشر للأخضر عند الإمساك بنص مع اهتزاز خفيف، وفحص `ACTION_UP` خارج الخيط الرئيسي، وتحسين اجتياز شجرة `Chrome`/`WebView`/`Compose` والتعرف على الاسم المختصر للخدمة.
+  - **الاستقرار والحجم والواجهة:** حماية `BootReceiver` و`FloatingBubbleService` على Android 15/16، وحل مضاعفة حشوة الكيبورد (`imePadding`) وشريط التنقل مع إخفاء الشريط السفلي تلقائياً عند الكتابة، وانتظار قراءة `DataStore` قبل الترجمة التلقائية، وتحديد أقصى ارتفاع للقائمة (`82%`) مع زر طي/توسيع الأدوات، وقواعد `R8` و`backup_rules` لـ `EncryptedSharedPreferences`، وتنبيه تثبيت التحديث الآمن من قيود BAL، وتوحيد `values/strings.xml` (EN) و`values-ar/strings.xml` (AR)، وإظهار/إخفاء مفتاح API، وإصلاح `MlKit` للصينية و`ReadAloudManager` للنصوص الطويلة.
+- **macOS (`v1.1.0`):**
+  - إزالة الربط الإلزامي بـ `Translation.framework` لدعم macOS 14 Sonoma بسلاسة، وتجاهل `SIGPIPE`، وحماية `AppleShortcutRunner` و`AppUpdaterManager` من تعليق `Pipe` وتسابق البيانات، وتنزيل التحديثات خارج `@MainActor`.
+  - تحويل فحص التحديد الحي (`AX`) إلى خيط خلفي مع مهلة `0.25s` وإزالة جميع تحويلات `as!` غير الآمنة، وإصلاح التصاق `didDrag` ومزامنة `Cmd+V` مع الحافظة.
+  - ضبط `RTL` في `DropIconDockView` وتحجيم البلاطات بشكل متناسق لجميع المقاسات (`75%–135%`) بدون قص، وإزالة التكرار في «المزيد» وتوصيل الأوامر المخصّصة والبحث البصري، وتحديث معاينة استوديو المظهر إلى شبكة 5×2، وإصلاح `.translationTask` وحلقة إعادة تشغيلها وحراس إلغاء البث وتجاهل الكاش عند إعادة التوليد، وحماية `KeychainStore` عند الحذف والكتابة الذرية `0600`.
+- **Windows (`v1.1.0`):**
+  - تشديد الأمان: التحقق الصارم من نطاق GitHub و`.exe`/`.msi` وتنزيل متدفق في `update.rs`، وتفعيل سياسة `CSP` في `tauri.conf.json`.
+  - حماية الحافظة والطرفيات: القراءة المباشرة من `UI Automation` أولاً، وحظر `Ctrl+C` داخل تطبيقات الطرفية، وحماية الصور/الملفات في الحافظة بقفل وتتابع `GetClipboardSequenceNumber`، وتحرير مفاتيح `Shift`/`Alt` قبل الإرسال.
+  - إصلاح `WH_MOUSE_LL`/`WH_KEYBOARD_LL` (تجاهل الأحداث المحقونة `LLMHF_INJECTED`/`LLKHF_INJECTED`، خيط معالجة وحيد بدون `thread::spawn`، و`GetMessageW > 0` وإلغاء الخطاف)، والتقاط الفقرة الفعلية عبر `RangeFromPoint + ExpandToEnclosingUnit(Paragraph)`، ودعم الشاشات المتعددة و`rcWork` وإعادة التقييد عند التحجيم، وإصلاح وميض `reg.exe`، وتحديد وضع الإدخال في `SmartLanguagePicker`.
+  - إصلاحات الواجهة والبث: إصلاح حفظ سجل الذكاء، وزر الإيقاف، ومبدّل المحركات، واستخدام `plugin-clipboard-manager` للنسخ، وإصلاح `clients5` (`["مرحبا","en"]`)، وإصلاح توكن `StreamRegistry`، وتحديد الأبعاد الديناميكية بدون قص، وإصلاح سباق `onBlur` وتخزين الوضع التلقائي، وتصحيح دوران `.aura-border-glow` بـ `@property`، وتحسين تباين الوضع الفاتح.
+
 ## [1.0.4] — 2026-12-22
 
 ### Added & Improved / الإضافات والتحسينات

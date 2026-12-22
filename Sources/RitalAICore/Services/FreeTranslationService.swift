@@ -69,6 +69,8 @@ public final class FreeTranslationService: Sendable {
 
         do {
             return try await postGoogleClients5(text: text, targetCode: resolved.googleCode)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch let err as FreeTranslationError where err == .rateLimited {
             // Fallback to gtx if clients5 is rate-limited
             return try await postGoogleGTX(text: text, targetCode: resolved.googleCode)
@@ -205,7 +207,11 @@ public final class FreeTranslationService: Sendable {
         }
         guard (200...299).contains(http.statusCode) else {
             let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? ""
-            throw FreeTranslationError.httpError(http.statusCode, detail)
+            let lower = detail.lowercased()
+            let friendly = (http.statusCode == 400 && (lower.contains("api key") || lower.contains("portal.libretranslate.com")))
+                ? "\(detail) — استخدم خادم LibreTranslate ذاتي الاستضافة أو محرك Google Direct."
+                : detail
+            throw FreeTranslationError.httpError(http.statusCode, friendly)
         }
         return try Self.parseLibreTranslateResponse(data)
     }
@@ -221,6 +227,10 @@ public final class FreeTranslationService: Sendable {
             if !joined.isEmpty { return joined }
         }
         if let flat = json as? [String] {
+            if flat.count == 2 && flat[1].count >= 2 && flat[1].count <= 5 && flat[1].allSatisfy({ $0.isLetter || $0 == "-" }) {
+                let first = flat[0].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !first.isEmpty { return first }
+            }
             let joined = flat.joined().trimmingCharacters(in: .whitespacesAndNewlines)
             if !joined.isEmpty { return joined }
         }
@@ -245,9 +255,15 @@ public final class FreeTranslationService: Sendable {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw FreeTranslationError.invalidResponse
         }
-        if let status = json["responseStatus"] as? Int, status != 200 {
+        if let statusInt = json["responseStatus"] as? Int, statusInt != 200 {
             let details = json["responseDetails"] as? String ?? ""
-            throw FreeTranslationError.httpError(status, details)
+            throw FreeTranslationError.httpError(statusInt, details)
+        } else if let statusNum = json["responseStatus"] as? Double, Int(statusNum) != 200 {
+            let details = json["responseDetails"] as? String ?? ""
+            throw FreeTranslationError.httpError(Int(statusNum), details)
+        } else if let statusStr = json["responseStatus"] as? String, let parsed = Int(statusStr.trimmingCharacters(in: .whitespaces)), parsed != 200 {
+            let details = json["responseDetails"] as? String ?? ""
+            throw FreeTranslationError.httpError(parsed, details)
         }
         guard let responseData = json["responseData"] as? [String: Any],
               let rawText = responseData["translatedText"] as? String else {

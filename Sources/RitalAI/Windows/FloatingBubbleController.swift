@@ -20,6 +20,7 @@ public final class FloatingBubbleController {
     private var lastProbeTimestamp: TimeInterval = 0
     private var lastValidHoverTime: CFAbsoluteTime = 0
     private var activeDragScope: TextScope = .paragraph
+    private var hoverProbeTask: Task<Void, Never>?
     private var dwellOCRTask: Task<Void, Never>?
     private var lastDwellPoint: CGPoint = .zero
     private var currentHoveredTarget: HoveredTextTarget?
@@ -174,50 +175,69 @@ public final class FloatingBubbleController {
         lastProbeTimestamp = now
 
         let scope = effectiveScopeForCurrentModifiers()
-        if let target = TextSelectionService.probeTextElement(at: mouseLoc, preferredScope: scope) {
-            dwellOCRTask?.cancel()
-            dwellOCRTask = nil
-            currentHoveredTarget = target
-            lastValidHoverTime = now
-            viewModel.hasLockedTarget = true
-            hoverHighlight.show(
-                cocoaRect: target.cocoaFrame,
-                previewText: target.text,
-                scopeLabel: settings.l10n.title(for: target.scopes.activeScope),
-                accentColor: settings.resolvedNSPrimaryColor
-            )
-            return
-        }
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
+        let screenSize = NSScreen.screens.first(where: { $0.frame.contains(mouseLoc) })?.frame.size
+            ?? NSScreen.main?.frame.size
+            ?? CGSize(width: 1440, height: 900)
 
-        // Sticky 140ms tolerance so highlight doesn't flicker between lines
-        if currentHoveredTarget != nil && (now - lastValidHoverTime) < 0.14 {
-            return
-        }
+        hoverProbeTask?.cancel()
+        hoverProbeTask = Task { @MainActor [weak self] in
+            let target = await Task.detached(priority: .userInitiated) {
+                TextSelectionService.probeTextElementBackground(
+                    at: mouseLoc,
+                    preferredScope: scope,
+                    primaryHeight: primaryHeight,
+                    screenSize: screenSize
+                )
+            }.value
+            guard let self, !Task.isCancelled, self.viewModel.isTargetingText else { return }
+            let resolvedNow = CFAbsoluteTimeGetCurrent()
 
-        currentHoveredTarget = nil
-        viewModel.hasLockedTarget = false
-        hoverHighlight.hide()
+            if let target {
+                self.dwellOCRTask?.cancel()
+                self.dwellOCRTask = nil
+                self.currentHoveredTarget = target
+                self.lastValidHoverTime = resolvedNow
+                self.viewModel.hasLockedTarget = true
+                self.hoverHighlight.show(
+                    cocoaRect: target.cocoaFrame,
+                    previewText: target.text,
+                    scopeLabel: self.settings.l10n.title(for: target.scopes.activeScope),
+                    accentColor: self.settings.resolvedNSPrimaryColor
+                )
+                return
+            }
 
-        // Dwell Live OCR when hovering steadily on non-AX surfaces (PDF/image/Figma)
-        if hypot(mouseLoc.x - lastDwellPoint.x, mouseLoc.y - lastDwellPoint.y) > 6 || dwellOCRTask == nil {
-            lastDwellPoint = mouseLoc
-            dwellOCRTask?.cancel()
-            dwellOCRTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 220_000_000)
-                guard let self, !Task.isCancelled, self.viewModel.isTargetingText else { return }
-                let pointNow = NSEvent.mouseLocation
-                guard hypot(pointNow.x - mouseLoc.x, pointNow.y - mouseLoc.y) <= 8 else { return }
-                if let ocrTarget = await TextSelectionService.probeTextViaLiveOCR(at: pointNow) {
-                    guard !Task.isCancelled, self.viewModel.isTargetingText else { return }
-                    self.currentHoveredTarget = ocrTarget
-                    self.lastValidHoverTime = CFAbsoluteTimeGetCurrent()
-                    self.viewModel.hasLockedTarget = true
-                    self.hoverHighlight.show(
-                        cocoaRect: ocrTarget.cocoaFrame,
-                        previewText: ocrTarget.text,
-                        scopeLabel: self.settings.l10n.scopeOCR,
-                        accentColor: self.settings.resolvedNSPrimaryColor
-                    )
+            // Sticky 140ms tolerance so highlight doesn't flicker between lines
+            if self.currentHoveredTarget != nil && (resolvedNow - self.lastValidHoverTime) < 0.14 {
+                return
+            }
+
+            self.currentHoveredTarget = nil
+            self.viewModel.hasLockedTarget = false
+            self.hoverHighlight.hide()
+
+            // Dwell Live OCR when hovering steadily on non-AX surfaces (PDF/image/Figma)
+            if hypot(mouseLoc.x - self.lastDwellPoint.x, mouseLoc.y - self.lastDwellPoint.y) > 6 || self.dwellOCRTask == nil {
+                self.lastDwellPoint = mouseLoc
+                self.dwellOCRTask?.cancel()
+                self.dwellOCRTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 220_000_000)
+                    guard let self, !Task.isCancelled, self.viewModel.isTargetingText else { return }
+                    let pointNow = NSEvent.mouseLocation
+                    guard hypot(pointNow.x - mouseLoc.x, pointNow.y - mouseLoc.y) <= 8 else { return }
+                    if let ocrTarget = await TextSelectionService.probeTextViaLiveOCR(at: pointNow) {
+                        guard !Task.isCancelled, self.viewModel.isTargetingText else { return }
+                        self.currentHoveredTarget = ocrTarget
+                        self.lastValidHoverTime = CFAbsoluteTimeGetCurrent()
+                        self.viewModel.hasLockedTarget = true
+                        self.hoverHighlight.show(
+                            cocoaRect: ocrTarget.cocoaFrame,
+                            previewText: ocrTarget.text,
+                            scopeLabel: self.settings.l10n.scopeOCR,
+                            accentColor: self.settings.resolvedNSPrimaryColor
+                        )
+                    }
                 }
             }
         }
@@ -239,6 +259,8 @@ public final class FloatingBubbleController {
             panel.setFrameOrigin(offsetOrigin)
             probeAtCurrentCursor()
         } else {
+            hoverProbeTask?.cancel()
+            hoverProbeTask = nil
             dwellOCRTask?.cancel()
             dwellOCRTask = nil
             currentHoveredTarget = nil
@@ -252,6 +274,8 @@ public final class FloatingBubbleController {
     }
 
     private func handleDragEnded() {
+        hoverProbeTask?.cancel()
+        hoverProbeTask = nil
         dwellOCRTask?.cancel()
         dwellOCRTask = nil
         viewModel.isTargetingText = false
@@ -476,10 +500,15 @@ private final class BubbleInteractionView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if didDrag {
+        let wasDrag = didDrag
+        didDrag = false
+        if wasDrag {
             onDragEnded()
         } else {
             onClicked()
+        }
+        if !bounds.contains(convert(event.locationInWindow, from: nil)) {
+            onHoverChanged(false)
         }
     }
 

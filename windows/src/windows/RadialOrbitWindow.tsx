@@ -27,6 +27,7 @@ import {
   addHistory,
   buildSystemPrompt,
   cancelAiStream,
+  copyToClipboard,
   DEFAULT_SETTINGS,
   detectSmartContext,
   getApiKey,
@@ -81,6 +82,22 @@ export const RadialOrbitWindow: React.FC = () => {
   const lastActionRef = useRef<WritingAction>("translate");
   const showLanguageMenuRef = useRef(false);
   const showEngineMenuRef = useRef(false);
+  const settingsRef = useRef<AppSettings>(settings);
+  const streamOutputRef = useRef("");
+  const sourceTextRef = useRef(sourceText);
+  const resultTitleRef = useRef(resultTitle);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  useEffect(() => {
+    sourceTextRef.current = sourceText;
+  }, [sourceText]);
+
+  useEffect(() => {
+    resultTitleRef.current = resultTitle;
+  }, [resultTitle]);
 
   useEffect(() => {
     showLanguageMenuRef.current = showLanguageMenu;
@@ -120,7 +137,7 @@ export const RadialOrbitWindow: React.FC = () => {
         setDictResult(null);
         setShowEngineMenu(false);
         setShowLanguageMenu(false);
-        setActiveTargetLang("auto");
+        setActiveTargetLang(settingsRef.current.defaultTranslateTarget || "auto");
         setMode("orbit");
         if (payload.smartContext) {
           setSmartCtx(payload.smartContext);
@@ -133,13 +150,18 @@ export const RadialOrbitWindow: React.FC = () => {
       }),
       onEvent<{ requestId: string; chunk: string }>("rital://ai-chunk", ({ requestId, chunk }) => {
         if (activeReqId.current === requestId) {
-          setOutputText((prev) => prev + chunk);
+          streamOutputRef.current += chunk;
+          setOutputText(streamOutputRef.current);
         }
       }),
       onEvent<{ requestId: string }>("rital://ai-done", ({ requestId }) => {
         if (activeReqId.current === requestId) {
+          const finalOut = streamOutputRef.current.trim();
           setIsStreaming(false);
           activeReqId.current = null;
+          if (finalOut) {
+            void addHistory(resultTitleRef.current || "AI", sourceTextRef.current, finalOut);
+          }
         }
       }),
       onEvent<{ requestId: string; error: string }>("rital://ai-error", ({ requestId, error }) => {
@@ -178,13 +200,17 @@ export const RadialOrbitWindow: React.FC = () => {
 
   const scale = Math.min(Math.max(settings.radialPopupScale || 1, 0.75), 1.35);
   const trayWidth = Math.round(448 * scale);
+  const resultCardWidth = useMemo(() => {
+    const text = outputText || dictResult?.summaryText || "";
+    return text.length > 320 ? 488 : text.length > 130 ? 440 : 412;
+  }, [outputText, dictResult]);
 
   // Dynamically resize transparent OS window so it stays tight around the rounded tile tray
-  // and expands smoothly up to 7 lines for results (no clipping, no giant empty box)
+  // and expands smoothly up to 7 lines + dropdowns with zero clipping.
   useEffect(() => {
     if (mode === "orbit") {
-      const w = Math.max(384, trayWidth + 24);
-      const h = Math.round(188 * scale) + 20;
+      const w = Math.max(360, trayWidth + 24);
+      const h = Math.round(188 * scale) + 24;
       void resizeRadialWindow(w, h);
     } else if (mode === "more") {
       const disabled = new Set(settings.disabledServices ?? []);
@@ -193,22 +219,21 @@ export const RadialOrbitWindow: React.FC = () => {
       const extCount = settings.externalExtensions?.filter((e) => e.isEnabled).length ?? 0;
       const totalTiles = enabledCount + 2 + extCount;
       const rows = Math.max(2, Math.ceil(totalTiles / 5));
-      const h = 68 + rows * 76 + 28;
-      void resizeRadialWindow(472, Math.min(540, h));
+      const h = 72 + rows * 76 + 32;
+      void resizeRadialWindow(478, Math.min(580, h));
     } else {
       const text = outputText || dictResult?.summaryText || "";
-      const cardW = text.length > 320 ? 488 : text.length > 130 ? 440 : 412;
-      const charsPerLine = Math.max(18, (cardW - 56) / 8.0);
+      const charsPerLine = Math.max(18, (resultCardWidth - 56) / 8.0);
       const lineCount = text
         ? text.split("\n").reduce((acc, p) => acc + Math.max(1, Math.ceil(Math.max(1, p.length) / charsPerLine)), 0)
         : 2;
       const cappedLines = Math.min(7, Math.max(1, lineCount));
-      const bodyH = Math.max(58, cappedLines * 24 + 22);
-      const extraDropdown = showLanguageMenu ? 236 : showEngineMenu ? 170 : 0;
-      const originalH = isTranslateResult && sourceText.trim() ? 30 : 0;
-      void resizeRadialWindow(cardW + 20, Math.min(540, 128 + originalH + bodyH + extraDropdown));
+      const bodyH = Math.max(62, cappedLines * 24 + 26);
+      const extraDropdown = showLanguageMenu ? 256 : showEngineMenu ? 176 : 0;
+      const originalH = isTranslateResult && sourceText.trim() ? 32 : 0;
+      void resizeRadialWindow(resultCardWidth + 24, Math.min(600, 134 + originalH + bodyH + extraDropdown));
     }
-  }, [mode, scale, trayWidth, outputText, dictResult, showLanguageMenu, showEngineMenu, isTranslateResult, sourceText, settings.externalExtensions, settings.disabledServices, settings.serviceOrder]);
+  }, [mode, scale, trayWidth, resultCardWidth, outputText, dictResult, showLanguageMenu, showEngineMenu, isTranslateResult, sourceText, settings.externalExtensions, settings.disabledServices, settings.serviceOrder]);
 
   const runTranslateWithEngine = async (engine: TranslationEngine, langOverride?: TranslationLanguage) => {
     const targetLang = langOverride ?? activeTargetLang ?? settings.defaultTranslateTarget;
@@ -273,6 +298,7 @@ export const RadialOrbitWindow: React.FC = () => {
 
     const reqId = crypto.randomUUID();
     activeReqId.current = reqId;
+    streamOutputRef.current = "";
     setIsStreaming(true);
 
     try {
@@ -369,7 +395,7 @@ export const RadialOrbitWindow: React.FC = () => {
   const handleCopy = async () => {
     const txt = outputText || dictResult?.summaryText || "";
     if (!txt) return;
-    await navigator.clipboard.writeText(txt);
+    await copyToClipboard(txt);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
@@ -498,7 +524,7 @@ export const RadialOrbitWindow: React.FC = () => {
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.94 }}
             transition={{ type: "spring", stiffness: 430, damping: 28 }}
-            className="w-[450px] max-h-[510px] rounded-[20px] p-3 shadow-2xl border flex flex-col gap-2.5"
+            className="w-[454px] max-h-[calc(100vh-16px)] overflow-y-auto rounded-[20px] p-3 shadow-2xl border flex flex-col gap-2.5"
             style={{
               background: "var(--tile-tray-bg)",
               borderColor: "var(--surface-border)",
@@ -545,7 +571,8 @@ export const RadialOrbitWindow: React.FC = () => {
             initial={{ opacity: 0, scale: 0.9, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.92 }}
-            className="w-[410px] max-h-[455px]"
+            className="max-h-[calc(100vh-16px)]"
+            style={{ width: resultCardWidth }}
           >
             <ObsidianSurface streaming={isStreaming} className="p-4 flex flex-col gap-3">
               {/* Header */}
@@ -755,7 +782,12 @@ export const RadialOrbitWindow: React.FC = () => {
                   {isStreaming ? (
                     <button
                       type="button"
-                      onClick={() => activeReqId.current && cancelAiStream(activeReqId.current)}
+                      onClick={() => {
+                        const id = activeReqId.current;
+                        activeReqId.current = null;
+                        setIsStreaming(false);
+                        if (id) void cancelAiStream(id);
+                      }}
                       className="w-7 h-7 rounded-lg obsidian-card flex items-center justify-center cursor-pointer text-rose-400"
                       title={t.common.stop}
                     >
