@@ -234,8 +234,6 @@ enum ScreenshotExporter {
             onRunWikipedia: {},
             onShowSmartCard: {},
             onRunExternalExtension: { _ in },
-            onRunCustomPrompt: { _ in },
-            onCircleToSearch: {},
             onSwitchScope: { _ in },
             onToggleSpeak: { _ in },
             onClose: {}

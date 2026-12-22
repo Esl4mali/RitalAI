@@ -71,7 +71,7 @@ public enum AppleTranslationService {
                 return .needsDownload(sourceCode: sourceISO, targetCode: targetAppleCode)
 
             case .unsupported:
-                let msg = l10n.isArabic
+                let msg = l10n.lang == .arabic
                     ? "هذا الزوج اللغوي غير مدعوم في ترجمة Apple المحلية."
                     : "This language pair is not supported by Apple On-Device Translation."
                 return .unsupported(msg)

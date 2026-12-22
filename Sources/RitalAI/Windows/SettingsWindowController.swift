@@ -21,6 +21,7 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
         self.permissions = permissions
         self.updater = updater
         self.onHotKeysChanged = onHotKeysChanged
+        super.init()
     }
 
     public func show(tab: Int? = nil) {

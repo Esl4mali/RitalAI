@@ -62,7 +62,7 @@ object ApkUpdater {
                 val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
                 if (id != downloadId) return
                 runCatching { appCtx.unregisterReceiver(this) }
-                val localFile = resolveDownloadedFile(dm, downloadId) ?: destFile
+                val localFile = resolveDownloadedFile(dm, downloadId, destFile) ?: return
                 if (localFile.exists() && localFile.length() > 0L) {
                     postInstallNotification(appCtx, localFile)
                     installApk(appCtx, localFile)
@@ -78,7 +78,7 @@ object ApkUpdater {
         return downloadId
     }
 
-    private fun resolveDownloadedFile(dm: DownloadManager, downloadId: Long): File? {
+    private fun resolveDownloadedFile(dm: DownloadManager, downloadId: Long, fallbackFile: File): File? {
         return runCatching {
             dm.query(DownloadManager.Query().setFilterById(downloadId)).use { cursor ->
                 if (cursor != null && cursor.moveToFirst()) {
@@ -89,7 +89,7 @@ object ApkUpdater {
                     val uriIdx = cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
                     val localUri = if (uriIdx >= 0) cursor.getString(uriIdx) else null
                     val path = localUri?.let { Uri.parse(it).path }
-                    if (!path.isNullOrBlank()) File(path) else null
+                    if (!path.isNullOrBlank()) File(path) else fallbackFile
                 } else null
             }
         }.getOrNull()

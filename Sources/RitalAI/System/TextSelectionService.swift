@@ -11,7 +11,7 @@ public enum DropCaptureStatus {
     case noTextAtPoint
 }
 
-public struct HoveredTextTarget {
+public struct HoveredTextTarget: @unchecked Sendable {
     public let text: String
     public let cocoaFrame: CGRect
     public let element: AXUIElement
@@ -56,11 +56,11 @@ public enum TextSelectionService {
         let items: [[NSPasteboard.PasteboardType: Data]]
     }
 
-    private static let editableRoles: Set<String> = [
+    private nonisolated static let editableRoles: Set<String> = [
         "AXTextArea", "AXTextField", "AXSearchField", "AXComboBox"
     ]
 
-    private static let nonTextInteractiveRoles: Set<String> = [
+    private nonisolated static let nonTextInteractiveRoles: Set<String> = [
         "AXButton", "AXLink", "AXMenuItem", "AXToolbar", "AXScrollBar", "AXPopUpButton"
     ]
 
@@ -74,7 +74,7 @@ public enum TextSelectionService {
         CFGetTypeID(ref) == AXUIElementGetTypeID() ? (ref as! AXUIElement) : nil
     }
 
-    private static func configureTimeout(_ element: AXUIElement, seconds: Float = 0.25) {
+    private nonisolated static func configureTimeout(_ element: AXUIElement, seconds: Float = 0.25) {
         AXUIElementSetMessagingTimeout(element, seconds)
     }
 
