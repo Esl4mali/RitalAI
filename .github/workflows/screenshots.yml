@@ -6,7 +6,8 @@ on:
 jobs:
   export-screenshots:
     name: Export macOS Showcase Screenshots
-    runs-on: macos-15
+    runs-on: macos-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Build macOS app bundle
