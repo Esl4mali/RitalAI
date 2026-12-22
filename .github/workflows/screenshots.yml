@@ -6,7 +6,7 @@ on:
 jobs:
   export-screenshots:
     name: Export macOS Showcase Screenshots
-    runs-on: macos-15-intel
+    runs-on: macos-15 # Requires Apple Silicon Metal GPU for SwiftUI rendering
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
