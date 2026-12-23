@@ -7,7 +7,6 @@ from `https://raw.githubusercontent.com/Esl4mali/RitalAI/main/catalog/models.jso
 - Bundled copy is used first. Refresh in the background at most once every 24 h, 5 s timeout, 256 KB cap.
   On any failure or `schema != 1`, keep the last good copy. Never block a request on the refresh.
 - The remote file may only change **model ids**. Hosts are hard-coded in the apps:
-  - `ovh`  -> `https://oai.endpoints.kepler.ai.cloud.ovh.net/v1`
   - `kilo` -> `https://ai-gateway.kilo.ai/api/v1`
   Unknown `source` values are skipped.
 - A blank model, or a saved model listed in `retired`, resolves to the provider's `default`.
@@ -16,13 +15,18 @@ from `https://raw.githubusercontent.com/Esl4mali/RitalAI/main/catalog/models.jso
 ## `auto` provider: "Automatic (free)"
 - New provider with raw id `auto`, first in the list, needs no key, default for **new** installs.
   Existing users keep their provider, except that one that needs a key and has none moves to `auto`.
+  The translation engine setting is separate and does not change (Google stays the keyless default).
+- **Consent first.** The only keyless source, Kilo, may route to providers that log prompts and use
+  them to improve their services. Nothing is sent to it before the user agrees. On the first AI
+  action, show inline, in the same popup, not a separate window: a one-line explanation and two choices:
+  "Use the free source" and "Sign in with OpenRouter". Remember the answer; settings can revoke it.
+  After agreeing, continue the action the user asked for.
 - Tries `auto` entries in order. Sends no Authorization header and no user identifier.
-- Move to the next entry on 408, 429, 404, 400, 5xx, network error, or no first token within 8 s,
-  but only while nothing has been shown yet. Never retry after the first visible token.
-- After a 429 skip that entry for 60 s; after 400/404 skip it for the rest of the session.
-- `kilo` may route to providers that log prompts. It is used only when the user turns on
-  "Allow free sources that may store text" (off by default, with that explanation).
-- When everything is exhausted show: free limit reached, wait a minute or sign in with OpenRouter,
+- Move to the next entry on 408, 429, 404, 400, 5xx, network error, or no token (content or reasoning)
+  within 8 s, but only while nothing has been shown yet. Never retry after the first visible token.
+- After a 429 skip that entry for `Retry-After` seconds (60 s when absent, at most 24 h);
+  after 400/404 skip it for the rest of the session. Never try to get around a limit.
+- When everything is exhausted show: free limit reached, wait a little or sign in with OpenRouter,
   with a button that starts the sign-in.
 - Images: `auto` is text only. Offer sign-in or a key instead.
 - `reasoningEffort`, when present, is sent as `reasoning_effort`.
@@ -38,7 +42,10 @@ from `https://raw.githubusercontent.com/Esl4mali/RitalAI/main/catalog/models.jso
   `code_challenge_method: "S256"`; response `key`. Store it only in the platform secure store as the
   normal `openrouter` key, select `openrouter`, and offer sign out (delete the key). Never log codes or keys.
 
-OpenCode Zen is deliberately not offered: its docs say free chat models require the OpenCode client.
+Deliberately not offered without a key:
+- OpenCode Zen: its docs say free chat models require the OpenCode client.
+- OVHcloud AI Endpoints: anonymous use is meant for its playground, and a test on 2026-12-23 was cut
+  off with `ratelimit-limit: 1` per year after a handful of requests.
 
 ## Connection test
 - One streaming request, prompt "Reply with OK.", success on the first content **or reasoning** token,

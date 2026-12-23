@@ -2,11 +2,9 @@
   "schema": 1,
   "updated": "2026-12-23",
   "auto": [
-    { "source": "ovh", "model": "Mistral-Small-3.2-24B-Instruct-2506" },
-    { "source": "ovh", "model": "Meta-Llama-3_3-70B-Instruct" },
-    { "source": "ovh", "model": "gpt-oss-20b", "reasoningEffort": "low" },
-    { "source": "ovh", "model": "gpt-oss-120b", "reasoningEffort": "low" },
-    { "source": "kilo", "model": "kilo-auto/free" }
+    { "source": "kilo", "model": "kilo-auto/free" },
+    { "source": "kilo", "model": "upstage/solar-mini-4-5-free" },
+    { "source": "kilo", "model": "particle-ai/particle-1:free" }
   ],
   "providers": {
     "gemini": {
