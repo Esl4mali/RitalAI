@@ -113,7 +113,7 @@ export const SettingsWindow: React.FC = () => {
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState("1.1.0");
+  const [appVersion, setAppVersion] = useState("1.1.1");
 
   const t = useStrings(settings.uiLanguage);
   const colors = resolveAccentColors(settings);

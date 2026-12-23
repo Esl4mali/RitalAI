@@ -3,9 +3,16 @@
     <cloud-backup>
         <exclude domain="sharedpref" path="rital_secure_keys.xml" />
         <exclude domain="sharedpref" path="rital_secure_keys_fallback.xml" />
+        <!-- Never back up translated text or user-authored dictionary data. -->
+        <exclude domain="file" path="rital_history.json" />
+        <exclude domain="file" path="custom_glossary.json" />
+        <exclude domain="file" path="external_extensions.json" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="rital_secure_keys.xml" />
         <exclude domain="sharedpref" path="rital_secure_keys_fallback.xml" />
+        <exclude domain="file" path="rital_history.json" />
+        <exclude domain="file" path="custom_glossary.json" />
+        <exclude domain="file" path="external_extensions.json" />
     </device-transfer>
 </data-extraction-rules>

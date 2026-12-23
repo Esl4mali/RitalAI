@@ -8,7 +8,9 @@
     <string name="bubble_action_stop">Stop</string>
     <string name="accessibility_service_description">Optional service that helps RitalAI read and replace text across apps that do not support the floating selection menu.</string>
     <string name="update_ready_title">RitalAI update ready</string>
-    <string name="update_ready_text">Tap to install the downloaded update</string>
+    <string name="update_ready_text">Tap to install the downloaded update over the current version — your data stays intact</string>
+    <string name="update_rejected_title">RitalAI update wasn\'t installed</string>
+    <string name="update_rejected_text">The downloaded file wasn\'t verified or isn\'t newer than the installed version. Download the APK manually from the release page; you may need to reinstall once if the signing key changed.</string>
     <string name="restore_bubble_title">Floating bubble paused after restart</string>
     <string name="restore_bubble_text">Tap to restore the RitalAI floating bubble</string>
 </resources>

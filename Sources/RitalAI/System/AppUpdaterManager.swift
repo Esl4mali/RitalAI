@@ -26,7 +26,7 @@ public final class AppUpdaterManager: ObservableObject {
 
     public var currentVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.1.0"
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.1.1"
     }
 
     public var availableRelease: GitHubReleaseInfo? {
@@ -64,13 +64,15 @@ public final class AppUpdaterManager: ObservableObject {
     }
 
     public func downloadAndInstall(_ release: GitHubReleaseInfo) {
-        guard let dmgURL = release.dmgDownloadURL else {
+        guard let dmgURL = release.dmgDownloadURL,
+              UpdateService.isAllowedDownloadURL(dmgURL) else {
             openReleasePage(release)
             return
         }
         downloadTask?.cancel()
         status = .downloading(0.05)
 
+        let destApp = Self.installedAppURL()
         downloadTask = Task { @MainActor in
             do {
                 let tempDMG = FileManager.default.temporaryDirectory
@@ -94,12 +96,12 @@ public final class AppUpdaterManager: ObservableObject {
 
                 self.status = .installing
                 try await Task.detached(priority: .userInitiated) {
-                    try Self.verifyMountAndInstall(dmgPath: tempDMG.path)
+                    try Self.verifyMountAndInstall(dmgPath: tempDMG.path, destAppPath: destApp.path)
                 }.value
 
                 let relaunch = Process()
                 relaunch.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-                relaunch.arguments = ["-n", "/Applications/RitalAI.app"]
+                relaunch.arguments = ["-n", destApp.path]
                 try? relaunch.run()
                 try? FileManager.default.removeItem(at: tempDMG)
                 NSApp.terminate(nil)
@@ -111,7 +113,18 @@ public final class AppUpdaterManager: ObservableObject {
         }
     }
 
-    private nonisolated static func verifyMountAndInstall(dmgPath: String) throws {
+    /// Where the running app is installed. Updating in place works for /Applications and for
+    /// custom locations (e.g. ~/Applications) instead of always forcing /Applications.
+    private nonisolated static func installedAppURL() -> URL {
+        let running = Bundle.main.bundleURL
+        if running.pathExtension.lowercased() == "app" {
+            return running
+        }
+        return URL(fileURLWithPath: "/Applications/RitalAI.app")
+    }
+
+    private nonisolated static func verifyMountAndInstall(dmgPath: String, destAppPath: String) throws {
+        let expectedBundleID = "com.ritalai.macos"
         // 1. Verify DMG integrity
         try runProcess("/usr/bin/hdiutil", args: ["verify", dmgPath])
 
@@ -129,9 +142,10 @@ public final class AppUpdaterManager: ObservableObject {
         }
 
         let sourceApp = URL(fileURLWithPath: mountPoint).appendingPathComponent("RitalAI.app")
-        let destApp = URL(fileURLWithPath: "/Applications/RitalAI.app")
-        let stagedApp = URL(fileURLWithPath: "/Applications/.RitalAI.app.new")
-        let backupApp = URL(fileURLWithPath: "/Applications/.RitalAI.app.bak")
+        let destApp = URL(fileURLWithPath: destAppPath)
+        let parentDir = destApp.deletingLastPathComponent()
+        let stagedApp = parentDir.appendingPathComponent(".\(destApp.lastPathComponent).new")
+        let backupApp = parentDir.appendingPathComponent(".\(destApp.lastPathComponent).bak")
         let fm = FileManager.default
         guard fm.fileExists(atPath: sourceApp.path) else {
             throw NSError(domain: "AppUpdater", code: 3, userInfo: [NSLocalizedDescriptionKey: "RitalAI.app not found inside DMG."])
@@ -141,6 +155,35 @@ public final class AppUpdaterManager: ObservableObject {
         try? fm.removeItem(at: backupApp)
         // Copy to staging first so the installed app is never deleted if ditto fails
         try runProcess("/usr/bin/ditto", args: [sourceApp.path, stagedApp.path])
+
+        // Never install a tampered/unsigned app: always verify the code signature and bundle id.
+        // Gatekeeper/notarization is additionally required when the installed build itself is
+        // notarized; official builds are distributed ad-hoc signed, which spctl always rejects,
+        // so requiring spctl unconditionally would make every in-app update fail.
+        do {
+            try runProcess("/usr/bin/codesign", args: ["--verify", "--deep", "--strict", "--verbose=2", stagedApp.path])
+            guard let stagedBundleID = Bundle(url: stagedApp)?.bundleIdentifier,
+                  stagedBundleID == expectedBundleID else {
+                throw NSError(
+                    domain: "AppUpdater",
+                    code: 5,
+                    userInfo: [NSLocalizedDescriptionKey: "Update bundle identifier mismatch."]
+                )
+            }
+            let installedIsNotarized = fm.fileExists(atPath: destApp.path) &&
+                ((try? runProcess("/usr/sbin/spctl", args: ["--assess", "--type", "execute", "--verbose=2", destApp.path])) != nil)
+            if installedIsNotarized {
+                try runProcess("/usr/sbin/spctl", args: ["--assess", "--type", "execute", "--verbose=2", stagedApp.path])
+            }
+        } catch {
+            try? fm.removeItem(at: stagedApp)
+            throw NSError(
+                domain: "AppUpdater",
+                code: 4,
+                userInfo: [NSLocalizedDescriptionKey: "Update signature verification failed: \(error.localizedDescription)"]
+            )
+        }
+
         if fm.fileExists(atPath: destApp.path) {
             try fm.moveItem(at: destApp, to: backupApp)
         }

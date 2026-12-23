@@ -129,6 +129,20 @@ pub async fn check_github_updates(current_version: &str) -> Result<UpdateCheckRe
                 }
             }
         }
+        // Fall back to the MSI installer if a release only shipped MSI packages.
+        if download_url.is_none() {
+            for asset in assets {
+                if let (Some(name), Some(dl)) = (
+                    asset.get("name").and_then(|v| v.as_str()),
+                    asset.get("browser_download_url").and_then(|v| v.as_str()),
+                ) {
+                    if name.ends_with(".msi") {
+                        download_url = Some(dl.to_string());
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     Ok(UpdateCheckResult {
@@ -140,6 +154,56 @@ pub async fn check_github_updates(current_version: &str) -> Result<UpdateCheckRe
         html_url,
         download_url,
     })
+}
+
+/// Upper bound for a downloaded installer (200 MB). Anything larger is rejected to avoid
+/// filling the disk or hanging on a malicious/broken response.
+pub const MAX_UPDATE_BYTES: usize = 200 * 1024 * 1024;
+
+/// Verifies the Authenticode signature of the downloaded installer against the running app:
+/// - Signed + valid installer: accepted (and must share the installed app's signer if that app is signed).
+/// - Unsigned installer: accepted ONLY when the currently installed app is also unsigned, because
+///   official RitalAI Windows builds are currently published without a code-signing certificate;
+///   requiring a valid signature unconditionally would reject every legitimate in-app update.
+/// - Invalid/mismatched signature or downgrade from a signed build to an unsigned one: rejected.
+#[cfg(target_os = "windows")]
+fn verify_authenticode_signature(path: &std::path::Path) -> Result<(), String> {
+    let new_path = path.to_string_lossy().replace('\'', "''");
+    let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let current_path = current_exe.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "$new = Get-AuthenticodeSignature -LiteralPath '{new_path}'; \
+         $cur = Get-AuthenticodeSignature -LiteralPath '{current_path}'; \
+         if ($new.Status -eq 'Valid' -and $null -ne $new.SignerCertificate) {{ \
+           if ($cur.Status -eq 'Valid' -and $null -ne $cur.SignerCertificate -and $cur.SignerCertificate.Thumbprint -ne $new.SignerCertificate.Thumbprint) {{ \
+             Write-Output 'SignerMismatch'; exit 1 \
+           }} \
+           exit 0 \
+         }}; \
+         if ($new.Status -ne 'NotSigned') {{ Write-Output $new.Status; exit 1 }}; \
+         if ($cur.Status -eq 'Valid') {{ Write-Output 'UnsignedUpdateRejected'; exit 1 }}; \
+         exit 0"
+    );
+    let output = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &script,
+        ])
+        .output()
+        .map_err(|e| format!("Unable to run Authenticode verification: {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let detail = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Err(format!(
+            "Update signature verification failed{}",
+            if detail.is_empty() { String::new() } else { format!(": {detail}") }
+        ))
+    }
 }
 
 pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
@@ -159,6 +223,11 @@ pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
     if !is_allowed_update_url(resp.url().as_str()) {
         return Err("Update redirect pointed to an untrusted URL.".into());
     }
+    if let Some(len) = resp.content_length() {
+        if len as usize > MAX_UPDATE_BYTES {
+            return Err("Update file is unexpectedly large.".into());
+        }
+    }
 
     let ext = if url.split('?').next().unwrap_or(url).to_lowercase().ends_with(".msi") {
         "msi"
@@ -177,6 +246,15 @@ pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
     while let Some(chunk_res) = stream.next().await {
         let chunk = chunk_res.map_err(|e| e.to_string())?;
         total_bytes += chunk.len();
+        if total_bytes > MAX_UPDATE_BYTES {
+            let cleanup_path = target.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                drop(file);
+                let _ = std::fs::remove_file(&cleanup_path);
+            })
+            .await;
+            return Err("Update file exceeded the maximum allowed size.".into());
+        }
         file = tokio::task::spawn_blocking(move || -> Result<std::fs::File, String> {
             file.write_all(&chunk).map_err(|e| e.to_string())?;
             Ok(file)
@@ -193,6 +271,14 @@ pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     {
+        let verify_path = target.clone();
+        let verification = tokio::task::spawn_blocking(move || verify_authenticode_signature(&verify_path))
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Err(err) = verification {
+            let _ = std::fs::remove_file(&target);
+            return Err(err);
+        }
         if ext == "msi" {
             std::process::Command::new("msiexec")
                 .args(["/i", &target.to_string_lossy()])

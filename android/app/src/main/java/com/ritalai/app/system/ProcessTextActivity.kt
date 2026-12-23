@@ -99,18 +99,31 @@ open class ProcessTextActivity : ComponentActivity() {
 
     private var payloadState by mutableStateOf<LaunchPayload?>(null)
 
+    /**
+     * Only [BubbleQuickActivity] (exported=false) is allowed to pass internal bubble/capture extras.
+     * The exported [ProcessTextActivity] must never trust EXTRA_CAPTURED_* supplied by another app.
+     */
+    protected open fun isInternalBubbleActivity(): Boolean = false
+
     private fun parsePayload(intent: Intent?): LaunchPayload {
-        val fromBubble = intent?.getBooleanExtra(EXTRA_FROM_BUBBLE, false) == true ||
-            intent?.action == ACTION_BUBBLE_QUICK
-        val dragDropMode = intent?.getBooleanExtra(EXTRA_DRAG_DROP_MODE, false) == true
-        val a11yMissing = intent?.getBooleanExtra(EXTRA_A11Y_MISSING, false) == true
+        val trustedInternal = isInternalBubbleActivity()
+        val fromBubble = trustedInternal && (
+            intent?.getBooleanExtra(EXTRA_FROM_BUBBLE, false) == true ||
+                intent?.action == ACTION_BUBBLE_QUICK
+            )
+        val dragDropMode = trustedInternal && intent?.getBooleanExtra(EXTRA_DRAG_DROP_MODE, false) == true
+        val a11yMissing = trustedInternal && intent?.getBooleanExtra(EXTRA_A11Y_MISSING, false) == true
         val isReadOnly = intent?.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true) ?: true
-        val capturedEditable = intent?.getBooleanExtra(EXTRA_CAPTURED_EDITABLE, false) == true
-        val capturedExtra = intent?.getStringExtra(EXTRA_CAPTURED_TEXT)?.trim()
-        val capturedPkg = intent?.getStringExtra(EXTRA_CAPTURED_PACKAGE)?.trim()?.ifEmpty { null }
+        val capturedEditable = trustedInternal && intent?.getBooleanExtra(EXTRA_CAPTURED_EDITABLE, false) == true
+        val capturedExtra = if (trustedInternal) intent?.getStringExtra(EXTRA_CAPTURED_TEXT)?.trim() else null
+        val capturedPkg = if (trustedInternal) {
+            intent?.getStringExtra(EXTRA_CAPTURED_PACKAGE)?.trim()?.ifEmpty { null }
+        } else {
+            null
+        }
 
         val incomingText = when {
-            !capturedExtra.isNullOrEmpty() -> capturedExtra
+            trustedInternal && !capturedExtra.isNullOrEmpty() -> capturedExtra
             intent?.action == Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
             intent?.action == Intent.ACTION_SEND -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
             fromBubble && !dragDropMode -> RitalAccessibilityService.freshSelectedText()
@@ -125,7 +138,10 @@ open class ProcessTextActivity : ComponentActivity() {
             incomingText = incomingText,
             capturedPackage = capturedPkg,
             canReplaceProcessText = intent?.action == Intent.ACTION_PROCESS_TEXT && !isReadOnly,
-            canReplaceAccessibility = fromBubble && capturedEditable && RitalAccessibilityService.isEnabled(this),
+            canReplaceAccessibility = fromBubble &&
+                capturedEditable &&
+                !capturedPkg.isNullOrBlank() &&
+                RitalAccessibilityService.isEnabled(this),
         )
     }
 

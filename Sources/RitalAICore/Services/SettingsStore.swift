@@ -229,6 +229,9 @@ public final class SettingsStore: ObservableObject {
     /// Cached in-memory copy of keys so SwiftUI views update cleanly when saved.
     @Published public private(set) var keyVersion: Int = 0
 
+    /// Set when a key could only be stored in the 0600 fallback file because Keychain was unavailable.
+    @Published public var keyStorageWarning: String?
+
     public init(defaults: UserDefaults = UserDefaults(suiteName: "com.ritalai.macos") ?? .standard) {
         self.defaults = defaults
         Self.migrateLegacyDefaultsIfNeeded(into: defaults)
@@ -548,8 +551,13 @@ public final class SettingsStore: ObservableObject {
         }
         let cleanKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanKey.isEmpty {
-            KeychainStore.saveProfileKey(cleanKey, id: profile.id)
-            KeychainStore.saveKey(cleanKey, for: profile.provider)
+            let profileSaved = KeychainStore.saveProfileKey(cleanKey, id: profile.id)
+            let providerSaved = KeychainStore.saveKey(cleanKey, for: profile.provider)
+            if !profileSaved || !providerSaved {
+                keyStorageWarning = "Keychain was unavailable; the key was saved in a private 0600 file instead."
+            } else {
+                keyStorageWarning = nil
+            }
         }
         activeSavedModelID = profile.id
         selectedProvider = profile.provider
@@ -676,8 +684,16 @@ public final class SettingsStore: ObservableObject {
 
     public func setAPIKey(_ key: String, for provider: AIProvider) {
         let hadKey = !apiKey(for: provider).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        KeychainStore.saveKey(key, for: provider)
-        let hasKey = !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            KeychainStore.deleteKey(for: provider)
+            keyStorageWarning = nil
+        } else if KeychainStore.saveKey(key, for: provider) {
+            keyStorageWarning = nil
+        } else {
+            keyStorageWarning = "Keychain was unavailable; the key was saved in a private 0600 file instead."
+        }
+        let hasKey = !trimmed.isEmpty
         if hadKey != hasKey {
             keyVersion += 1
         }

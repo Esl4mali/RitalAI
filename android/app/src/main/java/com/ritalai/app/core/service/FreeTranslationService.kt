@@ -4,17 +4,22 @@ import com.ritalai.app.core.model.LanguageDetector
 import com.ritalai.app.core.model.TranslationEngine
 import com.ritalai.app.core.model.TranslationLanguage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
-import kotlin.coroutines.cancellation.CancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 
 sealed class FreeTranslationException(message: String) : Exception(message) {
     data object EmptyInput : FreeTranslationException("No text to translate.")
@@ -24,6 +29,8 @@ sealed class FreeTranslationException(message: String) : Exception(message) {
         FreeTranslationException(if (detail.isEmpty()) "HTTP $code" else "HTTP $code: $detail")
     data object InvalidResponse : FreeTranslationException("Invalid translation response.")
 }
+
+data class TranslationTextChunk(val text: String, val separatorAfter: String)
 
 class FreeTranslationService(
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -43,6 +50,12 @@ class FreeTranslationService(
         val trimmed = text.trim()
         if (trimmed.isEmpty()) throw FreeTranslationException.EmptyInput
 
+        val resolvedTarget = target.resolvedTarget(trimmed)
+        val detectedSource = LanguageDetector.detectSourceISO(trimmed)
+        if (engine != TranslationEngine.AI_MODEL && sameLanguage(detectedSource, resolvedTarget.isoCode)) {
+            return@withContext trimmed
+        }
+
         when (engine) {
             TranslationEngine.GOOGLE_DIRECT,
             TranslationEngine.MLKIT_ON_DEVICE -> translateWithGoogle(trimmed, target)
@@ -54,6 +67,9 @@ class FreeTranslationService(
 
     suspend fun translateWithGoogle(text: String, target: TranslationLanguage): String = withContext(Dispatchers.IO) {
         val resolved = target.resolvedTarget(text)
+        if (sameLanguage(LanguageDetector.detectSourceISO(text), resolved.isoCode)) {
+            return@withContext text.trim()
+        }
         try {
             postGoogleClients5(text, resolved.googleCode)
         } catch (e: CancellationException) {
@@ -63,7 +79,7 @@ class FreeTranslationService(
         }
     }
 
-    private fun postGoogleClients5(text: String, targetCode: String): String {
+    private suspend fun postGoogleClients5(text: String, targetCode: String): String {
         val url = "https://clients5.google.com/translate_a/t".toHttpUrlOrNull()
             ?.newBuilder()
             ?.addQueryParameter("client", "dict-chrome-ex")
@@ -77,15 +93,15 @@ class FreeTranslationService(
             .post(FormBody.Builder().add("q", text).build())
             .build()
 
-        client.newCall(req).execute().use { resp ->
+        return executeCancellable(req) { resp ->
             if (resp.code == 429) throw FreeTranslationException.RateLimited
             if (!resp.isSuccessful) throw FreeTranslationException.HttpError(resp.code)
             val raw = resp.body?.string().orEmpty()
-            return parseGoogleClients5Response(raw)
+            parseGoogleClients5Response(raw)
         }
     }
 
-    private fun postGoogleGTX(text: String, targetCode: String): String {
+    private suspend fun postGoogleGTX(text: String, targetCode: String): String {
         val url = "https://translate.googleapis.com/translate_a/single".toHttpUrlOrNull()
             ?.newBuilder()
             ?.addQueryParameter("client", "gtx")
@@ -100,43 +116,46 @@ class FreeTranslationService(
             .post(FormBody.Builder().add("q", text).build())
             .build()
 
-        client.newCall(req).execute().use { resp ->
+        return executeCancellable(req) { resp ->
             if (resp.code == 429) throw FreeTranslationException.RateLimited
             if (!resp.isSuccessful) throw FreeTranslationException.HttpError(resp.code)
             val raw = resp.body?.string().orEmpty()
-            return parseGoogleGTXResponse(raw)
+            parseGoogleGTXResponse(raw)
         }
     }
 
     suspend fun translateWithMyMemory(text: String, target: TranslationLanguage): String = withContext(Dispatchers.IO) {
         val resolved = target.resolvedTarget(text)
-        val detected = LanguageDetector.detectSourceISO(text)
         val dst = resolved.myMemoryCode
-        val src = when {
-            detected == "en" && dst == "en" -> "autodetect"
-            detected == dst -> if (dst == "ar") "en" else "ar"
-            else -> detected
+        val detected = LanguageDetector.detectSourceISO(text)
+        if (sameLanguage(detected, dst)) {
+            return@withContext text.trim()
         }
+        val src = detected
 
-        val chunks = chunkText(text, maxLength = 450)
-        val outParts = mutableListOf<String>()
+        val chunks = chunkTextByBytes(text, maxBytes = 450)
+        if (chunks.isEmpty()) throw FreeTranslationException.EmptyInput
+        val out = StringBuilder()
 
         for (chunk in chunks) {
+            currentCoroutineContext().ensureActive()
             val url = "https://api.mymemory.translated.net/get".toHttpUrlOrNull()
                 ?.newBuilder()
-                ?.addQueryParameter("q", chunk)
+                ?.addQueryParameter("q", chunk.text)
                 ?.addQueryParameter("langpair", "$src|$dst")
                 ?.build() ?: throw FreeTranslationException.InvalidURL
 
             val req = Request.Builder().url(url).get().build()
-            client.newCall(req).execute().use { resp ->
+            val part = executeCancellable(req) { resp ->
                 if (resp.code == 429) throw FreeTranslationException.RateLimited
                 if (!resp.isSuccessful) throw FreeTranslationException.HttpError(resp.code)
                 val raw = resp.body?.string().orEmpty()
-                outParts.add(parseMyMemoryResponse(raw))
+                parseMyMemoryResponse(raw)
             }
+            out.append(part)
+            out.append(chunk.separatorAfter)
         }
-        outParts.joinToString("\n")
+        out.toString().trim()
     }
 
     suspend fun translateWithLibreTranslate(
@@ -145,9 +164,15 @@ class FreeTranslationService(
         baseURL: String,
     ): String = withContext(Dispatchers.IO) {
         val resolved = target.resolvedTarget(text)
+        if (sameLanguage(LanguageDetector.detectSourceISO(text), resolved.isoCode)) {
+            return@withContext text.trim()
+        }
         val normalized = baseURL.trim().trimEnd('/')
         if (normalized.isEmpty()) throw FreeTranslationException.InvalidURL
         val url = "$normalized/translate".toHttpUrlOrNull() ?: throw FreeTranslationException.InvalidURL
+        if (url.scheme != "https" && !AIRequestBuilder.isLocalDevelopmentHost(url.host)) {
+            throw FreeTranslationException.InvalidURL
+        }
 
         val payload = JSONObject()
             .put("q", text)
@@ -161,7 +186,7 @@ class FreeTranslationService(
             .post(payload.toString().toRequestBody(jsonType))
             .build()
 
-        client.newCall(req).execute().use { resp ->
+        executeCancellable(req) { resp ->
             if (resp.code == 429) throw FreeTranslationException.RateLimited
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
@@ -181,7 +206,122 @@ class FreeTranslationService(
         }
     }
 
+    /**
+     * Executes a blocking OkHttp call while wiring coroutine cancellation to [okhttp3.Call.cancel].
+     * Without this, cancelling the job left the socket/request running until timeout.
+     */
+    private suspend fun executeCancellable(request: Request, handler: (Response) -> String): String {
+        val call = client.newCall(request)
+        val handle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+            if (cause != null) call.cancel()
+        }
+        try {
+            return call.execute().use { resp -> handler(resp) }
+        } catch (e: IOException) {
+            if (call.isCanceled()) throw CancellationException("Translation cancelled")
+            throw e
+        } finally {
+            handle.dispose()
+        }
+    }
+
     companion object {
+        private fun normalizeLanguageCode(code: String): String {
+            val lower = code.trim().lowercase()
+            return if (lower.startsWith("zh")) "zh" else lower
+        }
+
+        fun sameLanguage(source: String, target: String): Boolean =
+            normalizeLanguageCode(source) == normalizeLanguageCode(target)
+
+        private fun utf8Size(value: String): Int = value.toByteArray(Charsets.UTF_8).size
+
+        private fun splitWordByBytes(word: String, maxBytes: Int): List<String> {
+            val out = mutableListOf<String>()
+            val sb = StringBuilder()
+            var bytes = 0
+            var i = 0
+            while (i < word.length) {
+                val cp = word.codePointAt(i)
+                val piece = String(Character.toChars(cp))
+                val len = utf8Size(piece)
+                if (bytes + len > maxBytes && sb.isNotEmpty()) {
+                    out.add(sb.toString())
+                    sb.setLength(0)
+                    bytes = 0
+                }
+                sb.append(piece)
+                bytes += len
+                i += Character.charCount(cp)
+            }
+            if (sb.isNotEmpty()) out.add(sb.toString())
+            return out
+        }
+
+        /**
+         * Splits text into chunks whose UTF-8 byte length never exceeds [maxBytes] (MyMemory's
+         * documented request limit is 500 bytes, not characters — Arabic/CJK use 2–3 bytes per
+         * character). Each chunk carries the separator that followed it so paragraphs survive
+         * reassembly without injecting newlines inside a split sentence.
+         */
+        fun chunkTextByBytes(text: String, maxBytes: Int = 450): List<TranslationTextChunk> {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return emptyList()
+            val paragraphs = trimmed.split("\n")
+            val chunks = mutableListOf<TranslationTextChunk>()
+
+            for ((pIndex, rawParagraph) in paragraphs.withIndex()) {
+                val isLastParagraph = pIndex == paragraphs.lastIndex
+                val words = rawParagraph.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                if (words.isEmpty()) {
+                    if (chunks.isNotEmpty()) {
+                        val last = chunks.removeAt(chunks.lastIndex)
+                        chunks.add(last.copy(separatorAfter = last.separatorAfter + "\n"))
+                    }
+                    continue
+                }
+
+                val paragraphChunks = mutableListOf<String>()
+                val current = StringBuilder()
+                fun flush() {
+                    if (current.isNotEmpty()) {
+                        paragraphChunks.add(current.toString())
+                        current.setLength(0)
+                    }
+                }
+                for (word in words) {
+                    val candidate = if (current.isEmpty()) word else "$current $word"
+                    if (utf8Size(candidate) <= maxBytes) {
+                        current.setLength(0)
+                        current.append(candidate)
+                    } else {
+                        flush()
+                        if (utf8Size(word) <= maxBytes) {
+                            current.append(word)
+                        } else {
+                            paragraphChunks.addAll(splitWordByBytes(word, maxBytes))
+                        }
+                    }
+                }
+                flush()
+
+                for ((cIndex, chunkText) in paragraphChunks.withIndex()) {
+                    val separator = when {
+                        cIndex < paragraphChunks.lastIndex -> " "
+                        !isLastParagraph -> "\n"
+                        else -> ""
+                    }
+                    chunks.add(TranslationTextChunk(chunkText, separator))
+                }
+            }
+
+            if (chunks.isNotEmpty()) {
+                val last = chunks.removeAt(chunks.lastIndex)
+                chunks.add(last.copy(separatorAfter = ""))
+            }
+            return chunks
+        }
+
         fun parseGoogleClients5Response(raw: String): String {
             val arr = try {
                 JSONArray(raw)

@@ -50,6 +50,30 @@ struct FreeTranslationServiceTests {
         }
     }
 
+    @Test func chunksByUtf8BytesAndPreservesParagraphs() {
+        let arabic = String(repeating: "مرحبا بالعالم هذا نص عربي طويل للاختبار ", count: 30)
+        let chunks = FreeTranslationService.chunkTextByBytes(arabic, maxBytes: 450)
+        #expect(chunks.count > 1)
+        for chunk in chunks {
+            #expect(chunk.text.utf8.count <= 450)
+            #expect(!chunk.text.isEmpty)
+        }
+        #expect(chunks.last?.separatorAfter == "")
+
+        let paragraphs = FreeTranslationService.chunkTextByBytes("First paragraph\n\nSecond paragraph", maxBytes: 450)
+        let rebuilt = paragraphs.map { $0.text + $0.separatorAfter }.joined()
+        #expect(rebuilt == "First paragraph\n\nSecond paragraph")
+    }
+
+    @Test func sameLanguageAndAllowedServerURLs() {
+        #expect(FreeTranslationService.sameLanguage("zh-CN", "zh"))
+        #expect(FreeTranslationService.sameLanguage("ar", "ar"))
+        #expect(!FreeTranslationService.sameLanguage("en", "ar"))
+        #expect(FreeTranslationService.isAllowedServerURL(URL(string: "https://libretranslate.example.com/translate")!))
+        #expect(FreeTranslationService.isAllowedServerURL(URL(string: "http://localhost:5000/translate")!))
+        #expect(!FreeTranslationService.isAllowedServerURL(URL(string: "http://libretranslate.example.com/translate")!))
+    }
+
     @Test func resolvesTargetAndDetectsSourceAndIsolatesCache() {
         #expect(TranslationLanguage.auto.resolvedTarget(for: "السلام عليكم") == .english)
         #expect(TranslationLanguage.auto.resolvedTarget(for: "Good morning") == .arabic)

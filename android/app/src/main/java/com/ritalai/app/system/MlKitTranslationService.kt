@@ -8,7 +8,9 @@ import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
 import com.ritalai.app.core.model.LanguageDetector
 import com.ritalai.app.core.model.TranslationLanguage
+import com.ritalai.app.core.service.FreeTranslationService
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -66,10 +68,21 @@ class MlKitTranslationService {
         if (sourceCode.lowercase().startsWith("zh")) sourceCode = "zh"
         val targetCode = mlKitCode(resolvedTarget)
             ?: throw IllegalArgumentException("Offline ML Kit doesn't support ${resolvedTarget.englishName}")
-        if (sourceCode == targetCode) {
-            sourceCode = if (targetCode == "ar") "en" else "ar"
+        if (FreeTranslationService.sameLanguage(sourceCode, targetCode)) {
+            return trimmed
         }
-        val mlSource = TranslateLanguage.fromLanguageTag(sourceCode) ?: TranslateLanguage.ENGLISH
+        val mlSource = TranslateLanguage.fromLanguageTag(sourceCode)
+            ?: throw IllegalArgumentException("Offline ML Kit doesn't support source language: $sourceCode")
+
+        val missingModels = buildList {
+            if (!isModelDownloaded(mlSource)) add(mlSource)
+            if (!isModelDownloaded(targetCode)) add(targetCode)
+        }
+        if (missingModels.isNotEmpty()) {
+            throw IllegalStateException(
+                "Offline translation model not downloaded: ${missingModels.joinToString()}. Download it from Settings."
+            )
+        }
 
         val options = TranslatorOptions.Builder()
             .setSourceLanguage(mlSource)
@@ -78,20 +91,18 @@ class MlKitTranslationService {
         val translator = Translation.getClient(options)
 
         try {
-            downloadIfNeeded(translator)
-            return translateWithClient(translator, trimmed)
+            return withTimeoutOrNull(30_000L) { translateWithClient(translator, trimmed) }
+                ?: throw IllegalStateException("Offline translation timed out.")
         } finally {
             translator.close()
         }
     }
 
-    private suspend fun downloadIfNeeded(translator: com.google.mlkit.nl.translate.Translator) =
-        suspendCancellableCoroutine { cont ->
-            val conditions = DownloadConditions.Builder().build()
-            translator.downloadModelIfNeeded(conditions)
-                .addOnSuccessListener { if (cont.isActive) cont.resume(Unit) }
-                .addOnFailureListener { e -> if (cont.isActive) cont.resumeWithException(e) }
-        }
+    private suspend fun isModelDownloaded(code: String): Boolean = suspendCancellableCoroutine { cont ->
+        modelManager.isModelDownloaded(TranslateRemoteModel.Builder(code).build())
+            .addOnSuccessListener { downloaded -> if (cont.isActive) cont.resume(downloaded) }
+            .addOnFailureListener { e -> if (cont.isActive) cont.resumeWithException(e) }
+    }
 
     private suspend fun translateWithClient(
         translator: com.google.mlkit.nl.translate.Translator,

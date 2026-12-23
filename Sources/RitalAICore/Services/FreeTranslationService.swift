@@ -23,6 +23,16 @@ public enum FreeTranslationError: Error, LocalizedError, Equatable {
     }
 }
 
+public struct TranslationTextChunk: Equatable, Sendable {
+    public let text: String
+    public let separatorAfter: String
+
+    public init(text: String, separatorAfter: String) {
+        self.text = text
+        self.separatorAfter = separatorAfter
+    }
+}
+
 public final class FreeTranslationService: Sendable {
     private let session: URLSession
 
@@ -66,6 +76,10 @@ public final class FreeTranslationService: Sendable {
     // MARK: - Google Direct (clients5 primary + gtx fallback)
     public func translateWithGoogle(text: String, target: TranslationLanguage) async throws -> String {
         let resolved = target.resolvedTarget(for: text)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if Self.sameLanguage(LanguageDetector.detectSourceISO(for: trimmed), resolved.isoCode) {
+            return trimmed
+        }
 
         do {
             return try await postGoogleClients5(text: text, targetCode: resolved.googleCode)
@@ -138,21 +152,24 @@ public final class FreeTranslationService: Sendable {
 
     // MARK: - MyMemory
     public func translateWithMyMemory(text: String, target: TranslationLanguage) async throws -> String {
-        let resolved = target.resolvedTarget(for: text)
-        var src = LanguageDetector.detectSourceISO(for: text)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved = target.resolvedTarget(for: trimmed)
+        let src = LanguageDetector.detectSourceISO(for: trimmed)
         let dst = resolved.myMemoryCode
-        if src == dst {
-            src = (dst == "ar") ? "en" : "ar"
+        // Already in the requested language: return unchanged instead of forcing a fake source.
+        if Self.sameLanguage(src, dst) {
+            return trimmed
         }
 
-        let chunks = Self.chunkText(text, maxLength: 450)
-        var outParts: [String] = []
+        // MyMemory's limit is 500 bytes (not characters); Arabic/CJK can use 2-3 bytes per char.
+        let chunks = Self.chunkTextByBytes(trimmed, maxBytes: 450)
+        var out = ""
 
         for chunk in chunks {
             try Task.checkCancellation()
             var components = URLComponents(string: "https://api.mymemory.translated.net/get")!
             components.queryItems = [
-                URLQueryItem(name: "q", value: chunk),
+                URLQueryItem(name: "q", value: chunk.text),
                 URLQueryItem(name: "langpair", value: "\(src)|\(dst)")
             ]
             guard let url = components.url else { throw FreeTranslationError.invalidURL }
@@ -168,10 +185,11 @@ public final class FreeTranslationService: Sendable {
                 throw FreeTranslationError.httpError(http.statusCode, "")
             }
             let part = try Self.parseMyMemoryResponse(data)
-            outParts.append(part)
+            out += part
+            out += chunk.separatorAfter
         }
 
-        return outParts.joined(separator: "\n")
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - LibreTranslate
@@ -180,10 +198,16 @@ public final class FreeTranslationService: Sendable {
         target: TranslationLanguage,
         baseURL: String
     ) async throws -> String {
-        let resolved = target.resolvedTarget(for: text)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved = target.resolvedTarget(for: trimmed)
+        if Self.sameLanguage(LanguageDetector.detectSourceISO(for: trimmed), resolved.isoCode) {
+            return trimmed
+        }
         let normalized = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard !normalized.isEmpty, let url = URL(string: "\(normalized)/translate") else {
+        guard !normalized.isEmpty,
+              let url = URL(string: "\(normalized)/translate"),
+              Self.isAllowedServerURL(url) else {
             throw FreeTranslationError.invalidURL
         }
 
@@ -291,6 +315,100 @@ public final class FreeTranslationService: Sendable {
             throw FreeTranslationError.invalidResponse
         }
         return trimmed
+    }
+
+    public static func sameLanguage(_ source: String, _ target: String) -> Bool {
+        func normalize(_ code: String) -> String {
+            let lower = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return lower.hasPrefix("zh") ? "zh" : lower
+        }
+        return normalize(source) == normalize(target)
+    }
+
+    /// Remote LibreTranslate servers must use HTTPS; plain HTTP is only tolerated for loopback.
+    public static func isAllowedServerURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased() else { return false }
+        if scheme == "https" { return true }
+        guard scheme == "http", let host = url.host?.lowercased() else { return false }
+        return host == "localhost" || host == "127.0.0.1" || host == "::1"
+    }
+
+    private static func splitWordByBytes(_ word: String, maxBytes: Int) -> [String] {
+        var out: [String] = []
+        var current = ""
+        var bytes = 0
+        for scalar in word.unicodeScalars {
+            let piece = String(scalar)
+            let len = piece.utf8.count
+            if bytes + len > maxBytes && !current.isEmpty {
+                out.append(current)
+                current = ""
+                bytes = 0
+            }
+            current += piece
+            bytes += len
+        }
+        if !current.isEmpty { out.append(current) }
+        return out
+    }
+
+    /// Splits text into chunks whose UTF-8 byte size never exceeds `maxBytes`, preserving the
+    /// separators that followed each chunk so paragraph layout survives reassembly.
+    public static func chunkTextByBytes(_ text: String, maxBytes: Int = 450) -> [TranslationTextChunk] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let paragraphs = trimmed.components(separatedBy: "\n")
+        var chunks: [TranslationTextChunk] = []
+
+        for (pIndex, rawParagraph) in paragraphs.enumerated() {
+            let isLastParagraph = pIndex == paragraphs.count - 1
+            let words = rawParagraph.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            if words.isEmpty {
+                if !chunks.isEmpty {
+                    let last = chunks.removeLast()
+                    chunks.append(TranslationTextChunk(text: last.text, separatorAfter: last.separatorAfter + "\n"))
+                }
+                continue
+            }
+
+            var paragraphChunks: [String] = []
+            var current = ""
+            for word in words {
+                let candidate = current.isEmpty ? word : "\(current) \(word)"
+                if candidate.utf8.count <= maxBytes {
+                    current = candidate
+                } else {
+                    if !current.isEmpty {
+                        paragraphChunks.append(current)
+                        current = ""
+                    }
+                    if word.utf8.count <= maxBytes {
+                        current = word
+                    } else {
+                        paragraphChunks.append(contentsOf: splitWordByBytes(word, maxBytes: maxBytes))
+                    }
+                }
+            }
+            if !current.isEmpty { paragraphChunks.append(current) }
+
+            for (cIndex, chunkText) in paragraphChunks.enumerated() {
+                let separator: String
+                if cIndex < paragraphChunks.count - 1 {
+                    separator = " "
+                } else if !isLastParagraph {
+                    separator = "\n"
+                } else {
+                    separator = ""
+                }
+                chunks.append(TranslationTextChunk(text: chunkText, separatorAfter: separator))
+            }
+        }
+
+        if !chunks.isEmpty {
+            let last = chunks.removeLast()
+            chunks.append(TranslationTextChunk(text: last.text, separatorAfter: ""))
+        }
+        return chunks
     }
 
     public static func chunkText(_ text: String, maxLength: Int = 450) -> [String] {

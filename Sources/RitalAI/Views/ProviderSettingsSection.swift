@@ -99,6 +99,11 @@ struct ProviderAPISettingsView: View {
                             settings.setAPIKey(newValue, for: settings.selectedProvider)
                             vm.lastTestedSuccess = false
                         }
+                    if let warning = settings.keyStorageWarning {
+                        Text(warning)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.orange)
+                    }
                 }
             }
 

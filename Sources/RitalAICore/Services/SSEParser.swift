@@ -44,15 +44,35 @@ public enum SSEParser {
             return .ignore
 
         case .gemini:
-            if let candidates = json["candidates"] as? [[String: Any]],
-               let first = candidates.first,
-               let content = first["content"] as? [String: Any],
+            if let feedback = json["promptFeedback"] as? [String: Any],
+               let reason = feedback["blockReason"] as? String,
+               !reason.isEmpty,
+               reason != "BLOCK_REASON_UNSPECIFIED" {
+                return .error("Gemini blocked the request: \(reason)")
+            }
+            guard let candidates = json["candidates"] as? [[String: Any]],
+                  let first = candidates.first else {
+                return .ignore
+            }
+            let finishReason = first["finishReason"] as? String ?? ""
+            let blockedReasons: Set<String> = [
+                "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY"
+            ]
+            if blockedReasons.contains(finishReason) {
+                return .error("Gemini stopped generating: \(finishReason)")
+            }
+            if let content = first["content"] as? [String: Any],
                let parts = content["parts"] as? [[String: Any]] {
                 let text = parts
                     .filter { ($0["thought"] as? Bool) != true }
                     .compactMap { $0["text"] as? String }
                     .joined()
-                return text.isEmpty ? .ignore : .delta(text)
+                if !text.isEmpty {
+                    return .delta(text)
+                }
+            }
+            if !finishReason.isEmpty && finishReason != "STOP" {
+                return .error("Gemini stopped generating: \(finishReason)")
             }
             return .ignore
 

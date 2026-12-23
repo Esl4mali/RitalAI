@@ -3,6 +3,7 @@ package com.ritalai.app.core.service
 import com.ritalai.app.core.model.AIProvider
 import com.ritalai.app.core.model.ChatMessage
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -15,6 +16,12 @@ sealed class AIRequestException(message: String) : Exception(message) {
 
 object AIRequestBuilder {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    /** Plain HTTP is only tolerated for loopback/emulator endpoints (Ollama, local LibreTranslate). */
+    fun isLocalDevelopmentHost(host: String): Boolean {
+        val h = host.lowercase().trim('[', ']')
+        return h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "10.0.2.2"
+    }
 
     fun makeStreamingRequest(
         provider: AIProvider,
@@ -32,8 +39,10 @@ object AIRequestBuilder {
             throw AIRequestException.MissingAPIKey(provider)
         }
         val normalizedBase = baseURL.trim().trimEnd('/')
-        if (normalizedBase.isEmpty() || !normalizedBase.startsWith("http")) {
-            throw AIRequestException.InvalidURL(normalizedBase)
+        val parsedBase = normalizedBase.toHttpUrlOrNull()
+            ?: throw AIRequestException.InvalidURL(normalizedBase)
+        if (parsedBase.scheme != "https" && !isLocalDevelopmentHost(parsedBase.host)) {
+            throw AIRequestException.InvalidURL("$normalizedBase (HTTPS is required for remote hosts)")
         }
 
         return when (provider) {

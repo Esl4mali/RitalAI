@@ -249,4 +249,95 @@ class CoreServicesTest {
         val fallbackInfo = UpdateService.parseReleaseJSON(json, preferredAbis = listOf("arm64-v8a"))
         assertEquals("RitalAI-1.0.4.apk", fallbackInfo.apkFileName)
     }
+
+    @Test
+    fun languageDetector_detectsScriptsAndLatinLanguages() {
+        assertEquals("ja", LanguageDetector.detectSourceISO("こんにちは世界"))
+        assertEquals("ko", LanguageDetector.detectSourceISO("안녕하세요"))
+        assertEquals("zh-CN", LanguageDetector.detectSourceISO("中文测试"))
+        assertEquals("fa", LanguageDetector.detectSourceISO("سلام دنیا، چطور هستید؟"))
+        assertEquals("ur", LanguageDetector.detectSourceISO("ہیلو دنیا"))
+        assertEquals("ar", LanguageDetector.detectSourceISO("مرحباً بالعالم"))
+        assertEquals("fr", LanguageDetector.detectSourceISO("Bonjour tout le monde, comment allez-vous?"))
+        assertEquals("de", LanguageDetector.detectSourceISO("Guten Morgen, ich bin nicht müde und das ist gut"))
+        assertEquals("es", LanguageDetector.detectSourceISO("Hola, ¿cómo estás? Muchas gracias por todo"))
+        assertEquals("tr", LanguageDetector.detectSourceISO("Merhaba, bu nasıl bir şey? Çok güzel"))
+        assertEquals("en", LanguageDetector.detectSourceISO("Hello world from Android"))
+        assertTrue(FreeTranslationService.sameLanguage("zh-CN", "zh"))
+        assertFalse(FreeTranslationService.sameLanguage("en", "ar"))
+    }
+
+    @Test
+    fun sseParser_reportsGeminiBlockReasons() {
+        val blocked = SSEParser.parseLine("""data: {"promptFeedback":{"blockReason":"SAFETY"}}""", SSEStyle.GEMINI)
+        assertTrue(blocked is SSEParseResult.Error)
+
+        val finishBlocked = SSEParser.parseLine("""data: {"candidates":[{"finishReason":"PROHIBITED_CONTENT"}]}""", SSEStyle.GEMINI)
+        assertTrue(finishBlocked is SSEParseResult.Error)
+
+        val normalStop = SSEParser.parseLine("""data: {"candidates":[{"finishReason":"STOP"}]}""", SSEStyle.GEMINI)
+        assertEquals(SSEParseResult.Ignore, normalStop)
+    }
+
+    @Test
+    fun freeTranslation_chunksByUtf8BytesAndPreservesParagraphs() {
+        val arabic = "مرحبا بالعالم هذا نص عربي طويل للاختبار ".repeat(30)
+        val chunks = FreeTranslationService.chunkTextByBytes(arabic, maxBytes = 450)
+        assertTrue(chunks.size > 1)
+        assertTrue(chunks.all { it.text.toByteArray(Charsets.UTF_8).size <= 450 })
+        assertTrue(chunks.all { it.text.isNotBlank() })
+        assertTrue(chunks.last().separatorAfter.isEmpty())
+
+        val paragraphs = FreeTranslationService.chunkTextByBytes("First paragraph\n\nSecond paragraph", maxBytes = 450)
+        val rebuilt = paragraphs.joinToString("") { it.text + it.separatorAfter }
+        assertEquals("First paragraph\n\nSecond paragraph", rebuilt)
+    }
+
+    @Test
+    fun aiRequestBuilder_requiresHttpsForRemoteHostsOnly() {
+        try {
+            AIRequestBuilder.makeStreamingRequest(
+                provider = AIProvider.OPENAI,
+                model = "gpt-4.1-mini",
+                apiKey = "k",
+                baseURL = "http://example.com/v1",
+                systemPrompt = "sys",
+                messages = listOf(ChatMessage(role = ChatMessage.Role.USER, text = "hi")),
+            )
+            assertTrue("Expected InvalidURL for plain HTTP remote host", false)
+        } catch (_: AIRequestException.InvalidURL) {
+            // expected
+        }
+        val local = AIRequestBuilder.makeStreamingRequest(
+            provider = AIProvider.OLLAMA,
+            model = "llama3",
+            apiKey = "",
+            baseURL = "http://localhost:11434/v1",
+            systemPrompt = "",
+            messages = listOf(ChatMessage(role = ChatMessage.Role.USER, text = "hi")),
+        )
+        assertTrue(local.url.toString().startsWith("http://localhost:11434"))
+        assertTrue(AIRequestBuilder.isLocalDevelopmentHost("10.0.2.2"))
+    }
+
+    @Test
+    fun updateService_extractsSha256DigestWhenPresent() {
+        val json = """
+            {
+              "tag_name": "v1.2.0",
+              "assets": [
+                {
+                  "name": "RitalAI-1.2.0-arm64-v8a.apk",
+                  "browser_download_url": "https://github.com/Esl4mali/RitalAI/releases/download/v1.2.0/RitalAI-1.2.0-arm64-v8a.apk",
+                  "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                }
+              ]
+            }
+        """.trimIndent()
+        val info = UpdateService.parseReleaseJSON(json, preferredAbis = listOf("arm64-v8a"))
+        assertEquals(
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            info.apkSha256,
+        )
+    }
 }

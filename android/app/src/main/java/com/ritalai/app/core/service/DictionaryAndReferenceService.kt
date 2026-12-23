@@ -35,8 +35,10 @@ object TranslationCache {
     @Synchronized
     fun clear() = map.clear()
 
-    fun cacheKey(text: String, engine: String, target: String): String =
-        "$engine|$target|${text.trim()}"
+    fun cacheKey(text: String, engine: String, target: String, libreBaseURL: String? = null): String {
+        val base = "$engine|$target|${text.trim()}"
+        return if (libreBaseURL.isNullOrBlank()) base else "$base|$libreBaseURL"
+    }
 }
 
 class GlossaryParserException(message: String) : Exception(message)

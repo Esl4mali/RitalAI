@@ -4,6 +4,22 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val appVersionName: String = rootProject.file("../VERSION")
+    .takeIf { it.exists() }
+    ?.readText()
+    ?.trim()
+    ?.removePrefix("v")
+    ?.takeIf { it.isNotEmpty() }
+    ?: "1.1.1"
+
+fun versionCodeFor(versionName: String): Int {
+    val core = versionName.substringBefore('-').substringBefore('+')
+    val parts = core.split('.').map { it.toIntOrNull() ?: 0 }
+    return parts.getOrElse(0) { 0 } * 10_000 +
+        parts.getOrElse(1) { 0 } * 100 +
+        parts.getOrElse(2) { 0 }
+}
+
 android {
     namespace = "com.ritalai.app"
     compileSdk = 35
@@ -24,8 +40,8 @@ android {
         applicationId = "com.ritalai.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 10100
-        versionName = "1.1.0"
+        versionCode = versionCodeFor(appVersionName)
+        versionName = appVersionName
 
         vectorDrawables {
             useSupportLibrary = true

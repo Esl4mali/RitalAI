@@ -283,7 +283,7 @@ class RitalAccessibilityService : AccessibilityService() {
         }
 
         fun schedulePendingReplace(originalText: String, replacementText: String, targetPackage: String?) {
-            if (replacementText.isBlank()) return
+            if (replacementText.isBlank() || originalText.isBlank() || targetPackage.isNullOrBlank()) return
             pendingReplace = PendingReplaceRequest(
                 originalText = originalText,
                 replacementText = replacementText,
@@ -309,7 +309,15 @@ class RitalAccessibilityService : AccessibilityService() {
                 recycleSafely(root)
                 return false
             }
-            if (!req.targetPackage.isNullOrBlank() && currentEventPkg != null && currentEventPkg != req.targetPackage) {
+            val targetPackage = req.targetPackage
+            if (targetPackage.isNullOrBlank()) {
+                recycleSafely(root)
+                return false
+            }
+            // Always verify the package: the delayed fallback passes currentEventPkg=null, so
+            // fall back to the active window's package instead of skipping the check.
+            val observedPackage = currentEventPkg ?: rootPkg
+            if (observedPackage != targetPackage) {
                 recycleSafely(root)
                 return false
             }
@@ -321,11 +329,9 @@ class RitalAccessibilityService : AccessibilityService() {
             return try {
                 if (!focused.isEditable) return false
                 val existing = focused.text?.toString().orEmpty()
-                val updated = if (req.originalText.isNotBlank() && existing.contains(req.originalText)) {
-                    existing.replaceFirst(req.originalText, req.replacementText)
-                } else {
-                    req.replacementText
-                }
+                // Never clobber the whole field when the captured text no longer exists.
+                if (req.originalText.isBlank() || !existing.contains(req.originalText)) return false
+                val updated = existing.replaceFirst(req.originalText, req.replacementText)
                 val args = Bundle().apply {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
                 }
@@ -352,11 +358,8 @@ class RitalAccessibilityService : AccessibilityService() {
             return try {
                 if (!focused.isEditable) return false
                 val existing = focused.text?.toString().orEmpty()
-                val updated = if (originalText.isNotBlank() && existing.contains(originalText)) {
-                    existing.replaceFirst(originalText, newText)
-                } else {
-                    newText
-                }
+                if (originalText.isBlank() || !existing.contains(originalText)) return false
+                val updated = existing.replaceFirst(originalText, newText)
                 val args = Bundle().apply {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
                 }

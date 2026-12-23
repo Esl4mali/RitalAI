@@ -30,6 +30,7 @@ import com.ritalai.app.core.service.SemVerComparator
 import com.ritalai.app.core.service.SmartContextDetector
 import com.ritalai.app.core.service.TranslationCache
 import com.ritalai.app.data.RitalSettings
+import com.ritalai.app.system.EncodedImage
 import com.ritalai.app.system.FloatingBubbleService
 import com.ritalai.app.system.OcrService
 import com.ritalai.app.system.SystemHelpers
@@ -67,6 +68,7 @@ data class WorkbenchUiState(
     val smartContext: SmartContextDetection? = null,
     val conversation: List<ChatMessage> = emptyList(),
     val pendingImageBase64: String? = null,
+    val pendingImageMimeType: String? = null,
     val isFetchingModels: Boolean = false,
     val modelsStatus: String? = null,
     val isTestingModel: Boolean = false,
@@ -140,7 +142,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearPendingImage() {
-        _ui.update { it.copy(pendingImageBase64 = null) }
+        _ui.update { it.copy(pendingImageBase64 = null, pendingImageMimeType = null) }
     }
 
     fun clearWorkspace() {
@@ -238,7 +240,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             role = ChatMessage.Role.USER,
             text = built.userPrompt,
             imageBase64 = if (action == WritingAction.VISION_SEARCH || !attachedImg.isNullOrEmpty()) attachedImg else null,
-            imageMimeType = if (!attachedImg.isNullOrEmpty()) "image/jpeg" else null,
+            imageMimeType = if (!attachedImg.isNullOrEmpty()) {
+                _ui.value.pendingImageMimeType ?: "image/jpeg"
+            } else {
+                null
+            },
         )
         streamAI(
             actionLabel = action.rawValue,
@@ -333,14 +339,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
         activeJob = viewModelScope.launch {
             val isAr = settings.value.uiLanguage.rawValue == "ar"
-            var encodedBase64: String? = null
+            var encoded: EncodedImage? = null
             try {
-                encodedBase64 = OcrService.encodeUriToResizedBase64(app, uri)
+                encoded = OcrService.encodeUriToResizedBase64(app, uri)
                 val text = OcrService.recognizeTextFromUri(app, uri)
                 _ui.update {
                     it.copy(
                         isLoading = false,
-                        pendingImageBase64 = encodedBase64,
+                        pendingImageBase64 = encoded?.base64,
+                        pendingImageMimeType = encoded?.mimeType ?: it.pendingImageMimeType,
                         inputText = if (text.isNotBlank()) text else it.inputText,
                         smartContext = if (text.isNotBlank()) SmartContextDetector.detect(text, settings.value.uiLanguage) else it.smartContext,
                         infoMessage = if (text.isBlank()) {
@@ -352,13 +359,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Preserve already-encoded base64 so Vision AI still works even if local OCR fails.
+                // Preserve already-encoded image so Vision AI still works even if local OCR fails.
                 _ui.update {
                     it.copy(
                         isLoading = false,
-                        pendingImageBase64 = encodedBase64 ?: it.pendingImageBase64,
-                        errorMessage = if (encodedBase64 != null) null else (e.message ?: "OCR failed"),
-                        infoMessage = if (encodedBase64 != null) {
+                        pendingImageBase64 = encoded?.base64 ?: it.pendingImageBase64,
+                        pendingImageMimeType = encoded?.mimeType ?: it.pendingImageMimeType,
+                        errorMessage = if (encoded != null) null else (e.message ?: "OCR failed"),
+                        infoMessage = if (encoded != null) {
                             if (isAr) "تم إرفاق الصورة — اضغط «تحليل بالذكاء» لقراءتها" else "Image attached — tap Analyze with AI to read it"
                         } else null,
                     )
@@ -536,7 +544,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         activeJob = viewModelScope.launch {
             try {
-                val key = TranslationCache.cacheKey(text, engine.rawValue, target.rawValue)
+                val libreBaseURL = if (engine == TranslationEngine.LIBRE_TRANSLATE) {
+                    s.libreTranslateURL.trim().trimEnd('/')
+                } else {
+                    null
+                }
+                val key = TranslationCache.cacheKey(text, engine.rawValue, target.rawValue, libreBaseURL)
                 val cached = TranslationCache.get(key)
                 val translated = cached ?: app.freeTranslationService.translate(
                     text = text,

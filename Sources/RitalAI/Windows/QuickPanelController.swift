@@ -978,7 +978,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                 return
             }
 
-            let cacheModel = (engine == .aiModel) ? (modelOverride ?? settings.activeModel) : engine.rawValue
+            let cacheModel = cacheModelFor(engine: engine, modelOverride: modelOverride)
             if !bypassCache, let cached = translationCache.get(
                 engine: engine,
                 provider: settings.selectedProvider,
@@ -1049,6 +1049,24 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         let trimmed = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         runWritingAction(.translate, tone: nil, language: language)
+    }
+
+    /// Cache identity for a translation engine. LibreTranslate results depend on the configured
+    /// server URL, so include it in the model slot to avoid returning stale results after a switch.
+    private func cacheModelFor(
+        engine: TranslationEngine,
+        modelOverride: String?,
+        libreURLOverride: String? = nil
+    ) -> String {
+        if engine == .aiModel {
+            return modelOverride ?? settings.activeModel
+        }
+        if engine == .libreTranslate {
+            let raw = libreURLOverride ?? settings.libreTranslateURL
+            let url = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "\(engine.rawValue)|\(url)"
+        }
+        return engine.rawValue
     }
 
     private func runFreeTranslation(
@@ -1132,7 +1150,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                     translated,
                     engine: engine,
                     provider: provider,
-                    model: engine.rawValue,
+                    model: self.cacheModelFor(engine: engine, modelOverride: nil, libreURLOverride: libreURL),
                     targetLanguage: targetLang,
                     text: text
                 )

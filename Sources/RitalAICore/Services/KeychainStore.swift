@@ -45,6 +45,14 @@ public enum KeychainStore {
         }
         let currentMap = loadFallbackMap()
         if let val = currentMap[provider.rawValue], !val.isEmpty {
+            // Opportunistic migration: move legacy plaintext keys into Keychain and scrub the file.
+            if let data = val.data(using: .utf8),
+               storeInKeychain(account: account(for: provider), data: data) {
+                var scrubbed = currentMap
+                scrubbed.removeValue(forKey: provider.rawValue)
+                saveFallbackMap(scrubbed)
+                removeFromLegacyFallbackMaps(key: provider.rawValue)
+            }
             return val
         }
         for url in legacyFallbackFileURLs {
@@ -63,29 +71,21 @@ public enum KeychainStore {
         }
         guard let data = trimmed.data(using: .utf8) else { return false }
 
-        // Mirror into 0600 private fallback so ad-hoc rebuilds never lose keys
+        // Keychain is the only persistent secure store. Plaintext fallback is written ONLY when
+        // Keychain fails (e.g. an ad-hoc unsigned build without keychain entitlements).
+        if storeInKeychain(account: account(for: provider), data: data) {
+            var map = loadFallbackMap()
+            if map.removeValue(forKey: provider.rawValue) != nil {
+                saveFallbackMap(map)
+            }
+            removeFromLegacyFallbackMaps(key: provider.rawValue)
+            return true
+        }
+
         var map = loadFallbackMap()
         map[provider.rawValue] = trimmed
         saveFallbackMap(map)
-
-        let baseQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account(for: provider)
-        ]
-
-        let status = SecItemCopyMatching(baseQuery as CFDictionary, nil)
-        if status == errSecSuccess {
-            let attributes: [String: Any] = [kSecValueData as String: data]
-            if SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary) == errSecSuccess {
-                return true
-            }
-            SecItemDelete(baseQuery as CFDictionary)
-        }
-
-        var addQuery = baseQuery
-        addQuery[kSecValueData as String] = data
-        return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess || true
+        return false
     }
 
     @discardableResult
@@ -129,7 +129,15 @@ public enum KeychainStore {
                 return key
             }
         }
-        return loadFallbackMap()[acct] ?? ""
+        let map = loadFallbackMap()
+        guard let val = map[acct], !val.isEmpty else { return "" }
+        if let data = val.data(using: .utf8),
+           storeInKeychain(account: acct, data: data) {
+            var scrubbed = map
+            scrubbed.removeValue(forKey: acct)
+            saveFallbackMap(scrubbed)
+        }
+        return val
     }
 
     @discardableResult
@@ -141,24 +149,19 @@ public enum KeychainStore {
         guard let data = trimmed.data(using: .utf8) else { return false }
         let acct = "profile.\(id.uuidString)"
 
+        if storeInKeychain(account: acct, data: data) {
+            var map = loadFallbackMap()
+            if map.removeValue(forKey: acct) != nil {
+                saveFallbackMap(map)
+            }
+            removeFromLegacyFallbackMaps(key: acct)
+            return true
+        }
+
         var map = loadFallbackMap()
         map[acct] = trimmed
         saveFallbackMap(map)
-
-        let baseQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: acct
-        ]
-        if SecItemCopyMatching(baseQuery as CFDictionary, nil) == errSecSuccess {
-            if SecItemUpdate(baseQuery as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecSuccess {
-                return true
-            }
-            SecItemDelete(baseQuery as CFDictionary)
-        }
-        var addQuery = baseQuery
-        addQuery[kSecValueData as String] = data
-        return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess || true
+        return false
     }
 
     @discardableResult
@@ -182,6 +185,26 @@ public enum KeychainStore {
             }
         }
         return ok
+    }
+
+    /// Stores or updates a generic password in the app Keychain. Returns false on any Keychain error.
+    private static func storeInKeychain(account: String, data: Data) -> Bool {
+        let baseQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        if SecItemCopyMatching(baseQuery as CFDictionary, nil) == errSecSuccess {
+            let attributes: [String: Any] = [kSecValueData as String: data]
+            if SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary) == errSecSuccess {
+                return true
+            }
+            SecItemDelete(baseQuery as CFDictionary)
+        }
+        var addQuery = baseQuery
+        addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
     }
 
     private static func removeFromLegacyFallbackMaps(key: String) {

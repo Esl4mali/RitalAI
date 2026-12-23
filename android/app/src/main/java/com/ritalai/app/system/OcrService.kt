@@ -15,6 +15,8 @@ import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+data class EncodedImage(val base64: String, val mimeType: String)
+
 object OcrService {
     suspend fun recognizeTextFromUri(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
         val image = InputImage.fromFilePath(context, uri)
@@ -39,7 +41,7 @@ object OcrService {
         uri: Uri,
         maxDimension: Int = 1024,
         quality: Int = 82,
-    ): String? = withContext(Dispatchers.IO) {
+    ): EncodedImage? = withContext(Dispatchers.IO) {
         try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use {
@@ -69,7 +71,8 @@ object OcrService {
             val out = ByteArrayOutputStream()
             scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
             scaled.recycle()
-            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            // The bitmap is always re-encoded as JPEG, so report that real MIME type to providers.
+            EncodedImage(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP), "image/jpeg")
         } catch (_: Exception) {
             null
         }

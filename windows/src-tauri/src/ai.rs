@@ -379,9 +379,32 @@ pub fn parse_sse_payload(provider: AIProvider, json_line: &str) -> SseParsed {
     }
     match provider {
         AIProvider::Gemini => {
-            let parts = val
-                .get("candidates")
-                .and_then(|c| c.get(0))
+            if let Some(reason) = val
+                .get("promptFeedback")
+                .and_then(|f| f.get("blockReason"))
+                .and_then(|r| r.as_str())
+            {
+                if !reason.is_empty() && reason != "BLOCK_REASON_UNSPECIFIED" {
+                    return SseParsed::Error(format!("Gemini blocked the request: {reason}"));
+                }
+            }
+            let candidate = val.get("candidates").and_then(|c| c.get(0));
+            let finish_reason = candidate
+                .and_then(|c| c.get("finishReason"))
+                .and_then(|r| r.as_str())
+                .unwrap_or("");
+            const BLOCKED_REASONS: &[&str] = &[
+                "SAFETY",
+                "RECITATION",
+                "BLOCKLIST",
+                "PROHIBITED_CONTENT",
+                "SPII",
+                "IMAGE_SAFETY",
+            ];
+            if BLOCKED_REASONS.contains(&finish_reason) {
+                return SseParsed::Error(format!("Gemini stopped generating: {finish_reason}"));
+            }
+            let parts = candidate
                 .and_then(|c| c.get("content"))
                 .and_then(|c| c.get("parts"))
                 .and_then(|p| p.as_array());
@@ -398,6 +421,9 @@ pub fn parse_sse_payload(provider: AIProvider, json_line: &str) -> SseParsed {
                 if !combined.is_empty() {
                     return SseParsed::Delta(combined);
                 }
+            }
+            if !finish_reason.is_empty() && finish_reason != "STOP" {
+                return SseParsed::Error(format!("Gemini stopped generating: {finish_reason}"));
             }
             SseParsed::Ignore
         }
@@ -589,5 +615,17 @@ mod tests {
 
         let anthropic = r#"{"type":"content_block_delta","delta":{"text":"أهلاً"}}"#;
         assert_eq!(extract_sse_delta(AIProvider::Anthropic, anthropic).as_deref(), Some("أهلاً"));
+    }
+
+    #[test]
+    fn surfaces_gemini_block_reasons_instead_of_silent_ignore() {
+        let blocked = r#"{"promptFeedback":{"blockReason":"SAFETY"}}"#;
+        assert!(matches!(parse_sse_payload(AIProvider::Gemini, blocked), SseParsed::Error(_)));
+
+        let finish_blocked = r#"{"candidates":[{"finishReason":"PROHIBITED_CONTENT"}]}"#;
+        assert!(matches!(parse_sse_payload(AIProvider::Gemini, finish_blocked), SseParsed::Error(_)));
+
+        let normal_stop = r#"{"candidates":[{"finishReason":"STOP"}]}"#;
+        assert!(matches!(parse_sse_payload(AIProvider::Gemini, normal_stop), SseParsed::Ignore));
     }
 }

@@ -1618,7 +1618,7 @@ private fun SystemTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainVie
                             updateNote = l10n.installPermissionNote
                             ApkUpdater.openInstallPermissionSettings(context)
                         } else {
-                            ApkUpdater.downloadAndInstall(context, apkUrl, rel.tagName)
+                            ApkUpdater.downloadAndInstall(context, apkUrl, rel.tagName, rel.apkSha256)
                             updateNote = l10n.downloadStarted
                         }
                     },

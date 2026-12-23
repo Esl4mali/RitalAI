@@ -38,8 +38,10 @@ class AIService(
         messages: List<ChatMessage>,
         isFastTask: Boolean = false,
     ): Flow<String> = flow {
+        var emittedAny = false
         try {
             streamOnce(provider, model, apiKey, baseURL, systemPrompt, messages, isFastTask, omitThinkingConfig = false) {
+                emittedAny = true
                 emit(it)
             }
         } catch (e: CancellationException) {
@@ -48,9 +50,11 @@ class AIService(
             val msg = e.message.orEmpty().lowercase()
             val retryGeminiWithoutThinking = provider == AIProvider.GEMINI &&
                 isFastTask &&
+                !emittedAny &&
                 (msg.contains("thinking") || msg.contains("invalid argument"))
             if (retryGeminiWithoutThinking) {
                 streamOnce(provider, model, apiKey, baseURL, systemPrompt, messages, isFastTask, omitThinkingConfig = true) {
+                    emittedAny = true
                     emit(it)
                 }
             } else {
@@ -144,6 +148,7 @@ class AIService(
 
         val startNanos = System.nanoTime()
         val call = client.newCall(request)
+        activeCall.set(call)
         val completionHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
             if (cause != null) call.cancel()
         }
@@ -165,6 +170,7 @@ class AIService(
             }
         } finally {
             completionHandle.dispose()
+            activeCall.compareAndSet(call, null)
         }
     }
 

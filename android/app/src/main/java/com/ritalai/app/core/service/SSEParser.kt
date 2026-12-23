@@ -11,6 +11,15 @@ sealed interface SSEParseResult {
 }
 
 object SSEParser {
+    private val GEMINI_BLOCKED_FINISH_REASONS = setOf(
+        "SAFETY",
+        "RECITATION",
+        "BLOCKLIST",
+        "PROHIBITED_CONTENT",
+        "SPII",
+        "IMAGE_SAFETY",
+    )
+
     fun parseLine(rawLine: String, style: SSEStyle): SSEParseResult {
         val line = rawLine.trim()
         if (line.isEmpty() || line.startsWith("event:") || line.startsWith(":")) {
@@ -44,9 +53,24 @@ object SSEParser {
             }
 
             SSEStyle.GEMINI -> {
+                val blockedFeedback = json.optJSONObject("promptFeedback")?.optStringOrEmpty("blockReason").orEmpty()
+                if (blockedFeedback.isNotEmpty() && blockedFeedback != "BLOCK_REASON_UNSPECIFIED") {
+                    return SSEParseResult.Error("Gemini blocked the request: $blockedFeedback")
+                }
                 val candidates = json.optJSONArray("candidates") ?: return SSEParseResult.Ignore
                 val first = candidates.optJSONObject(0) ?: return SSEParseResult.Ignore
-                val content = first.optJSONObject("content") ?: return SSEParseResult.Ignore
+                val finishReason = first.optStringOrEmpty("finishReason").orEmpty()
+                if (finishReason in GEMINI_BLOCKED_FINISH_REASONS) {
+                    return SSEParseResult.Error("Gemini stopped generating: $finishReason")
+                }
+                val content = first.optJSONObject("content")
+                if (content == null) {
+                    return if (finishReason.isNotEmpty() && finishReason != "STOP") {
+                        SSEParseResult.Error("Gemini stopped generating: $finishReason")
+                    } else {
+                        SSEParseResult.Ignore
+                    }
+                }
                 val parts = content.optJSONArray("parts") ?: return SSEParseResult.Ignore
                 val sb = StringBuilder()
                 for (i in 0 until parts.length()) {
@@ -55,7 +79,12 @@ object SSEParser {
                     val text = part.optStringOrEmpty("text")
                     if (text.isNotEmpty()) sb.append(text)
                 }
-                if (sb.isNotEmpty()) SSEParseResult.Delta(sb.toString()) else SSEParseResult.Ignore
+                when {
+                    sb.isNotEmpty() -> SSEParseResult.Delta(sb.toString())
+                    finishReason.isNotEmpty() && finishReason != "STOP" ->
+                        SSEParseResult.Error("Gemini stopped generating: $finishReason")
+                    else -> SSEParseResult.Ignore
+                }
             }
 
             SSEStyle.ANTHROPIC -> {

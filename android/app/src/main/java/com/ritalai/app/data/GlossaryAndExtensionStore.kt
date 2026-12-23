@@ -4,13 +4,12 @@ import android.content.Context
 import com.ritalai.app.core.model.CustomGlossaryEntry
 import com.ritalai.app.core.model.ExternalExtension
 import com.ritalai.app.core.service.optStringOrEmpty
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,19 +18,18 @@ import java.io.File
 class GlossaryAndExtensionStore(context: Context) {
     private val glossaryFile = File(context.filesDir, "custom_glossary.json")
     private val extensionFile = File(context.filesDir, "external_extensions.json")
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mutex = Mutex()
 
     private val _glossaries = MutableStateFlow<List<CustomGlossaryEntry>>(emptyList())
     val glossaries: StateFlow<List<CustomGlossaryEntry>> = _glossaries.asStateFlow()
 
-    private val _extensions = MutableStateFlow(ExternalExtension.curatedDefaults)
+    private val _extensions = MutableStateFlow<List<ExternalExtension>>(ExternalExtension.curatedDefaults)
     val extensions: StateFlow<List<ExternalExtension>> = _extensions.asStateFlow()
 
     init {
-        ioScope.launch {
-            _glossaries.value = loadGlossaries()
-            _extensions.value = loadExtensions()
-        }
+        // Load before any mutation can run, otherwise an early write would clobber stored data.
+        _glossaries.value = loadGlossaries()
+        _extensions.value = loadExtensions()
     }
 
     private fun loadGlossaries(): List<CustomGlossaryEntry> {
@@ -90,52 +88,68 @@ class GlossaryAndExtensionStore(context: Context) {
     }
 
     suspend fun addGlossaryEntry(entry: CustomGlossaryEntry) {
-        val next = listOf(entry) + _glossaries.value.filterNot { it.term.equals(entry.term, ignoreCase = true) }
-        _glossaries.value = next
-        saveGlossaries(next)
+        mutex.withLock {
+            val next = listOf(entry) + _glossaries.value.filterNot { it.term.equals(entry.term, ignoreCase = true) }
+            _glossaries.value = next
+            saveGlossaries(next)
+        }
     }
 
     suspend fun importGlossaryEntries(entries: List<CustomGlossaryEntry>) {
-        val byTerm = LinkedHashMap<String, CustomGlossaryEntry>()
-        for (existing in _glossaries.value) byTerm[existing.term.lowercase()] = existing
-        for (incoming in entries) byTerm[incoming.term.lowercase()] = incoming
-        val next = byTerm.values.toList()
-        _glossaries.value = next
-        saveGlossaries(next)
+        mutex.withLock {
+            val byTerm = LinkedHashMap<String, CustomGlossaryEntry>()
+            for (existing in _glossaries.value) byTerm[existing.term.lowercase()] = existing
+            for (incoming in entries) byTerm[incoming.term.lowercase()] = incoming
+            val next = byTerm.values.toList()
+            _glossaries.value = next
+            saveGlossaries(next)
+        }
     }
 
     suspend fun deleteGlossaryEntry(id: String) {
-        val next = _glossaries.value.filterNot { it.id == id }
-        _glossaries.value = next
-        saveGlossaries(next)
+        mutex.withLock {
+            val next = _glossaries.value.filterNot { it.id == id }
+            _glossaries.value = next
+            saveGlossaries(next)
+        }
     }
 
     suspend fun clearGlossaries() {
-        _glossaries.value = emptyList()
-        saveGlossaries(emptyList())
+        mutex.withLock {
+            _glossaries.value = emptyList()
+            saveGlossaries(emptyList())
+        }
     }
 
     suspend fun addExtension(ext: ExternalExtension) {
-        val next = _extensions.value.filterNot { it.id == ext.id } + ext
-        _extensions.value = next
-        saveExtensions(next)
+        mutex.withLock {
+            val next = _extensions.value.filterNot { it.id == ext.id } + ext
+            _extensions.value = next
+            saveExtensions(next)
+        }
     }
 
     suspend fun toggleExtension(id: String, enabled: Boolean) {
-        val next = _extensions.value.map { if (it.id == id) it.copy(isEnabled = enabled) else it }
-        _extensions.value = next
-        saveExtensions(next)
+        mutex.withLock {
+            val next = _extensions.value.map { if (it.id == id) it.copy(isEnabled = enabled) else it }
+            _extensions.value = next
+            saveExtensions(next)
+        }
     }
 
     suspend fun deleteExtension(id: String) {
-        val next = _extensions.value.filterNot { it.id == id }
-        _extensions.value = next
-        saveExtensions(next)
+        mutex.withLock {
+            val next = _extensions.value.filterNot { it.id == id }
+            _extensions.value = next
+            saveExtensions(next)
+        }
     }
 
     suspend fun resetExtensions() {
-        _extensions.value = ExternalExtension.curatedDefaults
-        saveExtensions(ExternalExtension.curatedDefaults)
+        mutex.withLock {
+            _extensions.value = ExternalExtension.curatedDefaults
+            saveExtensions(ExternalExtension.curatedDefaults)
+        }
     }
 
     fun parseExtensionFile(rawJson: String): ExternalExtension? = try {

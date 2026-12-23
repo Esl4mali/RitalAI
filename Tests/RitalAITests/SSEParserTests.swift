@@ -26,6 +26,17 @@ struct SSEParserTests {
         #expect(SSEParser.parseLine(stopLine, style: .anthropic) == .done)
     }
 
+    @Test func geminiBlockReasons() {
+        let blocked = #"data: {"promptFeedback":{"blockReason":"SAFETY"}}"#
+        #expect(SSEParser.parseLine(blocked, style: .gemini) == .error("Gemini blocked the request: SAFETY"))
+
+        let finishBlocked = #"data: {"candidates":[{"finishReason":"PROHIBITED_CONTENT"}]}"#
+        #expect(SSEParser.parseLine(finishBlocked, style: .gemini) == .error("Gemini stopped generating: PROHIBITED_CONTENT"))
+
+        let normalStop = #"data: {"candidates":[{"finishReason":"STOP"}]}"#
+        #expect(SSEParser.parseLine(normalStop, style: .gemini) == .ignore)
+    }
+
     @Test func errorExtraction() {
         let json = #"{"error":{"message":"Invalid API key"}}"#.data(using: .utf8)!
         #expect(SSEParser.extractErrorMessage(from: json, statusCode: 401) == "HTTP 401: Invalid API key")

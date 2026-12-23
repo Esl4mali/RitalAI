@@ -101,6 +101,17 @@ public final class UpdateService: Sendable {
         return try Self.parseReleaseJSON(data, fallbackRepo: repository)
     }
 
+    /// Only HTTPS GitHub release assets (or GitHub's asset CDN) may be downloaded and installed.
+    public static func isAllowedDownloadURL(_ url: URL, repository: String = "Esl4mali/RitalAI") -> Bool {
+        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else {
+            return false
+        }
+        if host == "objects.githubusercontent.com" { return true }
+        guard host == "github.com" else { return false }
+        let prefix = "/\(repository.lowercased())/releases/download/"
+        return url.path.lowercased().hasPrefix(prefix)
+    }
+
     public static func parseReleaseJSON(_ data: Data, fallbackRepo: String = "Esl4mali/RitalAI") throws -> GitHubReleaseInfo {
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tag = obj["tag_name"] as? String else {
@@ -121,7 +132,8 @@ public final class UpdateService: Sendable {
                 if let name = asset["name"] as? String,
                    name.lowercased().hasSuffix(".dmg"),
                    let dlStr = asset["browser_download_url"] as? String,
-                   let dl = URL(string: dlStr) {
+                   let dl = URL(string: dlStr),
+                   isAllowedDownloadURL(dl, repository: fallbackRepo) {
                     dmgName = name
                     dmgURL = dl
                     break
