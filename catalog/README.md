@@ -1,0 +1,62 @@
+# Shared AI contract (macOS, Windows, Android)
+
+`models.json` is the only place model ids are maintained. Every app bundles a copy and refreshes it
+from `https://raw.githubusercontent.com/Esl4mali/RitalAI/main/catalog/models.json`.
+
+## Catalogue
+- Bundled copy is used first. Refresh in the background at most once every 24 h, 5 s timeout, 256 KB cap.
+  On any failure or `schema != 1`, keep the last good copy. Never block a request on the refresh.
+- The remote file may only change **model ids**. Hosts are hard-coded in the apps:
+  - `ovh`  -> `https://oai.endpoints.kepler.ai.cloud.ovh.net/v1`
+  - `kilo` -> `https://ai-gateway.kilo.ai/api/v1`
+  Unknown `source` values are skipped.
+- A blank model, or a saved model listed in `retired`, resolves to the provider's `default`.
+  A model the user picked that is not in `retired` is always respected.
+
+## `auto` provider: "Automatic (free)"
+- New provider with raw id `auto`, first in the list, needs no key, default for **new** installs.
+  Existing users keep their provider, except that one that needs a key and has none moves to `auto`.
+- Tries `auto` entries in order. Sends no Authorization header and no user identifier.
+- Move to the next entry on 408, 429, 404, 400, 5xx, network error, or no first token within 8 s,
+  but only while nothing has been shown yet. Never retry after the first visible token.
+- After a 429 skip that entry for 60 s; after 400/404 skip it for the rest of the session.
+- `kilo` may route to providers that log prompts. It is used only when the user turns on
+  "Allow free sources that may store text" (off by default, with that explanation).
+- When everything is exhausted show: free limit reached, wait a minute or sign in with OpenRouter,
+  with a button that starts the sign-in.
+- Images: `auto` is text only. Offer sign-in or a key instead.
+- `reasoningEffort`, when present, is sent as `reasoning_effort`.
+
+## OpenRouter sign-in (PKCE, S256)
+- `verifier`: 32+ random bytes, base64url without padding. `challenge` = base64url(SHA-256(verifier)).
+- Desktop: listen on `127.0.0.1` only, random port, one request, 5 min limit. Open
+  `https://openrouter.ai/auth?callback_url=http://localhost:<port>/callback&code_challenge=...&code_challenge_method=S256&key_label=RitalAI&state=<random>`.
+  Reject a callback whose `state` differs. Reply with a small "you can close this page" page.
+- Android and desktop fallback: same URL without `callback_url` and `state`; the site shows a code
+  that the user pastes (single use, 10 min).
+- Exchange: `POST https://openrouter.ai/api/v1/auth/keys` with `code`, `code_verifier`,
+  `code_challenge_method: "S256"`; response `key`. Store it only in the platform secure store as the
+  normal `openrouter` key, select `openrouter`, and offer sign out (delete the key). Never log codes or keys.
+
+OpenCode Zen is deliberately not offered: its docs say free chat models require the OpenCode client.
+
+## Connection test
+- One streaming request, prompt "Reply with OK.", success on the first content **or reasoning** token,
+  then cancel. Whole-test limit 8 s. No model-list download first: resolve the model from the catalogue.
+- Refresh the live model list separately, in the background, only after success.
+- Must not cancel or reuse the state of a running user request. The button turns into Cancel.
+- Run automatically about 700 ms after a key is pasted, and detect the provider from the prefix:
+  `sk-or-` openrouter, `sk-ant-` anthropic, `gsk_` groq, `AIza` gemini, `xai-` xai,
+  `sk-proj-` openai. Plain `sk-` is ambiguous: keep the selected provider.
+- On "model not found" retry once with the provider default and tell the user which model was used.
+- Errors are localized (ar/en) in these classes: bad key (401/403), limit reached (429), no credit (402),
+  model unavailable (404 or a 400 naming the model), timeout, offline, server error. Raw text goes under "details".
+
+## Requests
+- Fast tasks (translate, fix) turn reasoning down where supported: Gemini 3+/4 `thinkingLevel: MINIMAL`
+  with the existing fallback; OpenAI `gpt-5`+ and `gpt-oss` `reasoning_effort: "low"` and no `temperature`
+  for `gpt-5`+/o-series. If a provider answers 400 naming the parameter, retry once without it.
+- Normal requests: connect 8 s, first token 25 s, then 30 s between chunks. No 90-120 s blanket wait.
+
+## FreeLLMAPI preset
+- Under "Custom": fills `http://localhost:3001/v1` and model `auto`, key prefix `freellmapi-`.
