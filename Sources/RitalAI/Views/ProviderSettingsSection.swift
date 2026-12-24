@@ -86,9 +86,11 @@ struct ProviderAPISettingsView: View {
                 if settings.selectedProvider == .ollama {
                     TextField(l10n.customBaseURLLabel, text: $settings.ollamaBaseURL)
                         .textFieldStyle(.roundedBorder)
+                        .onChange(of: settings.ollamaBaseURL) { _, _ in serverChanged() }
                 } else if settings.selectedProvider == .custom {
                     TextField(l10n.customBaseURLLabel, text: $settings.customBaseURL)
                         .textFieldStyle(.roundedBorder)
+                        .onChange(of: settings.customBaseURL) { _, _ in serverChanged() }
                     Button(l10n.freeLLMAPIPreset) { vm.applyFreeLLMAPIPreset(settings: settings) }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -144,7 +146,8 @@ struct ProviderAPISettingsView: View {
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 12, design: vm.modelInputDraft.isEmpty ? .default : .monospaced))
                                 .onChange(of: vm.modelInputDraft) { _, newValue in
-                                    guard !vm.isSyncingModelDraft else { return }
+                                    guard !vm.isSyncingModelDraft,
+                                          newValue != settings.rawModelDraftForSelectedProvider else { return }
                                     settings.activeSavedModelID = nil
                                     settings.setActiveModel(newValue.trimmingCharacters(in: .whitespacesAndNewlines))
                                     vm.lastTestedSuccess = false
@@ -484,6 +487,14 @@ struct ProviderAPISettingsView: View {
         }
     }
 
+    /// A key belongs to the server it was saved for, so it leaves the field when the address changes.
+    private func serverChanged() {
+        let stored = settings.activeAPIKey
+        guard vm.apiKeyDraft != stored else { return }
+        vm.cancelTest()
+        vm.apiKeyDraft = stored
+    }
+
     private func keyDraftChanged(_ newValue: String) {
         let provider = settings.selectedProvider
         // Loading the stored key into the field also lands here.
@@ -494,11 +505,12 @@ struct ProviderAPISettingsView: View {
             vm.pastedKeyDraft = newValue
             return
         }
-        settings.setAPIKey(newValue, for: provider)
         vm.lastTestedSuccess = false
         if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             vm.cancelTest()
+            settings.setAPIKey("", for: provider)
         } else {
+            // The stored key stays until this one has been tested.
             vm.scheduleKeyTest(settings: settings)
         }
     }

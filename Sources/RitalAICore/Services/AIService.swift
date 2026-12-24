@@ -156,7 +156,7 @@ public final class AIService: Sendable {
         let progress = StreamProgress()
         try await performSingle(
             call,
-            firstTokenLimit: call.provider.isLocalServer ? Self.localFirstTokenLimit : Self.firstTokenLimit,
+            firstTokenLimit: call.provider.isLocalServer(baseURL: call.baseURL) ? Self.localFirstTokenLimit : Self.firstTokenLimit,
             progress: progress,
             onToken: onToken
         )
@@ -173,8 +173,10 @@ public final class AIService: Sendable {
         // A 400 can also mean "this text is too long", so an entry is only dropped once another one
         // accepts the same request.
         var rejected: [ModelCatalog.AutoEntry] = []
-        var lastError: Error?
-        for entry in await router.candidates(from: catalogStore.current.usableAutoEntries) {
+        var failures: [Error] = []
+        let entries = catalogStore.current.usableAutoEntries
+        let limitActive = await router.hasCoolingEntry(in: entries)
+        for entry in await router.candidates(from: entries) {
             guard let source = entry.autoSource else { continue }
             try Task.checkCancellation()
             var attempt = call
@@ -193,16 +195,15 @@ public final class AIService: Sendable {
                 if case .http(let status, _, let retryAfter)? = error as? AIServiceError {
                     switch status {
                     case 429: await router.markRateLimited(entry, retryAfter: retryAfter)
-                    case 404: await router.markUnavailable([entry])
+                    case 401, 403, 404: await router.markUnavailable([entry])
                     case 400: rejected.append(entry)
                     default: break
                     }
                 }
-                lastError = error
+                failures.append(error)
             }
         }
-        if let lastError, lastError is URLError { throw lastError }
-        throw AIServiceError.freeLimitReached(details: lastError?.localizedDescription)
+        throw AutoFreeRouter.exhaustedError(failures: failures, limitActive: limitActive)
     }
 
     /// One request, repeated once without the optional tuning parameters when the model rejects them.

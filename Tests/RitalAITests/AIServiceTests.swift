@@ -122,6 +122,70 @@ struct AIServiceTests {
         #expect(StubProtocol.requests.count == count)
     }
 
+    @Test func aRefusedFreeSourceIsNeverAWrongKey() async {
+        let count = ModelCatalog.embedded.usableAutoEntries.count
+        for status in [401, 402, 403] {
+            do {
+                _ = try await run(Array(repeating: .init(status: status), count: count))
+                Issue.record("Expected an error")
+            } catch {
+                #expect(AIErrorClassifier.kind(of: error) == .freeUnavailable)
+            }
+            #expect(StubProtocol.requests.count == count)
+        }
+    }
+
+    @Test func exhaustedErrorNamesTheRealCause() {
+        func kind(_ failures: [Error], limitActive: Bool = false) -> AIErrorKind {
+            AIErrorClassifier.kind(of: AutoFreeRouter.exhaustedError(failures: failures, limitActive: limitActive))
+        }
+        let limited = AIServiceError.http(status: 429, message: "", retryAfter: nil)
+        let refused = AIServiceError.http(status: 401, message: "", retryAfter: nil)
+        #expect(kind([AIServiceError.timedOut, AIServiceError.timedOut]) == .timeout)
+        #expect(kind([URLError(.cannotFindHost), URLError(.networkConnectionLost)]) == .offline)
+        #expect(kind([refused, AIServiceError.timedOut]) == .freeUnavailable)
+        #expect(kind([refused, limited]) == .freeLimitReached)
+        #expect(kind([AIServiceError.timedOut], limitActive: true) == .freeLimitReached)
+        #expect(kind([], limitActive: true) == .freeLimitReached)
+        #expect(kind([]) == .freeUnavailable)
+    }
+
+    @Test func aPartialAnswerIsDeliveredBeforeTheError() async {
+        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\ndata: {\"error\":{\"message\":\"boom\"}}\n\n"
+        let service = AIService(session: StubProtocol.session([.init(body: body)]), router: AutoFreeRouter(), catalogStore: ModelCatalogStore(cacheURL: nil))
+        var text = ""
+        do {
+            for try await part in service.streamCompletion(
+                provider: .auto, model: "auto", apiKey: "", baseURL: "", systemPrompt: "",
+                messages: [ChatMessage(role: .user, text: "Hi")], freeSourceConsent: true
+            ) { text += part }
+            Issue.record("Expected an error")
+        } catch {
+            #expect(error as? AIServiceError == .apiError("boom"))
+        }
+        #expect(text == "Hel")
+        #expect(StubProtocol.requests.count == 1)
+    }
+
+    @Test func onlyLocalServersGetTheLongWait() {
+        #expect(AIProvider.ollama.isLocalServer(baseURL: "http://192.168.1.5:11434/v1"))
+        for url in ["http://localhost:3001/v1", "http://127.0.0.1:8080/v1", "http://[::1]:8080/v1"] {
+            #expect(AIProvider.custom.isLocalServer(baseURL: url))
+        }
+        for url in ["https://api.example.com/v1", "http://127.evil.example/v1", "http://localhost.example.com", ""] {
+            #expect(!AIProvider.custom.isLocalServer(baseURL: url))
+        }
+        #expect(!AIProvider.openai.isLocalServer(baseURL: "http://localhost/v1"))
+    }
+
+    @Test func pendingActionsResumeOnlyForTheSamePopupAndText() {
+        let request = PendingAIRequest(text: "Hi", hasImage: false)
+        #expect(request.canResume(choiceFor: request.id, text: "Hi", hasImage: false, isPopupOpen: true))
+        #expect(!request.canResume(choiceFor: request.id, text: "Hi there", hasImage: false, isPopupOpen: true))
+        #expect(!request.canResume(choiceFor: request.id, text: "Hi", hasImage: false, isPopupOpen: false))
+        #expect(!request.canResume(choiceFor: UUID(), text: "Hi", hasImage: false, isPopupOpen: true))
+    }
+
     @Test func retriesOnceWithoutARejectedParameter() async throws {
         let rejected = StubProtocol.Reply(status: 400, body: #"{"error":{"message":"Unsupported parameter: reasoning_effort"}}"#)
         let text = try await run([rejected, .init(body: hello)], provider: .openai, isFastTask: true)

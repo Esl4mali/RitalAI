@@ -160,6 +160,16 @@ public struct DropIconDockView: View {
         .animation(reduceMotion ? .none : AuraMotion.snappy, value: settings.radialPopupScale)
     }
 
+    private func errorCard(_ message: String) -> some View {
+        AIErrorCard(
+            state: state,
+            settings: settings,
+            message: message,
+            showsSettingsButton: state.errorKind == .missingKey || state.errorKind == .badKey,
+            onOpenSettings: onOpenSettings
+        )
+    }
+
     private func noticeText(_ notice: String) -> some View {
         Text(notice)
             .font(.system(size: 10.5, weight: .medium))
@@ -677,14 +687,8 @@ public struct DropIconDockView: View {
             }
 
             // Body
-            if let err = state.errorMessage {
-                AIErrorCard(
-                    state: state,
-                    settings: settings,
-                    message: err,
-                    showsSettingsButton: state.errorKind == .missingKey || state.errorKind == .badKey,
-                    onOpenSettings: onOpenSettings
-                )
+            if let err = state.errorMessage, state.outputText.isEmpty {
+                errorCard(err)
             } else if state.isChoosingSource {
                 SourceChoiceCard(state: state, settings: settings)
             } else if state.isStreaming && state.outputText.isEmpty && state.dictionaryResult == nil {
@@ -721,6 +725,11 @@ public struct DropIconDockView: View {
                 .transition(.opacity.combined(with: .offset(y: 4)))
             }
 
+            // The answer stopped half way: keep what arrived.
+            if let err = state.errorMessage, !state.outputText.isEmpty {
+                errorCard(err)
+            }
+
             if let notice = state.statusNotice {
                 noticeText(notice)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -737,7 +746,7 @@ public struct DropIconDockView: View {
                         .controlSize(.small)
                     Spacer()
                 } else {
-                    if state.hasSelectionContext && !state.outputText.isEmpty && state.dictionaryResult == nil && !state.showingSmartCard {
+                    if state.hasSelectionContext && !state.outputText.isEmpty && state.errorMessage == nil && state.dictionaryResult == nil && !state.showingSmartCard {
                         Button(l10n.replaceInApp, action: onReplaceInApp)
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)

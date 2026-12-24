@@ -250,6 +250,7 @@ public struct L10n {
         case .serverError: return t("الخدمة فيها مشكلة الآن. حاول بعد قليل.", "The service has a problem right now. Try again soon.")
         case .consentRequired: return freeSourceConsentText
         case .freeLimitReached: return t("انتهى الحد المجاني. انتظر قليلاً أو سجّل الدخول عبر OpenRouter.", "Free limit reached. Wait a little or sign in with OpenRouter.")
+        case .freeUnavailable: return t("المصدر المجاني غير متاح الآن. سجّل الدخول عبر OpenRouter أو حاول لاحقاً.", "The free source is unavailable right now. Sign in with OpenRouter or try later.")
         case .freeTextOnly: return t("المصدر المجاني للنص فقط. للصور سجّل الدخول أو أضف مفتاحاً.", "The free source is text only. For images, sign in or add a key.")
         case .other: return t("تعذّر إكمال الطلب.", "The request could not be completed.")
         }

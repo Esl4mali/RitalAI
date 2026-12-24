@@ -6,8 +6,12 @@ extension SettingsViewModel {
     func testSelectedProvider(settings: SettingsStore) {
         let provider = settings.selectedProvider
         let draft = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let key = draft.isEmpty ? settings.activeAPIKey : draft
-        runTest(settings: settings, provider: provider, key: key)
+        let stored = settings.activeAPIKey
+        if draft.isEmpty || draft == stored || draft == settings.apiKey(for: provider) {
+            runTest(settings: settings, provider: provider, key: stored)
+        } else {
+            testNewKey(draft, provider: provider, settings: settings)
+        }
     }
 
     func cancelTest() {
@@ -41,9 +45,13 @@ extension SettingsViewModel {
     private func testPastedKey(_ key: String, settings: SettingsStore) {
         let provider: AIProvider
         if AIKeyDetector.isFreeLLMAPIKey(key) {
-            settings.customBaseURL = AIKeyDetector.freeLLMAPIBaseURL
-            settings.modelByProvider[AIProvider.custom.rawValue] = AIKeyDetector.freeLLMAPIModel
-            provider = .custom
+            testNewKey(
+                key,
+                provider: .custom,
+                settings: settings,
+                server: (AIKeyDetector.freeLLMAPIBaseURL, AIKeyDetector.freeLLMAPIModel)
+            )
+            return
         } else if let detected = AIKeyDetector.provider(for: key) {
             provider = detected
         } else if settings.selectedProvider == .auto || settings.selectedProvider == .ollama {
@@ -54,8 +62,23 @@ extension SettingsViewModel {
         } else {
             provider = settings.selectedProvider
         }
-        runTest(settings: settings, provider: provider, key: key) { [weak self] in
-            settings.useKey(key, for: provider)
+        testNewKey(key, provider: provider, settings: settings)
+    }
+
+    /// Tests a key that is not stored yet. Stored settings change only when the key is kept.
+    private func testNewKey(
+        _ key: String,
+        provider: AIProvider,
+        settings: SettingsStore,
+        server: (baseURL: String, model: String)? = nil
+    ) {
+        let baseURL = server?.baseURL ?? settings.baseURL(for: provider)
+        runTest(settings: settings, provider: provider, key: key, baseURL: baseURL, model: server?.model) { [weak self] in
+            if let server {
+                settings.customBaseURL = server.baseURL
+                settings.modelByProvider[provider.rawValue] = server.model
+            }
+            settings.useKey(key, for: provider, baseURL: baseURL)
             self?.pastedKeyDraft = ""
             self?.apiKeyDraft = key
         }
@@ -80,12 +103,14 @@ extension SettingsViewModel {
         settings: SettingsStore,
         provider: AIProvider,
         key: String,
+        baseURL: String? = nil,
+        model: String? = nil,
         keepKey: (() -> Void)? = nil
     ) {
         cancelTest()
         let l10n = settings.l10n
-        let baseURL = settings.baseURL(for: provider)
-        let model = ModelCatalogService.resolveModel(
+        let baseURL = baseURL ?? settings.baseURL(for: provider)
+        let model = model ?? ModelCatalogService.resolveModel(
             settings.modelByProvider[provider.rawValue] ?? "",
             for: provider,
             live: settings.cachedModelsByProvider[provider.rawValue] ?? []
@@ -110,6 +135,12 @@ extension SettingsViewModel {
                 )
                 guard !Task.isCancelled, let self else { return }
                 keepKey?()
+                if result.usedDefaultModel {
+                    settings.replaceUnavailableModel(model, with: result.model, for: provider)
+                }
+                if settings.selectedProvider == provider {
+                    self.modelInputDraft = settings.rawModelDraftForSelectedProvider
+                }
                 self.isTesting = false
                 self.testStatusIsError = false
                 self.testStatusMessage = result.usedDefaultModel
@@ -119,7 +150,7 @@ extension SettingsViewModel {
                 self.lastTestedSuccess = provider != .auto
                 self.saveModelNicknameDraft = "\(l10n.shortName(for: provider)) · \(result.model)"
                 if provider != .auto {
-                    self.refreshModels(settings: settings, provider: provider, key: key, silent: true)
+                    self.refreshModels(settings: settings, provider: provider, key: key, baseURL: baseURL, silent: true)
                 }
             } catch {
                 guard !Task.isCancelled, let self else { return }
@@ -138,8 +169,7 @@ extension SettingsViewModel {
         lastTestedSuccess = false
     }
 
-    func refreshModels(settings: SettingsStore, provider: AIProvider, key: String, silent: Bool) {
-        let baseURL = settings.baseURL(for: provider)
+    func refreshModels(settings: SettingsStore, provider: AIProvider, key: String, baseURL: String, silent: Bool) {
         refreshModelsTask?.cancel()
         isRefreshingModels = true
         if !silent {

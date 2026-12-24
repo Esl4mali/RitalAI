@@ -184,7 +184,7 @@ public enum AIRequestBuilder {
             // No cookies either: nothing that could identify the user goes to the free source.
             request.httpShouldHandleCookies = false
         }
-        request.timeoutInterval = provider.isLocalServer ? 120 : 30
+        request.timeoutInterval = provider.isLocalServer(baseURL: baseURL) ? 120 : 30
 
         var payloadMessages: [[String: Any]] = []
         if !systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

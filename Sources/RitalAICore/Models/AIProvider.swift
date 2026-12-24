@@ -72,9 +72,22 @@ public enum AIProvider: String, CaseIterable, Codable, Identifiable, Sendable {
         self != .auto && self != .ollama && self != .custom
     }
 
-    /// Servers the user runs themselves, where the first token can wait for the model to load.
-    var isLocalServer: Bool {
+    /// The user chooses the server, so its models are not in the catalogue and its key belongs to one URL.
+    var hasUserServer: Bool {
         self == .ollama || self == .custom
+    }
+
+    /// Loading a model on the user's own machine can take a while before the first token.
+    func isLocalServer(baseURL: String) -> Bool {
+        if self == .ollama { return true }
+        guard self == .custom,
+              let host = URLComponents(string: baseURL.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased() else {
+            return false
+        }
+        let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if bare == "localhost" || bare.hasSuffix(".localhost") || bare == "::1" { return true }
+        let parts = bare.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts[0] == "127" && parts.allSatisfy { UInt8($0) != nil }
     }
 
     public var allowsUnauthenticatedModelList: Bool {

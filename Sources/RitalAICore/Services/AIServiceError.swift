@@ -11,6 +11,8 @@ public enum AIServiceError: Error, LocalizedError, Equatable {
     case freeSourceConsentRequired
     /// Every free entry failed or is cooling down. `details` is the last raw error.
     case freeLimitReached(details: String?)
+    /// The free source refused every request. There is no key, so this is never a wrong key.
+    case freeSourceUnavailable(details: String?)
     case freeSourceTextOnly
 
     public var errorDescription: String? {
@@ -22,6 +24,7 @@ public enum AIServiceError: Error, LocalizedError, Equatable {
         case .http(_, let message, _): return message
         case .freeSourceConsentRequired: return "The free source needs your approval first."
         case .freeLimitReached(let details): return details ?? "Free limit reached."
+        case .freeSourceUnavailable(let details): return details ?? "The free source is unavailable."
         case .freeSourceTextOnly: return "The free source supports text only."
         }
     }
@@ -39,12 +42,13 @@ public enum AIErrorKind: String, CaseIterable, Sendable {
     case serverError
     case consentRequired
     case freeLimitReached
+    case freeUnavailable
     case freeTextOnly
     case other
 
     /// Errors that signing in with OpenRouter would solve.
     public var offersSignIn: Bool {
-        self == .freeLimitReached || self == .freeTextOnly || self == .consentRequired
+        self == .freeLimitReached || self == .freeUnavailable || self == .freeTextOnly || self == .consentRequired
     }
 }
 
@@ -68,6 +72,7 @@ public enum AIErrorClassifier {
         case .timedOut: return .timeout
         case .freeSourceConsentRequired: return .consentRequired
         case .freeLimitReached: return .freeLimitReached
+        case .freeSourceUnavailable: return .freeUnavailable
         case .freeSourceTextOnly: return .freeTextOnly
         case .http(let status, let message, _): return kind(status: status, message: message, model: model)
         case .apiError(let message): return namesModelProblem(message, model: model) ? .modelUnavailable : .other

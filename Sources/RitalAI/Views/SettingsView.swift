@@ -1375,6 +1375,13 @@ public struct SettingsView: View {
     }
 
     private func refreshModels(silent: Bool) {
-        vm.refreshModels(settings: settings, provider: settings.selectedProvider, key: effectiveDraftKey, silent: silent)
+        let provider = settings.selectedProvider
+        vm.refreshModels(
+            settings: settings,
+            provider: provider,
+            key: effectiveDraftKey,
+            baseURL: settings.baseURL(for: provider),
+            silent: silent
+        )
     }
 }

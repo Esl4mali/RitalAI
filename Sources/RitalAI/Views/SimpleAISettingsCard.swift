@@ -160,7 +160,8 @@ struct SimpleAISettingsCard: View {
 
     /// The free source is never contacted before the user agrees, not even for a test.
     private var canTest: Bool {
-        settings.selectedProvider == .auto ? settings.freeSourceConsent : settings.hasConfiguredActiveKey
+        if settings.selectedProvider == .auto { return settings.freeSourceConsent }
+        return settings.hasConfiguredActiveKey || !vm.apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func select(_ provider: AIProvider) {

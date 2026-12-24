@@ -75,6 +75,7 @@ public final class QuickPanelState: ObservableObject {
     public var streamingTask: Task<Void, Never>?
     /// The request to continue once the user picks a source.
     public var pendingAction: (() -> Void)?
+    public var pendingRequest: PendingAIRequest?
     public var onUseFreeSource: (() -> Void)?
     public var onSignIn: (() -> Void)?
 
@@ -107,6 +108,7 @@ public final class QuickPanelState: ObservableObject {
         streamingTask?.cancel()
         streamingTask = nil
         pendingAction = nil
+        pendingRequest = nil
         isChoosingSource = false
         isStreaming = false
         errorMessage = nil
@@ -307,8 +309,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         )
 
         state.onUseFreeSource = { [weak self] in
-            self?.settings.freeSourceConsent = true
-            self?.continuePendingAction()
+            guard let self else { return }
+            self.settings.freeSourceConsent = true
+            if let id = self.state.pendingRequest?.id { self.continuePendingAction(choiceFor: id) }
         }
         state.onSignIn = { [weak self] in
             self?.signInAndContinue()
@@ -1443,7 +1446,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             } else {
                 state.isChoosingSource = true
             }
-            state.pendingAction = retry
+            waitForSource(retry)
             updatePanelSize(animated: true)
             return
         }
@@ -1501,36 +1504,52 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                 self.state.isStreaming = false
                 self.state.showError(error, model: model, l10n: self.settings.l10n)
                 if self.state.errorKind?.offersSignIn == true {
-                    self.state.pendingAction = retry
+                    self.waitForSource(retry)
                 }
             }
         }
     }
 
     // MARK: - Choosing a source
-    private func continuePendingAction() {
+    private func waitForSource(_ action: @escaping () -> Void) {
+        state.pendingAction = action
+        state.pendingRequest = PendingAIRequest(text: state.inputText, hasImage: state.capturedImageBase64 != nil)
+    }
+
+    private func continuePendingAction(choiceFor id: UUID) {
+        // A sign-in can finish long after its popup was closed, even while a newer popup waits.
+        guard let request = state.pendingRequest, request.id == id else { return }
         let action = state.pendingAction
         state.pendingAction = nil
+        state.pendingRequest = nil
         state.isChoosingSource = false
+        guard request.canResume(
+            choiceFor: id,
+            text: state.inputText,
+            hasImage: state.capturedImageBase64 != nil,
+            isPopupOpen: panel.isVisible
+        ) else { return }
         action?()
     }
 
     private func signInAndContinue() {
+        guard let id = state.pendingRequest?.id else { return }
         if settings.hasKey(for: .openrouter) {
             settings.activeSavedModelID = nil
             settings.selectedProvider = .openrouter
-            continuePendingAction()
+            continuePendingAction(choiceFor: id)
             return
         }
         state.errorMessage = nil
         state.isChoosingSource = true
         OpenRouterSignIn.shared.start(settings: settings) { [weak self] in
-            self?.continuePendingAction()
+            self?.continuePendingAction(choiceFor: id)
         }
     }
 
     private func stopStreaming() {
         state.pendingAction = nil
+        state.pendingRequest = nil
         state.isChoosingSource = false
         state.streamingTask?.cancel()
         state.streamingTask = nil

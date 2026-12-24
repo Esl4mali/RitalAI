@@ -51,6 +51,7 @@ public final class SettingsStore: ObservableObject {
         static let launchAtLogin = "aura.launchAtLogin"
         static let freeSourceConsent = "aura.freeSourceConsent"
         static let autoProviderMigrated = "aura.autoProviderMigrated"
+        static let keyBaseURLByProvider = "aura.keyBaseURLByProvider"
     }
 
     private let defaults: UserDefaults
@@ -233,6 +234,11 @@ public final class SettingsStore: ObservableObject {
         didSet { defaults.set(freeSourceConsent, forKey: Keys.freeSourceConsent) }
     }
 
+    /// The server each Custom/Ollama key was saved for. The key is never sent anywhere else.
+    private var keyBaseURLByProvider: [String: String] {
+        didSet { defaults.set(keyBaseURLByProvider, forKey: Keys.keyBaseURLByProvider) }
+    }
+
     /// Cached in-memory copy of keys so SwiftUI views update cleanly when saved.
     @Published public private(set) var keyVersion: Int = 0
 
@@ -356,6 +362,55 @@ public final class SettingsStore: ObservableObject {
         self.autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         self.launchAtLogin = defaults.object(forKey: Keys.launchAtLogin) as? Bool ?? false
         self.freeSourceConsent = defaults.bool(forKey: Keys.freeSourceConsent)
+        self.keyBaseURLByProvider = defaults.dictionary(forKey: Keys.keyBaseURLByProvider) as? [String: String] ?? [:]
+
+        // Keys from older versions belong to the server that was configured with them.
+        for provider in AIProvider.allCases where provider.hasUserServer
+            && keyBaseURLByProvider[provider.rawValue] == nil
+            && !KeychainStore.isKeyMissing(for: provider) {
+            keyBaseURLByProvider[provider.rawValue] = Self.normalizedServer(baseURL(for: provider))
+        }
+        // Observers do not run inside init.
+        defaults.set(keyBaseURLByProvider, forKey: Keys.keyBaseURLByProvider)
+    }
+
+    /// Two spellings of the same server compare equal; a different scheme, host, port or path does not.
+    nonisolated static func normalizedServer(_ url: String) -> String {
+        var clean = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        while clean.hasSuffix("/") { clean.removeLast() }
+        guard var parts = URLComponents(string: clean) else { return clean }
+        parts.scheme = parts.scheme?.lowercased()
+        parts.host = parts.host?.lowercased()
+        return parts.string ?? clean
+    }
+
+    private func isKeyForCurrentServer(_ provider: AIProvider) -> Bool {
+        guard provider.hasUserServer else { return true }
+        return keyBaseURLByProvider[provider.rawValue] == Self.normalizedServer(baseURL(for: provider))
+    }
+
+    private func isProfileForCurrentServer(_ profile: SavedModelProfile) -> Bool {
+        guard profile.provider.hasUserServer, let url = profile.baseURL, !url.isEmpty else { return true }
+        return Self.normalizedServer(url) == Self.normalizedServer(baseURL(for: profile.provider))
+    }
+
+    private func bindKey(for provider: AIProvider, to url: String?) {
+        guard provider.hasUserServer else { return }
+        let clean = url?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        keyBaseURLByProvider[provider.rawValue] = Self.normalizedServer(clean.isEmpty ? baseURL(for: provider) : clean)
+    }
+
+    /// Selects `replacement` everywhere the unavailable model is still picked for `provider`.
+    public func replaceUnavailableModel(_ unavailable: String, with replacement: String, for provider: AIProvider) {
+        if modelByProvider[provider.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) == unavailable {
+            modelByProvider[provider.rawValue] = replacement
+        }
+        if fastTranslationModelByProvider[provider.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) == unavailable {
+            fastTranslationModelByProvider[provider.rawValue] = replacement
+        }
+        if let idx = savedModels.firstIndex(where: { $0.id == activeSavedModelID && $0.provider == provider && $0.modelID == unavailable }) {
+            savedModels[idx].modelID = replacement
+        }
     }
 
     /// New installs start on `.auto`. Existing users keep their provider, except one that needs a key and has none.
@@ -594,6 +649,7 @@ public final class SettingsStore: ObservableObject {
         if !cleanKey.isEmpty {
             let profileSaved = KeychainStore.saveProfileKey(cleanKey, id: profile.id)
             let providerSaved = KeychainStore.saveKey(cleanKey, for: profile.provider)
+            bindKey(for: profile.provider, to: profile.baseURL)
             if !profileSaved || !providerSaved {
                 keyStorageWarning = "Keychain was unavailable; the key was saved in a private 0600 file instead."
             } else {
@@ -702,13 +758,14 @@ public final class SettingsStore: ObservableObject {
     }
 
     public func apiKey(for provider: AIProvider) -> String {
-        KeychainStore.loadKey(for: provider)
+        isKeyForCurrentServer(provider) ? KeychainStore.loadKey(for: provider) : ""
     }
 
     public var activeAPIKey: String {
         if let id = activeSavedModelID,
            let profile = savedModels.first(where: { $0.id == id }),
-           profile.provider == selectedProvider {
+           profile.provider == selectedProvider,
+           isProfileForCurrentServer(profile) {
             let pKey = KeychainStore.loadProfileKey(id: id)
             if !pKey.isEmpty { return pKey }
         }
@@ -725,7 +782,7 @@ public final class SettingsStore: ObservableObject {
     }
 
     public func hasKey(for provider: AIProvider) -> Bool {
-        cachedKeyPresence(provider.rawValue) { KeychainStore.loadKey(for: provider) }
+        isKeyForCurrentServer(provider) && cachedKeyPresence(provider.rawValue) { KeychainStore.loadKey(for: provider) }
     }
 
     private struct KeyPresence {
@@ -749,8 +806,10 @@ public final class SettingsStore: ObservableObject {
     }
 
     /// Stores a signed-in or pasted key and makes its provider the active one.
-    public func useKey(_ key: String, for provider: AIProvider) {
+    /// - Parameter baseURL: the server the key was tested with, for providers with a user-chosen server.
+    public func useKey(_ key: String, for provider: AIProvider, baseURL: String? = nil) {
         setAPIKey(key, for: provider)
+        bindKey(for: provider, to: baseURL)
         // A saved profile has its own key, which would win over the new one.
         activeSavedModelID = nil
         selectedProvider = provider
@@ -775,12 +834,14 @@ public final class SettingsStore: ObservableObject {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             KeychainStore.deleteKey(for: provider)
+            keyBaseURLByProvider.removeValue(forKey: provider.rawValue)
             keyStorageWarning = nil
         } else if KeychainStore.saveKey(key, for: provider) {
             keyStorageWarning = nil
         } else {
             keyStorageWarning = "Keychain was unavailable; the key was saved in a private 0600 file instead."
         }
+        if !trimmed.isEmpty { bindKey(for: provider, to: nil) }
         let hasKey = !trimmed.isEmpty
         if hadKey != hasKey {
             keyVersion += 1

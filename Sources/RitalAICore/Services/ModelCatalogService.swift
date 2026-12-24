@@ -249,7 +249,7 @@ public enum ModelCatalogService {
     ) -> String {
         let id = picked.trimmingCharacters(in: .whitespacesAndNewlines)
         if !id.isEmpty && !catalog.isRetired(id, provider: provider) { return id }
-        if provider.isLocalServer, let first = live.first { return first.id }
+        if provider.hasUserServer, let first = live.first { return first.id }
         return catalog.models(for: provider)?.default ?? provider.defaultModel
     }
 }

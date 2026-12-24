@@ -969,14 +969,8 @@ public struct QuickPanelView: View {
         let outputDir = layoutDirection(for: state.outputText)
 
         return VStack(alignment: .leading, spacing: 7) {
-            if let err = state.errorMessage {
-                AIErrorCard(
-                    state: state,
-                    settings: settings,
-                    message: err,
-                    showsSettingsButton: state.errorKind == .missingKey || state.errorKind == .badKey,
-                    onOpenSettings: onOpenSettings
-                )
+            if let err = state.errorMessage, state.outputText.isEmpty {
+                errorCard(err)
             }
             if state.isChoosingSource {
                 SourceChoiceCard(state: state, settings: settings)
@@ -1029,6 +1023,11 @@ public struct QuickPanelView: View {
                     .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
             )
 
+            // The answer stopped half way: keep what arrived.
+            if let err = state.errorMessage, !state.outputText.isEmpty {
+                errorCard(err)
+            }
+
             if state.isStreaming || !state.outputText.isEmpty {
                 HStack(spacing: 8) {
                     if state.isStreaming {
@@ -1038,7 +1037,7 @@ public struct QuickPanelView: View {
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                     } else {
-                        if state.hasSelectionContext {
+                        if state.hasSelectionContext && state.errorMessage == nil {
                             Button(l10n.replaceInApp, action: onReplaceInApp)
                                 .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
@@ -1163,6 +1162,16 @@ public struct QuickPanelView: View {
                 }
             }
         }
+    }
+
+    private func errorCard(_ message: String) -> some View {
+        AIErrorCard(
+            state: state,
+            settings: settings,
+            message: message,
+            showsSettingsButton: state.errorKind == .missingKey || state.errorKind == .badKey,
+            onOpenSettings: onOpenSettings
+        )
     }
 
     private var engineDropdownCard: some View {
