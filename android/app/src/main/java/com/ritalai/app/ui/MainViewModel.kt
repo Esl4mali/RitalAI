@@ -169,6 +169,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var signInJob: Job? = null
     private var lastTask: LastExecutedTask? = null
     private var pendingAiRequest: AiRequest? = null
+    private var accountStateJob: Job? = null
     private var startedSpeech = false
 
     /** The popup launch that was already handled, so a rotation doesn't start it again. */
@@ -194,6 +195,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _ui.update { it.copy(targetLanguage = s.defaultTranslateTarget) }
                 }
                 _settingsReady.value = true
+                // A key counts only for the server it was saved for.
+                if (old != null && (s.customBaseURL != old.customBaseURL || s.ollamaBaseURL != old.ollamaBaseURL)) {
+                    refreshAccountState()
+                }
                 // Selecting another provider is not an answer to the question, so it doesn't send anything.
                 if (s.freeSourceConsent) resumePendingRequest()
             }
@@ -208,9 +213,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Picks up keys and a pending sign-in that another screen of the app may have changed. */
     fun refreshAccountState() {
-        viewModelScope.launch {
+        accountStateJob?.cancel()
+        accountStateJob = viewModelScope.launch {
+            val s = app.settingsStore.settings.first()
             val (keys, signInPending) = withContext(Dispatchers.IO) {
-                app.secureKeyStore.providersWithKeys() to (app.secureKeyStore.pendingSignInVerifier() != null)
+                app.secureKeyStore.providersWithKeys(s::baseUrlFor) to (app.secureKeyStore.pendingSignInVerifier() != null)
             }
             _providersWithKeys.value = keys
             _signIn.update { cur ->
@@ -802,12 +809,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         var usedModel = s.activeModelFor(provider)
         val sb = StringBuilder()
         try {
-            val apiKey = withContext(Dispatchers.IO) { app.secureKeyStore.getApiKey(provider) }
+            val baseURL = s.baseUrlFor(provider)
+            val apiKey = withContext(Dispatchers.IO) { app.secureKeyStore.getApiKey(provider, baseURL) }
             app.aiService.stream(
                 provider = provider,
                 model = usedModel,
                 apiKey = apiKey,
-                baseURL = s.baseUrlFor(provider),
+                baseURL = baseURL,
                 systemPrompt = request.systemPrompt,
                 messages = request.messages,
                 isFastTask = request.isFastTask,
@@ -907,9 +915,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // API Keys
-    fun getApiKey(provider: AIProvider): String = app.secureKeyStore.getApiKey(provider)
-    fun setApiKey(provider: AIProvider, key: String) {
-        app.secureKeyStore.setApiKey(provider, key)
+    fun getApiKey(provider: AIProvider, baseURL: String): String = app.secureKeyStore.getApiKey(provider, baseURL)
+    fun setApiKey(provider: AIProvider, key: String, baseURL: String = provider.defaultBaseURL) {
+        app.secureKeyStore.setApiKey(provider, key, baseURL)
         _providersWithKeys.update { cur -> if (key.isBlank()) cur.orEmpty() - provider else cur.orEmpty() + provider }
     }
 
@@ -990,7 +998,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         fetchModelsJob = viewModelScope.launch {
             try {
                 val base = app.settingsStore.settings.first().baseUrlFor(provider)
-                val key = withContext(Dispatchers.IO) { app.secureKeyStore.getApiKey(provider) }
+                val key = withContext(Dispatchers.IO) { app.secureKeyStore.getApiKey(provider, base) }
                 val list: List<ModelInfo> = ModelCatalogService.fetchLiveModels(provider, key, base)
                 if (list.isNotEmpty()) {
                     app.settingsStore.update { cur ->
@@ -1056,15 +1064,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         testModelJob = viewModelScope.launch {
             val s = app.settingsStore.settings.first()
             val pastedKey = apiKeyDraft.trim()
+            val baseURL = baseURLDraft.trim().ifEmpty { s.baseUrlFor(provider) }
             val requested = rawModelInput.trim().ifEmpty { s.activeModelFor(provider) }
             val model = ModelCatalogs.current.resolve(provider, requested)
             val finished = try {
-                val key = pastedKey.ifEmpty { withContext(Dispatchers.IO) { app.secureKeyStore.getApiKey(provider) } }
+                val key = pastedKey.ifEmpty { withContext(Dispatchers.IO) { app.secureKeyStore.getApiKey(provider, baseURL) } }
                 val result = app.aiService.testConnection(
                     provider = provider,
                     model = model,
                     apiKey = key,
-                    baseURL = baseURLDraft.trim().ifEmpty { s.baseUrlFor(provider) },
+                    baseURL = baseURL,
                     freeSourceConsent = s.freeSourceConsent,
                 )
                 running.copy(
@@ -1083,7 +1092,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             // Being offline or out of quota says nothing against the key, so only a refused one is dropped.
             if (origin == TestOrigin.PASTED_KEY && finished.errorKind != AIErrorKind.BAD_KEY) {
-                setApiKey(provider, pastedKey)
+                setApiKey(provider, pastedKey, baseURL)
                 app.settingsStore.update { cur ->
                     val next = cur.copy(selectedProvider = provider, activeSavedModelId = null)
                     if (provider != AIProvider.CUSTOM) next

@@ -32,6 +32,14 @@ import org.json.JSONObject
 
 private val SELECTED_PROVIDER = stringPreferencesKey("selected_provider")
 private val AUTO_PROVIDER_MIGRATED = booleanPreferencesKey("auto_provider_migrated")
+private val OLDER_KEYS_BOUND = booleanPreferencesKey("older_keys_bound")
+private val BASE_URLS = mapOf(
+    AIProvider.CUSTOM to stringPreferencesKey("custom_base_url"),
+    AIProvider.OLLAMA to stringPreferencesKey("ollama_base_url"),
+)
+
+/** The addresses at the first start of this version, kept only while the older keys can't be read. */
+private val FIRST_URLS = BASE_URLS.mapValues { (_, name) -> stringPreferencesKey("first_${name.name}") }
 
 /**
  * Runs before the first read, so no request can start with the wrong provider, and only once unless the
@@ -44,7 +52,7 @@ private class AutoProviderMigration(private val context: Context) : DataMigratio
         val keyStore = (context.applicationContext as RitalApplication).secureKeyStore
         val canReadKeys = keyStore.canReadKeys()
         // Nothing to keep yet, and nothing to decide on until the keys can be read.
-        if (!canReadKeys && currentData.asMap().isEmpty()) return currentData
+        if (!canReadKeys && FIRST_URLS.values.containsAll(currentData.asMap().keys)) return currentData
         val provider = AIProvider.afterUpgrade(currentData[SELECTED_PROVIDER], canReadKeys) { keyStore.hasApiKey(it) }
         return currentData.toMutablePreferences().apply {
             this[SELECTED_PROVIDER] = provider.rawValue
@@ -56,9 +64,34 @@ private class AutoProviderMigration(private val context: Context) : DataMigratio
     override suspend fun cleanUp() = Unit
 }
 
+/** Keys from older versions belong to the server that was configured when this version first started. */
+private class OlderKeyMigration(private val context: Context) : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean = currentData[OLDER_KEYS_BOUND] != true
+
+    override suspend fun migrate(currentData: Preferences): Preferences {
+        val keyStore = (context.applicationContext as RitalApplication).secureKeyStore
+        val servers = BASE_URLS.mapValues { (provider, name) ->
+            currentData[FIRST_URLS.getValue(provider)]
+                ?: currentData[name].orEmpty().ifBlank { provider.defaultBaseURL }
+        }
+        val unbound = servers.filterNot { (provider, url) -> keyStore.bindOlderKey(provider, url) }
+        return currentData.toMutablePreferences().apply {
+            if (unbound.isEmpty()) {
+                FIRST_URLS.values.forEach { remove(it) }
+                this[OLDER_KEYS_BOUND] = true
+            } else {
+                // The address may change before the keys can be read, and must not take the old key along.
+                servers.forEach { (provider, url) -> this[FIRST_URLS.getValue(provider)] = url }
+            }
+        }
+    }
+
+    override suspend fun cleanUp() = Unit
+}
+
 private val Context.ritalDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "rital_settings",
-    produceMigrations = { context -> listOf(AutoProviderMigration(context)) },
+    produceMigrations = { context -> listOf(AutoProviderMigration(context), OlderKeyMigration(context)) },
 )
 
 data class RitalSettings(
@@ -148,8 +181,8 @@ class SettingsStore(private val context: Context) {
         val selectedProvider = SELECTED_PROVIDER
         val freeSourceConsent = booleanPreferencesKey("free_source_consent")
         val modelByProvider = stringPreferencesKey("model_by_provider")
-        val customBaseURL = stringPreferencesKey("custom_base_url")
-        val ollamaBaseURL = stringPreferencesKey("ollama_base_url")
+        val customBaseURL = BASE_URLS.getValue(AIProvider.CUSTOM)
+        val ollamaBaseURL = BASE_URLS.getValue(AIProvider.OLLAMA)
         val cachedModels = stringPreferencesKey("cached_models")
         val savedModels = stringPreferencesKey("saved_models")
         val activeSavedModelId = stringPreferencesKey("active_saved_model_id")

@@ -115,6 +115,7 @@ import com.ritalai.app.core.model.SavedModelProfile
 import com.ritalai.app.core.model.TranslationEngine
 import com.ritalai.app.core.model.TranslationLanguage
 import com.ritalai.app.core.model.WritingAction
+import com.ritalai.app.core.service.KeyServer
 import com.ritalai.app.data.RitalSettings
 import com.ritalai.app.system.ApkUpdateState
 import com.ritalai.app.system.ApkUpdater
@@ -267,11 +268,15 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
     val hasStoredKey = storedKeys?.contains(provider) == true
     val test = ui.connectionTest?.takeIf { it.origin == TestOrigin.ADVANCED && it.provider == provider }
 
-    // Re-read when the key was added or removed by the cards above.
-    var apiKeyText by remember(provider, hasStoredKey) { mutableStateOf(vm.getApiKey(provider)) }
     var showApiKey by remember(provider) { mutableStateOf(false) }
     var modelInput by remember(provider, settings.activeSavedModelId) { mutableStateOf(settings.modelByProvider[provider.rawValue].orEmpty()) }
     var baseInput by remember(provider, settings.activeSavedModelId) { mutableStateOf(settings.baseUrlFor(provider)) }
+    val baseURL = baseInput.ifBlank { provider.defaultBaseURL }
+    // Re-read when the key was added or removed by the cards above, and when the address changes: a key
+    // belongs to the server it was saved for.
+    var apiKeyText by remember(provider, hasStoredKey, KeyServer.normalize(baseURL)) {
+        mutableStateOf(vm.getApiKey(provider, baseURL))
+    }
     var showModelPicker by remember { mutableStateOf(false) }
     var profileName by remember { mutableStateOf("") }
     var saveNicknameDraft by remember { mutableStateOf("") }
@@ -344,30 +349,6 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
             Spacer(Modifier.height(8.dp))
         }
 
-        OutlinedTextField(
-            value = apiKeyText,
-            onValueChange = {
-                apiKeyText = it
-                vm.setApiKey(provider, it)
-                vm.clearModelTestState()
-            },
-            label = { Text(l10n.apiKey) },
-            supportingText = { Text(l10n.encryptedHint, fontSize = 11.sp, color = colors.textSecondary) },
-            visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = {
-                IconButton(onClick = { showApiKey = !showApiKey }) {
-                    Icon(
-                        imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                        contentDescription = if (showApiKey) l10n.hideKey else l10n.showKey,
-                        tint = colors.textSecondary,
-                    )
-                }
-            },
-            singleLine = true,
-            colors = settingsFieldColors(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-
         if (provider == AIProvider.CUSTOM) {
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
@@ -404,6 +385,32 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+
+        // Below the address, because the key is saved for the address shown.
+        if (provider.usesCustomBaseURL) Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = apiKeyText,
+            onValueChange = {
+                apiKeyText = it
+                vm.setApiKey(provider, it, baseURL)
+                vm.clearModelTestState()
+            },
+            label = { Text(l10n.apiKey) },
+            supportingText = { Text(l10n.encryptedHint, fontSize = 11.sp, color = colors.textSecondary) },
+            visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { showApiKey = !showApiKey }) {
+                    Icon(
+                        imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        contentDescription = if (showApiKey) l10n.hideKey else l10n.showKey,
+                        tint = colors.textSecondary,
+                    )
+                }
+            },
+            singleLine = true,
+            colors = settingsFieldColors(),
+            modifier = Modifier.fillMaxWidth(),
+        )
 
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
@@ -481,7 +488,7 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
             test = test,
             enabled = !provider.requiresAPIKey || apiKeyText.isNotBlank(),
             l10n = l10n,
-            onTest = { vm.testModelConnection(TestOrigin.ADVANCED, provider, modelInput, apiKeyText, baseInput) },
+            onTest = { vm.testModelConnection(TestOrigin.ADVANCED, provider, modelInput, apiKeyText, baseURL) },
             onCancel = vm::clearModelTestState,
         )
 

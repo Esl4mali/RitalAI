@@ -14,6 +14,7 @@ import com.ritalai.app.core.service.AIRequestBuilder
 import com.ritalai.app.core.service.AIService
 import com.ritalai.app.core.service.AIServiceException
 import com.ritalai.app.core.service.AutoFallback
+import com.ritalai.app.core.service.KeyServer
 import com.ritalai.app.core.service.OpenRouterAuth
 import com.ritalai.app.core.service.SSEParseResult
 import com.ritalai.app.core.service.SSEParser
@@ -120,6 +121,36 @@ class AIContractTest {
         assertEquals(mapOf("openai" to "", "groq" to "kept"), replaced.modelByProvider)
         assertNull(replaced.activeSavedModelId)
         assertEquals("profile", saved.withDefaultModel(AIProvider.GROQ).activeSavedModelId)
+    }
+
+    @Test
+    fun serverComparison_ignoresOnlySpelling() {
+        val base = KeyServer.normalize("http://localhost:3001/v1")
+        assertEquals(base, KeyServer.normalize(" HTTP://LocalHost:3001/v1/ "))
+        listOf(
+            "http://localhost:3002/v1", "https://localhost:3001/v1", "http://example.com:3001/v1",
+            "http://localhost:3001/v2", "http://localhost:3001", "not a url", "",
+        ).forEach { assertFalse(it, base == KeyServer.normalize(it)) }
+    }
+
+    @Test
+    fun customKey_isUsableOnlyWithItsServer() {
+        val savedFor = KeyServer.normalize("https://a.example/v1")
+        for (provider in listOf(AIProvider.CUSTOM, AIProvider.OLLAMA)) {
+            assertEquals("k", KeyServer.usableKey(provider, "k", savedFor, "https://A.example/v1/"))
+            assertEquals("", KeyServer.usableKey(provider, "k", savedFor, "https://b.example/v1"))
+            // Without a recorded server it goes nowhere.
+            assertEquals("", KeyServer.usableKey(provider, "k", "", "https://a.example/v1"))
+            assertEquals("", KeyServer.usableKey(provider, "k", "", ""))
+        }
+        assertEquals("k", KeyServer.usableKey(AIProvider.OPENAI, "k", "", AIProvider.OPENAI.defaultBaseURL))
+    }
+
+    @Test
+    fun olderKey_getsTheConfiguredServerOnce() {
+        assertEquals("https://a.example/v1", KeyServer.serverForOlderKey("k", "", "https://a.example/v1/"))
+        assertNull(KeyServer.serverForOlderKey("k", "https://a.example/v1", "https://b.example/v1"))
+        assertNull(KeyServer.serverForOlderKey("", "", "https://a.example/v1"))
     }
 
     @Test
