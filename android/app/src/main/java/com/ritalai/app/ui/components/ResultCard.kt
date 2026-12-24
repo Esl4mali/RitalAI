@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.FindReplace
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Login
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Public
@@ -68,6 +69,8 @@ import com.ritalai.app.core.model.TextDirection
 import com.ritalai.app.core.model.TranslationEngine
 import com.ritalai.app.core.model.TranslationLanguage
 import com.ritalai.app.core.model.WritingAction
+import com.ritalai.app.core.service.AIErrorKind
+import com.ritalai.app.ui.AiErrorInfo
 import com.ritalai.app.ui.theme.LocalRitalColors
 import kotlinx.coroutines.delay
 
@@ -95,6 +98,8 @@ fun ResultCard(
     onRetry: () -> Unit,
     onStop: () -> Unit,
     onOpenExternal: ((String) -> Unit)? = null,
+    aiError: AiErrorInfo? = null,
+    onSignIn: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRitalColors.current
@@ -214,7 +219,10 @@ fun ResultCard(
         ) {
             when {
                 errorMessage != null -> {
-                    Text(text = errorMessage, color = colors.danger, fontSize = 13.5.sp)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(text = errorMessage, color = colors.danger, fontSize = 13.5.sp)
+                        if (aiError?.details != null) ErrorDetails(aiError.details, l10n)
+                    }
                 }
                 outputText.isEmpty() && isLoading -> {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -249,7 +257,10 @@ fun ResultCard(
                 if (isLoading) {
                     SmallActionPill(Icons.Outlined.Stop, l10n.stop, colors.danger, onStop)
                 } else {
-                    if (outputText.isNotEmpty()) {
+                    if (onSignIn != null && aiError != null && aiError.kind in SIGN_IN_KINDS) {
+                        SmallActionPill(Icons.Outlined.Login, l10n.signInOpenRouter, colors.accent, onSignIn)
+                    }
+                    if (outputText.isNotEmpty() && errorMessage == null) {
                         SmallActionPill(
                             icon = if (justCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
                             label = if (justCopied) l10n.copied else l10n.copy,
@@ -287,6 +298,62 @@ fun ResultCard(
                 }
             }
         }
+    }
+}
+
+/** Errors that signing in with OpenRouter solves. */
+private val SIGN_IN_KINDS = setOf(
+    AIErrorKind.FREE_EXHAUSTED,
+    AIErrorKind.IMAGE_UNSUPPORTED,
+    AIErrorKind.MISSING_KEY,
+)
+
+/** Raw technical text, collapsed until the user asks for it. */
+@Composable
+fun ErrorDetails(details: String, l10n: L10n) {
+    val colors = LocalRitalColors.current
+    var expanded by remember(details) { mutableStateOf(false) }
+    Column {
+        Text(
+            text = if (expanded) l10n.hideDetails else l10n.showDetails,
+            color = colors.textSecondary,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { expanded = !expanded }
+                .padding(vertical = 4.dp),
+        )
+        if (expanded) {
+            SelectionContainer {
+                Text(text = details, color = colors.textSecondary, fontSize = 11.5.sp)
+            }
+        }
+    }
+}
+
+/** Asked once, inside the same popup, before anything is sent to the free source. */
+@Composable
+fun FreeSourceConsentCard(
+    l10n: L10n,
+    onUseFree: () -> Unit,
+    onSignIn: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalRitalColors.current
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.surface)
+            .border(1.dp, colors.cardBorder, shape)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(l10n.freeSourceConsent, color = colors.textPrimary, fontSize = 13.sp, lineHeight = 19.sp)
+        SmallActionPill(Icons.Outlined.Bolt, l10n.useFreeSource, colors.accent, onUseFree)
+        SmallActionPill(Icons.Outlined.Login, l10n.signInOpenRouter, colors.accentSecondary, onSignIn)
     }
 }
 

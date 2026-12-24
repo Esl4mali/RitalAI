@@ -20,6 +20,34 @@ fun versionCodeFor(versionName: String): Int {
         parts.getOrElse(2) { 0 }
 }
 
+/** Bundles the shared `catalog/models.json` as an asset so model ids live in one place only. */
+abstract class SyncModelCatalogTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val catalogFile: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun sync() {
+        val out = outputDir.get().asFile
+        out.mkdirs()
+        catalogFile.get().asFile.copyTo(out.resolve("models.json"), overwrite = true)
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val syncTask = tasks.register<SyncModelCatalogTask>(
+            "sync${variant.name.replaceFirstChar { it.uppercase() }}ModelCatalog"
+        ) {
+            catalogFile.set(rootProject.file("../catalog/models.json"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(syncTask, SyncModelCatalogTask::outputDir)
+    }
+}
+
 android {
     namespace = "com.ritalai.app"
     compileSdk = 35

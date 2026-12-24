@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.SigningInfo
 import android.net.Uri
@@ -15,16 +14,61 @@ import android.os.Environment
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.ritalai.app.BuildConfig
 import com.ritalai.app.R
+import com.ritalai.app.core.service.SemVerComparator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
+
+sealed interface ApkUpdateState {
+    data object Idle : ApkUpdateState
+    data object Downloading : ApkUpdateState
+    data object Ready : ApkUpdateState
+    data object Failed : ApkUpdateState
+    data object Rejected : ApkUpdateState
+}
+
+/** Woken by the system when a download of this app ends; the details come from our own saved state. */
+class UpdateDownloadReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                ApkUpdater.checkPending(context.applicationContext, notify = true)
+            } catch (_: Exception) {
+                // Checked again when the app is opened.
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}
 
 object ApkUpdater {
     private const val TAG = "ApkUpdater"
     private const val UPDATE_CHANNEL_ID = "rital_updates"
     private const val UPDATE_NOTIF_ID = 4201
+    private const val KEY_DOWNLOAD_ID = "download_id"
+    private const val KEY_TAG = "tag"
+    private const val KEY_SHA256 = "sha256"
+    private const val KEY_FILE = "file"
+
+    private val checkMutex = Mutex()
+    private val _state = MutableStateFlow<ApkUpdateState>(ApkUpdateState.Idle)
+    val state: StateFlow<ApkUpdateState> = _state.asStateFlow()
+
+    private fun prefs(context: Context) = context.getSharedPreferences("rital_pending_update", Context.MODE_PRIVATE)
 
     fun canInstallPackages(context: Context): Boolean = context.packageManager.canRequestPackageInstalls()
 
@@ -79,49 +123,76 @@ object ApkUpdater {
         val downloadId = runCatching { dm.enqueue(request) }.getOrDefault(-1L)
         if (downloadId < 0L) return -1L
 
-        val appCtx = context.applicationContext
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context, intent: Intent) {
-                val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
-                if (id != downloadId) return
-                runCatching { appCtx.unregisterReceiver(this) }
-                val localFile = resolveDownloadedFile(dm, downloadId, destFile) ?: return
-                if (!verifyDownloadedApk(appCtx, localFile, expectedSha256)) {
-                    Log.w(TAG, "Rejected update APK: hash, upgrade version, package or signing certificate verification failed.")
-                    runCatching { localFile.delete() }
-                    postRejectedNotification(appCtx)
-                    return
-                }
-                // Android 10+ blocks background BroadcastReceivers from launching activities (BAL),
-                // so always surface a tap-to-install notification instead of calling startActivity.
-                postInstallNotification(appCtx, localFile)
-            }
-        }
-        ContextCompat.registerReceiver(
-            appCtx,
-            receiver,
-            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-            ContextCompat.RECEIVER_EXPORTED,
-        )
+        // Saved, because the app may be closed long before the download ends.
+        prefs(context).edit()
+            .putLong(KEY_DOWNLOAD_ID, downloadId)
+            .putString(KEY_TAG, versionTag)
+            .putString(KEY_SHA256, expectedSha256)
+            .putString(KEY_FILE, destFile.absolutePath)
+            .apply()
+        _state.value = ApkUpdateState.Downloading
         return downloadId
     }
 
-    private fun resolveDownloadedFile(dm: DownloadManager, downloadId: Long, fallbackFile: File): File? {
-        return runCatching {
-            dm.query(DownloadManager.Query().setFilterById(downloadId)).use { cursor ->
-                if (cursor != null && cursor.moveToFirst()) {
-                    val statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
-                    if (statusIdx < 0 || cursor.getInt(statusIdx) != DownloadManager.STATUS_SUCCESSFUL) {
-                        return@use null
-                    }
-                    val uriIdx = cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
-                    val localUri = if (uriIdx >= 0) cursor.getString(uriIdx) else null
-                    val path = localUri?.let { Uri.parse(it).path }
-                    if (!path.isNullOrBlank()) File(path) else fallbackFile
-                } else null
-            }
-        }.getOrNull()
+    /** Works out where a started update stands. Hashes the file, so it always runs off the main thread. */
+    suspend fun checkPending(context: Context, notify: Boolean = false) {
+        withContext(Dispatchers.IO) {
+            checkMutex.withLock { checkPendingLocked(context, notify) }
+        }
     }
+
+    private fun checkPendingLocked(context: Context, notify: Boolean) {
+        val saved = prefs(context)
+        val downloadId = saved.getLong(KEY_DOWNLOAD_ID, -1L)
+        val file = saved.getString(KEY_FILE, null)?.let { File(it) }
+        if (downloadId < 0L || file == null) return
+        if (!SemVerComparator.isNewer(saved.getString(KEY_TAG, null).orEmpty(), BuildConfig.VERSION_NAME)) {
+            // Already installed.
+            finish(context, file, ApkUpdateState.Idle)
+            return
+        }
+        if (_state.value == ApkUpdateState.Ready && file.exists()) return
+
+        when (downloadStatus(context, downloadId)) {
+            DownloadManager.STATUS_SUCCESSFUL -> {
+                if (verifyDownloadedApk(context, file, saved.getString(KEY_SHA256, null))) {
+                    _state.value = ApkUpdateState.Ready
+                    // Android 10+ blocks activity starts from the background, so offer a tap-to-install
+                    // notification; the settings screen has the same button.
+                    if (notify) postInstallNotification(context, file)
+                } else {
+                    Log.w(TAG, "Rejected update APK: hash, upgrade version, package or signing certificate verification failed.")
+                    finish(context, file, ApkUpdateState.Rejected)
+                    if (notify) postRejectedNotification(context)
+                }
+            }
+            null, DownloadManager.STATUS_FAILED -> finish(context, file, ApkUpdateState.Failed)
+            else -> _state.value = ApkUpdateState.Downloading
+        }
+    }
+
+    private fun finish(context: Context, file: File, next: ApkUpdateState) {
+        runCatching { file.delete() }
+        prefs(context).edit().clear().apply()
+        _state.value = next
+    }
+
+    /** Opens the system installer for a verified download. Must be called from a visible screen. */
+    fun install(context: Context): Boolean {
+        val file = prefs(context).getString(KEY_FILE, null)?.let(::File) ?: return false
+        if (_state.value != ApkUpdateState.Ready) return false
+        val intent = buildInstallIntent(context, file) ?: return false
+        return runCatching { context.startActivity(intent) }.isSuccess
+    }
+
+    /** Null when the download no longer exists, for example because the user removed it. */
+    private fun downloadStatus(context: Context, downloadId: Long): Int? = runCatching {
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+        dm?.query(DownloadManager.Query().setFilterById(downloadId))?.use { cursor ->
+            val statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
+            if (statusIdx >= 0 && cursor.moveToFirst()) cursor.getInt(statusIdx) else null
+        }
+    }.getOrNull()
 
     private fun verifyDownloadedApk(context: Context, apkFile: File, expectedSha256: String?): Boolean {
         if (!apkFile.exists() || apkFile.length() <= 0L) return false

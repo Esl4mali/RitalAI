@@ -15,7 +15,10 @@ import android.text.TextUtils
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.Toast
+import com.ritalai.app.R
 import com.ritalai.app.core.model.SmartParagraphExtractor
+import com.ritalai.app.core.service.TextReplaceMatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,9 +31,10 @@ data class CapturedTextTarget(
 )
 
 private data class PendingReplaceRequest(
+    val appContext: Context,
     val originalText: String,
     val replacementText: String,
-    val targetPackage: String?,
+    val targetPackage: String,
     val expiresAtMs: Long,
 )
 
@@ -53,6 +57,11 @@ class RitalAccessibilityService : AccessibilityService() {
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> {
+                if (event.fromIndex >= 0 && event.fromIndex == event.toIndex) {
+                    // The user dropped the selection, so the bubble must not offer the old text.
+                    if (evtPkg == lastSelectedPackage) clearSelection()
+                    return
+                }
                 val source = event.source ?: return
                 try {
                     val full = source.text ?: return
@@ -63,6 +72,7 @@ class RitalAccessibilityService : AccessibilityService() {
                         if (selected.isNotEmpty()) {
                             _lastSelectedText.value = selected
                             lastSelectedAtMs = SystemClock.uptimeMillis()
+                            lastSelectedPackage = evtPkg
                         }
                     }
                 } finally {
@@ -70,7 +80,7 @@ class RitalAccessibilityService : AccessibilityService() {
                 }
             }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                tryExecutePendingReplace(evtPkg)
+                tryExecutePendingReplace()
             }
         }
     }
@@ -256,7 +266,8 @@ class RitalAccessibilityService : AccessibilityService() {
     companion object {
         private const val MAX_DEPTH = 36
         private const val SELECTION_TTL_MS = 45_000L
-        private const val REPLACE_TTL_MS = 2_500L
+        private const val REPLACE_TTL_MS = 4_000L
+        private const val REPLACE_RETRY_MS = 250L
 
         @Volatile
         private var instance: RitalAccessibilityService? = null
@@ -265,12 +276,21 @@ class RitalAccessibilityService : AccessibilityService() {
         private var lastSelectedAtMs: Long = 0L
 
         @Volatile
+        private var lastSelectedPackage: String = ""
+
+        @Volatile
         private var pendingReplace: PendingReplaceRequest? = null
 
         private val mainHandler = Handler(Looper.getMainLooper())
 
         private val _lastSelectedText = MutableStateFlow("")
         val lastSelectedText: StateFlow<String> = _lastSelectedText.asStateFlow()
+
+        private fun clearSelection() {
+            _lastSelectedText.value = ""
+            lastSelectedAtMs = 0L
+            lastSelectedPackage = ""
+        }
 
         fun freshSelectedText(): String {
             val age = SystemClock.uptimeMillis() - lastSelectedAtMs
@@ -282,92 +302,96 @@ class RitalAccessibilityService : AccessibilityService() {
             return runCatching { svc.hitTestPoint(screenX, screenY, ignorePackage) }.getOrNull()
         }
 
-        fun schedulePendingReplace(originalText: String, replacementText: String, targetPackage: String?) {
+        /** Retries until the target app is back in front, then falls back to the clipboard. */
+        private val replaceLoop = object : Runnable {
+            override fun run() {
+                val req = pendingReplace ?: return
+                if (tryExecutePendingReplace()) return
+                if (SystemClock.uptimeMillis() < req.expiresAtMs) {
+                    mainHandler.postDelayed(this, REPLACE_RETRY_MS)
+                    return
+                }
+                pendingReplace = null
+                runCatching {
+                    SystemHelpers.copyToClipboard(req.appContext, req.replacementText)
+                    Toast.makeText(req.appContext, R.string.replace_fallback_copied, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        fun schedulePendingReplace(
+            context: Context,
+            originalText: String,
+            replacementText: String,
+            targetPackage: String?,
+        ) {
             if (replacementText.isBlank() || originalText.isBlank() || targetPackage.isNullOrBlank()) return
             pendingReplace = PendingReplaceRequest(
+                appContext = context.applicationContext,
                 originalText = originalText,
                 replacementText = replacementText,
                 targetPackage = targetPackage,
                 expiresAtMs = SystemClock.uptimeMillis() + REPLACE_TTL_MS,
             )
-            // Fallback attempt once the overlay finishes dismissing
-            mainHandler.postDelayed({
-                tryExecutePendingReplace(currentEventPkg = null)
-            }, 220L)
+            mainHandler.removeCallbacks(replaceLoop)
+            mainHandler.postDelayed(replaceLoop, 220L)
         }
 
-        private fun tryExecutePendingReplace(currentEventPkg: String?): Boolean {
+        private fun tryExecutePendingReplace(): Boolean {
             val req = pendingReplace ?: return false
             val svc = instance ?: return false
-            if (SystemClock.uptimeMillis() > req.expiresAtMs) {
-                pendingReplace = null
-                return false
-            }
             val root = runCatching { svc.rootInActiveWindow }.getOrNull() ?: return false
-            val rootPkg = root.packageName?.toString().orEmpty()
-            if (rootPkg == svc.packageName) {
-                recycleSafely(root)
-                return false
-            }
-            val targetPackage = req.targetPackage
-            if (targetPackage.isNullOrBlank()) {
-                recycleSafely(root)
-                return false
-            }
-            // Always verify the package: the delayed fallback passes currentEventPkg=null, so
-            // fall back to the active window's package instead of skipping the check.
-            val observedPackage = currentEventPkg ?: rootPkg
-            if (observedPackage != targetPackage) {
-                recycleSafely(root)
-                return false
-            }
-
-            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: run {
-                recycleSafely(root)
-                return false
-            }
             return try {
-                if (!focused.isEditable) return false
-                val existing = focused.text?.toString().orEmpty()
-                // Never clobber the whole field when the captured text no longer exists.
-                if (req.originalText.isBlank() || !existing.contains(req.originalText)) return false
-                val updated = existing.replaceFirst(req.originalText, req.replacementText)
-                val args = Bundle().apply {
-                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
-                }
-                val ok = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                if (ok) pendingReplace = null
-                ok
+                // Only ever touch the app the text was captured from.
+                if (root.packageName?.toString() != req.targetPackage) return false
+                val replaced = replaceInWindow(root, req.originalText, req.replacementText)
+                if (replaced) pendingReplace = null
+                replaced
             } finally {
-                recycleSafely(focused)
                 recycleSafely(root)
             }
         }
 
-        fun replaceFocusedText(newText: String, originalText: String = ""): Boolean {
-            val svc = instance ?: return false
-            val root = svc.rootInActiveWindow ?: return false
-            if (root.packageName?.toString() == svc.packageName) {
-                recycleSafely(root)
-                return false
-            }
-            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: run {
-                recycleSafely(root)
-                return false
-            }
-            return try {
-                if (!focused.isEditable) return false
-                val existing = focused.text?.toString().orEmpty()
-                if (originalText.isBlank() || !existing.contains(originalText)) return false
-                val updated = existing.replaceFirst(originalText, newText)
-                val args = Bundle().apply {
-                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
+        /** The focused field first; focus is often lost while the popup is open, so then any matching field. */
+        private fun replaceInWindow(root: AccessibilityNodeInfo, original: String, replacement: String): Boolean {
+            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null) {
+                try {
+                    if (replaceInNode(focused, original, replacement)) return true
+                } finally {
+                    recycleSafely(focused)
                 }
-                focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-            } finally {
-                recycleSafely(focused)
-                recycleSafely(root)
             }
+            return replaceInDescendants(root, original, replacement, depth = 0)
+        }
+
+        private fun replaceInDescendants(
+            node: AccessibilityNodeInfo,
+            original: String,
+            replacement: String,
+            depth: Int,
+        ): Boolean {
+            if (depth > MAX_DEPTH) return false
+            if (node.isVisibleToUser && replaceInNode(node, original, replacement)) return true
+            for (i in 0 until node.childCount) {
+                val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+                try {
+                    if (replaceInDescendants(child, original, replacement, depth + 1)) return true
+                } finally {
+                    recycleSafely(child)
+                }
+            }
+            return false
+        }
+
+        /** Never clobbers the field when the captured text is no longer in it. */
+        private fun replaceInNode(node: AccessibilityNodeInfo, original: String, replacement: String): Boolean {
+            if (!node.isEditable) return false
+            val updated = TextReplaceMatcher.replace(node.text?.toString().orEmpty(), original, replacement) ?: return false
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
+            }
+            return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         }
 
         fun isEnabled(context: Context): Boolean {

@@ -70,17 +70,22 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.ritalai.app.core.localization.L10n
+import com.ritalai.app.system.ApkUpdater
+import com.ritalai.app.system.FloatingBubbleService
 import com.ritalai.app.ui.MainViewModel
 import com.ritalai.app.ui.screens.HistoryScreen
 import com.ritalai.app.ui.screens.QuickPanelScreen
 import com.ritalai.app.ui.screens.SettingsScreen
 import com.ritalai.app.ui.theme.LocalRitalColors
 import com.ritalai.app.ui.theme.RitalTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
     private var openQuickCounter by mutableIntStateOf(0)
+    private var openProvidersCounter by mutableIntStateOf(0)
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -92,6 +97,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null) {
             handleIncomingImage(intent)
+            handleOpenProviders(intent)
         }
 
         setContent {
@@ -106,6 +112,12 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(openQuickCounter) {
                 if (openQuickCounter > 0) navIndex = 0
+            }
+            LaunchedEffect(openProvidersCounter) {
+                if (openProvidersCounter > 0) {
+                    settingsTab = 0
+                    navIndex = 2
+                }
             }
 
             // Politely ask for POST_NOTIFICATIONS once on Android 13+ when floating bubble is enabled.
@@ -180,6 +192,7 @@ class MainActivity : ComponentActivity() {
                                 vm = vm,
                                 l10n = l10n,
                                 initialTab = settingsTab,
+                                openRequest = openProvidersCounter,
                             )
                         }
                     }
@@ -213,10 +226,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        vm.refreshAccountState()
+        vm.maybeAutoCheckUpdates()
+        lifecycleScope.launch {
+            FloatingBubbleService.syncWithSettings(this@MainActivity)
+            ApkUpdater.checkPending(applicationContext)
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingImage(intent)
+        handleOpenProviders(intent)
+    }
+
+    /** Only navigates: this activity is exported, so an extra must never start a sign-in by itself. */
+    private fun handleOpenProviders(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_PROVIDERS, false) == true) openProvidersCounter++
     }
 
     private fun handleIncomingImage(intent: Intent?) {
@@ -232,6 +261,10 @@ class MainActivity : ComponentActivity() {
                 vm.processImageForOcr(uri)
             }
         }
+    }
+
+    companion object {
+        const val EXTRA_OPEN_PROVIDERS = "extra_open_providers"
     }
 }
 

@@ -83,6 +83,7 @@ import com.ritalai.app.ui.WorkbenchUiState
 import com.ritalai.app.ui.components.ResultCard
 import com.ritalai.app.ui.components.RitalLogo
 import com.ritalai.app.ui.components.ServiceTileGrid
+import com.ritalai.app.ui.components.FreeSourceConsentCard
 import com.ritalai.app.ui.components.SmartConverterCard
 import com.ritalai.app.ui.components.SmartLanguagePickerSheet
 import com.ritalai.app.ui.components.SmartLanguageStrip
@@ -119,7 +120,13 @@ fun QuickPanelScreen(
         LayoutDirection.Ltr
     }
 
-    val needsKey = !vm.hasApiKey(settings.selectedProvider)
+    val storedKeys by vm.providersWithKeys.collectAsState()
+    val needsKey = settings.selectedProvider.requiresAPIKey &&
+        storedKeys?.contains(settings.selectedProvider) == false
+    val signIn = {
+        vm.startOpenRouterSignIn()
+        onOpenSettingsProviders()
+    }
 
     Column(
         modifier = modifier
@@ -139,7 +146,10 @@ fun QuickPanelScreen(
                 Column {
                     Text("RitalAI", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "${settings.selectedProvider.displayName} • ${settings.activeModelFor(settings.selectedProvider)}",
+                        text = listOf(
+                            l10n.providerTitle(settings.selectedProvider),
+                            settings.activeModelFor(settings.selectedProvider),
+                        ).filter { it.isNotEmpty() }.joinToString(" • "),
                         color = colors.textSecondary,
                         fontSize = 11.sp,
                         maxLines = 1,
@@ -350,6 +360,9 @@ fun QuickPanelScreen(
         }
 
         // Dynamic Result Card (expands smoothly up to 7 lines, then scrolls)
+        if (ui.awaitingFreeConsent) {
+            FreeSourceConsentCard(l10n = l10n, onUseFree = vm::acceptFreeSource, onSignIn = signIn)
+        }
         if (ui.isLoading || ui.outputText.isNotEmpty() || ui.errorMessage != null) {
             ResultCard(
                 outputText = ui.outputText,
@@ -374,6 +387,8 @@ fun QuickPanelScreen(
                 onRetry = vm::retryLast,
                 onStop = vm::cancelActive,
                 onOpenExternal = { SystemHelpers.openUrl(context, it) },
+                aiError = ui.shownAiError,
+                onSignIn = signIn,
             )
         }
 

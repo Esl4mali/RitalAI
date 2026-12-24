@@ -5,6 +5,8 @@ import org.json.JSONObject
 
 sealed interface SSEParseResult {
     data class Delta(val text: String) : SSEParseResult
+    /** The model is thinking: nothing to show yet, but the connection is alive. */
+    data object Reasoning : SSEParseResult
     data object Done : SSEParseResult
     data object Ignore : SSEParseResult
     data class Error(val message: String) : SSEParseResult
@@ -49,7 +51,12 @@ object SSEParser {
                 val first = choices.optJSONObject(0) ?: return SSEParseResult.Ignore
                 val delta = first.optJSONObject("delta") ?: return SSEParseResult.Ignore
                 val content = delta.optStringOrEmpty("content")
-                if (content.isNotEmpty()) SSEParseResult.Delta(content) else SSEParseResult.Ignore
+                when {
+                    content.isNotEmpty() -> SSEParseResult.Delta(content)
+                    delta.optStringOrEmpty("reasoning").isNotEmpty() ||
+                        delta.optStringOrEmpty("reasoning_content").isNotEmpty() -> SSEParseResult.Reasoning
+                    else -> SSEParseResult.Ignore
+                }
             }
 
             SSEStyle.GEMINI -> {
@@ -73,9 +80,13 @@ object SSEParser {
                 }
                 val parts = content.optJSONArray("parts") ?: return SSEParseResult.Ignore
                 val sb = StringBuilder()
+                var sawThought = false
                 for (i in 0 until parts.length()) {
                     val part = parts.optJSONObject(i) ?: continue
-                    if (part.optBoolean("thought", false)) continue
+                    if (part.optBoolean("thought", false)) {
+                        sawThought = true
+                        continue
+                    }
                     val text = part.optStringOrEmpty("text")
                     if (text.isNotEmpty()) sb.append(text)
                 }
@@ -83,6 +94,7 @@ object SSEParser {
                     sb.isNotEmpty() -> SSEParseResult.Delta(sb.toString())
                     finishReason.isNotEmpty() && finishReason != "STOP" ->
                         SSEParseResult.Error("Gemini stopped generating: $finishReason")
+                    sawThought -> SSEParseResult.Reasoning
                     else -> SSEParseResult.Ignore
                 }
             }
@@ -91,8 +103,13 @@ object SSEParser {
                 val eventType = json.optStringOrEmpty("type")
                 if (eventType == "message_stop") return SSEParseResult.Done
                 if (eventType == "content_block_delta") {
-                    val text = json.optJSONObject("delta")?.optStringOrEmpty("text").orEmpty()
-                    return if (text.isNotEmpty()) SSEParseResult.Delta(text) else SSEParseResult.Ignore
+                    val delta = json.optJSONObject("delta") ?: return SSEParseResult.Ignore
+                    val text = delta.optStringOrEmpty("text")
+                    return when {
+                        text.isNotEmpty() -> SSEParseResult.Delta(text)
+                        delta.optStringOrEmpty("thinking").isNotEmpty() -> SSEParseResult.Reasoning
+                        else -> SSEParseResult.Ignore
+                    }
                 }
                 SSEParseResult.Ignore
             }

@@ -1,6 +1,7 @@
 package com.ritalai.app.data
 
 import android.content.Context
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -8,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.ritalai.app.RitalApplication
 import com.ritalai.app.core.model.AIProvider
 import com.ritalai.app.core.model.AccentTheme
 import com.ritalai.app.core.model.AppLanguage
@@ -15,6 +17,7 @@ import com.ritalai.app.core.model.AppearanceMode
 import com.ritalai.app.core.model.BubbleEdge
 import com.ritalai.app.core.model.CustomPrompt
 import com.ritalai.app.core.model.GlassStyle
+import com.ritalai.app.core.model.ModelCatalogs
 import com.ritalai.app.core.model.ModelInfo
 import com.ritalai.app.core.model.RGBColor
 import com.ritalai.app.core.model.SavedModelProfile
@@ -27,10 +30,34 @@ import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val Context.ritalDataStore: DataStore<Preferences> by preferencesDataStore(name = "rital_settings")
+private val SELECTED_PROVIDER = stringPreferencesKey("selected_provider")
+private val AUTO_PROVIDER_MIGRATED = booleanPreferencesKey("auto_provider_migrated")
+
+/** Runs once, before the first read, so no request can start with the wrong provider. */
+private class AutoProviderMigration(private val context: Context) : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean = currentData[AUTO_PROVIDER_MIGRATED] != true
+
+    override suspend fun migrate(currentData: Preferences): Preferences {
+        val keyStore = (context.applicationContext as RitalApplication).secureKeyStore
+        val provider = AIProvider.afterUpgrade(currentData[SELECTED_PROVIDER]) { keyStore.hasApiKey(it) }
+        return currentData.toMutablePreferences().apply {
+            this[SELECTED_PROVIDER] = provider.rawValue
+            this[AUTO_PROVIDER_MIGRATED] = true
+        }
+    }
+
+    override suspend fun cleanUp() = Unit
+}
+
+private val Context.ritalDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "rital_settings",
+    produceMigrations = { context -> listOf(AutoProviderMigration(context)) },
+)
 
 data class RitalSettings(
-    val selectedProvider: AIProvider = AIProvider.GEMINI,
+    val selectedProvider: AIProvider = AIProvider.AUTO,
+    /** The user agreed that the free source may keep and learn from the text they send. */
+    val freeSourceConsent: Boolean = false,
     val modelByProvider: Map<String, String> = emptyMap(),
     val customBaseURL: String = AIProvider.CUSTOM.defaultBaseURL,
     val ollamaBaseURL: String = AIProvider.OLLAMA.defaultBaseURL,
@@ -67,8 +94,14 @@ data class RitalSettings(
     val startBubbleOnBoot: Boolean = false,
     val dragBubbleToSelectText: Boolean = true,
 ) {
-    fun activeModelFor(provider: AIProvider): String =
-        modelByProvider[provider.rawValue]?.takeIf { it.isNotBlank() } ?: provider.defaultModel
+    fun activeModelFor(provider: AIProvider): String {
+        val saved = modelByProvider[provider.rawValue]
+        if (saved.isNullOrBlank() && provider.usesCustomBaseURL) {
+            // Only the user's own server knows what is installed there.
+            cachedModelsByProvider[provider.rawValue]?.firstOrNull()?.let { return it.id }
+        }
+        return ModelCatalogs.current.resolve(provider, saved)
+    }
 
     fun baseUrlFor(provider: AIProvider): String = when (provider) {
         AIProvider.CUSTOM -> customBaseURL.ifBlank { provider.defaultBaseURL }
@@ -87,14 +120,16 @@ data class RitalSettings(
 
     fun modelsFor(provider: AIProvider): List<ModelInfo> {
         val cached = cachedModelsByProvider[provider.rawValue]
-        if (!cached.isNullOrEmpty()) return cached
-        return provider.suggestedModels.map { ModelInfo(it, it) }
+        val catalog = ModelCatalogs.current
+        if (!cached.isNullOrEmpty()) return cached.filterNot { catalog.isRetired(provider, it.id) }
+        return catalog.suggestedModels(provider).map { ModelInfo(it, it) }
     }
 }
 
 class SettingsStore(private val context: Context) {
     private object Keys {
-        val selectedProvider = stringPreferencesKey("selected_provider")
+        val selectedProvider = SELECTED_PROVIDER
+        val freeSourceConsent = booleanPreferencesKey("free_source_consent")
         val modelByProvider = stringPreferencesKey("model_by_provider")
         val customBaseURL = stringPreferencesKey("custom_base_url")
         val ollamaBaseURL = stringPreferencesKey("ollama_base_url")
@@ -128,6 +163,7 @@ class SettingsStore(private val context: Context) {
 
     private fun readSettings(p: Preferences): RitalSettings = RitalSettings(
         selectedProvider = AIProvider.fromRaw(p[Keys.selectedProvider]),
+        freeSourceConsent = p[Keys.freeSourceConsent] ?: false,
         modelByProvider = decodeStringMap(p[Keys.modelByProvider]),
         customBaseURL = p[Keys.customBaseURL] ?: AIProvider.CUSTOM.defaultBaseURL,
         ollamaBaseURL = p[Keys.ollamaBaseURL] ?: AIProvider.OLLAMA.defaultBaseURL,
@@ -186,6 +222,7 @@ class SettingsStore(private val context: Context) {
         context.ritalDataStore.edit { p ->
             val next = block(readSettings(p))
             p[Keys.selectedProvider] = next.selectedProvider.rawValue
+            p[Keys.freeSourceConsent] = next.freeSourceConsent
             p[Keys.modelByProvider] = encodeStringMap(next.modelByProvider)
             p[Keys.customBaseURL] = next.customBaseURL
             p[Keys.ollamaBaseURL] = next.ollamaBaseURL

@@ -14,6 +14,31 @@ sealed class AIRequestException(message: String) : Exception(message) {
     class MissingAPIKey(val provider: AIProvider) : AIRequestException("Missing API key for ${provider.displayName}")
 }
 
+/** Families that differ in which optional parameters they accept. */
+internal enum class OpenAIFamily {
+    GPT_5_PLUS,
+    GPT_OSS,
+    O_SERIES,
+    OTHER;
+
+    companion object {
+        private val GPT_VERSION = Regex("^gpt-(\\d+)")
+        private val O_MODEL = Regex("^o\\d")
+
+        /** Works with bare ids and with `vendor/model` ids from aggregators. */
+        fun of(model: String): OpenAIFamily {
+            val id = model.trim().lowercase().substringAfterLast('/')
+            val major = GPT_VERSION.find(id)?.groupValues?.get(1)?.toIntOrNull()
+            return when {
+                id.startsWith("gpt-oss") -> GPT_OSS
+                major != null && major >= 5 -> GPT_5_PLUS
+                O_MODEL.containsMatchIn(id) -> O_SERIES
+                else -> OTHER
+            }
+        }
+    }
+}
+
 object AIRequestBuilder {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
@@ -32,7 +57,10 @@ object AIRequestBuilder {
         messages: List<ChatMessage>,
         stream: Boolean = true,
         isFastTask: Boolean = false,
-        omitThinkingConfig: Boolean = false,
+        /** Explicit effort from the shared catalogue; otherwise fast tasks pick one themselves. */
+        reasoningEffort: String? = null,
+        /** Second attempt after a provider rejected one of the optional speed parameters. */
+        omitTuning: Boolean = false,
     ): Request {
         val trimmedKey = apiKey.trim()
         if (provider.requiresAPIKey && trimmedKey.isEmpty()) {
@@ -54,7 +82,7 @@ object AIRequestBuilder {
                 messages = messages,
                 stream = stream,
                 isFastTask = isFastTask,
-                omitThinkingConfig = omitThinkingConfig,
+                omitTuning = omitTuning,
             )
 
             AIProvider.ANTHROPIC -> buildAnthropicRequest(
@@ -75,6 +103,8 @@ object AIRequestBuilder {
                 messages = messages,
                 stream = stream,
                 isFastTask = isFastTask,
+                reasoningEffort = reasoningEffort,
+                omitTuning = omitTuning,
             )
         }
     }
@@ -87,7 +117,7 @@ object AIRequestBuilder {
         messages: List<ChatMessage>,
         stream: Boolean,
         isFastTask: Boolean,
-        omitThinkingConfig: Boolean,
+        omitTuning: Boolean,
     ): Request {
         val cleanModel = model.removePrefix("models/")
         val endpoint = if (stream) {
@@ -126,10 +156,10 @@ object AIRequestBuilder {
                 JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
             )
         }
-        if (isFastTask) {
+        if (isFastTask && !omitTuning) {
             val genConfig = JSONObject().put("temperature", 0.1)
             val lower = cleanModel.lowercase()
-            if (!omitThinkingConfig && !lower.startsWith("gemma")) {
+            if (!lower.startsWith("gemma")) {
                 when {
                     lower.startsWith("gemini-2.5-flash") -> {
                         genConfig.put(
@@ -170,6 +200,8 @@ object AIRequestBuilder {
         messages: List<ChatMessage>,
         stream: Boolean,
         isFastTask: Boolean,
+        reasoningEffort: String?,
+        omitTuning: Boolean,
     ): Request {
         val endpoint = "$baseURL/chat/completions"
         val payloadMessages = JSONArray()
@@ -205,9 +237,12 @@ object AIRequestBuilder {
             .put("messages", payloadMessages)
             .put("stream", stream)
 
-        if (isFastTask) {
-            val lower = model.lowercase()
-            if (!lower.startsWith("o1") && !lower.startsWith("o3") && !lower.startsWith("o4")) {
+        if (!omitTuning) {
+            val family = OpenAIFamily.of(model)
+            val effort = reasoningEffort
+                ?: if (isFastTask && (family == OpenAIFamily.GPT_5_PLUS || family == OpenAIFamily.GPT_OSS)) "low" else null
+            if (effort != null) body.put("reasoning_effort", effort)
+            if (isFastTask && family != OpenAIFamily.GPT_5_PLUS && family != OpenAIFamily.O_SERIES) {
                 body.put("temperature", 0.1)
             }
         }

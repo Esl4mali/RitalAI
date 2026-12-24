@@ -63,11 +63,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ritalai.app.MainActivity
 import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.core.model.TranslationLanguage
 import com.ritalai.app.core.model.WritingAction
 import com.ritalai.app.core.model.WritingTone
 import com.ritalai.app.ui.MainViewModel
+import com.ritalai.app.ui.components.FreeSourceConsentCard
 import com.ritalai.app.ui.components.ResultCard
 import com.ritalai.app.ui.components.RitalLogo
 import com.ritalai.app.ui.components.ServiceTileGrid
@@ -105,7 +107,7 @@ open class ProcessTextActivity : ComponentActivity() {
      */
     protected open fun isInternalBubbleActivity(): Boolean = false
 
-    private fun parsePayload(intent: Intent?): LaunchPayload {
+    private fun parsePayload(intent: Intent?, id: Long = System.nanoTime()): LaunchPayload {
         val trustedInternal = isInternalBubbleActivity()
         val fromBubble = trustedInternal && (
             intent?.getBooleanExtra(EXTRA_FROM_BUBBLE, false) == true ||
@@ -131,7 +133,7 @@ open class ProcessTextActivity : ComponentActivity() {
         }?.trim().orEmpty()
 
         return LaunchPayload(
-            id = System.nanoTime(),
+            id = id,
             fromBubble = fromBubble,
             dragDropMode = dragDropMode,
             a11yMissing = a11yMissing,
@@ -149,7 +151,8 @@ open class ProcessTextActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val initial = parsePayload(intent)
+        val savedId = savedInstanceState?.getLong(KEY_PAYLOAD_ID, 0L) ?: 0L
+        val initial = parsePayload(intent, if (savedId != 0L) savedId else System.nanoTime())
         if (initial.incomingText.isEmpty() && !initial.fromBubble) {
             finish()
             return
@@ -169,25 +172,22 @@ open class ProcessTextActivity : ComponentActivity() {
             var showToneSheet by remember { mutableStateOf(false) }
             var sheetVisible by remember { mutableStateOf(false) }
             var expandAllTiles by remember(payload.id) { mutableStateOf(payload.fromBubble) }
-            var autoTriggeredId by remember { mutableStateOf(-1L) }
 
             val canReplace = payload.canReplaceProcessText || payload.canReplaceAccessibility
 
-            LaunchedEffect(payload.id) {
-                sheetVisible = true
-                if (payload.incomingText.isNotEmpty()) {
-                    vm.setInputText(payload.incomingText)
-                } else {
-                    vm.clearWorkspace()
-                    vm.setLanguageStripVisible(true)
-                }
-            }
-
-            // Wait for DataStore first emission before auto-translating so user's engine & target language are honored.
+            // Waits for the first DataStore emission before auto-translating so the user's engine and target
+            // language are honored. A rotation keeps the same payload id, so nothing is run or paid for twice.
             LaunchedEffect(payload.id, settingsReady) {
-                if (settingsReady && payload.incomingText.isNotEmpty() && autoTriggeredId != payload.id) {
-                    autoTriggeredId = payload.id
-                    vm.setInputText(payload.incomingText)
+                sheetVisible = true
+                if (vm.handledPayloadId == payload.id) return@LaunchedEffect
+                if (payload.incomingText.isEmpty()) {
+                    vm.handledPayloadId = payload.id
+                    vm.setLanguageStripVisible(true)
+                    return@LaunchedEffect
+                }
+                vm.setInputText(payload.incomingText)
+                if (settingsReady) {
+                    vm.handledPayloadId = payload.id
                     vm.runAction(WritingAction.TRANSLATE)
                 }
             }
@@ -381,6 +381,24 @@ open class ProcessTextActivity : ComponentActivity() {
                                 }
                             }
 
+                            val signInFromPopup = {
+                                // The code is pasted in settings, so that screen has to be behind the browser.
+                                vm.startOpenRouterSignIn(beforeOpen = {
+                                    context.startActivity(
+                                        Intent(context, MainActivity::class.java)
+                                            .putExtra(MainActivity.EXTRA_OPEN_PROVIDERS, true)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                    )
+                                })
+                            }
+                            if (ui.awaitingFreeConsent) {
+                                FreeSourceConsentCard(
+                                    l10n = l10n,
+                                    onUseFree = vm::acceptFreeSource,
+                                    onSignIn = signInFromPopup,
+                                )
+                            }
+
                             if (ui.isLoading || ui.outputText.isNotEmpty() || ui.errorMessage != null) {
                                 ResultCard(
                                     outputText = ui.outputText,
@@ -406,6 +424,7 @@ open class ProcessTextActivity : ComponentActivity() {
                                                 setResult(Activity.RESULT_OK, result)
                                             } else if (payload.canReplaceAccessibility) {
                                                 RitalAccessibilityService.schedulePendingReplace(
+                                                    context = context,
                                                     originalText = payload.incomingText,
                                                     replacementText = ui.outputText,
                                                     targetPackage = payload.capturedPackage,
@@ -419,6 +438,8 @@ open class ProcessTextActivity : ComponentActivity() {
                                     onRetry = vm::retryLast,
                                     onStop = vm::cancelActive,
                                     onOpenExternal = { SystemHelpers.openUrl(context, it) },
+                                    aiError = ui.shownAiError,
+                                    onSignIn = signInFromPopup,
                                 )
                             }
 
@@ -496,13 +517,24 @@ open class ProcessTextActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
         val next = parsePayload(intent)
-        if (next.incomingText.isEmpty() && !next.fromBubble) return
+        val current = payloadState
+        // Tapping the bubble again brings nothing new, so keep what the user already has on screen.
+        if (next.incomingText.isEmpty() && (!next.fromBubble || vm.ui.value.inputText.isNotEmpty())) return
+        if (current != null && next.incomingText.isNotEmpty() &&
+            next.incomingText == current.incomingText && next.capturedPackage == current.capturedPackage
+        ) return
+        setIntent(intent)
         payloadState = next
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        payloadState?.let { outState.putLong(KEY_PAYLOAD_ID, it.id) }
+    }
+
     companion object {
+        private const val KEY_PAYLOAD_ID = "payload_id"
         const val ACTION_BUBBLE_QUICK = "com.ritalai.app.action.BUBBLE_QUICK"
         const val EXTRA_FROM_BUBBLE = "extra_from_bubble"
         const val EXTRA_DRAG_DROP_MODE = "extra_drag_drop_mode"

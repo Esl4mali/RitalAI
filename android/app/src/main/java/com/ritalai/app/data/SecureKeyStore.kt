@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.ritalai.app.core.model.AIProvider
+import com.ritalai.app.core.service.OpenRouterAuth
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -61,15 +62,17 @@ class SecureKeyStore(private val context: Context) {
         runCatching { legacy.edit().clear().apply() }
     }
 
-    fun getApiKey(provider: AIProvider): String {
-        val key = "$KEY_PREFIX${provider.rawValue}"
+    fun getApiKey(provider: AIProvider): String = getSecret("$KEY_PREFIX${provider.rawValue}")
+
+    private fun getSecret(key: String): String {
         val stored = prefs?.let { p -> runCatching { p.getString(key, "") }.getOrNull() }.orEmpty()
         return stored.ifEmpty { memoryFallback[key].orEmpty() }
     }
 
-    fun setApiKey(provider: AIProvider, key: String) {
-        val prefKey = "$KEY_PREFIX${provider.rawValue}"
-        val trimmed = key.trim()
+    fun setApiKey(provider: AIProvider, key: String) = putSecret("$KEY_PREFIX${provider.rawValue}", key)
+
+    private fun putSecret(prefKey: String, value: String) {
+        val trimmed = value.trim()
         val encrypted = prefs
         if (encrypted != null) {
             runCatching { encrypted.edit().putString(prefKey, trimmed).apply() }
@@ -82,9 +85,27 @@ class SecureKeyStore(private val context: Context) {
     fun hasApiKey(provider: AIProvider): Boolean =
         !provider.requiresAPIKey || getApiKey(provider).isNotBlank()
 
+    /** Providers that have a stored key. Reads the encrypted store, so call it off the main thread. */
+    fun providersWithKeys(): Set<AIProvider> = AIProvider.entries.filterTo(mutableSetOf()) { getApiKey(it).isNotBlank() }
+
+    /** The one-time PKCE verifier has to survive the app being closed while the browser is in front. */
+    fun savePendingSignIn(verifier: String, nowMs: Long = System.currentTimeMillis()) {
+        putSecret(PENDING_SIGN_IN, "$nowMs:$verifier")
+    }
+
+    fun pendingSignInVerifier(nowMs: Long = System.currentTimeMillis()): String? {
+        val stored = getSecret(PENDING_SIGN_IN)
+        val startedAt = stored.substringBefore(':', "").toLongOrNull() ?: return null
+        if (nowMs - startedAt !in 0..OpenRouterAuth.VERIFIER_TTL_MS) return null
+        return stored.substringAfter(':').ifEmpty { null }
+    }
+
+    fun clearPendingSignIn() = putSecret(PENDING_SIGN_IN, "")
+
     companion object {
         private const val PREFS_NAME = "rital_secure_keys"
         private const val LEGACY_FALLBACK_PREFS_NAME = "rital_secure_keys_fallback"
         private const val KEY_PREFIX = "key_"
+        private const val PENDING_SIGN_IN = "pending_openrouter_sign_in"
     }
 }

@@ -1,6 +1,7 @@
 package com.ritalai.app.core.service
 
 import com.ritalai.app.core.model.AIProvider
+import com.ritalai.app.core.model.ModelCatalogs
 import com.ritalai.app.core.model.ModelInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -11,8 +12,8 @@ import java.util.concurrent.TimeUnit
 
 object ModelCatalogService {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
     fun makeModelsListRequest(
@@ -46,7 +47,18 @@ object ModelCatalogService {
         return builder.build()
     }
 
-    fun parseModelsResponse(raw: String, provider: AIProvider): List<ModelInfo> {
+    /** [preferred] ids (the shared catalogue's suggestions) come first, in their own order. */
+    fun parseModelsResponse(
+        raw: String,
+        provider: AIProvider,
+        preferred: List<String> = ModelCatalogs.current.suggestedModels(provider),
+    ): List<ModelInfo> {
+        val parsed = parseRaw(raw, provider)
+        val rank = preferred.withIndex().associate { (index, id) -> id to index }
+        return parsed.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
+    }
+
+    private fun parseRaw(raw: String, provider: AIProvider): List<ModelInfo> {
         val json = try {
             JSONObject(raw)
         } catch (_: Exception) {
@@ -84,10 +96,7 @@ object ModelCatalogService {
                         out.add(ModelInfo(id = id, displayName = display))
                     }
                 }
-                out.sortedWith(
-                    compareByDescending<ModelInfo> { geminiPriorityRank(it.id) }
-                        .thenByDescending { it.id }
-                )
+                out.sortedByDescending { it.id }
             }
 
             AIProvider.ANTHROPIC -> {
@@ -179,7 +188,11 @@ object ModelCatalogService {
             client.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw AIServiceException(SSEParser.extractErrorMessage(raw, resp.code))
+                    throw AIServiceException(
+                        SSEParser.extractErrorMessage(raw, resp.code),
+                        AIErrorClassifier.classifyHttp(resp.code, raw),
+                        resp.code,
+                    )
                 }
                 val parsed = parseModelsResponse(raw, provider)
                 if (parsed.isNotEmpty()) return@withContext parsed
@@ -198,63 +211,5 @@ object ModelCatalogService {
             }
         }
         emptyList()
-    }
-
-    fun selectBestFreeModel(provider: AIProvider, models: List<ModelInfo>): String {
-        if (models.isEmpty()) return provider.bestFreeDefaultModel
-        return when (provider) {
-            AIProvider.OPENROUTER -> {
-                val free = models.filter { it.id.lowercase().endsWith(":free") }
-                if (free.isEmpty()) provider.bestFreeDefaultModel
-                else free.maxByOrNull { openRouterFreeRank(it.id) }?.id ?: provider.bestFreeDefaultModel
-            }
-            AIProvider.GEMINI -> {
-                models.filter { it.id.lowercase().contains("flash") }
-                    .maxByOrNull { geminiPriorityRank(it.id) }?.id ?: models.first().id
-            }
-            AIProvider.GROQ -> listOf("llama-3.3-70b", "qwen", "llama-3.1-8b", "gpt-oss")
-                .firstNotNullOfOrNull { tok -> models.firstOrNull { it.id.lowercase().contains(tok) }?.id }
-                ?: models.first().id
-            AIProvider.MISTRAL -> listOf("mistral-small", "ministral", "open-mistral")
-                .firstNotNullOfOrNull { tok -> models.firstOrNull { it.id.lowercase().contains(tok) }?.id }
-                ?: models.first().id
-            AIProvider.DEEPSEEK -> listOf("deepseek-chat", "deepseek-flash")
-                .firstNotNullOfOrNull { tok -> models.firstOrNull { it.id.lowercase().contains(tok) }?.id }
-                ?: models.first().id
-            AIProvider.OPENAI -> listOf("mini", "nano")
-                .firstNotNullOfOrNull { tok -> models.firstOrNull { it.id.lowercase().contains(tok) }?.id }
-                ?: models.first().id
-            AIProvider.ANTHROPIC -> models.firstOrNull { it.id.lowercase().contains("haiku") }?.id ?: models.first().id
-            AIProvider.XAI -> listOf("mini", "fast")
-                .firstNotNullOfOrNull { tok -> models.firstOrNull { it.id.lowercase().contains(tok) }?.id }
-                ?: models.first().id
-            AIProvider.OLLAMA, AIProvider.CUSTOM -> models.first().id
-        }
-    }
-
-    private fun geminiPriorityRank(id: String): Int {
-        val l = id.lowercase()
-        return when {
-            l == "gemini-4-neon" -> 55
-            l == "gemini-4-carbon" -> 54
-            l == "gemini-4-hydrogen" -> 53
-            l.startsWith("gemini-4-") -> 50
-            l.startsWith("gemini-3.") || l.startsWith("gemini-3-") -> 40
-            l == "gemini-flash-latest" || l == "gemini-pro-latest" -> 30
-            l.startsWith("gemini-2.5-") -> 20
-            else -> 10
-        }
-    }
-
-    private fun openRouterFreeRank(id: String): Int {
-        val l = id.lowercase()
-        return when {
-            l.contains("gemini") -> 500
-            l.contains("deepseek") -> 450
-            l.contains("llama-4") || l.contains("llama-3.3") -> 400
-            l.contains("qwen") -> 350
-            l.contains("mistral") -> 300
-            else -> 100
-        }
     }
 }

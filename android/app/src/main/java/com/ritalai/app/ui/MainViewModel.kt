@@ -1,18 +1,22 @@
 package com.ritalai.app.ui
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ritalai.app.BuildConfig
 import com.ritalai.app.RitalApplication
+import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.core.model.AIProvider
 import com.ritalai.app.core.model.ChatMessage
 import com.ritalai.app.core.model.CustomGlossaryEntry
 import com.ritalai.app.core.model.CustomPrompt
 import com.ritalai.app.core.model.DictionaryResult
 import com.ritalai.app.core.model.ExternalExtension
+import com.ritalai.app.core.model.FreeLlmApiPreset
 import com.ritalai.app.core.model.HistoryItem
+import com.ritalai.app.core.model.ModelCatalogs
 import com.ritalai.app.core.model.ModelInfo
 import com.ritalai.app.core.model.SavedModelProfile
 import com.ritalai.app.core.model.SmartContextDetection
@@ -21,10 +25,14 @@ import com.ritalai.app.core.model.TranslationEngine
 import com.ritalai.app.core.model.TranslationLanguage
 import com.ritalai.app.core.model.WritingAction
 import com.ritalai.app.core.model.WritingTone
+import com.ritalai.app.core.service.AIErrorClassifier
+import com.ritalai.app.core.service.AIErrorKind
+import com.ritalai.app.core.service.AIServiceException
 import com.ritalai.app.core.service.DictionaryAndReferenceService
 import com.ritalai.app.core.service.GitHubReleaseInfo
 import com.ritalai.app.core.service.GlossaryParser
 import com.ritalai.app.core.service.ModelCatalogService
+import com.ritalai.app.core.service.OpenRouterAuth
 import com.ritalai.app.core.service.PromptBuilder
 import com.ritalai.app.core.service.SemVerComparator
 import com.ritalai.app.core.service.SmartContextDetector
@@ -34,6 +42,7 @@ import com.ritalai.app.system.EncodedImage
 import com.ritalai.app.system.FloatingBubbleService
 import com.ritalai.app.system.OcrService
 import com.ritalai.app.system.SystemHelpers
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -43,6 +52,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 
 sealed interface LastExecutedTask {
@@ -57,6 +68,10 @@ data class WorkbenchUiState(
     val inputText: String = "",
     val outputText: String = "",
     val errorMessage: String? = null,
+    /** Class and technical details of the last AI error; read it through [shownAiError]. */
+    val aiError: AiErrorInfo? = null,
+    /** The first AI action with the free source waits here until the user chooses. */
+    val awaitingFreeConsent: Boolean = false,
     val infoMessage: String? = null,
     val isLoading: Boolean = false,
     val activeAction: WritingAction? = null,
@@ -71,18 +86,49 @@ data class WorkbenchUiState(
     val pendingImageMimeType: String? = null,
     val isFetchingModels: Boolean = false,
     val modelsStatus: String? = null,
-    val isTestingModel: Boolean = false,
-    val testModelMessage: String? = null,
-    val testModelIsError: Boolean = false,
-    val lastTestedSuccess: Boolean = false,
-    val lastTestedResolvedModel: String = "",
-    val lastTestedProvider: AIProvider? = null,
+    val connectionTest: ConnectionTestState? = null,
     val isCheckingUpdate: Boolean = false,
     val latestRelease: GitHubReleaseInfo? = null,
     val updateStatus: String? = null,
     val downloadedMlKitCodes: Set<String> = emptySet(),
     val downloadingMlKitCode: String? = null,
     val glossaryStatus: String? = null,
+) {
+    /** Null once another message (or none) has replaced the AI error. */
+    val shownAiError: AiErrorInfo?
+        get() = aiError?.takeIf { it.message == errorMessage }
+}
+
+data class AiErrorInfo(val kind: AIErrorKind, val message: String, val details: String?)
+
+/** Which settings card started the test, so only that card shows the result. */
+enum class TestOrigin { AUTOMATIC, PASTED_KEY, ADVANCED }
+
+data class ConnectionTestState(
+    val origin: TestOrigin,
+    val provider: AIProvider,
+    val isRunning: Boolean = true,
+    val model: String = "",
+    val elapsedMs: Long = 0L,
+    /** The chosen model that wasn't available, when the provider's default answered instead. */
+    val unavailableModel: String? = null,
+    val errorKind: AIErrorKind? = null,
+    val details: String? = null,
+) {
+    val isSuccess: Boolean get() = !isRunning && errorKind == null
+}
+
+enum class SignInStep { IDLE, WAITING_CODE, EXCHANGING }
+
+data class SignInState(val step: SignInStep = SignInStep.IDLE, val errorKind: AIErrorKind? = null)
+
+private data class AiRequest(
+    val actionLabel: String,
+    val inputForHistory: String,
+    val systemPrompt: String,
+    val messages: List<ChatMessage>,
+    val isFastTask: Boolean,
+    val targetRaw: String?,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -105,7 +151,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var activeJob: Job? = null
     private var fetchModelsJob: Job? = null
     private var testModelJob: Job? = null
+    private var signInJob: Job? = null
     private var lastTask: LastExecutedTask? = null
+    private var pendingAiRequest: AiRequest? = null
+
+    /** The popup launch that was already handled, so a rotation doesn't run it again. */
+    var handledPayloadId: Long = 0L
+
+    /** Null until the encrypted store has been read once. */
+    private val _providersWithKeys = MutableStateFlow<Set<AIProvider>?>(null)
+    val providersWithKeys: StateFlow<Set<AIProvider>?> = _providersWithKeys.asStateFlow()
+
+    private val _signIn = MutableStateFlow(SignInState())
+    val signIn: StateFlow<SignInState> = _signIn.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -116,9 +174,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     cur.copy(activeEngine = first.translationEngine, targetLanguage = first.defaultTranslateTarget)
                 } else cur
             }
-            if (first.autoCheckUpdates) {
-                checkForUpdates(BuildConfig.VERSION_NAME)
-            }
         }
         viewModelScope.launch {
             settings.collect { s ->
@@ -127,9 +182,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         cur.copy(activeEngine = s.translationEngine, targetLanguage = s.defaultTranslateTarget)
                     } else cur
                 }
+                // Also reached when the choice was made on another screen (settings, sign-in).
+                if (pendingAiRequest != null && (s.selectedProvider != AIProvider.AUTO || s.freeSourceConsent)) {
+                    resumePendingRequest()
+                }
             }
         }
         refreshMlKitModels()
+        refreshAccountState()
+        app.catalogStore.refreshIfStale()
+    }
+
+    /** Picks up keys and a pending sign-in that another screen of the app may have changed. */
+    fun refreshAccountState() {
+        viewModelScope.launch {
+            val (keys, signInPending) = withContext(Dispatchers.IO) {
+                app.secureKeyStore.providersWithKeys() to (app.secureKeyStore.pendingSignInVerifier() != null)
+            }
+            _providersWithKeys.value = keys
+            _signIn.update { cur ->
+                when {
+                    signInPending && cur.step == SignInStep.IDLE -> SignInState(SignInStep.WAITING_CODE)
+                    !signInPending && cur.step == SignInStep.WAITING_CODE -> SignInState()
+                    else -> cur
+                }
+            }
+        }
     }
 
     fun setInputText(text: String) {
@@ -159,8 +237,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun cancelActive() {
         activeJob?.cancel()
         activeJob = null
-        app.aiService.cancelCurrent()
-        _ui.update { it.copy(isLoading = false) }
+        pendingAiRequest = null
+        _ui.update { it.copy(isLoading = false, awaitingFreeConsent = false) }
     }
 
     fun retryLast() {
@@ -584,46 +662,83 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isFastTask: Boolean,
         targetRaw: String?,
     ) {
-        val s = settings.value
-        val provider = s.selectedProvider
-        val model = s.activeModelFor(provider)
-        val apiKey = app.secureKeyStore.getApiKey(provider)
-        val baseURL = s.baseUrlFor(provider)
+        val request = AiRequest(actionLabel, inputForHistory, systemPrompt, messages, isFastTask, targetRaw)
+        activeJob = viewModelScope.launch { runAi(request) }
+    }
 
-        activeJob = viewModelScope.launch {
-            val sb = StringBuilder()
-            try {
-                app.aiService.stream(
-                    provider = provider,
-                    model = model,
-                    apiKey = apiKey,
-                    baseURL = baseURL,
-                    systemPrompt = systemPrompt,
-                    messages = messages,
-                    isFastTask = isFastTask,
-                ).collect { delta ->
-                    sb.append(delta)
-                    _ui.update { it.copy(outputText = sb.toString()) }
-                }
-                val finalOut = sb.toString().trim()
-                val newConv = messages + ChatMessage(role = ChatMessage.Role.ASSISTANT, text = finalOut)
-                _ui.update { it.copy(isLoading = false, outputText = finalOut, conversation = newConv) }
-                if (finalOut.isNotEmpty()) {
-                    app.historyStore.add(
-                        HistoryItem(
-                            actionRaw = actionLabel,
-                            inputText = inputForHistory,
-                            outputText = finalOut,
-                            engineLabel = "${provider.rawValue}:$model",
-                            targetLanguageRaw = targetRaw,
-                        )
-                    )
-                }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                _ui.update { it.copy(isLoading = false, errorMessage = e.message ?: "Request failed") }
+    private suspend fun runAi(request: AiRequest) {
+        // Read from the store, not the cached state: the first request can start before that is loaded.
+        val s = app.settingsStore.settings.first()
+        val provider = s.selectedProvider
+        if (provider == AIProvider.AUTO) {
+            if (request.messages.any { !it.imageBase64.isNullOrEmpty() }) {
+                showAiError(AIErrorKind.IMAGE_UNSUPPORTED, details = null)
+                return
+            }
+            if (!s.freeSourceConsent) {
+                pendingAiRequest = request
+                _ui.update { it.copy(isLoading = false, awaitingFreeConsent = true) }
+                return
             }
         }
+
+        var usedModel = s.activeModelFor(provider)
+        val sb = StringBuilder()
+        try {
+            val apiKey = withContext(Dispatchers.IO) { app.secureKeyStore.getApiKey(provider) }
+            app.aiService.stream(
+                provider = provider,
+                model = usedModel,
+                apiKey = apiKey,
+                baseURL = s.baseUrlFor(provider),
+                systemPrompt = request.systemPrompt,
+                messages = request.messages,
+                isFastTask = request.isFastTask,
+                freeSourceConsent = s.freeSourceConsent,
+                onModelResolved = { usedModel = it },
+            ).collect { delta ->
+                sb.append(delta)
+                _ui.update { it.copy(outputText = sb.toString()) }
+            }
+            val finalOut = sb.toString().trim()
+            val newConv = request.messages + ChatMessage(role = ChatMessage.Role.ASSISTANT, text = finalOut)
+            _ui.update { it.copy(isLoading = false, outputText = finalOut, conversation = newConv) }
+            if (finalOut.isNotEmpty()) {
+                app.historyStore.add(
+                    HistoryItem(
+                        actionRaw = request.actionLabel,
+                        inputText = request.inputForHistory,
+                        outputText = finalOut,
+                        engineLabel = "${provider.rawValue}:$usedModel",
+                        targetLanguageRaw = request.targetRaw,
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AIServiceException) {
+            showAiError(e.kind, e.message)
+        } catch (e: Exception) {
+            showAiError(AIErrorKind.UNKNOWN, e.message)
+        }
+    }
+
+    private fun showAiError(kind: AIErrorKind, details: String?) {
+        val info = AiErrorInfo(kind, L10n(settings.value.uiLanguage).aiError(kind), details?.takeIf { it.isNotBlank() })
+        _ui.update { it.copy(isLoading = false, errorMessage = info.message, aiError = info) }
+    }
+
+    /** "Use the free source": remembers the answer, then the waiting action continues by itself. */
+    fun acceptFreeSource() {
+        _ui.update { it.copy(awaitingFreeConsent = false, isLoading = pendingAiRequest != null) }
+        updateSettings { it.copy(freeSourceConsent = true) }
+    }
+
+    private fun resumePendingRequest() {
+        val request = pendingAiRequest ?: return
+        pendingAiRequest = null
+        _ui.update { it.copy(awaitingFreeConsent = false, isLoading = true, errorMessage = null) }
+        activeJob = viewModelScope.launch { runAi(request) }
     }
 
     private fun formatDictionary(res: DictionaryResult): String {
@@ -650,9 +765,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // API Keys
     fun getApiKey(provider: AIProvider): String = app.secureKeyStore.getApiKey(provider)
-    fun hasApiKey(provider: AIProvider): Boolean = app.secureKeyStore.hasApiKey(provider)
     fun setApiKey(provider: AIProvider, key: String) {
         app.secureKeyStore.setApiKey(provider, key)
+        _providersWithKeys.update { cur -> if (key.isBlank()) cur.orEmpty() - provider else cur.orEmpty() + provider }
+    }
+
+    // OpenRouter sign-in (PKCE, paste-code)
+    /** [beforeOpen] lets the popup put the settings screen behind the browser. */
+    fun startOpenRouterSignIn(beforeOpen: () -> Unit = {}) {
+        signInJob?.cancel()
+        signInJob = viewModelScope.launch {
+            val verifier = OpenRouterAuth.newVerifier()
+            withContext(Dispatchers.IO) { app.secureKeyStore.savePendingSignIn(verifier) }
+            _signIn.value = SignInState(SignInStep.WAITING_CODE)
+            beforeOpen()
+            SystemHelpers.openUrl(app, OpenRouterAuth.authorizationUrl(verifier))
+        }
+    }
+
+    fun submitOpenRouterCode(input: String) {
+        val code = OpenRouterAuth.cleanCode(input)
+        if (code.isEmpty() || _signIn.value.step == SignInStep.EXCHANGING) return
+        _signIn.value = SignInState(SignInStep.EXCHANGING)
+        signInJob = viewModelScope.launch {
+            try {
+                val verifier = withContext(Dispatchers.IO) { app.secureKeyStore.pendingSignInVerifier() }
+                if (verifier == null) {
+                    _signIn.value = SignInState(SignInStep.IDLE, AIErrorKind.BAD_KEY)
+                    return@launch
+                }
+                val key = OpenRouterAuth.exchange(app.sharedHttpClient, code, verifier)
+                setApiKey(AIProvider.OPENROUTER, key)
+                app.secureKeyStore.clearPendingSignIn()
+                _signIn.value = SignInState()
+                app.settingsStore.update { it.copy(selectedProvider = AIProvider.OPENROUTER, activeSavedModelId = null) }
+                fetchModels(AIProvider.OPENROUTER, silent = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AIServiceException) {
+                _signIn.value = SignInState(SignInStep.WAITING_CODE, e.kind)
+            } catch (_: Exception) {
+                _signIn.value = SignInState(SignInStep.WAITING_CODE, AIErrorKind.UNKNOWN)
+            }
+        }
+    }
+
+    fun cancelOpenRouterSignIn() {
+        signInJob?.cancel()
+        app.secureKeyStore.clearPendingSignIn()
+        _signIn.value = SignInState()
+    }
+
+    fun signOutOpenRouter() {
+        clearModelTestState()
+        setApiKey(AIProvider.OPENROUTER, "")
+        updateSettings { cur ->
+            if (cur.selectedProvider != AIProvider.OPENROUTER) cur
+            else cur.copy(selectedProvider = AIProvider.AUTO, activeSavedModelId = null)
+        }
     }
 
     // Settings mutations
@@ -667,14 +837,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun fetchModels(provider: AIProvider) {
-        val s = settings.value
-        val key = app.secureKeyStore.getApiKey(provider)
-        val base = s.baseUrlFor(provider)
+    /** [silent] refreshes the saved list in the background without showing progress or errors. */
+    fun fetchModels(provider: AIProvider, silent: Boolean = false) {
+        if (provider == AIProvider.AUTO) return
+        if (silent && _ui.value.isFetchingModels) return
         fetchModelsJob?.cancel()
-        _ui.update { it.copy(isFetchingModels = true, modelsStatus = null) }
+        _ui.update { it.copy(isFetchingModels = !silent, modelsStatus = null) }
         fetchModelsJob = viewModelScope.launch {
             try {
+                val base = app.settingsStore.settings.first().baseUrlFor(provider)
+                val key = withContext(Dispatchers.IO) { app.secureKeyStore.getApiKey(provider) }
                 val list: List<ModelInfo> = ModelCatalogService.fetchLiveModels(provider, key, base)
                 if (list.isNotEmpty()) {
                     app.settingsStore.update { cur ->
@@ -682,19 +854,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         nextCache[provider.rawValue] = list
                         cur.copy(cachedModelsByProvider = nextCache)
                     }
-                    if (settings.value.selectedProvider == provider) {
+                    if (!silent && settings.value.selectedProvider == provider) {
                         _ui.update { it.copy(isFetchingModels = false, modelsStatus = "${list.size} models") }
                     } else {
                         _ui.update { it.copy(isFetchingModels = false) }
                     }
                 } else {
-                    _ui.update { it.copy(isFetchingModels = false, modelsStatus = "No models returned") }
+                    _ui.update { it.copy(isFetchingModels = false, modelsStatus = if (silent) null else "No models returned") }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (settings.value.selectedProvider == provider) {
-                    _ui.update { it.copy(isFetchingModels = false, modelsStatus = e.message) }
+                if (!silent && settings.value.selectedProvider == provider) {
+                    val message = when (e) {
+                        is AIServiceException -> L10n(settings.value.uiLanguage).aiError(e.kind)
+                        is IOException -> L10n(settings.value.uiLanguage).aiError(AIErrorClassifier.classifyNetwork(e))
+                        // A malformed key makes OkHttp quote it in the message, so never show that text.
+                        is IllegalArgumentException -> L10n(settings.value.uiLanguage).aiError(AIErrorKind.BAD_KEY)
+                        else -> e.message
+                    }
+                    _ui.update { it.copy(isFetchingModels = false, modelsStatus = message) }
                 } else {
                     _ui.update { it.copy(isFetchingModels = false) }
                 }
@@ -713,92 +892,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Also the Cancel button: stops a running test without touching any user request. */
     fun clearModelTestState() {
         testModelJob?.cancel()
         testModelJob = null
-        _ui.update {
-            it.copy(
-                isTestingModel = false,
-                testModelMessage = null,
-                testModelIsError = false,
-                lastTestedSuccess = false,
-                lastTestedResolvedModel = "",
-                lastTestedProvider = null,
-            )
-        }
+        _ui.update { it.copy(connectionTest = null) }
     }
 
     fun testModelConnection(
+        origin: TestOrigin,
         provider: AIProvider,
-        rawModelInput: String,
-        apiKeyDraft: String,
-        baseURLDraft: String,
+        rawModelInput: String = "",
+        apiKeyDraft: String = "",
+        baseURLDraft: String = "",
     ) {
-        val s = settings.value
-        val effectiveKey = apiKeyDraft.trim().ifEmpty { app.secureKeyStore.getApiKey(provider) }
-        val effectiveBase = baseURLDraft.trim().ifEmpty { s.baseUrlFor(provider) }
-
         testModelJob?.cancel()
-        _ui.update {
-            it.copy(
-                isTestingModel = true,
-                testModelMessage = null,
-                testModelIsError = false,
-                lastTestedSuccess = false,
-                lastTestedResolvedModel = "",
-                lastTestedProvider = null,
-            )
-        }
-
+        val running = ConnectionTestState(origin, provider)
+        _ui.update { it.copy(connectionTest = running) }
         testModelJob = viewModelScope.launch {
-            try {
-                var targetModel = rawModelInput.trim()
-                if (targetModel.isEmpty()) {
-                    val live = runCatching {
-                        ModelCatalogService.fetchLiveModels(provider, effectiveKey, effectiveBase)
-                    }.getOrNull().orEmpty()
-                    if (live.isNotEmpty()) {
-                        app.settingsStore.update { cur ->
-                            cur.copy(cachedModelsByProvider = cur.cachedModelsByProvider + (provider.rawValue to live))
-                        }
-                        targetModel = ModelCatalogService.selectBestFreeModel(provider, live)
-                    } else {
-                        targetModel = ModelCatalogService.selectBestFreeModel(provider, s.modelsFor(provider))
-                    }
-                }
-
-                val summary = app.aiService.testConnection(
+            val s = app.settingsStore.settings.first()
+            val pastedKey = apiKeyDraft.trim()
+            val requested = rawModelInput.trim().ifEmpty { s.activeModelFor(provider) }
+            val model = ModelCatalogs.current.resolve(provider, requested)
+            val finished = try {
+                val key = pastedKey.ifEmpty { withContext(Dispatchers.IO) { app.secureKeyStore.getApiKey(provider) } }
+                val result = app.aiService.testConnection(
                     provider = provider,
-                    model = targetModel,
-                    apiKey = effectiveKey,
-                    baseURL = effectiveBase,
+                    model = model,
+                    apiKey = key,
+                    baseURL = baseURLDraft.trim().ifEmpty { s.baseUrlFor(provider) },
+                    freeSourceConsent = s.freeSourceConsent,
                 )
-                if (settings.value.selectedProvider != provider) return@launch
-                _ui.update {
-                    it.copy(
-                        isTestingModel = false,
-                        testModelMessage = summary,
-                        testModelIsError = false,
-                        lastTestedSuccess = true,
-                        lastTestedResolvedModel = targetModel,
-                        lastTestedProvider = provider,
-                    )
-                }
+                running.copy(
+                    isRunning = false,
+                    model = result.model,
+                    elapsedMs = result.elapsedMs,
+                    unavailableModel = model.takeIf { provider != AIProvider.AUTO && it != result.model },
+                )
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: AIServiceException) {
+                running.copy(isRunning = false, errorKind = e.kind, details = e.message)
             } catch (e: Exception) {
-                if (settings.value.selectedProvider != provider) return@launch
-                _ui.update {
-                    it.copy(
-                        isTestingModel = false,
-                        testModelMessage = e.message ?: "Connection failed",
-                        testModelIsError = true,
-                        lastTestedSuccess = false,
-                        lastTestedResolvedModel = "",
-                        lastTestedProvider = null,
+                running.copy(isRunning = false, errorKind = AIErrorKind.UNKNOWN, details = e.message)
+            }
+
+            // Being offline or out of quota says nothing against the key, so only a refused one is dropped.
+            if (origin == TestOrigin.PASTED_KEY && finished.errorKind != AIErrorKind.BAD_KEY) {
+                setApiKey(provider, pastedKey)
+                app.settingsStore.update { cur ->
+                    val next = cur.copy(selectedProvider = provider, activeSavedModelId = null)
+                    if (provider != AIProvider.CUSTOM) next
+                    else next.copy(
+                        customBaseURL = baseURLDraft,
+                        modelByProvider = cur.modelByProvider + (provider.rawValue to rawModelInput),
                     )
                 }
             }
+            _ui.update { it.copy(connectionTest = finished) }
+            if (finished.isSuccess) fetchModels(provider, silent = true)
+        }
+    }
+
+    /** Tests a key from the "Paste a key" card and keeps it unless the provider refuses it. */
+    fun testPastedKey(provider: AIProvider, key: String) {
+        if (provider == AIProvider.CUSTOM) {
+            testModelConnection(
+                TestOrigin.PASTED_KEY,
+                provider,
+                rawModelInput = FreeLlmApiPreset.MODEL,
+                apiKeyDraft = key,
+                baseURLDraft = FreeLlmApiPreset.BASE_URL,
+            )
+        } else {
+            testModelConnection(TestOrigin.PASTED_KEY, provider, apiKeyDraft = key)
         }
     }
 
@@ -834,12 +1001,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** At most once a day, and only while the main screen is open. The popup never calls this. */
+    fun maybeAutoCheckUpdates() {
+        viewModelScope.launch {
+            if (!app.settingsStore.settings.first().autoCheckUpdates) return@launch
+            if (_ui.value.isCheckingUpdate || _ui.value.latestRelease != null) return@launch
+            val age = System.currentTimeMillis() - updatePrefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
+            val known = updatePrefs.getString(KEY_KNOWN_VERSION, null)
+            val knownIsNewer = known != null && SemVerComparator.isNewer(known, BuildConfig.VERSION_NAME)
+            if (age in 0 until UPDATE_CHECK_INTERVAL_MS && !knownIsNewer) return@launch
+            checkForUpdates(BuildConfig.VERSION_NAME)
+        }
+    }
+
+    private val updatePrefs by lazy { app.getSharedPreferences("rital_update_check", Context.MODE_PRIVATE) }
+
     fun checkForUpdates(currentVersion: String) {
         _ui.update { it.copy(isCheckingUpdate = true, updateStatus = null) }
         viewModelScope.launch {
             try {
                 val release = app.updateService.fetchLatestRelease()
                 val newer = SemVerComparator.isNewer(release.version, currentVersion)
+                updatePrefs.edit()
+                    .putLong(KEY_LAST_UPDATE_CHECK, System.currentTimeMillis())
+                    .putString(KEY_KNOWN_VERSION, release.version)
+                    .apply()
                 _ui.update {
                     it.copy(
                         isCheckingUpdate = false,
@@ -857,4 +1043,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteHistory(id: String) = viewModelScope.launch { app.historyStore.delete(id) }
     fun clearHistory() = viewModelScope.launch { app.historyStore.clear() }
+
+    private companion object {
+        const val KEY_LAST_UPDATE_CHECK = "last_check"
+        const val KEY_KNOWN_VERSION = "known_version"
+        const val UPDATE_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
+    }
 }

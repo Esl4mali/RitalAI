@@ -91,18 +91,31 @@ class FloatingBubbleService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         createNotificationChannel()
-        if (!startForegroundSafely()) {
-            stopSelf()
-            return
-        }
         if (!Settings.canDrawOverlays(this)) {
+            // startForegroundService() still requires this call before stopping.
+            startForegroundSafely()
             stopSelf()
             return
         }
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        // Android 15+ lets a background restart go to the foreground only while an overlay is visible,
+        // so the bubble has to be on screen first.
         attachBubble()
+        enterForeground(attempt = 0)
         observeSettings()
+    }
+
+    private fun enterForeground(attempt: Int) {
+        if (startForegroundSafely()) return
+        val delayMs = FOREGROUND_RETRY_DELAYS_MS.getOrNull(attempt)
+        if (delayMs != null) {
+            handler.postDelayed({ enterForeground(attempt + 1) }, delayMs)
+        } else {
+            postRestoreNotification(this)
+            stopSelf()
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -545,6 +558,7 @@ class FloatingBubbleService : Service() {
     ).toInt()
 
     override fun onDestroy() {
+        isRunning = false
         hoverJob?.cancel()
         snapAnimator?.cancel()
         handler.removeCallbacksAndMessages(null)
@@ -795,6 +809,11 @@ class FloatingBubbleService : Service() {
         const val CHANNEL_ID = "rital_floating_bubble"
         const val NOTIF_ID = 4102
         const val ACTION_STOP = "com.ritalai.app.action.STOP_BUBBLE"
+        private const val RESTORE_NOTIF_ID = 4103
+        private val FOREGROUND_RETRY_DELAYS_MS = listOf(500L, 1_000L)
+
+        @Volatile
+        private var isRunning = false
 
         fun start(context: Context): Boolean {
             if (!Settings.canDrawOverlays(context)) return false
@@ -813,10 +832,40 @@ class FloatingBubbleService : Service() {
             val app = context.applicationContext as RitalApplication
             val s = app.settingsStore.settings.first()
             if (s.showFloatingBubble && Settings.canDrawOverlays(context)) {
-                start(context)
-            } else {
+                if (!isRunning) start(context)
+            } else if (isRunning) {
                 stop(context)
             }
+        }
+
+        /** Shown when Android refuses to bring the bubble back; opening the app restores it. */
+        fun postRestoreNotification(context: Context) {
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                context.getString(R.string.bubble_channel_name),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                setShowBadge(false)
+                setSound(null, null)
+            }
+            nm.createNotificationChannel(channel)
+            val openPi = PendingIntent.getActivity(
+                context,
+                42,
+                Intent(context, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notif = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_tile_rital)
+                .setContentTitle(context.getString(R.string.restore_bubble_title))
+                .setContentText(context.getString(R.string.restore_bubble_text))
+                .setAutoCancel(true)
+                .setContentIntent(openPi)
+                .build()
+            runCatching { nm.notify(RESTORE_NOTIF_ID, notif) }
         }
     }
 }

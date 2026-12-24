@@ -11,6 +11,7 @@
     <string name="update_ready_text">اضغط لتثبيت التحديث فوق الإصدار الحالي مباشرةً — بياناتك تبقى كما هي</string>
     <string name="update_rejected_title">لم يتم تثبيت تحديث RitalAI</string>
     <string name="update_rejected_text">تعذّر التحقق من الملف الذي تم تنزيله أو أنه ليس أحدث من الإصدار المثبّت. نزّل ملف APK يدوياً من صفحة الإصدار؛ قد تحتاج إلى إعادة التثبيت مرة واحدة إذا تغيّر مفتاح التوقيع.</string>
-    <string name="restore_bubble_title">توقفت الفقاعة العائمة بعد إعادة التشغيل</string>
+    <string name="restore_bubble_title">توقفت الفقاعة العائمة</string>
     <string name="restore_bubble_text">اضغط لإعادة تشغيل الفقاعة العائمة لـ RitalAI</string>
+    <string name="replace_fallback_copied">تعذّر استبدال النص، فتم نسخ النتيجة</string>
 </resources>
