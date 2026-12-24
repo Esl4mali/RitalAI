@@ -157,7 +157,7 @@ struct PopupCoreTests {
         let bubble = CGRect(x: 1364, y: 400, width: 76, height: 76)
         let size = CGSize(width: 300, height: 80)
         let placed = PopupPlacement.besideBubble(bubble, edge: .right, size: size, visibleFrame: screen)
-        #expect(placed.frame.maxX == bubble.minX - 8)
+        #expect(placed.frame.maxX == screen.maxX - 10)
         let grown = PopupPlacement.resized(
             placed.frame, to: CGSize(width: 420, height: 300), pin: placed.pin, visibleFrame: screen
         )

@@ -1,6 +1,6 @@
 [package]
 name = "ritalai"
-version = "1.2.0"
+version = "1.2.1"
 description = "RitalAI — للترجمة الذكية وأدوات الكتابة | Smart Translation & AI Desktop Assistant"
 edition = "2021"
 

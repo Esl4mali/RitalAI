@@ -4,11 +4,12 @@ extension ModelCatalog {
     static let embeddedJSON = #"""
 {
   "schema": 1,
-  "updated": "2026-12-23",
+  "updated": "2026-12-24",
   "auto": [
-    { "source": "kilo", "model": "kilo-auto/free" },
     { "source": "kilo", "model": "upstage/solar-mini-4-5-free" },
-    { "source": "kilo", "model": "particle-ai/particle-1:free" }
+    { "source": "kilo", "model": "nvidia/nemotron-3.5-lightning:free", "reasoningEffort": "none" },
+    { "source": "kilo", "model": "nvidia/nemotron-3.5-super-vl:free", "reasoningEffort": "none" },
+    { "source": "kilo", "model": "kilo-auto/free" }
   ],
   "providers": {
     "gemini": {

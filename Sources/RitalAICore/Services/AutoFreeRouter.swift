@@ -5,22 +5,31 @@ public actor AutoFreeRouter {
     public static let shared = AutoFreeRouter()
 
     static let defaultCooldown: TimeInterval = 60
+    static let transientDemoteDuration: TimeInterval = 90
 
     private var cooldownUntil: [String: Date] = [:]
+    private var demotedUntil: [String: Date] = [:]
     private var unavailable: Set<String> = []
 
     public init() {}
 
     func candidates(from entries: [ModelCatalog.AutoEntry], now: Date = Date()) -> [ModelCatalog.AutoEntry] {
-        entries.filter { entry in
+        let eligible = entries.filter { entry in
             guard !unavailable.contains(entry.id) else { return false }
             guard let until = cooldownUntil[entry.id] else { return true }
             return until <= now
         }
+        let healthy = eligible.filter { (demotedUntil[$0.id] ?? .distantPast) <= now }
+        let demoted = eligible.filter { (demotedUntil[$0.id] ?? .distantPast) > now }
+        return healthy + demoted
     }
 
     func markRateLimited(_ entry: ModelCatalog.AutoEntry, retryAfter: TimeInterval?, now: Date = Date()) {
         cooldownUntil[entry.id] = now.addingTimeInterval(retryAfter ?? Self.defaultCooldown)
+    }
+
+    func markTransientFailure(_ entry: ModelCatalog.AutoEntry, now: Date = Date()) {
+        demotedUntil[entry.id] = now.addingTimeInterval(Self.transientDemoteDuration)
     }
 
     func markUnavailable(_ entries: [ModelCatalog.AutoEntry]) {

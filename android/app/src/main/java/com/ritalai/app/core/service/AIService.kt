@@ -98,7 +98,11 @@ class AIService(
         for (entry in fallback.candidates(catalog().auto)) {
             var shown = false
             try {
-                openStream(entry.toSpec(systemPrompt, messages, isFastTask), { AUTO_FIRST_TOKEN_MS }) { text ->
+                openStream(
+                    entry.toSpec(systemPrompt, messages, isFastTask),
+                    firstTokenMs = { AUTO_FIRST_TOKEN_MS },
+                    requireVisibleContent = true,
+                ) { text ->
                     if (text != null) {
                         if (!shown) {
                             shown = true
@@ -110,6 +114,7 @@ class AIService(
                     true
                 }
                 if (shown) return
+                fallback.recordFailure(entry, 0)
                 failures += AIServiceException("The model returned an empty response.")
             } catch (e: AIServiceException) {
                 if (shown) throw e
@@ -214,6 +219,7 @@ class AIService(
     private suspend fun openStream(
         spec: StreamSpec,
         firstTokenMs: () -> Long,
+        requireVisibleContent: Boolean = false,
         onToken: suspend (String?) -> Boolean,
     ) {
         var sawToken = false
@@ -222,7 +228,7 @@ class AIService(
             onToken(text)
         }
         try {
-            runStream(spec, buildRequest(spec, omitTuning = false), firstTokenMs(), tracking)
+            runStream(spec, buildRequest(spec, omitTuning = false), firstTokenMs(), requireVisibleContent, tracking)
         } catch (e: AIServiceException) {
             val sentTuning = spec.isFastTask || spec.reasoningEffort != null
             val message = e.message.orEmpty()
@@ -231,7 +237,7 @@ class AIService(
                     (spec.provider == AIProvider.GEMINI && "invalid argument" in message.lowercase())
                 )
             if (sawToken || !sentTuning || !rejectedTuning) throw e
-            runStream(spec, buildRequest(spec, omitTuning = true), firstTokenMs(), tracking)
+            runStream(spec, buildRequest(spec, omitTuning = true), firstTokenMs(), requireVisibleContent, tracking)
         }
     }
 
@@ -262,6 +268,7 @@ class AIService(
         spec: StreamSpec,
         request: Request,
         firstTokenMs: Long,
+        requireVisibleContent: Boolean,
         onToken: suspend (String?) -> Boolean,
     ): Unit = coroutineScope {
         val call = (if (firstTokenMs > IDLE_MS) patientClient else client).newCall(request)
@@ -269,13 +276,15 @@ class AIService(
         val startedAt = now()
         val lastLineAt = AtomicLong(startedAt)
         val gotToken = AtomicBoolean(false)
+        val gotContent = AtomicBoolean(false)
         val timedOut = AtomicBoolean(false)
         // OkHttp blocks its thread, so a sibling coroutine enforces the time limits and closes the
         // connection as soon as the caller is cancelled. UNDISPATCHED guarantees the finally block is armed.
         val guard = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 while (true) {
-                    val deadline = if (gotToken.get()) lastLineAt.get() + IDLE_MS else startedAt + firstTokenMs
+                    val started = if (requireVisibleContent) gotContent.get() else gotToken.get()
+                    val deadline = if (started) lastLineAt.get() + IDLE_MS else startedAt + firstTokenMs
                     val left = deadline - now()
                     if (left <= 0) {
                         timedOut.set(true)
@@ -306,6 +315,7 @@ class AIService(
                     val keepGoing = when (val parsed = SSEParser.parseLine(line, spec.provider.sseStyle)) {
                         is SSEParseResult.Delta -> {
                             gotToken.set(true)
+                            gotContent.set(true)
                             onToken(parsed.text)
                         }
                         SSEParseResult.Reasoning -> {
@@ -334,7 +344,7 @@ class AIService(
     companion object {
         const val FIRST_TOKEN_MS = 25_000L
         const val LOCAL_FIRST_TOKEN_MS = 120_000L
-        const val AUTO_FIRST_TOKEN_MS = 8_000L
+        const val AUTO_FIRST_TOKEN_MS = 7_000L
         const val TEST_LIMIT_MS = 8_000L
         private const val IDLE_MS = 30_000L
 

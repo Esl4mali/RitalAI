@@ -126,12 +126,20 @@ impl AiRequest {
                 let mut body = json!({ "model": self.model, "stream": true, "messages": messages });
 
                 let openai_reasoning = is_openai_reasoning(&self.model);
-                let low_effort = self.fast
-                    && (openai_reasoning || bare_model(&self.model).starts_with("gpt-oss"));
-                let effort = self
-                    .reasoning_effort
-                    .clone()
-                    .or_else(|| low_effort.then(|| "low".to_string()));
+                let bare = bare_model(&self.model);
+                let low_effort = self.fast && (openai_reasoning || bare.starts_with("gpt-oss"));
+                let effort = self.reasoning_effort.clone().or_else(|| {
+                    if low_effort {
+                        Some("low".to_string())
+                    } else if self.fast
+                        && self.provider == AIProvider::Openrouter
+                        && bare.contains("nemotron")
+                    {
+                        Some("none".to_string())
+                    } else {
+                        None
+                    }
+                });
                 if let (Some(effort), false) = (effort, omit.reasoning) {
                     body["reasoning_effort"] = json!(effort);
                 }

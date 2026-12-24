@@ -11,6 +11,7 @@ enum PopupTokens {
     static let padding: CGFloat = 10
     /// Content widths; with the padding the popup stays within about 430.
     static let wideWidth: CGFloat = 400
+    static let emptyWidth: CGFloat = 336
     static let rowLimit: CGFloat = 408
     static let minWidth: CGFloat = 200
     static let resultMaxHeight: CGFloat = 240
@@ -26,6 +27,7 @@ struct PopupActions {
     var stop: () -> Void = {}
     var replace: () -> Void = {}
     var copy: () -> Void = {}
+    var copyInput: () -> Void = {}
     var regenerate: () -> Void = {}
     var switchEngine: (TranslationEngine) -> Void = { _ in }
     var convert: () -> Void = {}
@@ -186,6 +188,11 @@ struct PopupView: View {
     }
 
     /// A fixed width once anything wider than the row shows, so only the height changes while streaming.
+    private var isEmptyCompact: Bool {
+        !hasText && popup.showsInput && popup.result == .none && !popup.isAsking
+            && state.statusNotice == nil && !state.needsAccessibilityAction
+    }
+
     private var isWide: Bool {
         popup.showsInput || popup.result != .none || popup.isExpanded || popup.panel == .ask
             || state.statusNotice != nil || state.needsAccessibilityAction
@@ -199,7 +206,7 @@ struct PopupView: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: PopupTokens.popupRadius, style: .continuous)
         VStack(alignment: .leading, spacing: PopupTokens.space) {
-            header
+            if !isEmptyCompact { header }
             if state.needsAccessibilityAction { accessibilityHint }
             if state.capturedScopes.availableScopes.count > 1 { scopeBar }
             if popup.showsInput { inputField }
@@ -212,7 +219,7 @@ struct PopupView: View {
             }
             result
         }
-        .frame(width: isWide ? PopupTokens.wideWidth : nil, alignment: .leading)
+        .frame(width: isEmptyCompact ? PopupTokens.emptyWidth : (isWide ? PopupTokens.wideWidth : nil), alignment: .leading)
         .frame(minWidth: PopupTokens.minWidth, alignment: .leading)
         .padding(PopupTokens.padding)
         .background(
@@ -364,7 +371,7 @@ struct PopupView: View {
                 }
             }
         } else if !hasText {
-            PopupFlowLayout(limit: PopupTokens.rowLimit) {
+            HStack(spacing: PopupTokens.space) {
                 PopupTile(label: l10n.paste, icon: "doc.on.clipboard", style: .suggested, accent: accent) {
                     if let clip = NSPasteboard.general.string(forType: .string) { state.inputText = clip }
                 }
@@ -372,6 +379,13 @@ struct PopupView: View {
                 PopupTile(label: l10n.title(for: .askAI), icon: "sparkles", order: 2, accent: accent) {
                     state.popup = popup.asking()
                     focus(.input)
+                }
+                if isEmptyCompact {
+                    Spacer(minLength: 4)
+                    headerButton(state.isPinned ? "pin.fill" : "pin", state.isPinned ? l10n.unpinPanel : l10n.pinPanel) {
+                        state.isPinned.toggle()
+                    }
+                    headerButton("xmark", l10n.close, actions.close)
                 }
             }
         } else {
@@ -455,7 +469,25 @@ struct PopupView: View {
                 )
             }
         }
-        return optionRow(all: options + extraOptions, best: Array(options.prefix(SmartActionRanker.visibleCount)))
+        let copyOption = PopupOption(
+            id: "copyInput",
+            label: state.didCopyInput ? l10n.copied : l10n.copy,
+            icon: state.didCopyInput ? "checkmark" : "doc.on.doc",
+            action: actions.copyInput
+        )
+        var bestOptions = Array(options.prefix(SmartActionRanker.visibleCount))
+        if let tIdx = bestOptions.firstIndex(where: { $0.id == WritingAction.translate.rawValue }) {
+            bestOptions.insert(copyOption, at: tIdx + 1)
+        } else {
+            bestOptions.append(copyOption)
+        }
+        var allOptions = options
+        if let tIdx = allOptions.firstIndex(where: { $0.id == WritingAction.translate.rawValue }) {
+            allOptions.insert(copyOption, at: tIdx + 1)
+        } else {
+            allOptions.append(copyOption)
+        }
+        return optionRow(all: allOptions + extraOptions, best: bestOptions)
     }
 
     private var extraOptions: [PopupOption] {

@@ -291,11 +291,17 @@ public enum PopupPlacement {
         size: CGSize,
         visibleFrame: CGRect
     ) -> (frame: CGRect, pin: PopupPin) {
-        let x = edge == .right ? bubble.minX - gap - size.width : bubble.maxX + gap
-        // The first row sits level with the bubble and the rest grows downwards.
-        let top = bubble.midY + 28
-        let frame = clamped(CGRect(x: x, y: top - size.height, width: size.width, height: size.height), visibleFrame)
-        return (frame, PopupPin(horizontal: edge == .right ? .right : .left))
+        let edgeInset: CGFloat = 10
+        let x = edge == .right
+            ? visibleFrame.maxX - edgeInset - size.width
+            : visibleFrame.minX + edgeInset
+        // Center the initial bar vertically on the hidden bubble, then pin to grow away from the nearer edge.
+        let top = bubble.midY + size.height / 2
+        let growsUp = (top - 260) < visibleFrame.minY + margin
+            && (bubble.midY - visibleFrame.minY) < (visibleFrame.maxY - bubble.midY)
+        let y = growsUp ? bubble.midY - size.height / 2 : top - size.height
+        let frame = clamped(CGRect(x: x, y: y, width: size.width, height: size.height), visibleFrame)
+        return (frame, PopupPin(horizontal: edge == .right ? .right : .left, growsUp: growsUp))
     }
 
     /// Below the cursor so it grows away from it; above when there is no room below.

@@ -146,6 +146,7 @@ export const PopupWindow: React.FC = () => {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [error, setError] = useState<AiError | null>(null);
   const [copyState, setCopyState] = useState<"idle" | "ok" | "failed">("idle");
+  const [inputCopyState, setInputCopyState] = useState<"idle" | "ok">("idle");
   const [isPinned, setIsPinned] = useState(false);
   const [isDrop, setIsDrop] = useState(false);
   const [editable, setEditable] = useState<boolean | null>(null);
@@ -351,7 +352,7 @@ export const PopupWindow: React.FC = () => {
           s.customServicePrompts?.[action]?.trim() ||
           buildSystemPrompt(action, s.defaultTranslateTarget, tone ?? "professional"),
         userPrompt: text,
-        fast: action === "fixGrammar" || action === "rewrite" || action === "toneChange",
+        fast: true,
       });
     } catch (err) {
       if (activeReqId.current !== reqId) return;
@@ -386,7 +387,7 @@ export const PopupWindow: React.FC = () => {
         requestId: reqId,
         systemPrompt: prompt.instruction,
         userPrompt: text,
-        fast: false,
+        fast: true,
       });
     } catch (err) {
       if (activeReqId.current !== reqId) return;
@@ -429,7 +430,7 @@ export const PopupWindow: React.FC = () => {
         requestId: reqId,
         systemPrompt: buildSystemPrompt("ask", settingsRef.current.defaultTranslateTarget),
         userPrompt,
-        fast: false,
+        fast: true,
       });
     } catch (err) {
       if (activeReqId.current !== reqId) return;
@@ -574,6 +575,7 @@ export const PopupWindow: React.FC = () => {
         setActiveEngine(null);
         setActiveTargetLang(settingsRef.current.defaultTranslateTarget || "auto");
         setCopyState("idle");
+        setInputCopyState("idle");
         setPopup(initialState(!hasText));
         setSmartCtx(payload.smartContext ?? null);
         setVisible(true);
@@ -598,6 +600,7 @@ export const PopupWindow: React.FC = () => {
         setOutputText("");
         setDictResult(null);
         setSmartCtx(null);
+        setInputCopyState("idle");
       }),
       onEvent("rital://popup-escape", () => {
         stepBackRef.current();
@@ -705,6 +708,15 @@ export const PopupWindow: React.FC = () => {
     setTimeout(() => setCopyState("idle"), 1500);
   };
 
+  const handleCopyInput = async () => {
+    const text = sourceTextRef.current.trim();
+    if (!text) return;
+    const ok = await copyToClipboard(text).then(() => true, () => false);
+    if (!ok) return;
+    setInputCopyState("ok");
+    setTimeout(() => setInputCopyState("idle"), 1400);
+  };
+
   const handleSpeak = () => {
     if (!("speechSynthesis" in window)) return;
     if (isSpeaking) {
@@ -752,6 +764,7 @@ export const PopupWindow: React.FC = () => {
 
   const hasText = Boolean(sourceText.trim());
   const inputShown = showsInput(popup);
+  const isEmptyCompact = !hasText && inputShown && popup.result === "none" && !popup.asking && !isDrop;
   const wide =
     inputShown ||
     popup.result !== "none" ||
@@ -889,7 +902,21 @@ export const PopupWindow: React.FC = () => {
         onClick: () => void runExtension(ext),
       });
     }
-    return renderOptionRow([...coreOptions, ...extras], coreOptions.slice(0, VISIBLE_COUNT));
+    const copyOption: RowOption = {
+      id: "copyInput",
+      label: inputCopyState === "ok" ? t.common.copied : t.common.copy,
+      icon: inputCopyState === "ok" ? <Check size={13} /> : <Copy size={13} />,
+      onClick: () => void handleCopyInput(),
+    };
+    const bestOptions = coreOptions.slice(0, VISIBLE_COUNT);
+    const tBestIdx = bestOptions.findIndex((o) => o.id === "translate");
+    if (tBestIdx >= 0) bestOptions.splice(tBestIdx + 1, 0, copyOption);
+    else bestOptions.push(copyOption);
+    const allCore = [...coreOptions];
+    const tAllIdx = allCore.findIndex((o) => o.id === "translate");
+    if (tAllIdx >= 0) allCore.splice(tAllIdx + 1, 0, copyOption);
+    else allCore.push(copyOption);
+    return renderOptionRow([...allCore, ...extras], bestOptions);
   };
 
   const renderLanguagesRow = () => {
@@ -1059,52 +1086,58 @@ export const PopupWindow: React.FC = () => {
         ref={boxRef}
         className="popup-surface flex flex-col gap-[var(--popup-space)]"
         style={{
-          width: wide ? `${maxCardWidth}px` : "max-content",
+          width: isEmptyCompact
+            ? `${Math.min(336, maxCardWidth)}px`
+            : wide
+            ? `${maxCardWidth}px`
+            : "max-content",
           minWidth: "200px",
           maxWidth: `${maxCardWidth}px`,
         }}
       >
         {/* Header: 1-line clickable text preview, pin & close */}
-        <div className="flex items-center gap-1 min-h-[22px] w-full">
-          {hasText && !inputShown ? (
+        {!isEmptyCompact && (
+          <div className="flex items-center gap-1 min-h-[22px] w-full">
+            {hasText && !inputShown ? (
+              <button
+                type="button"
+                onClick={() => setPopup((cur) => ({ ...cur, editing: true }))}
+                title={t.common.edit}
+                className="flex-1 min-w-0 text-start text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] truncate bg-transparent border-0 px-1 py-0.5 cursor-pointer rounded outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                dir="auto"
+              >
+                {previewLine}
+              </button>
+            ) : (
+              <div className="flex-1" />
+            )}
             <button
               type="button"
-              onClick={() => setPopup((cur) => ({ ...cur, editing: true }))}
-              title={t.common.edit}
-              className="flex-1 min-w-0 text-start text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] truncate bg-transparent border-0 px-1 py-0.5 cursor-pointer rounded outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-              dir="auto"
+              onClick={() => {
+                const next = !isPinned;
+                setIsPinned(next);
+                void setRadialPinned(next);
+              }}
+              aria-label={isPinned ? t.common.unpin : t.common.pin}
+              aria-pressed={isPinned}
+              title={isPinned ? t.common.unpin : t.common.pin}
+              className={`w-[22px] h-[22px] rounded-md flex items-center justify-center border-0 bg-transparent cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
+                isPinned ? "text-[var(--accent-primary)]" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              }`}
             >
-              {previewLine}
+              <Pin size={12} />
             </button>
-          ) : (
-            <div className="flex-1" />
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              const next = !isPinned;
-              setIsPinned(next);
-              void setRadialPinned(next);
-            }}
-            aria-label={isPinned ? t.common.unpin : t.common.pin}
-            aria-pressed={isPinned}
-            title={isPinned ? t.common.unpin : t.common.pin}
-            className={`w-[22px] h-[22px] rounded-md flex items-center justify-center border-0 bg-transparent cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
-              isPinned ? "text-[var(--accent-primary)]" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            <Pin size={12} />
-          </button>
-          <button
-            type="button"
-            onClick={() => void hideCurrentWindow("radial")}
-            aria-label={t.common.close}
-            title={t.common.close}
-            className="w-[22px] h-[22px] rounded-md flex items-center justify-center border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-          >
-            <X size={13} />
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => void hideCurrentWindow("radial")}
+              aria-label={t.common.close}
+              title={t.common.close}
+              className="w-[22px] h-[22px] rounded-md flex items-center justify-center border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
 
         {/* Empty drop hint */}
         {isDrop && !hasText && (
@@ -1148,7 +1181,7 @@ export const PopupWindow: React.FC = () => {
             )}
           </div>
         ) : !hasText ? (
-          <div className="flex flex-wrap items-center gap-[var(--popup-space)]">
+          <div className="flex items-center gap-[var(--popup-space)]">
             <button type="button" className={tileClass("suggested")} onClick={() => void handlePaste()}>
               <ClipboardPaste size={13} />
               <span>{t.common.paste}</span>
@@ -1162,6 +1195,35 @@ export const PopupWindow: React.FC = () => {
               <Sparkles size={13} />
               <span>{t.actions.ask}</span>
             </button>
+            {isEmptyCompact && (
+              <div className="ms-auto flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !isPinned;
+                    setIsPinned(next);
+                    void setRadialPinned(next);
+                  }}
+                  aria-label={isPinned ? t.common.unpin : t.common.pin}
+                  aria-pressed={isPinned}
+                  title={isPinned ? t.common.unpin : t.common.pin}
+                  className={`w-[22px] h-[22px] rounded-md flex items-center justify-center border-0 bg-transparent cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
+                    isPinned ? "text-[var(--accent-primary)]" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <Pin size={12} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void hideCurrentWindow("radial")}
+                  aria-label={t.common.close}
+                  title={t.common.close}
+                  className="w-[22px] h-[22px] rounded-md flex items-center justify-center border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
           </div>
         ) : popup.panel === "actions" ? (
           renderActionsRow()

@@ -5,11 +5,13 @@ use crate::catalog::{AutoEntry, Catalog};
 use std::collections::{HashMap, HashSet};
 
 const DEFAULT_COOLDOWN_SECS: u64 = 60;
+const TRANSIENT_DEMOTE_SECS: u64 = 90;
 const MAX_COOLDOWN_SECS: u64 = 24 * 60 * 60;
 
 #[derive(Default)]
 pub struct AutoHealth {
     cooling_until_ms: HashMap<String, u64>,
+    demoted_until_ms: HashMap<String, u64>,
     dead: HashSet<String>,
 }
 
@@ -18,9 +20,9 @@ fn key(entry: &AutoEntry) -> String {
 }
 
 impl AutoHealth {
-    /// Entries worth trying now, in catalogue order.
+    /// Entries worth trying now, in catalogue order, with transiently failing ones placed last.
     pub fn candidates(&self, catalog: &Catalog, now_ms: u64) -> Vec<AutoEntry> {
-        catalog
+        let eligible: Vec<AutoEntry> = catalog
             .auto
             .iter()
             .filter(|e| !self.dead.contains(&key(e)))
@@ -30,7 +32,16 @@ impl AutoHealth {
                     .map_or(true, |until| now_ms >= *until)
             })
             .cloned()
-            .collect()
+            .collect();
+        let (mut healthy, demoted): (Vec<AutoEntry>, Vec<AutoEntry>) = eligible
+            .into_iter()
+            .partition(|e| {
+                self.demoted_until_ms
+                    .get(&key(e))
+                    .map_or(true, |until| now_ms >= *until)
+            });
+        healthy.extend(demoted);
+        healthy
     }
 
     pub fn record_failure(&mut self, entry: &AutoEntry, err: &AiError, now_ms: u64) {
@@ -47,6 +58,10 @@ impl AutoHealth {
             // A 400 waits for record_success: it may be the text's fault.
             Some(401) | Some(403) | Some(404) => {
                 self.dead.insert(key(entry));
+            }
+            _ if matches!(err.class, ErrorClass::Timeout | ErrorClass::Server) => {
+                self.demoted_until_ms
+                    .insert(key(entry), now_ms + TRANSIENT_DEMOTE_SECS * 1000);
             }
             _ => {}
         }
@@ -228,5 +243,17 @@ mod tests {
         h.record_failure(&catalog().auto[0], &classify_http(429, ""), 0);
         assert!(h.is_cooling(&catalog(), 59_999));
         assert!(!h.is_cooling(&catalog(), 60_000));
+    }
+
+    #[test]
+    fn transient_failures_demote_entry_behind_healthy_ones() {
+        let mut h = AutoHealth::default();
+        let all = catalog().auto;
+        h.record_failure(&all[0], &classify_http(503, ""), 1_000);
+        assert_eq!(models(&h, 30_000), ["b", "c", "a"]);
+        assert!(!h.is_cooling(&catalog(), 30_000));
+        assert_eq!(models(&h, 91_000), ["a", "b", "c"]);
+        h.record_failure(&all[1], &AiError::new(ErrorClass::Timeout, ""), 100_000);
+        assert_eq!(models(&h, 120_000), ["a", "c", "b"]);
     }
 }

@@ -208,6 +208,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         quickPanelController.isPointInBubble = { [weak self] pt in
             self?.bubbleController.frame.contains(pt) ?? false
         }
+        quickPanelController.onBubbleSuppressedChanged = { [weak self] suppressed in
+            self?.bubbleController.setSuppressedByPopup(suppressed)
+        }
         quickPanelController.onRequestCircleToSearch = { [weak self] in
             self?.startCircleToSearch()
         }

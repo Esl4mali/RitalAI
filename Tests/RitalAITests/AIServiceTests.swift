@@ -111,6 +111,21 @@ struct AIServiceTests {
         #expect(await router.candidates(from: entries, now: Date().addingTimeInterval(130)) == entries)
     }
 
+    @Test func transientFailureDemotesEntryBehindHealthyOnes() async {
+        let router = AutoFreeRouter()
+        let entries = ModelCatalog.embedded.usableAutoEntries
+        guard entries.count >= 2 else { return }
+        let now = Date()
+        await router.markTransientFailure(entries[0], now: now)
+        let during = await router.candidates(from: entries, now: now.addingTimeInterval(30))
+        #expect(during.first == entries[1])
+        #expect(during.last == entries[0])
+        #expect(during.count == entries.count)
+        let after = await router.candidates(from: entries, now: now.addingTimeInterval(95))
+        #expect(after == entries)
+        #expect(await router.hasCoolingEntry(in: entries, now: now.addingTimeInterval(30)) == false)
+    }
+
     @Test func reportsTheFreeLimitWhenEveryEntryFails() async throws {
         let count = ModelCatalog.embedded.usableAutoEntries.count
         do {

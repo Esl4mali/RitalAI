@@ -10,6 +10,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Calculate
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,10 +27,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.core.model.AppLanguage
 import com.ritalai.app.core.model.SmartLanguageOrder
@@ -43,6 +47,7 @@ import com.ritalai.app.core.popup.SmartAction
 import com.ritalai.app.core.popup.SmartActionRanker
 import com.ritalai.app.core.popup.shortList
 import com.ritalai.app.data.RitalSettings
+import com.ritalai.app.system.SystemHelpers
 import com.ritalai.app.ui.MainViewModel
 import com.ritalai.app.ui.WorkbenchUiState
 import com.ritalai.app.ui.theme.LocalRitalColors
@@ -118,6 +123,35 @@ fun ActionRow(
                     )
                 }
             }
+            val context = LocalContext.current
+            var copiedInput by remember(ui.inputText) { mutableStateOf(false) }
+            LaunchedEffect(copiedInput) {
+                if (copiedInput) {
+                    delay(1400)
+                    copiedInput = false
+                }
+            }
+            val copyOption = if (isPopup && ui.inputText.isNotBlank()) {
+                RowOption(
+                    id = "copyInput",
+                    label = if (copiedInput) l10n.copied else l10n.copy,
+                    isSelected = false,
+                    onClick = {
+                        SystemHelpers.copyToClipboard(context, ui.inputText.trim())
+                        copiedInput = true
+                    },
+                    icon = if (copiedInput) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                )
+            } else {
+                null
+            }
+            fun insertCopy(list: List<RowOption>): List<RowOption> {
+                if (copyOption == null) return list
+                val idx = list.indexOfFirst { it.id == WritingAction.TRANSLATE.rawValue }
+                return list.toMutableList().apply {
+                    if (idx >= 0) add(idx + 1, copyOption) else add(copyOption)
+                }
+            }
             val ask = RowOption(
                 id = "ask",
                 label = l10n.ask,
@@ -126,8 +160,8 @@ fun ActionRow(
                 icon = Icons.Outlined.AutoAwesome,
             )
             OptionRow(
-                all = if (isPopup) options + ask else options,
-                best = options.take(SmartActionRanker.VISIBLE_COUNT),
+                all = if (isPopup) insertCopy(options) + ask else options,
+                best = insertCopy(options.take(SmartActionRanker.VISIBLE_COUNT)),
                 vm = vm,
                 popup = popup,
                 l10n = l10n,

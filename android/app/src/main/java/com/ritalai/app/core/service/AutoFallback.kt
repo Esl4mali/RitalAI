@@ -9,13 +9,16 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class AutoFallback(private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L }) {
     private val coolingUntil = ConcurrentHashMap<String, Long>()
+    private val demotedUntil = ConcurrentHashMap<String, Long>()
     private val skippedForSession = ConcurrentHashMap<String, Boolean>()
 
     fun candidates(entries: List<AutoEntry>): List<AutoEntry> {
         val now = nowMs()
-        return entries.filter { entry ->
+        val eligible = entries.filter { entry ->
             !skippedForSession.containsKey(entry.key) && now >= (coolingUntil[entry.key] ?: Long.MIN_VALUE)
         }
+        val (healthy, demoted) = eligible.partition { now >= (demotedUntil[it.key] ?: Long.MIN_VALUE) }
+        return healthy + demoted
     }
 
     fun recordFailure(entry: AutoEntry, statusCode: Int, retryAfterSeconds: Long? = null) {
@@ -26,6 +29,8 @@ class AutoFallback(private val nowMs: () -> Long = { System.nanoTime() / 1_000_0
             }
             // A 400 can be the text's fault, so it only counts once another entry took the same request.
             401, 403, 404 -> skippedForSession[entry.key] = true
+            0, 408 -> demotedUntil[entry.key] = nowMs() + TRANSIENT_DEMOTE_S * 1000L
+            else -> if (statusCode >= 500) demotedUntil[entry.key] = nowMs() + TRANSIENT_DEMOTE_S * 1000L
         }
     }
 
@@ -39,6 +44,7 @@ class AutoFallback(private val nowMs: () -> Long = { System.nanoTime() / 1_000_0
 
     companion object {
         const val DEFAULT_COOLDOWN_S = 60L
+        const val TRANSIENT_DEMOTE_S = 90L
         const val MAX_COOLDOWN_S = 24L * 60 * 60
 
         /** Status 0 stands for a network error, a timeout or an error sent inside the stream. */

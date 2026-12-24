@@ -466,7 +466,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             inputForHistory = text.ifEmpty { promptQuestion ?: "Image" },
             systemPrompt = built.systemPrompt,
             messages = listOf(userMsg),
-            isFastTask = action == WritingAction.TRANSLATE || action == WritingAction.FIX_GRAMMAR,
+            isFastTask = action != WritingAction.VISION_SEARCH,
             targetRaw = if (action == WritingAction.TRANSLATE) target.rawValue else null,
         )
     }
@@ -481,7 +481,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             inputForHistory = text.ifEmpty { prompt.title },
             systemPrompt = built.systemPrompt,
             messages = listOf(ChatMessage(role = ChatMessage.Role.USER, text = built.userPrompt)),
-            isFastTask = false,
+            isFastTask = true,
             targetRaw = null,
         )
     }
@@ -511,7 +511,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             inputForHistory = task.question,
             systemPrompt = "You are RitalAI, a helpful Android AI assistant refining the previous response. $langNote",
             messages = task.messages,
-            isFastTask = false,
+            isFastTask = true,
             targetRaw = null,
         )
     }

@@ -223,6 +223,8 @@ public enum AIRequestBuilder {
                 body["reasoning_effort"] = reasoningEffort
             } else if isFastTask && (isGPT5OrNewer || name.hasPrefix("gpt-oss")) {
                 body["reasoning_effort"] = "low"
+            } else if isFastTask && provider == .openrouter && name.contains("nemotron") {
+                body["reasoning_effort"] = "none"
             }
             if isFastTask && !isGPT5OrNewer && !isOSeries {
                 body["temperature"] = 0.1

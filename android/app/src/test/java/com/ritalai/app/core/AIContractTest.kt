@@ -265,6 +265,18 @@ class AIContractTest {
         )
     }
 
+    @Test
+    fun fallback_demotesTransientFailuresBehindHealthyEntries() {
+        var now = 0L
+        val state = AutoFallback { now }
+        state.recordFailure(first, 503)
+        assertEquals(listOf(second, first), state.candidates(listOf(first, second)))
+        state.recordFailure(second, 0)
+        assertEquals(listOf(first, second), state.candidates(listOf(first, second)))
+        now = 90_000L
+        assertEquals(listOf(first, second), state.candidates(listOf(first, second)))
+    }
+
     // endregion
     // region Requests
 

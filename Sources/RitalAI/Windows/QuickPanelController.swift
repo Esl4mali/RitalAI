@@ -44,6 +44,7 @@ public final class QuickPanelState: ObservableObject {
     @Published public var lastTone: WritingTone? = nil
     @Published public var needsAccessibilityAction: Bool = false
     @Published public var didCopyOutput: Bool = false
+    @Published public var didCopyInput: Bool = false
     @Published public var didCopyOCR: Bool = false
     @Published public var showTonePicker: Bool = false
     @Published public var showLanguagePicker: Bool = false
@@ -128,6 +129,7 @@ public final class QuickPanelState: ObservableObject {
         lastTone = nil
         needsAccessibilityAction = false
         didCopyOutput = false
+        didCopyInput = false
         didCopyOCR = false
         lastActionWasTranslate = false
         lastTranslateTarget = .auto
@@ -190,11 +192,15 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private var cancellables: Set<AnyCancellable> = []
     private var userManuallyResized = false
     private var copyResetTask: Task<Void, Never>?
+    private var inputCopyResetTask: Task<Void, Never>?
     private var ocrCopyResetTask: Task<Void, Never>?
     private var popupPin = PopupPin()
     private var lastMeasuredPopupSize = CGSize(width: 280, height: 76)
+    private var openedFromBubble = false
+    private var visibilityGeneration = 0
 
     public var isPointInBubble: ((CGPoint) -> Bool)?
+    public var onBubbleSuppressedChanged: ((Bool) -> Void)?
     public var onRequestCircleToSearch: (() -> Void)?
     public var onRequestOpenSettings: (() -> Void)?
     public var onRequestAccessibility: (() -> Void)?
@@ -242,6 +248,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             },
             copy: { [weak self] in
                 self?.copyOutput()
+            },
+            copyInput: { [weak self] in
+                self?.copyInput()
             },
             regenerate: { [weak self] in
                 self?.regenerateLast()
@@ -519,7 +528,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             visibleFrame: visible
         )
         popupPin = placed.pin
-        show(at: placed.frame.origin, size: placed.frame.size, takesFocus: false)
+        openedFromBubble = true
+        onBubbleSuppressedChanged?(true)
+        show(at: placed.frame.origin, size: placed.frame.size, takesFocus: false, morphFromEdge: settings.bubbleEdge)
     }
 
     public func showPopupNearPoint(
@@ -543,6 +554,10 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             return
         }
 
+        if openedFromBubble {
+            openedFromBubble = false
+            onBubbleSuppressedChanged?(false)
+        }
         speechManager.stop()
         state.resetForNewSession(selectedText: selectedText, capturedRegion: nil, targetApp: targetApp)
         state.hasSelectionContext = isReplaceable && !cleanText.isEmpty
@@ -569,6 +584,10 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     }
 
     public func showWithCapturedRegion(_ region: CapturedRegion, targetApp: NSRunningApplication?) {
+        if openedFromBubble {
+            openedFromBubble = false
+            onBubbleSuppressedChanged?(false)
+        }
         state.resetForNewSession(selectedText: nil, capturedRegion: region, targetApp: targetApp)
         state.presentationStyle = .fullPanel
         panel.hasShadow = true
@@ -580,8 +599,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     }
 
     /// With `takesFocus: false` the app the user is typing in stays active and keeps its selection.
-    private func show(at origin: CGPoint, size: CGSize, takesFocus: Bool = true) {
+    private func show(at origin: CGPoint, size: CGSize, takesFocus: Bool = true, morphFromEdge: BubbleEdge? = nil) {
         userManuallyResized = false
+        visibilityGeneration += 1
         lastShownAt = Date()
         let targetFrame = NSRect(origin: origin, size: size)
         panel.becomesKeyOnlyIfNeeded = !takesFocus
@@ -595,7 +615,13 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                 panel.orderFrontRegardless()
             }
         } else {
-            let startFrame = NSRect(origin: CGPoint(x: origin.x, y: origin.y - 6), size: size)
+            let startOrigin: CGPoint
+            if let morphFromEdge {
+                startOrigin = CGPoint(x: origin.x + (morphFromEdge == .right ? 26 : -26), y: origin.y)
+            } else {
+                startOrigin = CGPoint(x: origin.x, y: origin.y - 6)
+            }
+            let startFrame = NSRect(origin: startOrigin, size: size)
             panel.alphaValue = 0
             panel.setFrame(startFrame, display: true)
             if takesFocus {
@@ -615,10 +641,40 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     }
 
     public func dismiss() {
+        visibilityGeneration += 1
+        let gen = visibilityGeneration
+        let wasFromBubble = openedFromBubble
+        openedFromBubble = false
         stopStreaming()
         speechManager.stop()
         removeMonitors()
-        panel.orderOut(nil)
+
+        if wasFromBubble && panel.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let shiftX: CGFloat = settings.bubbleEdge == .right ? 20 : -20
+            let exitFrame = NSRect(
+                origin: CGPoint(x: panel.frame.origin.x + shiftX, y: panel.frame.origin.y),
+                size: panel.frame.size
+            )
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.14
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+                panel.animator().alphaValue = 0
+                panel.animator().setFrame(exitFrame, display: true)
+            }, completionHandler: { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.visibilityGeneration == gen else { return }
+                    self.panel.orderOut(nil)
+                    self.panel.alphaValue = 1.0
+                    self.onBubbleSuppressedChanged?(false)
+                }
+            })
+        } else {
+            panel.orderOut(nil)
+            panel.alphaValue = 1.0
+            if wasFromBubble {
+                onBubbleSuppressedChanged?(false)
+            }
+        }
     }
 
     /// Clicks and keys elsewhere close the popup, except while it is waiting for something outside it.
@@ -975,7 +1031,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         if action == .translate { title += " · \(l10n.shortLanguageTitle(for: targetLang))" }
 
         let modelOverride = (action == .translate) ? settings.fastTranslationModel(for: settings.selectedProvider) : nil
-        let isFast = (action == .translate || action == .fixGrammar || action == .rewrite || action == .tone || action == .paraphrase)
+        let isFast = (action != .visionSearch)
 
         if action == .translate {
             let engine = settings.translationEngine
@@ -1258,7 +1314,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             systemPrompt: built.systemPrompt,
             messages: [message],
             actionTitle: prompt.title,
-            isReplacement: false
+            isReplacement: false,
+            isFastTask: true
         )
     }
 
@@ -1290,7 +1347,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             systemPrompt: built.systemPrompt,
             messages: [message],
             actionTitle: q.isEmpty ? settings.l10n.title(for: .visionSearch) : String(q.prefix(32)),
-            isReplacement: false
+            isReplacement: false,
+            isFastTask: action != .visionSearch
         )
     }
 
@@ -1318,7 +1376,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             systemPrompt: state.lastSystemPrompt,
             messages: msgs,
             actionTitle: state.lastActionTitle,
-            isReplacement: state.lastActionWasReplacement
+            isReplacement: state.lastActionWasReplacement,
+            isFastTask: true
         )
     }
 
@@ -1507,6 +1566,21 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             } else {
                 self.state.statusNotice = self.settings.l10n.accessibilityNeededForReplace
             }
+        }
+    }
+
+    private func copyInput() {
+        let text = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        TextSelectionService.forgetLateCopy()
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        state.didCopyInput = true
+        inputCopyResetTask?.cancel()
+        inputCopyResetTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_400_000_000)
+            guard !Task.isCancelled else { return }
+            self?.state.didCopyInput = false
         }
     }
 

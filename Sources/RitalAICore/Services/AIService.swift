@@ -10,7 +10,7 @@ public struct ConnectionTestResult: Equatable, Sendable {
 public final class AIService: Sendable {
     static let firstTokenLimit: Duration = .seconds(25)
     static let localFirstTokenLimit: Duration = .seconds(120)
-    static let autoFirstTokenLimit: Duration = .seconds(8)
+    static let autoFirstTokenLimit: Duration = .seconds(7)
     static let chunkLimit: Duration = .seconds(30)
     static let connectionTestLimit: Duration = .seconds(8)
 
@@ -116,7 +116,7 @@ public final class AIService: Sendable {
     private func probe(_ call: Call, freeSourceConsent: Bool, usedDefaultModel: Bool) async throws -> ConnectionTestResult {
         let clock = ContinuousClock()
         let start = clock.now
-        let outcome = try await perform(call, freeSourceConsent: freeSourceConsent) { _ in false }
+        let outcome = try await perform(call, freeSourceConsent: freeSourceConsent, isProbe: true) { _ in false }
         guard outcome.sawToken else { throw AIServiceError.emptyResponse }
         let elapsed = start.duration(to: clock.now).components
         let milliseconds = Int(elapsed.seconds) * 1000 + Int(elapsed.attoseconds / 1_000_000_000_000_000)
@@ -149,9 +149,14 @@ public final class AIService: Sendable {
     /// Returns false to stop reading.
     private typealias TokenHandler = @Sendable (Token) -> Bool
 
-    private func perform(_ call: Call, freeSourceConsent: Bool, onToken: @escaping TokenHandler) async throws -> Outcome {
+    private func perform(
+        _ call: Call,
+        freeSourceConsent: Bool,
+        isProbe: Bool = false,
+        onToken: @escaping TokenHandler
+    ) async throws -> Outcome {
         if call.provider == .auto {
-            return try await performAuto(call, freeSourceConsent: freeSourceConsent, onToken: onToken)
+            return try await performAuto(call, freeSourceConsent: freeSourceConsent, isProbe: isProbe, onToken: onToken)
         }
         let progress = StreamProgress()
         try await performSingle(
@@ -164,7 +169,12 @@ public final class AIService: Sendable {
     }
 
     /// Tries the keyless entries in order. Moves on only while nothing has been shown.
-    private func performAuto(_ call: Call, freeSourceConsent: Bool, onToken: @escaping TokenHandler) async throws -> Outcome {
+    private func performAuto(
+        _ call: Call,
+        freeSourceConsent: Bool,
+        isProbe: Bool = false,
+        onToken: @escaping TokenHandler
+    ) async throws -> Outcome {
         guard freeSourceConsent else { throw AIServiceError.freeSourceConsentRequired }
         guard !call.messages.contains(where: { !($0.imageBase64 ?? "").isEmpty }) else {
             throw AIServiceError.freeSourceTextOnly
@@ -186,18 +196,32 @@ public final class AIService: Sendable {
             attempt.reasoningEffort = entry.reasoningEffort
             let progress = StreamProgress()
             do {
-                try await performSingle(attempt, firstTokenLimit: Self.autoFirstTokenLimit, progress: progress, onToken: onToken)
-                guard progress.sawContent || progress.stoppedEarly else { throw AIServiceError.emptyResponse }
+                try await performSingle(
+                    attempt,
+                    firstTokenLimit: Self.autoFirstTokenLimit,
+                    requireVisibleContent: !isProbe,
+                    progress: progress,
+                    onToken: onToken
+                )
+                guard progress.sawContent || (isProbe && progress.stoppedEarly) else { throw AIServiceError.emptyResponse }
                 await router.markUnavailable(rejected)
                 return Outcome(model: entry.model, sawToken: true)
             } catch {
                 guard !progress.sawContent, AutoFreeRouter.shouldTryNext(after: error) else { throw error }
-                if case .http(let status, _, let retryAfter)? = error as? AIServiceError {
-                    switch status {
-                    case 429: await router.markRateLimited(entry, retryAfter: retryAfter)
-                    case 401, 403, 404: await router.markUnavailable([entry])
-                    case 400: rejected.append(entry)
-                    default: break
+                if let serviceError = error as? AIServiceError {
+                    switch serviceError {
+                    case .http(let status, _, let retryAfter):
+                        switch status {
+                        case 429: await router.markRateLimited(entry, retryAfter: retryAfter)
+                        case 401, 403, 404: await router.markUnavailable([entry])
+                        case 400: rejected.append(entry)
+                        case 408, 500...599: await router.markTransientFailure(entry)
+                        default: break
+                        }
+                    case .timedOut, .emptyResponse, .invalidResponse, .apiError:
+                        await router.markTransientFailure(entry)
+                    default:
+                        break
                     }
                 }
                 failures.append(error)
@@ -210,13 +234,14 @@ public final class AIService: Sendable {
     private func performSingle(
         _ call: Call,
         firstTokenLimit: Duration,
+        requireVisibleContent: Bool = false,
         progress: StreamProgress,
         onToken: @escaping TokenHandler
     ) async throws {
         do {
-            try await read(call, omitTuning: false, firstTokenLimit: firstTokenLimit, progress: progress, onToken: onToken)
+            try await read(call, omitTuning: false, firstTokenLimit: firstTokenLimit, requireVisibleContent: requireVisibleContent, progress: progress, onToken: onToken)
         } catch where (call.isFastTask || call.reasoningEffort != nil) && AIErrorClassifier.namesTuningParameter(error) {
-            try await read(call, omitTuning: true, firstTokenLimit: firstTokenLimit, progress: progress, onToken: onToken)
+            try await read(call, omitTuning: true, firstTokenLimit: firstTokenLimit, requireVisibleContent: requireVisibleContent, progress: progress, onToken: onToken)
         }
     }
 
@@ -224,6 +249,7 @@ public final class AIService: Sendable {
         _ call: Call,
         omitTuning: Bool,
         firstTokenLimit: Duration,
+        requireVisibleContent: Bool = false,
         progress: StreamProgress,
         onToken: @escaping TokenHandler
     ) async throws {
@@ -242,7 +268,8 @@ public final class AIService: Sendable {
         let style = call.provider.sseStyle
 
         try await Self.withDeadline({ elapsed in
-            guard let last = progress.lastActivity else { return firstTokenLimit - elapsed }
+            let started = requireVisibleContent ? progress.sawContent : progress.sawToken
+            guard started, let last = progress.lastActivity else { return firstTokenLimit - elapsed }
             return Self.chunkLimit - last.duration(to: ContinuousClock.now)
         }) {
             let (bytes, response) = try await self.session.bytes(for: request)

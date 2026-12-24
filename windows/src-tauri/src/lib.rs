@@ -59,6 +59,7 @@ pub struct AppState {
 struct PopupSession {
     generation: u64,
     shown: bool,
+    from_bubble: bool,
     anchor: Option<popup::Anchor>,
 }
 
@@ -201,6 +202,7 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
         let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
         session.generation += 1;
         session.shown = false;
+        session.from_bubble = origin == Origin::Bubble;
         session.anchor = Some(anchor);
         session.generation
     };
@@ -241,14 +243,14 @@ fn layout_popup(app: &AppHandle, generation: u64, width: f64, height: f64) {
     let (Some(state), Some(radial)) = (app.try_state::<AppState>(), app.get_webview_window("radial")) else {
         return;
     };
-    let (anchor, first) = {
+    let (anchor, first, from_bubble) = {
         let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
         let Some(anchor) = session.anchor.filter(|_| session.generation == generation) else {
             return;
         };
         let first = !session.shown;
         session.shown = true;
-        (anchor, first)
+        (anchor, first, session.from_bubble)
     };
     let rect = popup::place(&anchor, width, height);
     let position = PhysicalPosition::new(rect.x, rect.y);
@@ -264,6 +266,11 @@ fn layout_popup(app: &AppHandle, generation: u64, width: f64, height: f64) {
             .radial_shown_ms
             .store(win_system::now_epoch_ms(), Ordering::Relaxed);
         state.hooks.radial_visible.store(true, Ordering::Relaxed);
+        if from_bubble {
+            if let Some(b) = app.get_webview_window("bubble") {
+                let _ = b.hide();
+            }
+        }
         let _ = radial.show();
     }
 }
@@ -272,13 +279,20 @@ fn hide_radial(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    let generation = {
+    let (generation, was_from_bubble) = {
         let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
+        let was_from_bubble = session.from_bubble;
         session.generation += 1;
         session.shown = false;
+        session.from_bubble = false;
         session.anchor = None;
-        session.generation
+        (session.generation, was_from_bubble)
     };
+    if was_from_bubble && state.settings_mgr.get_settings().show_floating_bubble {
+        if let Some(b) = app.get_webview_window("bubble") {
+            let _ = b.show();
+        }
+    }
     let hwnd_raw = state.hooks.radial_hwnd.load(Ordering::Relaxed);
     win_system::set_window_no_activate(hwnd_raw, true);
     state.hooks.radial_visible.store(false, Ordering::Relaxed);

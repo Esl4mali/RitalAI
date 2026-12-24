@@ -89,7 +89,7 @@ export const SettingsWindow: React.FC = () => {
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [hotkeyErrors, setHotkeyErrors] = useState<string[]>([]);
   const [usageCleared, setUsageCleared] = useState(false);
-  const [appVersion, setAppVersion] = useState("1.2.0");
+  const [appVersion, setAppVersion] = useState("1.2.1");
 
   const t = useStrings(settings.uiLanguage);
   const colors = resolveAccentColors(settings);

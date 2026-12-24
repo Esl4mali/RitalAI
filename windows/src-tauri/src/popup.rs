@@ -53,15 +53,14 @@ fn edge_y(top: i32, bottom: i32, work: Rect, scale: f64) -> EdgeY {
     }
 }
 
-/// Beside the bubble, on the side that faces the screen.
+/// Beside the bubble, flush against its screen edge (the bubble hides while this bar is shown).
 pub fn beside_bubble(bubble: Rect, work: Rect, scale: f64) -> Anchor {
     let docked_right = bubble.x + bubble.w / 2 >= work.x + work.w / 2;
-    // The bubble window has an empty rim, so the popup may overlap it slightly.
-    let overlap = px(6.0, scale);
+    let margin = px(MARGIN, scale);
     let x = if docked_right {
-        EdgeX::Right(bubble.x + overlap)
+        EdgeX::Right(work.x + work.w - margin)
     } else {
-        EdgeX::Left(bubble.x + bubble.w - overlap)
+        EdgeX::Left(work.x + margin)
     };
     let centre = bubble.y + bubble.h / 2;
     let half = px(HALF_ROW, scale);
@@ -146,10 +145,10 @@ mod tests {
         let right = beside_bubble(bubble(3756, 300), WORK, 1.0);
         for width in [200.0, 430.0] {
             let r = place(&right, width, 72.0);
-            assert_eq!((r.x + r.w, r.y), (3762, 306));
+            assert_eq!((r.x + r.w, r.y), (3832, 306));
         }
         let left = beside_bubble(bubble(1920, 300), WORK, 1.0);
-        assert_eq!(place(&left, 300.0, 72.0).x, 1998);
+        assert_eq!(place(&left, 300.0, 72.0).x, 1928);
     }
 
     #[test]

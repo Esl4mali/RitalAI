@@ -16,7 +16,7 @@ use tokio::task::AbortHandle;
 use tokio::time::{timeout, timeout_at, Instant};
 
 const TEST_LIMIT: Duration = Duration::from_secs(8);
-const AUTO_FIRST_TOKEN: Duration = Duration::from_secs(8);
+const AUTO_FIRST_TOKEN: Duration = Duration::from_secs(7);
 const LIST_LIMIT: Duration = Duration::from_secs(12);
 
 fn ai_client() -> Result<&'static reqwest::Client, AiError> {
@@ -94,6 +94,7 @@ impl StreamRegistry {
 pub struct Limits {
     pub first_token: Duration,
     pub between_chunks: Duration,
+    pub require_text_before_first_token: bool,
 }
 
 impl Limits {
@@ -107,6 +108,7 @@ impl Limits {
         Self {
             first_token: Duration::from_secs(first),
             between_chunks: Duration::from_secs(30),
+            require_text_before_first_token: false,
         }
     }
 }
@@ -283,7 +285,12 @@ where
     let mut alive = false;
     let mut got_text = false;
     loop {
-        let limit = if alive {
+        let started = if limits.require_text_before_first_token {
+            got_text
+        } else {
+            alive
+        };
+        let limit = if started {
             Instant::now() + limits.between_chunks
         } else {
             deadline
@@ -360,6 +367,19 @@ pub async fn stream_auto<F>(
 where
     F: FnMut(StreamEvent) -> ControlFlow<()> + Send,
 {
+    stream_auto_inner(catalog, consent, prompt, true, on_event).await
+}
+
+async fn stream_auto_inner<F>(
+    catalog: &Catalog,
+    consent: bool,
+    prompt: AutoPrompt<'_>,
+    require_text: bool,
+    on_event: &mut F,
+) -> Result<String, AiError>
+where
+    F: FnMut(StreamEvent) -> ControlFlow<()> + Send,
+{
     if !consent {
         return Err(AiError::new(ErrorClass::ConsentRequired, ""));
     }
@@ -386,6 +406,7 @@ where
         let limits = Limits {
             first_token: AUTO_FIRST_TOKEN,
             between_chunks: Duration::from_secs(30),
+            require_text_before_first_token: require_text,
         };
         let mut shown = false;
         let result = stream_request(&req, limits, &mut |event| {
@@ -455,7 +476,7 @@ async fn run_test(t: &TestTarget<'_>) -> Result<(String, bool), AiError> {
             user: PROMPT,
             fast: true,
         };
-        return stream_auto(t.catalog, t.free_source_consent, prompt, &mut stop)
+        return stream_auto_inner(t.catalog, t.free_source_consent, prompt, false, &mut stop)
             .await
             .map(|m| (m, false));
     }
@@ -475,6 +496,7 @@ async fn run_test(t: &TestTarget<'_>) -> Result<(String, bool), AiError> {
     let limits = Limits {
         first_token: TEST_LIMIT,
         between_chunks: TEST_LIMIT,
+        require_text_before_first_token: false,
     };
     match stream_request(&req, limits, &mut stop).await {
         Ok(()) => Ok((req.model, false)),
@@ -776,6 +798,7 @@ mod tests {
         let limits = Limits {
             first_token: Duration::from_secs(10),
             between_chunks: Duration::from_secs(10),
+            require_text_before_first_token: false,
         };
         stream_request(req, limits, &mut |e| {
             if let StreamEvent::Text(t) = e {
@@ -845,6 +868,7 @@ mod tests {
         let limits = Limits {
             first_token: Duration::from_millis(200),
             between_chunks: Duration::from_secs(1),
+            require_text_before_first_token: false,
         };
         let e = stream_request(&request(url, "m"), limits, &mut |_| {
             ControlFlow::Continue(())

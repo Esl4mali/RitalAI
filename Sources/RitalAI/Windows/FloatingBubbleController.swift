@@ -24,6 +24,8 @@ public final class FloatingBubbleController {
     private var dwellOCRTask: Task<Void, Never>?
     private var lastDwellPoint: CGPoint = .zero
     private var currentHoveredTarget: HoveredTextTarget?
+    private var suppressedByPopup = false
+    private var suppressGeneration = 0
 
     public var onBubbleClicked: ((NSRect) -> Void)?
     public var onBubbleDroppedOnText: ((CGPoint, String?, NSRunningApplication?, HoveredTextTarget?) -> Void)?
@@ -101,20 +103,70 @@ public final class FloatingBubbleController {
 
     public func restoreAfterDrop() {
         positionAtSavedEdge(animated: false)
-        if settings.showFloatingBubble {
+        if settings.showFloatingBubble && !suppressedByPopup {
+            panel.alphaValue = 1.0
             panel.orderFrontRegardless()
         }
-        panel.ignoresMouseEvents = false
+        panel.ignoresMouseEvents = suppressedByPopup
     }
 
     public var frame: NSRect { panel.frame }
 
     public func setVisible(_ visible: Bool) {
         if visible {
+            guard !suppressedByPopup else { return }
             positionAtSavedEdge(animated: false)
+            panel.alphaValue = 1.0
+            panel.ignoresMouseEvents = false
             panel.orderFrontRegardless()
         } else {
+            suppressGeneration += 1
             panel.orderOut(nil)
+            panel.alphaValue = 1.0
+        }
+    }
+
+    public func setSuppressedByPopup(_ suppressed: Bool) {
+        guard suppressedByPopup != suppressed else { return }
+        suppressedByPopup = suppressed
+        suppressGeneration += 1
+        let gen = suppressGeneration
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+
+        if suppressed {
+            viewModel.isHovering = false
+            panel.ignoresMouseEvents = true
+            if reduceMotion || !panel.isVisible {
+                panel.orderOut(nil)
+                panel.alphaValue = 1.0
+            } else {
+                NSAnimationContext.runAnimationGroup({ ctx in
+                    ctx.duration = 0.12
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    panel.animator().alphaValue = 0
+                }, completionHandler: { [weak self] in
+                    Task { @MainActor in
+                        guard let self, self.suppressGeneration == gen, self.suppressedByPopup else { return }
+                        self.panel.orderOut(nil)
+                        self.panel.alphaValue = 1.0
+                    }
+                })
+            }
+        } else if settings.showFloatingBubble {
+            positionAtSavedEdge(animated: false)
+            panel.ignoresMouseEvents = false
+            if reduceMotion {
+                panel.alphaValue = 1.0
+                panel.orderFrontRegardless()
+            } else {
+                panel.alphaValue = 0
+                panel.orderFrontRegardless()
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.16
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    panel.animator().alphaValue = 1.0
+                }
+            }
         }
     }
 

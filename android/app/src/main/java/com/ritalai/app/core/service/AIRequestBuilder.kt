@@ -239,8 +239,13 @@ object AIRequestBuilder {
 
         if (!omitTuning) {
             val family = OpenAIFamily.of(model)
+            val name = model.lowercase().substringAfterLast("/")
             val effort = reasoningEffort
-                ?: if (isFastTask && (family == OpenAIFamily.GPT_5_PLUS || family == OpenAIFamily.GPT_OSS)) "low" else null
+                ?: when {
+                    isFastTask && (family == OpenAIFamily.GPT_5_PLUS || family == OpenAIFamily.GPT_OSS) -> "low"
+                    isFastTask && provider == AIProvider.OPENROUTER && "nemotron" in name -> "none"
+                    else -> null
+                }
             if (effort != null) body.put("reasoning_effort", effort)
             if (isFastTask && family != OpenAIFamily.GPT_5_PLUS && family != OpenAIFamily.O_SERIES) {
                 body.put("temperature", 0.1)

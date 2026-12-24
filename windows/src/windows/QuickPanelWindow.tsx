@@ -256,7 +256,7 @@ export const QuickPanelWindow: React.FC = () => {
         requestId: reqId,
         systemPrompt: customPrompt ?? serviceOverride ?? buildSystemPrompt(action, targetLang),
         userPrompt: cleanInput || customPrompt || "",
-        fast: !customPrompt && (action === "translate" || action === "fixGrammar"),
+        fast: !customPrompt,
       });
     } catch (err) {
       if (activeReqId.current !== reqId) return;
