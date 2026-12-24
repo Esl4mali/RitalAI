@@ -633,7 +633,7 @@ public struct QuickPanelView: View {
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }
-                    .frame(maxWidth: .infinity, minHeight: isCompactActive ? 48 : 130)
+                    .frame(maxWidth: .infinity, minHeight: 130)
                 } else {
                     Text(state.outputText)
                         .font(.system(size: 13.5))
@@ -651,7 +651,7 @@ public struct QuickPanelView: View {
                 idealHeight: (state.outputText.isEmpty && !state.isStreaming)
                     ? nil
                     : GeometryMath.estimatedResultBoxHeight(text: state.outputText, containerWidth: 392, maxLines: 7),
-                maxHeight: isCompactActive ? 204 : .infinity
+                maxHeight: .infinity
             )
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
