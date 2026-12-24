@@ -25,9 +25,15 @@ from `https://raw.githubusercontent.com/Esl4mali/RitalAI/main/catalog/models.jso
 - Move to the next entry on 408, 429, 404, 400, 5xx, network error, or no token (content or reasoning)
   within 8 s, but only while nothing has been shown yet. Never retry after the first visible token.
 - After a 429 skip that entry for `Retry-After` seconds (60 s when absent, at most 24 h);
-  after 400/404 skip it for the rest of the session. Never try to get around a limit.
+  after 401/403/404 skip it for the rest of the session. A 400 may be the text's fault (too long, for
+  example), so it drops an entry for the session only when another entry accepts the same request.
+  Never try to get around a limit.
 - When everything is exhausted show: free limit reached, wait a little or sign in with OpenRouter,
   with a button that starts the sign-in.
+- There is no key here, so 401/402/403 means "free source unavailable", never "wrong key". If every
+  entry timed out, say timeout; if every request failed offline, say offline.
+- An action waiting for consent or sign-in resumes only after that consent or sign-in succeeds, with the
+  current text, and never after its popup was closed or its text changed.
 - Images: `auto` is text only. Offer sign-in or a key instead.
 - `reasoningEffort`, when present, is sent as `reasoning_effort`.
 
@@ -55,7 +61,10 @@ Deliberately not offered without a key:
 - Run automatically about 700 ms after a key is pasted, and detect the provider from the prefix:
   `sk-or-` openrouter, `sk-ant-` anthropic, `gsk_` groq, `AIza` gemini, `xai-` xai,
   `sk-proj-` openai. Plain `sk-` is ambiguous: keep the selected provider.
-- On "model not found" retry once with the provider default and tell the user which model was used.
+- On "model not found" retry once with the provider default, tell the user which model was used, and
+  select that default when it works, so real requests do not keep using the missing model.
+- A pasted key must not replace a stored key, base URL, model or provider until the test has run.
+  Save it unless the result is "bad key" (so it can still be saved offline).
 - Errors are localized (ar/en) in these classes: bad key (401/403), limit reached (429), no credit (402),
   model unavailable (404 or a 400 naming the model), timeout, offline, server error. Raw text goes under "details".
 
@@ -64,6 +73,9 @@ Deliberately not offered without a key:
   with the existing fallback; OpenAI `gpt-5`+ and `gpt-oss` `reasoning_effort: "low"` and no `temperature`
   for `gpt-5`+/o-series. If a provider answers 400 naming the parameter, retry once without it.
 - Normal requests: connect 8 s, first token 25 s, then 30 s between chunks. No 90-120 s blanket wait.
+- Local servers (Ollama, and Custom on a loopback host) get 120 s for the first token: loading a model is slow.
+- An error after the first visible token keeps the partial answer on screen, with the error below it.
+- A provider-level Custom/Ollama key is sent only to the base URL it was saved for.
 
 ## FreeLLMAPI preset
 - Under "Custom": fills `http://localhost:3001/v1` and model `auto`, key prefix `freellmapi-`.
