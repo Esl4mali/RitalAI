@@ -63,33 +63,40 @@ interface AiNoticeProps {
   accent: string;
   /** Saves the consent and continues the pending action. */
   onAgree: () => void;
-  /** Called after a successful sign-in, to continue the pending action. */
-  onSignedIn: () => void;
+  /** Called when the sign-in starts. The returned function continues the pending action if it still applies. */
+  prepareResume: () => () => void;
   /** Lets the popup stay open while the browser is in front. */
   onWaitingChange?: (waiting: boolean) => void;
 }
 
 /** Shown inside the popup in place of a result: consent question, or an error with a way forward. */
-export const AiNotice: React.FC<AiNoticeProps> = ({ error, lang, accent, onAgree, onSignedIn, onWaitingChange }) => {
+export const AiNotice: React.FC<AiNoticeProps> = ({ error, lang, accent, onAgree, prepareResume, onWaitingChange }) => {
   const t = useStrings(lang);
   const auth = useOpenRouterSignIn();
   const alive = useRef(true);
+  const cancelIfWaiting = useRef(() => {});
+  cancelIfWaiting.current = () => {
+    if (auth.waiting) auth.cancel();
+  };
+  // Closing the popup removes this notice, and with it the sign-in it started.
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
+      cancelIfWaiting.current();
     };
   }, []);
 
   const consent = error.class === "consentRequired";
-  const offerSignIn = consent || error.class === "freeExhausted" || error.class === "missingKey";
+  const offerSignIn = consent || ["freeExhausted", "freeUnavailable", "missingKey"].includes(error.class);
   const offerSettings = ["missingKey", "badKey", "noCredit", "modelUnavailable"].includes(error.class);
 
   const startSignIn = async () => {
+    const resume = prepareResume();
     onWaitingChange?.(true);
     const result = await auth.signIn();
     onWaitingChange?.(false);
-    if (result !== null && alive.current) onSignedIn();
+    if (result !== null && alive.current) resume();
   };
 
   const secondary = "obsidian-card px-3 py-1.5 rounded-lg text-xs cursor-pointer";

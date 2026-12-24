@@ -3,7 +3,6 @@ import { emit, listen, UnlistenFn } from "@tauri-apps/api/event";
 import { writeText as tauriWriteClipboard } from "@tauri-apps/plugin-clipboard-manager";
 import { open as shellOpen } from "@tauri-apps/plugin-shell";
 import {
-  AcceptedKey,
   AiError,
   AIProvider,
   AppSettings,
@@ -11,6 +10,7 @@ import {
   DictionaryResult,
   HistoryItem,
   ModelInfo,
+  PastedKeyOutcome,
   SmartContextDetection,
   TestConnectionResult,
   TranslationEngine,
@@ -26,6 +26,8 @@ export function isTauriRuntime(): boolean {
 export const DEFAULT_SETTINGS: AppSettings = {
   selectedProvider: "auto",
   freeSourceConsent: false,
+  keyBaseUrls: {},
+  openrouterSignedIn: false,
   modelByProvider: {},
   customBaseUrl: "http://localhost:11434/v1",
   ollamaBaseUrl: "http://localhost:11434/v1",
@@ -121,26 +123,32 @@ export function toAiError(err: unknown): AiError {
   return { class: "server", detail: String(err) };
 }
 
-export async function hasApiKey(account: string): Promise<boolean> {
+/** Whether a key is stored that may be used with the provider's current address. */
+export async function hasProviderKey(provider: AIProvider): Promise<boolean> {
   if (!isTauriRuntime()) return false;
-  return invoke<boolean>("has_api_key", { account });
+  return invoke<boolean>("has_provider_key", { provider });
 }
 
-/** Resolves to false when the key could only be kept for this session. */
-export async function saveApiKey(account: string, key: string): Promise<boolean> {
-  if (!isTauriRuntime()) return true;
-  return invoke<boolean>("save_api_key", { account, key });
+export async function deleteApiKey(account: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("delete_api_key", { account });
 }
 
-export async function copyApiKey(from: string, to: string): Promise<boolean> {
-  if (!isTauriRuntime()) return true;
-  return invoke<boolean>("copy_api_key", { from, to });
+/** Gives a saved model its own copy of the provider's current key. */
+export async function copyKeyToProfile(provider: AIProvider, profileId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("copy_key_to_profile", { provider, profileId });
 }
 
-/** Stores the key under the provider it belongs to and selects it. null = provider unknown. */
-export async function acceptPastedKey(key: string, fallback: AIProvider): Promise<AcceptedKey | null> {
+/** Provider a pasted key belongs to. null = the user has to choose one. */
+export async function identifyKey(key: string, selected: AIProvider): Promise<AIProvider | null> {
   if (!isTauriRuntime()) return null;
-  return invoke<AcceptedKey | null>("accept_pasted_key", { key, fallback });
+  return invoke<AIProvider | null>("identify_key", { key, selected });
+}
+
+/** Tests the key first; saves it and selects its provider unless it is wrong or the test was cancelled. */
+export async function testPastedKey(testId: string, provider: AIProvider, key: string): Promise<PastedKeyOutcome> {
+  return invoke<PastedKeyOutcome>("test_pasted_key", { testId, provider, key });
 }
 
 export async function getCatalog(): Promise<Catalog> {
@@ -166,7 +174,7 @@ export async function cancelConnectionTest(testId: string): Promise<void> {
   await invoke("cancel_connection_test", { testId });
 }
 
-/** Opens the browser and waits for approval (5 min at most). Resolves like saveApiKey. */
+/** Opens the browser and waits for approval (5 min at most). Resolves to whether the key was stored for good. */
 export async function openRouterSignIn(): Promise<boolean> {
   return invoke<boolean>("openrouter_sign_in");
 }

@@ -139,6 +139,9 @@ pub struct SavedModelProfile {
     pub base_url: Option<String>,
     pub is_auto_free: bool,
     pub created_at: String,
+    /// The profile's own key is a copy of the OpenRouter sign-in key, so signing out deletes it.
+    #[serde(default)]
+    pub key_from_sign_in: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -244,6 +247,10 @@ pub struct AppSettings {
     pub selected_provider: AIProvider,
     /// The user agreed to send text to the keyless free source, which may store it.
     pub free_source_consent: bool,
+    /// Base URL each user-set server's key was saved for. The key is never sent elsewhere.
+    pub key_base_urls: HashMap<String, String>,
+    /// The stored OpenRouter key came from the browser sign-in, not from pasting.
+    pub openrouter_signed_in: bool,
     pub model_by_provider: HashMap<String, String>,
     pub custom_base_url: String,
     pub ollama_base_url: String,
@@ -326,6 +333,8 @@ impl Default for AppSettings {
         Self {
             selected_provider: AIProvider::Auto,
             free_source_consent: false,
+            key_base_urls: HashMap::new(),
+            openrouter_signed_in: false,
             model_by_provider: HashMap::new(),
             custom_base_url: "http://localhost:11434/v1".into(),
             ollama_base_url: "http://localhost:11434/v1".into(),

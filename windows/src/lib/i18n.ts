@@ -59,6 +59,8 @@ export function useStrings(lang: AppLanguage) {
       use: ar ? "استخدام" : "Use",
       active: ar ? "نشط" : "Active",
       add: ar ? "إضافة" : "Add",
+      pin: ar ? "تثبيت" : "Pin",
+      unpin: ar ? "إلغاء التثبيت" : "Unpin",
       settings: ar ? "الإعدادات" : "Settings",
       expandPanel: ar ? "اللوحة الكاملة" : "Full Panel",
       history: ar ? "السجل" : "History",
@@ -104,6 +106,9 @@ export function useStrings(lang: AppLanguage) {
         freeExhausted: ar
           ? "انتهى الحد المجاني حاليًا. انتظر قليلًا أو سجّل الدخول بـ OpenRouter."
           : "Free limit reached. Wait a little or sign in with OpenRouter.",
+        freeUnavailable: ar
+          ? "المصدر المجاني غير متاح الآن. سجّل الدخول بـ OpenRouter أو أضف مفتاحًا."
+          : "The free source is not available now. Sign in with OpenRouter or add a key.",
         cancelled: ar ? "تم الإلغاء." : "Cancelled.",
         signInFailed: ar ? "لم يكتمل تسجيل الدخول. حاول مرة أخرى." : "Sign-in was not completed. Try again.",
       } as Record<ErrorClass, string>,
@@ -150,6 +155,7 @@ export function useStrings(lang: AppLanguage) {
       freeLlmPreset: ar ? "إعداد FreeLLMAPI المحلي" : "Local FreeLLMAPI preset",
       refreshModels: ar ? "تحديث قائمة الموديلات" : "Refresh models",
       profileName: ar ? "اسم الموديل المحفوظ" : "Saved model name",
+      serverAddress: ar ? "عنوان الخادم" : "Server address",
       copyFailed: ar ? "تعذر النسخ" : "Copy failed",
     },
   };

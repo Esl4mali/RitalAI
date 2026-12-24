@@ -26,9 +26,10 @@ pub fn now_epoch_ms() -> u64 {
 #[cfg(target_os = "windows")]
 mod platform {
     use super::*;
+    use crate::clipboard_watch::{judge, Observation, Verdict};
     use std::os::windows::process::CommandExt;
     use std::sync::atomic::{AtomicI32, Ordering};
-    use std::sync::{mpsc, OnceLock};
+    use std::sync::{mpsc, Mutex, MutexGuard, OnceLock};
     use std::thread;
     use std::time::Duration;
     use tauri::Emitter;
@@ -43,7 +44,7 @@ mod platform {
     };
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
-        GetClipboardFormatNameW, GetClipboardSequenceNumber, OpenClipboard,
+        GetClipboardFormatNameW, GetClipboardOwner, GetClipboardSequenceNumber, OpenClipboard,
         RegisterClipboardFormatW, SetClipboardData,
     };
     use windows::Win32::System::Memory::{
@@ -61,8 +62,8 @@ mod platform {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
         KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VIRTUAL_KEY, VK_C,
-        VK_CONTROL, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL,
-        VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_V,
+        VK_CONTROL, VK_INSERT, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL,
+        VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_V, VK_X,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW,
@@ -250,6 +251,33 @@ mod platform {
         }
     }
 
+    /// Last real (not injected) key or click that can put something on the clipboard.
+    static LAST_USER_COPY_ACTION_MS: AtomicU64 = AtomicU64::new(0);
+    /// How long an app may take to answer Ctrl+C before we stop looking after the clipboard.
+    const LATE_COPY_WATCH_MS: u64 = 2_500;
+
+    /// Serializes our clipboard operations. The number counts them, so an old watcher can tell
+    /// that a newer operation took over.
+    static CLIPBOARD_OPS: Mutex<u64> = Mutex::new(0);
+
+    fn begin_clipboard_op() -> MutexGuard<'static, u64> {
+        let mut op = CLIPBOARD_OPS.lock().unwrap_or_else(|e| e.into_inner());
+        *op += 1;
+        op
+    }
+
+    fn window_pid(hwnd: HWND) -> u32 {
+        let mut pid = 0u32;
+        if !hwnd.0.is_null() {
+            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        }
+        pid
+    }
+
+    fn clipboard_owner_pid() -> u32 {
+        unsafe { GetClipboardOwner() }.map(window_pid).unwrap_or(0)
+    }
+
     fn clipboard_sequence() -> u32 {
         unsafe { GetClipboardSequenceNumber() }
     }
@@ -347,10 +375,15 @@ mod platform {
     }
 
     /// Replaces the clipboard and asks clipboard managers, history and cloud sync to skip it.
-    fn write_clipboard(items: &[(u32, Vec<u8>)]) -> bool {
+    /// With `only_if`, does nothing unless the content still has that sequence number.
+    fn write_clipboard(items: &[(u32, Vec<u8>)], only_if: Option<u32>) -> bool {
         let Some(_open) = ClipboardGuard::open() else {
             return false;
         };
+        // Checked while open: nobody else can change the content between check and write.
+        if only_if.is_some_and(|expected| clipboard_sequence() != expected) {
+            return false;
+        }
         unsafe {
             if EmptyClipboard().is_err() {
                 return false;
@@ -390,12 +423,52 @@ mod platform {
         Some((String::from_utf16_lossy(&units), clipboard_sequence()))
     }
 
+    /// Returns once the app stopped adding formats.
+    fn wait_until_settled(mut current: u32) {
+        for _ in 0..10 {
+            thread::sleep(Duration::from_millis(30));
+            let now = clipboard_sequence();
+            if now == current {
+                break;
+            }
+            current = now;
+        }
+    }
+
+    fn undo_late_copy(before: ClipboardSnapshot, start: u32, start_ms: u64, target_pid: u32, my_op: u64) {
+        let look = || {
+            judge(Observation {
+                clipboard_changed: clipboard_sequence() != start,
+                user_acted: LAST_USER_COPY_ACTION_MS.load(Ordering::Relaxed) > start_ms,
+                owned_by_target: target_pid != 0 && clipboard_owner_pid() == target_pid,
+            })
+        };
+        while now_epoch_ms().saturating_sub(start_ms) < LATE_COPY_WATCH_MS {
+            thread::sleep(Duration::from_millis(20));
+            match look() {
+                Verdict::KeepWatching => continue,
+                Verdict::LeaveAlone => return,
+                Verdict::Restore => {}
+            }
+            wait_until_settled(clipboard_sequence());
+            let op = CLIPBOARD_OPS.lock().unwrap_or_else(|e| e.into_inner());
+            let seen = clipboard_sequence();
+            if *op == my_op && look() == Verdict::Restore {
+                write_clipboard(&before.0, Some(seen));
+            }
+            return;
+        }
+    }
+
     /// Copies the selection of the focused app and puts the previous clipboard back, whatever it held.
-    /// `select` runs just before Ctrl+C. Callers must hold the app's clipboard lock.
+    /// `select` runs just before Ctrl+C.
     pub fn copy_selection_preserving_clipboard(select: impl FnOnce()) -> Option<String> {
+        let op = begin_clipboard_op();
         let before = snapshot_clipboard()?;
         select();
         let start = clipboard_sequence();
+        let start_ms = now_epoch_ms();
+        let target_pid = window_pid(unsafe { GetForegroundWindow() });
         trigger_copy_shortcut();
 
         // Wait for the app to answer, then until it stops adding formats.
@@ -408,29 +481,24 @@ mod platform {
             }
         }
         if current == start {
+            // No answer yet. Do not keep the user waiting, but clean up if it still comes.
+            let my_op = *op;
+            thread::spawn(move || undo_late_copy(before, start, start_ms, target_pid, my_op));
             return None;
         }
-        for _ in 0..10 {
-            thread::sleep(Duration::from_millis(30));
-            let now = clipboard_sequence();
-            if now == current {
-                break;
-            }
-            current = now;
-        }
+        wait_until_settled(current);
         let (text, copied) = read_clipboard_text()?;
-        if clipboard_sequence() == copied {
-            write_clipboard(&before.0);
-        }
+        write_clipboard(&before.0, Some(copied));
         Some(text.trim().to_string()).filter(|t| !t.is_empty())
     }
 
     /// Pastes `text` through the clipboard and puts the previous clipboard back afterwards.
-    /// `focus_target` brings the target window forward. Callers must hold the app's clipboard lock.
+    /// `focus_target` brings the target window forward.
     pub fn paste_text_preserving_clipboard(text: &str, focus_target: impl FnOnce()) -> Result<(), String> {
+        let _op = begin_clipboard_op();
         let before = snapshot_clipboard();
         let bytes: Vec<u8> = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
-        if !write_clipboard(&[(CF_UNICODETEXT, bytes)]) {
+        if !write_clipboard(&[(CF_UNICODETEXT, bytes)], None) {
             return Err("The clipboard is in use by another program.".into());
         }
         let ours = clipboard_sequence();
@@ -440,9 +508,7 @@ mod platform {
         // Slow apps read the clipboard well after the key press.
         thread::sleep(Duration::from_millis(450));
         if let Some(before) = before {
-            if clipboard_sequence() == ours {
-                write_clipboard(&before.0);
-            }
+            write_clipboard(&before.0, Some(ours));
         }
         Ok(())
     }
@@ -725,6 +791,10 @@ mod platform {
                 let px = info.pt.x;
                 let py = info.pt.y;
 
+                if msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN {
+                    LAST_USER_COPY_ACTION_MS.store(now_epoch_ms(), Ordering::Relaxed);
+                }
+
                 // Outside-click dismiss for radial overlay
                 if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN)
                     && state.radial_visible.load(Ordering::Relaxed)
@@ -780,6 +850,10 @@ mod platform {
             let kb = *(l_param.0 as *const KBDLLHOOKSTRUCT);
             if (kb.flags.0 & LLKHF_INJECTED.0) != 0 {
                 return CallNextHookEx(None, n_code, w_param, l_param);
+            }
+            // Ctrl+C, Ctrl+X and Ctrl+Insert, in any combination: these can be the user's own copy.
+            if [VK_C, VK_X, VK_INSERT].iter().any(|k| k.0 as u32 == kb.vkCode) {
+                LAST_USER_COPY_ACTION_MS.store(now_epoch_ms(), Ordering::Relaxed);
             }
             if let Some((tx, state)) = HOOK_CTX.get() {
                 if state.radial_visible.load(Ordering::Relaxed)

@@ -68,7 +68,10 @@ export const QuickPanelWindow: React.FC = () => {
   const settingsRef = useRef<AppSettings>(settings);
   /** Goes up on every run and on new text; late results of older runs are dropped. */
   const runSeq = useRef(0);
-  const rerunRef = useRef<(() => void) | null>(null);
+  /** Goes up when a waiting action must no longer resume: new run, changed text, closed popup. */
+  const resumeToken = useRef(0);
+  const lastArgsRef = useRef<Parameters<typeof runAction> | null>(null);
+  const rerunRef = useRef(() => {});
   const lastActionTitleRef = useRef("AI");
 
   useEffect(() => {
@@ -87,6 +90,7 @@ export const QuickPanelWindow: React.FC = () => {
     }
     setIsStreaming(false);
     runSeq.current += 1;
+    resumeToken.current += 1;
     return runSeq.current;
   };
 
@@ -118,6 +122,11 @@ export const QuickPanelWindow: React.FC = () => {
           setError(null);
         }
         setShowHistory(false);
+      }),
+      onEvent("rital://quick-hidden", () => {
+        // Also removes a waiting consent question or sign-in. A running answer goes on.
+        resumeToken.current += 1;
+        setError(null);
       }),
       onEvent<{ requestId: string; chunk: string }>("rital://ai-chunk", ({ requestId, chunk }) => {
         if (activeReqId.current === requestId) {
@@ -158,13 +167,23 @@ export const QuickPanelWindow: React.FC = () => {
     };
   }, []);
 
+  /** Captured when consent or sign-in starts; the returned function does nothing once it no longer applies. */
+  const prepareResume = () => {
+    const token = resumeToken.current;
+    const shown = error;
+    return () => {
+      if (resumeToken.current === token) rerunRef.current();
+      else setError((current) => (current === shown ? null : current));
+    };
+  };
+
   const agreeToFreeSource = async () => {
-    const seq = runSeq.current;
+    const resume = prepareResume();
     const updated = { ...settingsRef.current, freeSourceConsent: true };
-    setSettings(updated);
     try {
       await saveSettings(updated);
-      if (runSeq.current === seq) rerunRef.current?.();
+      setSettings(updated);
+      resume();
     } catch (err) {
       setError(toAiError(err));
     }
@@ -182,7 +201,7 @@ export const QuickPanelWindow: React.FC = () => {
     const effectiveEngine = engineOverride ?? settings.translationEngine;
     if (action === "translate") setActiveTargetLang(targetLang);
     const seq = beginRun();
-    rerunRef.current = () => void runAction(action, customPrompt, langOverride, engineOverride);
+    lastArgsRef.current = [action, customPrompt, langOverride, engineOverride];
     runInputRef.current = cleanInput || customPrompt || "";
     lastActionTitleRef.current = settings.customServiceTitles?.[action]?.trim() || t.actions[action];
     setError(null);
@@ -231,6 +250,11 @@ export const QuickPanelWindow: React.FC = () => {
       setIsStreaming(false);
       activeReqId.current = null;
     }
+  };
+
+  // Renewed on every render, so a resumed action reads the current text and settings.
+  rerunRef.current = () => {
+    if (lastArgsRef.current) void runAction(...lastArgsRef.current);
   };
 
   const switchEngine = async (engine: TranslationEngine) => {
@@ -394,7 +418,10 @@ export const QuickPanelWindow: React.FC = () => {
             <textarea
               dir={inputDir}
               value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
+              onChange={(e) => {
+                resumeToken.current += 1;
+                setInputText(e.target.value);
+              }}
               placeholder={t.common.inputPlaceholder}
               className="w-full h-24 rounded-xl obsidian-card p-3 text-sm bg-transparent outline-none resize-none selectable placeholder:text-[var(--text-muted)]"
             />
@@ -492,13 +519,13 @@ export const QuickPanelWindow: React.FC = () => {
               )}
 
               <div className="flex-1 min-h-[58px] max-h-[192px] overflow-y-auto pe-1">
-                {error ? (
+                {error && !outputText ? (
                   <AiNotice
                     error={error}
                     lang={settings.uiLanguage}
                     accent={`linear-gradient(135deg, ${primaryHex}, ${secondaryHex})`}
                     onAgree={agreeToFreeSource}
-                    onSignedIn={() => rerunRef.current?.()}
+                    prepareResume={prepareResume}
                   />
                 ) : isStreaming && !outputText ? (
                   <AuraShimmer lines={4} />
@@ -506,6 +533,19 @@ export const QuickPanelWindow: React.FC = () => {
                   <AutoDirText text={outputText} className="text-sm" />
                 )}
               </div>
+
+              {/* The part that arrived before the error stays above it */}
+              {error && outputText && (
+                <div className="shrink-0 max-h-[110px] overflow-y-auto">
+                  <AiNotice
+                    error={error}
+                    lang={settings.uiLanguage}
+                    accent={`linear-gradient(135deg, ${primaryHex}, ${secondaryHex})`}
+                    onAgree={agreeToFreeSource}
+                    prepareResume={prepareResume}
+                  />
+                </div>
+              )}
 
               <div className="flex items-center justify-between pt-2 border-t border-[var(--surface-border)]">
                 <div className="flex items-center gap-1.5">

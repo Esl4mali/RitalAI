@@ -89,6 +89,8 @@ export interface SavedModelProfile {
   modelId: string;
   baseUrl?: string | null;
   isAutoFree: boolean;
+  /** The profile's own key is a copy of the OpenRouter sign-in key. */
+  keyFromSignIn?: boolean;
   createdAt: string;
 }
 
@@ -177,6 +179,10 @@ export interface AppSettings {
   selectedProvider: AIProvider;
   /** The user agreed that "auto" may send text to the free source. */
   freeSourceConsent: boolean;
+  /** Base URL each user-set server's key was saved for. Maintained by Rust. */
+  keyBaseUrls: Record<string, string>;
+  /** The stored OpenRouter key came from the browser sign-in. Maintained by Rust. */
+  openrouterSignedIn: boolean;
   modelByProvider: Record<string, string>;
   customBaseUrl: string;
   ollamaBaseUrl: string;
@@ -244,6 +250,7 @@ export type ErrorClass =
   | "badRequest"
   | "blocked"
   | "freeExhausted"
+  | "freeUnavailable"
   | "cancelled"
   | "signInFailed";
 
@@ -262,8 +269,10 @@ export interface TestConnectionResult {
   error?: AiError | null;
 }
 
-export interface AcceptedKey {
-  provider: AIProvider;
+export interface PastedKeyOutcome {
+  test: TestConnectionResult;
+  saved: boolean;
+  /** False when the key could only be kept for this session. */
   persisted: boolean;
 }
 

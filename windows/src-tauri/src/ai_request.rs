@@ -168,6 +168,75 @@ pub fn base_url_for(provider: AIProvider, settings: &AppSettings) -> String {
     .to_string()
 }
 
+/// Scheme and host are case-insensitive and a trailing slash means nothing.
+fn normalized_url(url: &str) -> String {
+    let url = url.trim().trim_end_matches('/');
+    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
+    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    format!("{}://{}{path}", scheme.to_lowercase(), host.to_lowercase())
+}
+
+/// Whether the provider-level key may be sent to `base_url`: only to the server it was saved for.
+pub fn provider_key_fits(provider: AIProvider, base_url: &str, settings: &AppSettings) -> bool {
+    let saved_for = settings
+        .key_base_urls
+        .get(provider.raw_id())
+        .cloned()
+        .unwrap_or_else(|| base_url_for(provider, settings));
+    normalized_url(base_url) == normalized_url(&saved_for)
+}
+
+/// Providers whose address the user can change.
+pub fn has_user_base_url(provider: AIProvider) -> bool {
+    matches!(provider, AIProvider::Ollama | AIProvider::Custom)
+}
+
+/// Ollama anywhere, or a custom server on this PC.
+pub fn is_local_server(provider: AIProvider, base_url: &str) -> bool {
+    let after_scheme = base_url.trim().split_once("://").map_or("", |(_, r)| r);
+    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit('@').next().unwrap_or("").to_lowercase();
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host.split(':').next().unwrap_or(""),
+    };
+    let loopback = host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    provider == AIProvider::Ollama || (provider == AIProvider::Custom && loopback)
+}
+
+/// Provider a pasted key belongs to. None = the user has to choose.
+pub fn provider_for_key(key: &str, selected: AIProvider) -> Option<AIProvider> {
+    if key.trim().is_empty() {
+        return None;
+    }
+    detect_provider_from_key(key).or_else(|| {
+        (selected.requires_api_key() || selected == AIProvider::Custom).then_some(selected)
+    })
+}
+
+/// Saved OpenRouter profiles whose own key goes away with a sign-out: copies of the sign-in key.
+/// A different key the user entered for a profile stays.
+pub fn profiles_to_sign_out(
+    settings: &AppSettings,
+    signed_in_key: &str,
+    key_of: impl Fn(&str) -> String,
+) -> Vec<String> {
+    settings
+        .saved_models
+        .iter()
+        .filter(|p| p.provider == AIProvider::Openrouter)
+        .filter(|p| {
+            p.key_from_sign_in
+                || (!signed_in_key.is_empty()
+                    && key_of(&format!("profile:{}", p.id)) == signed_in_key)
+        })
+        .map(|p| p.id.clone())
+        .collect()
+}
+
 pub fn resolve_target(settings: &AppSettings, catalog: &Catalog) -> Target {
     let profile = settings
         .active_saved_model_id
@@ -192,7 +261,9 @@ pub fn resolve_target(settings: &AppSettings, catalog: &Catalog) -> Target {
     if let Some(p) = profile {
         key_accounts.push(format!("profile:{}", p.id));
     }
-    key_accounts.push(provider.raw_id().to_string());
+    if provider_key_fits(provider, &base_url, settings) {
+        key_accounts.push(provider.raw_id().to_string());
+    }
     Target {
         provider,
         model: catalog.resolve_model(provider, &requested),
@@ -200,6 +271,9 @@ pub fn resolve_target(settings: &AppSettings, catalog: &Catalog) -> Target {
         key_accounts,
     }
 }
+
+/// Default address of a FreeLLMAPI server running on this PC.
+pub const FREE_LLM_API_URL: &str = "http://localhost:3001/v1";
 
 /// Provider guessed from a pasted key. Plain `sk-` is ambiguous, so it returns None.
 pub fn detect_provider_from_key(key: &str) -> Option<AIProvider> {
@@ -337,12 +411,106 @@ mod tests {
             base_url: Some("http://localhost:3001/v1".into()),
             is_auto_free: false,
             created_at: String::new(),
+            key_from_sign_in: false,
         });
         s.active_saved_model_id = Some("p1".into());
         let t = resolve_target(&s, &cat);
         assert_eq!((t.provider, t.model.as_str()), (AIProvider::Custom, "auto"));
         assert_eq!(t.base_url, "http://localhost:3001/v1");
-        assert_eq!(t.key_accounts, ["profile:p1", "custom"]);
+        // The provider-level key was saved for another server.
+        assert_eq!(t.key_accounts, ["profile:p1"]);
+        s.key_base_urls
+            .insert("custom".into(), "HTTP://LocalHost:3001/v1/".into());
+        assert_eq!(
+            resolve_target(&s, &cat).key_accounts,
+            ["profile:p1", "custom"]
+        );
+    }
+
+    #[test]
+    fn a_custom_key_stays_with_the_server_it_was_saved_for() {
+        let mut s = AppSettings {
+            selected_provider: AIProvider::Custom,
+            custom_base_url: "https://one.example/v1".into(),
+            ..Default::default()
+        };
+        s.key_base_urls
+            .insert("custom".into(), s.custom_base_url.clone());
+        assert_eq!(resolve_target(&s, &bundled()).key_accounts, ["custom"]);
+        s.custom_base_url = "https://two.example/v1".into();
+        assert!(resolve_target(&s, &bundled()).key_accounts.is_empty());
+        assert!(!provider_key_fits(
+            AIProvider::Custom,
+            "http://one.example/v1",
+            &s
+        ));
+    }
+
+    #[test]
+    fn recognises_servers_on_this_pc() {
+        let local = |url| is_local_server(AIProvider::Custom, url);
+        assert!(local("http://localhost:3001/v1"));
+        assert!(local("http://127.0.0.9/v1"));
+        assert!(local("http://[::1]:8080/v1"));
+        assert!(!local("https://localhost.evil.com/v1"));
+        assert!(!local("https://127.0.0.1@evil.com/v1"));
+        assert!(!local("http://192.168.1.5/v1"));
+        assert!(is_local_server(
+            AIProvider::Ollama,
+            "http://192.168.1.5:11434/v1"
+        ));
+    }
+
+    #[test]
+    fn ambiguous_keys_go_to_the_selected_provider_or_ask() {
+        assert_eq!(
+            provider_for_key("sk-123", AIProvider::Deepseek),
+            Some(AIProvider::Deepseek)
+        );
+        assert_eq!(provider_for_key("sk-123", AIProvider::Auto), None);
+        assert_eq!(
+            provider_for_key("gsk_1", AIProvider::Auto),
+            Some(AIProvider::Groq)
+        );
+        assert_eq!(provider_for_key("  ", AIProvider::Openai), None);
+    }
+
+    #[test]
+    fn sign_out_removes_copies_but_keeps_a_users_own_key() {
+        let profile = |id: &str, provider, key_from_sign_in| SavedModelProfile {
+            id: id.into(),
+            name: id.into(),
+            provider,
+            model_id: String::new(),
+            base_url: None,
+            is_auto_free: false,
+            created_at: String::new(),
+            key_from_sign_in,
+        };
+        let s = AppSettings {
+            saved_models: vec![
+                profile("same", AIProvider::Openrouter, false),
+                profile("older-sign-in", AIProvider::Openrouter, true),
+                profile("own", AIProvider::Openrouter, false),
+                profile("none", AIProvider::Openrouter, false),
+                profile("groq", AIProvider::Groq, false),
+            ],
+            ..Default::default()
+        };
+        let key_of = |account: &str| {
+            match account {
+                "profile:same" | "profile:groq" => "k",
+                "profile:older-sign-in" => "old",
+                "profile:own" => "mine",
+                _ => "",
+            }
+            .to_string()
+        };
+        assert_eq!(
+            profiles_to_sign_out(&s, "k", key_of),
+            ["same", "older-sign-in"]
+        );
+        assert_eq!(profiles_to_sign_out(&s, "", key_of), ["older-sign-in"]);
     }
 
     #[test]

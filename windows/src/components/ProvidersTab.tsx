@@ -15,17 +15,18 @@ import {
 import { useStrings } from "../lib/i18n";
 import { getProviderMeta, providerName, PROVIDERS } from "../lib/providers";
 import {
-  acceptPastedKey,
   cancelConnectionTest,
-  copyApiKey,
+  copyKeyToProfile,
+  deleteApiKey,
   fetchModels,
-  hasApiKey,
+  hasProviderKey,
+  identifyKey,
   openExternalUrl,
   openRouterManualFinish,
   openRouterManualStart,
   openRouterSignOut,
-  saveApiKey,
   testConnection,
+  testPastedKey,
   toAiError,
 } from "../lib/tauri";
 import {
@@ -80,7 +81,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
   const [keyRevision, setKeyRevision] = useState(0);
   useEffect(() => {
     let live = true;
-    void Promise.all([hasApiKey(selected), hasApiKey("openrouter")])
+    void Promise.all([hasProviderKey(selected), hasProviderKey("openrouter")])
       .then(([own, router]) => {
         if (!live) return;
         setHasKey(own);
@@ -90,7 +91,8 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
     return () => {
       live = false;
     };
-  }, [selected, keyRevision]);
+    // A key belongs to one address, so changing the address can hide it.
+  }, [selected, keyRevision, settings.ollamaBaseUrl, settings.customBaseUrl]);
   const keysChanged = () => setKeyRevision((n) => n + 1);
 
   const [actionError, setActionError] = useState<AiError | null>(null);
@@ -132,14 +134,27 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
   const saveModel = (provider: AIProvider, id: string) =>
     updateSettings({ modelByProvider: { ...latestSettings().modelByProvider, [provider]: id } });
 
-  const runTest = async (provider: AIProvider) => {
+  /** With `key`, tests that pasted key before anything is saved; otherwise the stored one. */
+  const runTest = async (provider: AIProvider, key?: string) => {
     cancelTest();
     const id = crypto.randomUUID();
     testId.current = id;
     setTest({ phase: "running", provider });
     let result: TestConnectionResult;
     try {
-      result = await testConnection(id, provider);
+      if (key) {
+        const outcome = await testPastedKey(id, provider, key);
+        result = outcome.test;
+        if (testId.current === id && outcome.saved) {
+          clearDraft();
+          setSessionOnly(!outcome.persisted);
+          // The result of a user-set server is shown next to its address.
+          if (provider === "custom") setShowAdvanced(true);
+          keysChanged();
+        }
+      } else {
+        result = await testConnection(id, provider);
+      }
     } catch (err) {
       result = { success: false, resolvedModel: "", latencyMs: 0, usedDefault: false, error: toAiError(err) };
     }
@@ -147,7 +162,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
     testId.current = null;
     setTest({ phase: "done", provider, result });
     if (!result.success) return;
-    if (result.usedDefault) await saveModel(provider, result.resolvedModel);
+    if (result.usedDefault && !key) await saveModel(provider, result.resolvedModel);
     if (provider !== "auto") void refreshModels(provider).catch(() => {});
   };
 
@@ -167,35 +182,52 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
   const [showKey, setShowKey] = useState(false);
   const [needsProvider, setNeedsProvider] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  /** Provider of the draft being tested, or whose key was refused. Nothing is saved yet. */
+  const [draftProvider, setDraftProvider] = useState<AIProvider | null>(null);
+  const submittedKey = useRef("");
+  const clearDraft = () => {
+    setKeyDraft("");
+    setShowKey(false);
+    setNeedsProvider(false);
+    setDraftProvider(null);
+    submittedKey.current = "";
+  };
+  const editDraft = (value: string) => {
+    if (draftProvider) cancelTest();
+    setDraftProvider(null);
+    setNeedsProvider(false);
+    submittedKey.current = "";
+    setKeyDraft(value);
+  };
   const submitKey = async (raw: string, fallback: AIProvider) => {
     const key = raw.trim();
     if (!key) return;
+    submittedKey.current = key;
     setActionError(null);
+    setSessionOnly(false);
     try {
-      const accepted = await acceptPastedKey(key, fallback);
-      if (!accepted) {
+      const provider = await identifyKey(key, fallback);
+      if (submittedKey.current !== key) return;
+      if (!provider) {
         setNeedsProvider(true);
         setShowAdvanced(true);
         return;
       }
       setNeedsProvider(false);
-      setKeyDraft("");
-      setShowKey(false);
-      setSessionOnly(!accepted.persisted);
-      // The result of a local server's test is shown next to its address.
-      if (accepted.provider === "custom") setShowAdvanced(true);
-      keysChanged();
-      await runTest(accepted.provider);
+      setDraftProvider(provider);
+      await runTest(provider, key);
     } catch (err) {
       setActionError(toAiError(err));
     }
   };
   useEffect(() => {
     const key = keyDraft.trim();
-    if (needsProvider || key.length < MIN_KEY_LENGTH || /\s/.test(key)) return;
-    const timer = setTimeout(() => void submitKey(key, latestSettings().selectedProvider), AUTO_TEST_DELAY_MS);
+    if (key.length < MIN_KEY_LENGTH || /\s/.test(key) || key === submittedKey.current) return;
+    const timer = setTimeout(() => {
+      if (key !== submittedKey.current) void submitKey(key, latestSettings().selectedProvider);
+    }, AUTO_TEST_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [keyDraft, needsProvider]);
+  }, [keyDraft]);
 
   // OpenRouter sign-in
   const auth = useOpenRouterSignIn();
@@ -257,10 +289,11 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
       modelId,
       baseUrl: selected === "ollama" ? settings.ollamaBaseUrl : selected === "custom" ? settings.customBaseUrl : null,
       isAutoFree: false,
+      keyFromSignIn: selected === "openrouter" && latestSettings().openrouterSignedIn,
       createdAt: new Date().toISOString(),
     };
     try {
-      await copyApiKey(selected, `profile:${id}`);
+      await copyKeyToProfile(selected, id);
       await updateSettings({ savedModels: [...latestSettings().savedModels, profile], activeSavedModelId: id });
       setProfileName("");
     } catch (err) {
@@ -273,7 +306,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
       savedModels: latest.savedModels.filter((m) => m.id !== id),
       activeSavedModelId: latest.activeSavedModelId === id ? null : latest.activeSavedModelId,
     });
-    await saveApiKey(`profile:${id}`, "").catch(() => {});
+    await deleteApiKey(`profile:${id}`).catch(() => {});
   };
 
   const listedModels = useMemo(() => {
@@ -309,7 +342,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
     );
 
   /** Test button and its result, shown in the card the test belongs to. */
-  const testRow = (provider: AIProvider) => {
+  const testRow = (provider: AIProvider, run: () => void = () => void runTest(provider)) => {
     const mine = test?.provider === provider ? test : null;
     return (
       <div className="space-y-2">
@@ -322,7 +355,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
               <span className="text-xs text-[var(--text-muted)]">{t.ai.testing}</span>
             </>
           ) : (
-            <button type="button" onClick={() => runTest(provider)} className={secondary}>
+            <button type="button" onClick={run} className={secondary}>
               {t.common.testConnection}
             </button>
           )}
@@ -470,10 +503,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
             autoComplete="off"
             spellCheck={false}
             value={keyDraft}
-            onChange={(e) => {
-              setKeyDraft(e.target.value);
-              setNeedsProvider(false);
-            }}
+            onChange={(e) => editDraft(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && submitKey(keyDraft, selected)}
             placeholder={t.ai.pastePlaceholder}
             className="flex-1 bg-transparent border-0 outline-none text-xs text-[var(--text-primary)]"
@@ -487,7 +517,16 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
           </button>
         </div>
         {needsProvider && <div className="text-xs text-amber-400">{t.ai.chooseProvider}</div>}
-        {meta.requiresApiKey && selected !== "openrouter" && (
+        {draftProvider && (
+          <>
+            <div className="flex items-center gap-2 text-xs">
+              <ProviderBrandIcon provider={draftProvider} size={16} />
+              <span className="font-medium">{providerName(draftProvider, ar)}</span>
+            </div>
+            {testRow(draftProvider, () => submitKey(keyDraft, draftProvider))}
+          </>
+        )}
+        {!draftProvider && meta.requiresApiKey && selected !== "openrouter" && (
           <>
             <div className="flex items-center gap-2 text-xs">
               <ProviderBrandIcon provider={selected} size={16} />
@@ -552,7 +591,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                     type="button"
                     onClick={async () => {
                       cancelTest();
-                      await saveApiKey(selected, "").catch((err) => setActionError(toAiError(err)));
+                      await deleteApiKey(selected).catch((err) => setActionError(toAiError(err)));
                       keysChanged();
                     }}
                     className={link}
@@ -565,7 +604,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
 
             {(selected === "ollama" || selected === "custom") && (
               <div className="space-y-2">
-                <label className="text-xs font-semibold">Base URL</label>
+                <label className="text-xs font-semibold">{t.ai.serverAddress}</label>
                 <input
                   dir="ltr"
                   value={selected === "ollama" ? settings.ollamaBaseUrl : settings.customBaseUrl}

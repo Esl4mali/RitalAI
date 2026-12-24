@@ -3,6 +3,7 @@ pub mod ai_error;
 pub mod ai_request;
 pub mod auto_engine;
 pub mod catalog;
+pub mod clipboard_watch;
 pub mod extensions;
 pub mod models;
 pub mod oauth;
@@ -23,7 +24,7 @@ use settings::SettingsManager;
 use std::ops::ControlFlow;
 use std::sync::{
     atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering},
-    Arc, Mutex, OnceLock,
+    Arc, Mutex,
 };
 use tauri::{
     menu::{Menu, MenuItem},
@@ -34,11 +35,6 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_shell::ShellExt;
 use translate::TranslationCache;
 use win_system::HookSharedState;
-
-fn clipboard_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
 
 pub struct AppState {
     pub settings_mgr: SettingsManager,
@@ -112,7 +108,6 @@ fn capture_selected_text_safely(allow_clipboard: bool) -> String {
     {
         return String::new();
     }
-    let _guard = clipboard_lock().lock().unwrap_or_else(|e| e.into_inner());
     win_system::copy_selection_preserving_clipboard(|| {}).unwrap_or_default()
 }
 
@@ -165,6 +160,14 @@ fn hide_radial(app: &AppHandle) {
     }
     // The popup stops its running request: nobody is looking at the answer any more.
     let _ = app.emit("rital://radial-hidden", ());
+}
+
+fn hide_quick(app: &AppHandle) {
+    if let Some(quick) = app.get_webview_window("quick") {
+        let _ = quick.hide();
+    }
+    // An action waiting for consent or sign-in must not run behind a closed window.
+    let _ = app.emit("rital://quick-hidden", ());
 }
 
 fn register_global_hotkeys(app: &AppHandle, settings: &AppSettings) {
@@ -253,22 +256,35 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: AppSettin
     Ok(())
 }
 
-/// Stored keys never travel to the UI; it only learns whether one exists.
-#[tauri::command]
-fn has_api_key(state: State<'_, AppState>, account: String) -> bool {
-    !state.settings_mgr.get_api_key(&account).is_empty()
+/// The provider's key, but only for the server it was saved for.
+fn provider_key(state: &AppState, provider: AIProvider, base_url: &str) -> String {
+    if ai_request::provider_key_fits(provider, base_url, &state.settings_mgr.get_settings()) {
+        state.settings_mgr.get_api_key(provider.raw_id())
+    } else {
+        String::new()
+    }
 }
 
-/// Returns false when the key works for this session only because Credential Manager refused it.
+/// Stored keys never travel to the UI; it only learns whether a usable one exists.
 #[tauri::command]
-fn save_api_key(state: State<'_, AppState>, account: String, key: String) -> bool {
-    state.settings_mgr.save_api_key(&account, &key).is_ok()
+fn has_provider_key(state: State<'_, AppState>, provider: AIProvider) -> bool {
+    let base_url = ai_request::base_url_for(provider, &state.settings_mgr.get_settings());
+    !provider_key(&state, provider, &base_url).is_empty()
 }
 
 #[tauri::command]
-fn copy_api_key(state: State<'_, AppState>, from: String, to: String) -> bool {
-    let key = state.settings_mgr.get_api_key(&from);
-    key.is_empty() || state.settings_mgr.save_api_key(&to, &key).is_ok()
+fn delete_api_key(state: State<'_, AppState>, account: String) {
+    let _ = state.settings_mgr.save_api_key(&account, "");
+}
+
+/// Gives a saved model its own copy of the provider's current key.
+#[tauri::command]
+fn copy_key_to_profile(state: State<'_, AppState>, provider: AIProvider, profile_id: String) {
+    let base_url = ai_request::base_url_for(provider, &state.settings_mgr.get_settings());
+    let key = provider_key(&state, provider, &base_url);
+    if !key.is_empty() {
+        let _ = state.settings_mgr.save_api_key(&format!("profile:{profile_id}"), &key);
+    }
 }
 
 #[tauri::command]
@@ -285,50 +301,58 @@ fn apply_settings(app: &AppHandle, change: impl FnOnce(&mut AppSettings)) {
     let _ = app.emit("rital://settings-updated", settings);
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct AcceptedKey {
-    provider: AIProvider,
-    persisted: bool,
-}
-
-/// Stores a pasted key under the provider it belongs to and selects that provider.
-/// None = the provider cannot be told from the key and `fallback` cannot use one either.
-#[tauri::command]
-fn accept_pasted_key(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    key: String,
-    fallback: AIProvider,
-) -> Option<AcceptedKey> {
-    let key = key.trim();
-    if key.is_empty() {
-        return None;
-    }
-    let provider = ai_request::detect_provider_from_key(key).or_else(|| {
-        (fallback.requires_api_key() || fallback == AIProvider::Custom).then_some(fallback)
-    })?;
-    let persisted = state.settings_mgr.save_api_key(provider.raw_id(), key).is_ok();
-    let is_free_llm_api = key.starts_with("freellmapi-");
-    apply_settings(&app, |s| {
-        s.selected_provider = provider;
-        s.active_saved_model_id = None;
-        if is_free_llm_api {
-            s.custom_base_url = "http://localhost:3001/v1".into();
-            s.model_by_provider.insert(provider.raw_id().into(), "auto".into());
-        }
-    });
-    Some(AcceptedKey { provider, persisted })
-}
-
 #[tauri::command]
 async fn fetch_models(
     state: State<'_, AppState>,
     provider: AIProvider,
 ) -> Result<Vec<ModelInfo>, AiError> {
-    let key = state.settings_mgr.get_api_key(provider.raw_id());
     let base_url = ai_request::base_url_for(provider, &state.settings_mgr.get_settings());
+    let key = provider_key(&state, provider, &base_url);
     ai::fetch_models(provider, &key, &base_url).await
+}
+
+/// Runs a test that `cancel_connection_test` can stop.
+async fn run_tracked_test(
+    state: &AppState,
+    test_id: &str,
+    provider: AIProvider,
+    api_key: String,
+    model: String,
+    base_url: String,
+) -> TestConnectionResult {
+    let catalog = state.catalog.get();
+    let free_source_consent = state.settings_mgr.get_settings().free_source_consent;
+    let tested_model = model.clone();
+    let task = tokio::spawn(async move {
+        ai::test_connection(ai::TestTarget {
+            provider,
+            api_key,
+            model,
+            base_url,
+            catalog: &catalog,
+            free_source_consent,
+        })
+        .await
+    });
+    let token = state.tests.insert(test_id.to_string(), task.abort_handle());
+    let result = task.await;
+    match (state.tests.remove_if_token(test_id, token), result) {
+        (true, Ok(result)) => result,
+        // Cancelled, possibly in the same moment the answer arrived.
+        _ => TestConnectionResult {
+            success: false,
+            resolved_model: tested_model,
+            latency_ms: 0,
+            used_default: false,
+            error: Some(AiError::new(ErrorClass::Cancelled, "")),
+        },
+    }
+}
+
+fn configured_model(state: &AppState, provider: AIProvider) -> String {
+    let settings = state.settings_mgr.get_settings();
+    let requested = settings.model_by_provider.get(provider.raw_id()).cloned().unwrap_or_default();
+    state.catalog.get().resolve_model(provider, &requested)
 }
 
 /// Tests the saved key and model of `provider`.
@@ -338,34 +362,76 @@ async fn test_connection(
     test_id: String,
     provider: AIProvider,
 ) -> Result<TestConnectionResult, String> {
-    let settings = state.settings_mgr.get_settings();
-    let catalog = state.catalog.get();
-    let requested = settings.model_by_provider.get(provider.raw_id()).cloned().unwrap_or_default();
-    let model = catalog.resolve_model(provider, &requested);
-    let api_key = state.settings_mgr.get_api_key(provider.raw_id());
-    let base_url = ai_request::base_url_for(provider, &settings);
-    let tested_model = model.clone();
-    let task = tokio::spawn(async move {
-        ai::test_connection(ai::TestTarget {
-            provider,
-            api_key,
-            model,
-            base_url,
-            catalog: &catalog,
-            free_source_consent: settings.free_source_consent,
-        })
-        .await
+    let base_url = ai_request::base_url_for(provider, &state.settings_mgr.get_settings());
+    let api_key = provider_key(&state, provider, &base_url);
+    let model = configured_model(&state, provider);
+    Ok(run_tracked_test(&state, &test_id, provider, api_key, model, base_url).await)
+}
+
+/// Provider a pasted key belongs to. None = the user has to choose one.
+#[tauri::command]
+fn identify_key(key: String, selected: AIProvider) -> Option<AIProvider> {
+    ai_request::provider_for_key(&key, selected)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PastedKeyOutcome {
+    test: TestConnectionResult,
+    saved: bool,
+    /// False when Credential Manager refused the key, so it works for this session only.
+    persisted: bool,
+}
+
+/// Tests a pasted key without touching what is stored. Afterwards the key is saved and its provider
+/// selected, unless the key is wrong or the test was cancelled. So it can still be saved offline.
+#[tauri::command]
+async fn test_pasted_key(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    test_id: String,
+    provider: AIProvider,
+    key: String,
+) -> Result<PastedKeyOutcome, String> {
+    let key = key.trim().to_string();
+    let is_free_llm_api = provider == AIProvider::Custom && key.starts_with("freellmapi-");
+    let (base_url, model) = if is_free_llm_api {
+        (ai_request::FREE_LLM_API_URL.to_string(), "auto".to_string())
+    } else {
+        (
+            ai_request::base_url_for(provider, &state.settings_mgr.get_settings()),
+            configured_model(&state, provider),
+        )
+    };
+    let test =
+        run_tracked_test(&state, &test_id, provider, key.clone(), model, base_url.clone()).await;
+    let rejected = test
+        .error
+        .as_ref()
+        .is_some_and(|e| matches!(e.class, ErrorClass::BadKey | ErrorClass::Cancelled));
+    if rejected || key.is_empty() {
+        return Ok(PastedKeyOutcome { test, saved: false, persisted: false });
+    }
+    let id = provider.raw_id();
+    let persisted = state.settings_mgr.save_api_key(id, &key).is_ok();
+    apply_settings(&app, |s| {
+        s.selected_provider = provider;
+        s.active_saved_model_id = None;
+        if ai_request::has_user_base_url(provider) {
+            s.key_base_urls.insert(id.into(), base_url.clone());
+        }
+        if is_free_llm_api {
+            s.custom_base_url = base_url;
+            s.model_by_provider.insert(id.into(), "auto".into());
+        }
+        if test.used_default {
+            s.model_by_provider.insert(id.into(), test.resolved_model.clone());
+        }
+        if provider == AIProvider::Openrouter {
+            s.openrouter_signed_in = false;
+        }
     });
-    let token = state.tests.insert(test_id.clone(), task.abort_handle());
-    let result = task.await;
-    state.tests.remove_if_token(&test_id, token);
-    Ok(result.unwrap_or_else(|_| TestConnectionResult {
-        success: false,
-        resolved_model: tested_model,
-        latency_ms: 0,
-        used_default: false,
-        error: Some(AiError::new(ErrorClass::Cancelled, "")),
-    }))
+    Ok(PastedKeyOutcome { test, saved: true, persisted })
 }
 
 #[tauri::command]
@@ -388,13 +454,23 @@ fn stop_waiting_sign_in(state: &AppState) -> Arc<AtomicBool> {
     fresh
 }
 
-async fn finish_openrouter_sign_in(app: &AppHandle, code: &str, verifier: &str) -> Result<bool, AiError> {
+async fn finish_openrouter_sign_in(
+    app: &AppHandle,
+    code: &str,
+    verifier: &str,
+    cancel: &AtomicBool,
+) -> Result<bool, AiError> {
     let key = ai::exchange_openrouter_code(code, verifier).await?;
+    // Cancelled while the key was on its way: keep nothing and change nothing.
+    if cancel.load(Ordering::Relaxed) {
+        return Err(AiError::new(ErrorClass::Cancelled, ""));
+    }
     let provider = AIProvider::Openrouter;
     let persisted = app.state::<AppState>().settings_mgr.save_api_key(provider.raw_id(), &key).is_ok();
     apply_settings(app, |s| {
         s.selected_provider = provider;
         s.active_saved_model_id = None;
+        s.openrouter_signed_in = true;
     });
     Ok(persisted)
 }
@@ -418,7 +494,7 @@ async fn openrouter_sign_in(app: AppHandle, state: State<'_, AppState>) -> Resul
         return Err(AiError::new(ErrorClass::Cancelled, ""));
     }
     let code = code.ok_or_else(|| failed(String::new()))?;
-    finish_openrouter_sign_in(&app, &code, &verifier).await
+    finish_openrouter_sign_in(&app, &code, &verifier, &cancel).await
 }
 
 #[tauri::command]
@@ -444,18 +520,45 @@ async fn openrouter_sign_in_manual_finish(
 ) -> Result<bool, AiError> {
     let verifier = state.manual_verifier.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let verifier = verifier.ok_or_else(|| AiError::new(ErrorClass::SignInFailed, "Start again"))?;
-    let persisted = finish_openrouter_sign_in(&app, &code, &verifier).await?;
+    let cancel = stop_waiting_sign_in(&state);
+    let persisted = finish_openrouter_sign_in(&app, &code, &verifier, &cancel).await?;
     *state.manual_verifier.lock().unwrap_or_else(|e| e.into_inner()) = None;
     Ok(persisted)
 }
 
 #[tauri::command]
 fn openrouter_sign_out(app: AppHandle, state: State<'_, AppState>) {
-    let _ = state.settings_mgr.save_api_key(AIProvider::Openrouter.raw_id(), "");
+    let keys = &state.settings_mgr;
+    let account = AIProvider::Openrouter.raw_id();
+    let copies = ai_request::profiles_to_sign_out(
+        &keys.get_settings(),
+        &keys.get_api_key(account),
+        |a| keys.get_api_key(a),
+    );
+    for id in &copies {
+        let _ = keys.save_api_key(&format!("profile:{id}"), "");
+    }
+    let _ = keys.save_api_key(account, "");
     apply_settings(&app, |s| {
-        if s.selected_provider == AIProvider::Openrouter {
-            s.selected_provider = AIProvider::Auto;
+        s.openrouter_signed_in = false;
+        for p in s.saved_models.iter_mut().filter(|p| copies.contains(&p.id)) {
+            p.key_from_sign_in = false;
+        }
+        // Without a key nothing on OpenRouter works, except a saved model with its own key.
+        let active = s
+            .active_saved_model_id
+            .as_ref()
+            .and_then(|id| s.saved_models.iter().find(|p| p.id == *id));
+        let active_works = active.is_some_and(|p| {
+            p.provider != AIProvider::Openrouter
+                || !keys.get_api_key(&format!("profile:{}", p.id)).is_empty()
+        });
+        if !active_works {
+            let was_openrouter = active.is_some() || s.selected_provider == AIProvider::Openrouter;
             s.active_saved_model_id = None;
+            if was_openrouter {
+                s.selected_provider = AIProvider::Auto;
+            }
         }
     });
 }
@@ -502,6 +605,7 @@ async fn execute_ai(
         return Err(AiError::new(ErrorClass::MissingKey, ""));
     }
     let model = ai::resolve_local_model(target.provider, &target.model, &target.base_url, &api_key).await?;
+    let limits = ai::Limits::for_server(target.provider, &target.base_url);
     let request = AiRequest {
         provider: target.provider,
         base_url: target.base_url,
@@ -512,7 +616,7 @@ async fn execute_ai(
         fast,
         reasoning_effort: None,
     };
-    ai::stream_request(&request, ai::Limits::for_provider(target.provider), &mut on_event)
+    ai::stream_request(&request, limits, &mut on_event)
         .await
         .map_err(|e| e.with_model(&request.model))
 }
@@ -620,6 +724,10 @@ fn open_window(app: AppHandle, label: String) -> Result<(), String> {
 fn hide_window(app: AppHandle, label: String) -> Result<(), String> {
     if label == "radial" {
         hide_radial(&app);
+        return Ok(());
+    }
+    if label == "quick" {
+        hide_quick(&app);
         return Ok(());
     }
     if let Some(win) = app.get_webview_window(&label) {
@@ -826,7 +934,6 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
             && !win_system::is_foreground_terminal_app()
         {
             // Fallback on non-interactive text: triple-click, copy, then restore the clipboard
-            let _guard = clipboard_lock().lock().unwrap_or_else(|e| e.into_inner());
             captured = win_system::copy_selection_preserving_clipboard(|| {
                 win_system::send_triple_click_at(rx, ry);
                 std::thread::sleep(std::time::Duration::from_millis(60));
@@ -868,12 +975,9 @@ async fn capture_paragraph_at_cursor(app: AppHandle, x: i32, y: i32) -> Result<(
 async fn replace_selected_text(app: AppHandle, state: State<'_, AppState>, text: String) -> Result<(), String> {
     let prev_hwnd = state.hooks.prev_foreground_hwnd.load(Ordering::Relaxed);
     tokio::task::spawn_blocking(move || {
-        let _guard = clipboard_lock().lock().unwrap_or_else(|e| e.into_inner());
         win_system::paste_text_preserving_clipboard(&text, || {
             hide_radial(&app);
-            if let Some(quick) = app.get_webview_window("quick") {
-                let _ = quick.hide();
-            }
+            hide_quick(&app);
             win_system::restore_foreground_hwnd(prev_hwnd);
         })
     })
@@ -893,6 +997,8 @@ pub fn run() {
                 let label = window.label();
                 if label == "radial" {
                     hide_radial(window.app_handle());
+                } else if label == "quick" {
+                    hide_quick(window.app_handle());
                 } else {
                     let _ = window.hide();
                 }
@@ -906,6 +1012,7 @@ pub fn run() {
             let is_first_run = !config_dir.join("settings.json").exists();
             let catalog = CatalogStore::new(config_dir.clone());
             let settings_mgr = SettingsManager::new(config_dir);
+            settings_mgr.remember_key_base_urls();
             if !is_first_run {
                 let target = ai_request::resolve_target(&settings_mgr.get_settings(), &catalog.get());
                 settings_mgr.migrate_keyless_provider(&target.key_accounts);
@@ -1105,7 +1212,7 @@ pub fn run() {
                 loop {
                     let state = app_catalog.state::<AppState>();
                     let store = &state.catalog;
-                    if store.needs_refresh(std::time::SystemTime::now()) {
+                    if store.begin_refresh(std::time::SystemTime::now()) {
                         if let Some(raw) = ai::download_catalog().await {
                             if store.accept_remote(&raw) {
                                 let _ = app_catalog.emit("rital://catalog-updated", ());
@@ -1135,10 +1242,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_settings,
-            has_api_key,
-            save_api_key,
-            copy_api_key,
-            accept_pasted_key,
+            has_provider_key,
+            delete_api_key,
+            copy_key_to_profile,
+            identify_key,
+            test_pasted_key,
             get_catalog,
             fetch_models,
             test_connection,

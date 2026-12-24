@@ -91,6 +91,10 @@ export const RadialOrbitWindow: React.FC = () => {
   const lastRunRef = useRef<LastRun>({ kind: "translate" });
   /** Goes up on every run, open and dismiss; late results of older runs are dropped. */
   const runSeq = useRef(0);
+  /** Goes up when a waiting action must no longer resume: new run, changed text, closed popup. */
+  const resumeToken = useRef(0);
+  const rerunRef = useRef<() => unknown>(() => {});
+  const isPinnedRef = useRef(false);
   const showLanguageMenuRef = useRef(false);
   const showEngineMenuRef = useRef(false);
   const settingsRef = useRef<AppSettings>(settings);
@@ -101,6 +105,10 @@ export const RadialOrbitWindow: React.FC = () => {
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+
+  useEffect(() => {
+    isPinnedRef.current = isPinned;
+  }, [isPinned]);
 
   useEffect(() => {
     sourceTextRef.current = sourceText;
@@ -126,6 +134,7 @@ export const RadialOrbitWindow: React.FC = () => {
     }
     setIsStreaming(false);
     runSeq.current += 1;
+    resumeToken.current += 1;
     return runSeq.current;
   };
 
@@ -168,6 +177,8 @@ export const RadialOrbitWindow: React.FC = () => {
       }),
       onEvent("rital://radial-hidden", () => {
         beginRun();
+        // Also removes a waiting consent question or sign-in.
+        setError(null);
       }),
       onEvent<{ requestId: string; chunk: string }>("rital://ai-chunk", ({ requestId, chunk }) => {
         if (activeReqId.current === requestId) {
@@ -256,7 +267,8 @@ export const RadialOrbitWindow: React.FC = () => {
         ? text.split("\n").reduce((acc, p) => acc + Math.max(1, Math.ceil(Math.max(1, p.length) / charsPerLine)), 0)
         : 2;
       const cappedLines = Math.min(7, Math.max(1, lineCount));
-      const bodyH = error ? 196 : Math.max(62, cappedLines * 24 + 26);
+      const textH = Math.max(62, cappedLines * 24 + 26);
+      const bodyH = !error ? textH : text ? textH + 122 : 196;
       const extraDropdown = showLanguageMenu ? 256 : showEngineMenu ? 176 : 0;
       const originalH = isTranslateResult && sourceText.trim() ? 32 : 0;
       void resizeRadialWindow(resultCardWidth + 24, Math.min(600, 134 + originalH + bodyH + extraDropdown));
@@ -422,13 +434,26 @@ export const RadialOrbitWindow: React.FC = () => {
     return runSmartCard();
   };
 
+  // Renewed on every render, so a resumed action reads the current text and settings.
+  rerunRef.current = rerun;
+
+  /** Captured when consent or sign-in starts; the returned function does nothing once it no longer applies. */
+  const prepareResume = () => {
+    const token = resumeToken.current;
+    const shown = error;
+    return () => {
+      if (resumeToken.current === token) rerunRef.current();
+      else setError((current) => (current === shown ? null : current));
+    };
+  };
+
   const agreeToFreeSource = async () => {
-    const seq = runSeq.current;
+    const resume = prepareResume();
     const updated = { ...settingsRef.current, freeSourceConsent: true };
-    setSettings(updated);
     try {
       await saveSettings(updated);
-      if (runSeq.current === seq) await rerun();
+      setSettings(updated);
+      resume();
     } catch (err) {
       setError(toAiError(err));
     }
@@ -710,7 +735,7 @@ export const RadialOrbitWindow: React.FC = () => {
                     className={`w-7 h-7 rounded-lg obsidian-card flex items-center justify-center cursor-pointer ${
                       isPinned ? "text-[var(--accent-primary)]" : ""
                     }`}
-                    title={isPinned ? "Unpin" : "Pin"}
+                    title={isPinned ? t.common.unpin : t.common.pin}
                   >
                     <Pin size={12} className={isPinned ? "fill-current" : ""} />
                   </button>
@@ -768,14 +793,14 @@ export const RadialOrbitWindow: React.FC = () => {
 
               {/* Result Body — Dynamic 1 to 7 lines with smooth scroll */}
               <div className="min-h-[54px] max-h-[196px] overflow-y-auto px-2 py-1.5 rounded-xl bg-white/4 border border-[var(--surface-border)]">
-                {error ? (
+                {error && !outputText ? (
                   <AiNotice
                     error={error}
                     lang={settings.uiLanguage}
                     accent={`linear-gradient(135deg, ${primaryHex}, ${secondaryHex})`}
                     onAgree={agreeToFreeSource}
-                    onSignedIn={rerun}
-                    onWaitingChange={(waiting) => void setRadialPinned(waiting || isPinned)}
+                    prepareResume={prepareResume}
+                    onWaitingChange={(waiting) => void setRadialPinned(waiting || isPinnedRef.current)}
                   />
                 ) : isStreaming && !outputText && !dictResult ? (
                   <AuraShimmer lines={3} />
@@ -808,6 +833,20 @@ export const RadialOrbitWindow: React.FC = () => {
                   <AutoDirText text={outputText} className="text-sm" />
                 )}
               </div>
+
+              {/* The part that arrived before the error stays above it */}
+              {error && outputText && (
+                <div className="max-h-[110px] overflow-y-auto">
+                  <AiNotice
+                    error={error}
+                    lang={settings.uiLanguage}
+                    accent={`linear-gradient(135deg, ${primaryHex}, ${secondaryHex})`}
+                    onAgree={agreeToFreeSource}
+                    prepareResume={prepareResume}
+                    onWaitingChange={(waiting) => void setRadialPinned(waiting || isPinnedRef.current)}
+                  />
+                </div>
+              )}
 
               {/* Footer Actions */}
               <div className="flex items-center justify-between border-t border-[var(--surface-border)] pt-2.5">

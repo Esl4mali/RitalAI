@@ -19,6 +19,8 @@ pub enum ErrorClass {
     BadRequest,
     Blocked,
     FreeExhausted,
+    /// The keyless source refused us. There is no key, so this is never "wrong key".
+    FreeUnavailable,
     Cancelled,
     SignInFailed,
 }

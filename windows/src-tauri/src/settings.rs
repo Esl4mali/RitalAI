@@ -162,6 +162,23 @@ impl SettingsManager {
             )
     }
 
+    /// Keys saved before base URLs were recorded belong to the address configured now.
+    pub fn remember_key_base_urls(&self) {
+        let mut settings = self.get_settings();
+        let mut changed = false;
+        for provider in [AIProvider::Ollama, AIProvider::Custom] {
+            let id = provider.raw_id();
+            if !settings.key_base_urls.contains_key(id) && !self.get_api_key(id).is_empty() {
+                let url = crate::ai_request::base_url_for(provider, &settings);
+                settings.key_base_urls.insert(id.into(), url);
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = self.save_settings(settings);
+        }
+    }
+
     /// Existing users whose provider needs a key they never saved move to "Automatic (free)".
     pub fn migrate_keyless_provider(&self, accounts: &[String]) {
         let mut settings = self.get_settings();

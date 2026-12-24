@@ -44,31 +44,76 @@ impl AutoHealth {
                     .insert(key(entry), now_ms + secs * 1000);
             }
             // 401/403: the host stopped accepting keyless calls, so retrying cannot help.
-            Some(400) | Some(401) | Some(403) | Some(404) => {
+            // A 400 waits for record_success: it may be the text's fault.
+            Some(401) | Some(403) | Some(404) => {
                 self.dead.insert(key(entry));
             }
             _ => {}
         }
     }
+
+    /// Another entry accepted the same request, so the earlier 400s were not the text's fault.
+    pub fn record_success(&mut self, earlier: &[(AutoEntry, AiError)]) {
+        for (entry, err) in earlier {
+            if err.status == Some(400) {
+                self.dead.insert(key(entry));
+            }
+        }
+    }
+
+    /// Some entry is only waiting for its limit to reset.
+    pub fn is_cooling(&self, catalog: &Catalog, now_ms: u64) -> bool {
+        catalog.auto.iter().any(|e| {
+            !self.dead.contains(&key(e))
+                && self
+                    .cooling_until_ms
+                    .get(&key(e))
+                    .is_some_and(|until| now_ms < *until)
+        })
+    }
 }
 
-/// Error shown when no entry answered.
-pub fn exhausted_error(attempts: &[(AutoEntry, AiError)]) -> AiError {
+fn is_refusal(err: &AiError) -> bool {
+    matches!(err.status, Some(401) | Some(402) | Some(403))
+}
+
+/// Rewords an error of a single entry: without a key, a refusal is not about keys or credit.
+pub fn reword(err: AiError) -> AiError {
+    if is_refusal(&err) {
+        AiError {
+            class: ErrorClass::FreeUnavailable,
+            ..err
+        }
+    } else {
+        err
+    }
+}
+
+/// Error shown when no entry answered. `cooling` = an entry is waiting for its limit to reset.
+pub fn exhausted_error(attempts: &[(AutoEntry, AiError)], cooling: bool) -> AiError {
     let detail = attempts
         .iter()
         .map(|(e, err)| format!("{}: {}", e.model, err.detail))
         .collect::<Vec<_>>()
         .join("\n");
-    let offline =
-        !attempts.is_empty() && attempts.iter().all(|(_, e)| e.class == ErrorClass::Offline);
-    AiError::new(
-        if offline {
-            ErrorClass::Offline
-        } else {
-            ErrorClass::FreeExhausted
-        },
-        detail,
-    )
+    let all = |class| !attempts.is_empty() && attempts.iter().all(|(_, e)| e.class == class);
+    let class = if all(ErrorClass::Offline) {
+        ErrorClass::Offline
+    } else if all(ErrorClass::Timeout) {
+        ErrorClass::Timeout
+    } else if all(ErrorClass::BadRequest) {
+        ErrorClass::BadRequest
+    } else if !cooling
+        && (all(ErrorClass::ModelUnavailable) || attempts.iter().any(|(_, e)| is_refusal(e)))
+    {
+        ErrorClass::FreeUnavailable
+    } else if attempts.is_empty() && !cooling {
+        // Everything was refused earlier in this session.
+        ErrorClass::FreeUnavailable
+    } else {
+        ErrorClass::FreeExhausted
+    };
+    AiError::new(class, detail)
 }
 
 #[cfg(test)]
@@ -123,18 +168,65 @@ mod tests {
     }
 
     #[test]
-    fn final_error_tells_offline_from_exhausted() {
-        let e = catalog().auto[0].clone();
+    fn a_rejected_text_drops_an_entry_only_when_another_accepts_it() {
+        let mut h = AutoHealth::default();
+        let all = catalog().auto;
+        let rejected = classify_http(400, "too long");
+        for e in &all {
+            h.record_failure(e, &rejected, 0);
+        }
+        assert_eq!(models(&h, 0), ["a", "b", "c"]);
+        h.record_success(&[
+            (all[0].clone(), rejected),
+            (all[1].clone(), classify_http(503, "")),
+        ]);
+        assert_eq!(models(&h, 0), ["b", "c"]);
+    }
+
+    #[test]
+    fn final_error_names_the_real_reason() {
+        let class = |statuses: &[AiError], cooling| {
+            let e = catalog().auto[0].clone();
+            let attempts: Vec<_> = statuses.iter().map(|s| (e.clone(), s.clone())).collect();
+            exhausted_error(&attempts, cooling).class
+        };
         let off = AiError::new(ErrorClass::Offline, "x");
-        let limited = AiError::new(ErrorClass::RateLimited, "y");
+        let slow = AiError::new(ErrorClass::Timeout, "");
+        let http = |s| classify_http(s, "");
         assert_eq!(
-            exhausted_error(&[(e.clone(), off.clone())]).class,
+            class(&[off.clone(), off.clone()], false),
             ErrorClass::Offline
         );
         assert_eq!(
-            exhausted_error(&[(e.clone(), off), (e, limited)]).class,
+            class(&[slow.clone(), slow.clone()], false),
+            ErrorClass::Timeout
+        );
+        assert_eq!(
+            class(&[http(400), http(400)], false),
+            ErrorClass::BadRequest
+        );
+        for refused in [401, 402, 403] {
+            assert_eq!(
+                class(&[http(refused), slow.clone()], false),
+                ErrorClass::FreeUnavailable
+            );
+            assert_eq!(reword(http(refused)).class, ErrorClass::FreeUnavailable);
+        }
+        assert_eq!(class(&[http(429), off], true), ErrorClass::FreeExhausted);
+        assert_eq!(
+            class(&[http(429), http(401)], true),
             ErrorClass::FreeExhausted
         );
-        assert_eq!(exhausted_error(&[]).class, ErrorClass::FreeExhausted);
+        assert_eq!(class(&[], true), ErrorClass::FreeExhausted);
+        assert_eq!(class(&[], false), ErrorClass::FreeUnavailable);
+        assert_eq!(reword(slow).class, ErrorClass::Timeout);
+    }
+
+    #[test]
+    fn cooling_ends_with_the_limit() {
+        let mut h = AutoHealth::default();
+        h.record_failure(&catalog().auto[0], &classify_http(429, ""), 0);
+        assert!(h.is_cooling(&catalog(), 59_999));
+        assert!(!h.is_cooling(&catalog(), 60_000));
     }
 }

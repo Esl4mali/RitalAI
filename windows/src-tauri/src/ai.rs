@@ -2,8 +2,8 @@
 //! callers pass a callback and forward the events to the UI themselves.
 
 use crate::ai_error::{classify_http, extract_message, AiError, ErrorClass};
-use crate::ai_request::{is_chat_model_id, AiRequest, Omit};
-use crate::auto_engine::{exhausted_error, AutoHealth};
+use crate::ai_request::{is_chat_model_id, is_local_server, AiRequest, Omit};
+use crate::auto_engine::{exhausted_error, reword, AutoHealth};
 use crate::catalog::{auto_source_base_url, Catalog, MAX_CATALOG_BYTES, REMOTE_URL};
 use crate::models::{AIProvider, ModelInfo, TestConnectionResult};
 use futures_util::StreamExt;
@@ -79,13 +79,14 @@ impl StreamRegistry {
         }
     }
 
-    pub fn remove_if_token(&self, id: &str, token: u64) {
+    /// False when the entry was already cancelled or replaced.
+    pub fn remove_if_token(&self, id: &str, token: u64) -> bool {
         let mut map = self.handles.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((cur_token, _)) = map.get(id) {
-            if *cur_token == token {
-                map.remove(id);
-            }
+        let current = map.get(id).is_some_and(|(t, _)| *t == token);
+        if current {
+            map.remove(id);
         }
+        current
     }
 }
 
@@ -96,10 +97,10 @@ pub struct Limits {
 }
 
 impl Limits {
-    pub fn for_provider(provider: AIProvider) -> Self {
-        // Ollama loads the model from disk on the first call, which can take longer than a cloud reply.
-        let first = if provider == AIProvider::Ollama {
-            90
+    pub fn for_server(provider: AIProvider, base_url: &str) -> Self {
+        // A local server loads the model from disk on the first call, which can take a while.
+        let first = if is_local_server(provider, base_url) {
+            120
         } else {
             25
         };
@@ -367,6 +368,7 @@ where
         .unwrap_or_else(|e| e.into_inner())
         .candidates(catalog, now_ms());
     let mut attempts = vec![];
+    let health = || auto_health().lock().unwrap_or_else(|e| e.into_inner());
     for entry in entries {
         let Some(base_url) = auto_source_base_url(&entry.source) else {
             continue;
@@ -392,18 +394,22 @@ where
         })
         .await;
         match result {
-            Ok(()) => return Ok(entry.model),
-            Err(e) if shown => return Err(e.with_model(&entry.model)),
+            Ok(()) => {
+                health().record_success(&attempts);
+                return Ok(entry.model);
+            }
+            Err(e) if shown => {
+                health().record_success(&attempts);
+                return Err(reword(e).with_model(&entry.model));
+            }
             Err(e) => {
-                auto_health()
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .record_failure(&entry, &e, now_ms());
+                health().record_failure(&entry, &e, now_ms());
                 attempts.push((entry, e));
             }
         }
     }
-    Err(exhausted_error(&attempts))
+    let cooling = health().is_cooling(catalog, now_ms());
+    Err(exhausted_error(&attempts, cooling))
 }
 
 pub struct TestTarget<'a> {
@@ -818,6 +824,18 @@ mod tests {
             .unwrap_err();
         assert_eq!(e.class, ErrorClass::Offline);
         assert!(!e.detail.contains("secret-key"));
+    }
+
+    #[test]
+    fn local_servers_get_time_to_load_the_model() {
+        let first = |p, url| Limits::for_server(p, url).first_token.as_secs();
+        assert_eq!(
+            first(AIProvider::Ollama, "http://192.168.1.5:11434/v1"),
+            120
+        );
+        assert_eq!(first(AIProvider::Custom, "http://localhost:3001/v1"), 120);
+        assert_eq!(first(AIProvider::Custom, "https://api.example.com/v1"), 25);
+        assert_eq!(first(AIProvider::Openai, "https://api.openai.com/v1"), 25);
     }
 
     #[tokio::test]
