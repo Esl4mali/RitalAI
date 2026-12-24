@@ -12,6 +12,7 @@ pub struct HookSharedState {
     pub radial_pinned: Arc<AtomicBool>,
     pub radial_typing: Arc<AtomicBool>,
     pub radial_hwnd: Arc<AtomicIsize>,
+    pub bubble_hwnd: Arc<AtomicIsize>,
     pub radial_shown_ms: Arc<AtomicU64>,
     pub prev_foreground_hwnd: Arc<AtomicIsize>,
 }
@@ -56,13 +57,13 @@ mod platform {
     };
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, IUIAutomation, IUIAutomationTextPattern, IUIAutomationValuePattern,
-        TextUnit_Paragraph, UIA_ButtonControlTypeId, UIA_HyperlinkControlTypeId,
+        TextUnit_Paragraph, UIA_ButtonControlTypeId, UIA_EditControlTypeId, UIA_HyperlinkControlTypeId,
         UIA_MenuItemControlTypeId, UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ValuePatternId,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
         KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VIRTUAL_KEY, VK_C,
-        VK_CONTROL, VK_INSERT, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL,
+        VK_CONTROL, VK_ESCAPE, VK_INSERT, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL,
         VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_V, VK_X,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -702,6 +703,25 @@ mod platform {
         }
     }
 
+    /// Whether the focused element takes typed text. None when UI Automation does not tell.
+    pub fn focused_is_editable() -> Option<bool> {
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let _com = ComGuard(hr.is_ok());
+            let automation: IUIAutomation =
+                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+            let elem = automation.GetFocusedElement().ok()?;
+            if let Ok(value) =
+                elem.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+            {
+                if let Ok(read_only) = value.CurrentIsReadOnly() {
+                    return Some(!read_only.as_bool());
+                }
+            }
+            (elem.CurrentControlType().ok()? == UIA_EditControlTypeId).then_some(true)
+        }
+    }
+
     pub fn capture_paragraph_at_point(x: i32, y: i32) -> Option<String> {
         unsafe {
             let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -765,6 +785,7 @@ mod platform {
 
     enum HookEvent {
         DismissRadial,
+        EscapeRadial,
         Selection { x: i32, y: i32 },
     }
 
@@ -803,10 +824,12 @@ mod platform {
                     let elapsed =
                         now_epoch_ms().saturating_sub(state.radial_shown_ms.load(Ordering::Relaxed));
                     if elapsed > 160 {
-                        let hwnd_raw = state.radial_hwnd.load(Ordering::Relaxed);
-                        let inside = get_window_rect(hwnd_raw)
-                            .map(|(l, t, r, b)| px >= l && px <= r && py >= t && py <= b)
-                            .unwrap_or(false);
+                        // The bubble handles its own click: a second one closes the popup.
+                        let inside = [&state.radial_hwnd, &state.bubble_hwnd].iter().any(|hwnd| {
+                            get_window_rect(hwnd.load(Ordering::Relaxed))
+                                .map(|(l, t, r, b)| px >= l && px <= r && py >= t && py <= b)
+                                .unwrap_or(false)
+                        });
                         if !inside {
                             let _ = tx.try_send(HookEvent::DismissRadial);
                         }
@@ -877,7 +900,10 @@ mod platform {
                             || vk == VK_RWIN.0;
                         let ctrl_held = GetAsyncKeyState(VK_CONTROL.0 as i32) < 0;
                         let is_recent_copy = vk == VK_C.0 && ctrl_held && elapsed < 650;
-                        if !is_modifier && !is_recent_copy {
+                        if vk == VK_ESCAPE.0 {
+                            // Esc steps back one stage; the popup decides when to close.
+                            let _ = tx.try_send(HookEvent::EscapeRadial);
+                        } else if !is_modifier && !is_recent_copy {
                             let _ = tx.try_send(HookEvent::DismissRadial);
                         }
                     }
@@ -895,6 +921,9 @@ mod platform {
                 match ev {
                     HookEvent::DismissRadial => {
                         let _ = app.emit("rital://native-dismiss-radial", ());
+                    }
+                    HookEvent::EscapeRadial => {
+                        let _ = app.emit("rital://popup-escape", ());
                     }
                     HookEvent::Selection { x, y } => {
                         thread::sleep(Duration::from_millis(75));
@@ -989,7 +1018,7 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 pub use platform::{
-    apply_overlay_styles, capture_paragraph_at_point, copy_selection_preserving_clipboard, get_cursor_pos, get_foreground_hwnd, get_launch_at_login,
+    apply_overlay_styles, capture_paragraph_at_point, copy_selection_preserving_clipboard, focused_is_editable, get_cursor_pos, get_foreground_hwnd, get_launch_at_login,
     get_monitor_work_area_for_point, get_window_rect, is_focus_in_embedded_terminal,
     is_foreground_terminal_app, is_left_mouse_down, is_point_in_own_process, is_point_interactive_control,
     paste_text_preserving_clipboard, probe_hover_target_at_point, read_selected_text_via_uia, restore_foreground_hwnd,
@@ -1040,6 +1069,10 @@ pub fn probe_hover_target_at_point(_x: i32, _y: i32) -> Option<String> {
 }
 #[cfg(not(target_os = "windows"))]
 pub fn capture_paragraph_at_point(_x: i32, _y: i32) -> Option<String> {
+    None
+}
+#[cfg(not(target_os = "windows"))]
+pub fn focused_is_editable() -> Option<bool> {
     None
 }
 #[cfg(not(target_os = "windows"))]

@@ -21,6 +21,12 @@
   --tile-icon: rgba(245, 247, 251, 0.92);
   --tile-label: rgba(255, 255, 255, 0.58);
   --tile-label-hover: #ffffff;
+  --popup-radius: 18px;
+  --card-radius: 12px;
+  --tile-radius: 10px;
+  --popup-space: 6px;
+  --popup-pad: 10px;
+  --popup-max-width: 430px;
 }
 
 .theme-light {
@@ -124,10 +130,37 @@ body,
   animation: aura-border-spin 3s linear infinite;
 }
 
+@keyframes popup-tile-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.96);
+  }
+}
+
+.popup-tile-in {
+  animation: popup-tile-in 0.26s cubic-bezier(0.2, 1.15, 0.3, 1) both;
+  animation-delay: calc(var(--i, 0) * 32ms);
+}
+
+.popup-surface {
+  border-radius: var(--popup-radius);
+  padding: var(--popup-pad);
+  background: var(--surface-bg);
+  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  border: 1px solid var(--surface-border);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+}
+
+.theme-light .popup-surface {
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .aura-border-glow::before,
   .aura-shimmer,
-  .edge-pulse {
+  .edge-pulse,
+  .popup-tile-in {
     animation: none !important;
   }
 }

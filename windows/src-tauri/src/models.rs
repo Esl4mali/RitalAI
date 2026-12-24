@@ -264,6 +264,8 @@ pub struct AppSettings {
     pub quick_panel_hotkey: String,
     pub radial_hotkey: String,
     pub drag_bubble_to_select_text: bool,
+    /// Off by default: a drop only opens the popup and sends nothing.
+    pub translate_on_drop: bool,
     pub auto_popup_on_text_selection: bool,
     pub appearance_mode: String,
     pub accent_theme: String,
@@ -347,6 +349,7 @@ impl Default for AppSettings {
             quick_panel_hotkey: "Ctrl+Shift+Space".into(),
             radial_hotkey: "Alt+Shift+T".into(),
             drag_bubble_to_select_text: true,
+            translate_on_drop: false,
             auto_popup_on_text_selection: true,
             appearance_mode: "dark".into(),
             accent_theme: "aura".into(),
@@ -443,8 +446,14 @@ pub struct TestConnectionResult {
 #[serde(rename_all = "camelCase")]
 pub struct OpenRadialPayload {
     pub text: String,
-    pub source_app: Option<String>,
     pub x: i32,
     pub y: i32,
     pub smart_context: Option<SmartContextDetection>,
+    /// Sent back with the measured size, so a late answer can't move a newer popup.
+    pub session: u64,
+    pub is_drop: bool,
+    pub editable: Option<bool>,
+    /// Largest logical size that fits this screen.
+    pub max_width: f64,
+    pub max_height: f64,
 }

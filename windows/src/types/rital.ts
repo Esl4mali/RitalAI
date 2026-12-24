@@ -195,6 +195,7 @@ export interface AppSettings {
   quickPanelHotkey: string;
   radialHotkey: string;
   dragBubbleToSelectText: boolean;
+  translateOnDrop: boolean;
   autoPopupOnTextSelection: boolean;
   appearanceMode: AppearanceMode;
   accentTheme: AccentTheme;
@@ -231,10 +232,14 @@ export interface UpdateCheckResult {
 
 export interface OpenRadialPayload {
   text: string;
-  sourceApp?: string;
   x: number;
   y: number;
   smartContext?: SmartContextDetection | null;
+  session: number;
+  isDrop: boolean;
+  editable?: boolean | null;
+  maxWidth: number;
+  maxHeight: number;
 }
 
 export type ErrorClass =

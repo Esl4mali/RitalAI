@@ -112,9 +112,23 @@ export const QuickPanelWindow: React.FC = () => {
         setSettings(s);
         applyThemeToDocument(s);
       }),
-      onEvent<{ text: string }>("rital://open-quick", (payload) => {
-        // New text must never sit above the previous result. The same or no text keeps it.
-        if (payload?.text && payload.text !== inputTextRef.current) {
+      onEvent<{
+        text?: string;
+        outputText?: string;
+        lastWasTranslate?: boolean;
+        targetLang?: TranslationLanguage;
+        actionTitle?: string;
+      }>("rital://open-quick", (payload) => {
+        if (payload?.outputText !== undefined) {
+          beginRun();
+          setInputText(payload.text ?? "");
+          setOutputText(payload.outputText);
+          setLastWasTranslate(Boolean(payload.lastWasTranslate));
+          if (payload.targetLang) setActiveTargetLang(payload.targetLang);
+          if (payload.actionTitle) lastActionTitleRef.current = payload.actionTitle;
+          setError(null);
+        } else if (payload?.text && payload.text !== inputTextRef.current) {
+          // New text must never sit above the previous result. The same or no text keeps it.
           beginRun();
           setInputText(payload.text);
           setOutputText("");

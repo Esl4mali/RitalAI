@@ -25,6 +25,7 @@ import {
   checkForUpdates,
   DEFAULT_SETTINGS,
   getAppVersion,
+  getHotkeyErrors,
   getLaunchAtLogin,
   getSettings,
   installUpdate,
@@ -33,6 +34,7 @@ import {
   saveSettings,
   setLaunchAtLogin,
 } from "../lib/tauri";
+import { clearPopupHabits } from "../lib/popup/storage";
 import {
   AppearanceMode,
   AppSettings,
@@ -85,6 +87,8 @@ export const SettingsWindow: React.FC = () => {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [hotkeyErrors, setHotkeyErrors] = useState<string[]>([]);
+  const [usageCleared, setUsageCleared] = useState(false);
   const [appVersion, setAppVersion] = useState("1.1.1");
 
   const t = useStrings(settings.uiLanguage);
@@ -94,6 +98,7 @@ export const SettingsWindow: React.FC = () => {
 
   useEffect(() => {
     getAppVersion().then(setAppVersion).catch(() => {});
+    getHotkeyErrors().then(setHotkeyErrors).catch(() => {});
     getSettings().then(async (s) => {
       const startup = await getLaunchAtLogin().catch(() => s.launchAtLogin);
       const merged = { ...s, launchAtLogin: startup };
@@ -112,6 +117,9 @@ export const SettingsWindow: React.FC = () => {
       }),
       onEvent<UpdateCheckResult>("rital://update-available", (res) => {
         setUpdateResult(res);
+      }),
+      onEvent<string[]>("rital://hotkey-errors", (errs) => {
+        setHotkeyErrors(Array.isArray(errs) ? errs : []);
       }),
     ];
     return () => {
@@ -260,6 +268,16 @@ export const SettingsWindow: React.FC = () => {
               </label>
 
               <label className="flex items-center justify-between text-xs cursor-pointer">
+                <span>{t.common.translateOnDropLabel}</span>
+                <input
+                  type="checkbox"
+                  checked={settings.translateOnDrop}
+                  onChange={(e) => updateSettings({ translateOnDrop: e.target.checked })}
+                  className="accent-cyan-400 w-4 h-4"
+                />
+              </label>
+
+              <label className="flex items-center justify-between text-xs cursor-pointer">
                 <span>{settings.uiLanguage === "ar" ? "إظهار الأيقونة العائمة الجانبية" : "Show Floating Edge Bubble"}</span>
                 <input
                   type="checkbox"
@@ -321,6 +339,14 @@ export const SettingsWindow: React.FC = () => {
                   </select>
                 </div>
               </div>
+              {hotkeyErrors.length > 0 && (
+                <div className="rounded-lg px-2.5 py-1.5 bg-amber-500/12 border border-amber-500/30 text-[11px] text-amber-300 space-y-0.5">
+                  <div>{t.common.hotkeyConflict}</div>
+                  {hotkeyErrors.map((err, i) => (
+                    <div key={i} dir="ltr" className="font-mono break-words">{err}</div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="obsidian-card p-4 rounded-2xl space-y-2.5">
@@ -644,6 +670,20 @@ export const SettingsWindow: React.FC = () => {
                   </div>
                 );
               })}
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--surface-border)]">
+                <span className="text-[11px] text-[var(--text-muted)]">{t.common.useCountsHint}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearPopupHabits();
+                    setUsageCleared(true);
+                    setTimeout(() => setUsageCleared(false), 1800);
+                  }}
+                  className="px-3 py-1 rounded-lg obsidian-card text-[11px] whitespace-nowrap cursor-pointer"
+                >
+                  {usageCleared ? t.common.useCountsCleared : t.common.clearUseCounts}
+                </button>
+              </div>
             </div>
 
             <div className="obsidian-card p-4 rounded-2xl space-y-2.5">
@@ -705,35 +745,30 @@ export const SettingsWindow: React.FC = () => {
         {/* TAB 3: Appearance Studio */}
         {tab === 3 && (
           <div className="space-y-4">
-            {/* Live Interactive Preview Stage */}
+            {/* Live Preview of the unified single-row popup */}
             <div className="obsidian-card p-5 rounded-2xl relative overflow-hidden">
               <div className="text-[11px] text-[var(--text-muted)] mb-3">{t.common.livePreview}</div>
-              <div className="flex items-center justify-around gap-4 flex-wrap">
-                <div
-                  className="obsidian-surface rounded-full flex items-center justify-center shadow-xl"
-                  style={{
-                    width: Math.round(92 * settings.radialPopupScale),
-                    height: Math.round(92 * settings.radialPopupScale),
-                  }}
-                >
-                  <div
-                    className="rounded-full flex items-center justify-center text-white shadow-lg"
-                    style={{
-                      width: Math.round(44 * settings.radialPopupScale),
-                      height: Math.round(44 * settings.radialPopupScale),
-                      background: `linear-gradient(135deg, ${primaryHex}, ${secondaryHex})`,
-                    }}
-                  >
-                    <ExpressiveServiceIcon id="translate" size={18} />
-                  </div>
-                </div>
-                <div className="obsidian-surface p-3.5 rounded-2xl w-60 space-y-2">
-                  <div className="flex items-center gap-2">
-                    <RitalLogo size={20} accentColor={primaryHex} />
-                    <span className="text-xs font-bold">RitalAI — للترجمة</span>
-                  </div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">
-                    الترجمة الفورية بتصميم OLED Obsidian فاخر وسلس.
+              <div className="flex items-center justify-center">
+                <div className="popup-surface flex items-center gap-[var(--popup-space)]">
+                  {((settings.serviceOrder?.length ? settings.serviceOrder : ALL_SERVICES)
+                    .filter((a) => !(settings.disabledServices ?? []).includes(a))
+                    .slice(0, 3)
+                  ).map((act, idx) => (
+                    <div
+                      key={act}
+                      className={`inline-flex items-center gap-1.5 h-[32px] px-2.5 rounded-[var(--tile-radius)] text-[12px] font-medium border ${
+                        idx === 0
+                          ? "bg-[rgba(var(--accent-primary-rgb),0.18)] border-[rgba(var(--accent-primary-rgb),0.45)]"
+                          : "bg-[var(--tile-bg)] border-[var(--tile-border)]"
+                      }`}
+                    >
+                      <ExpressiveServiceIcon id={act} size={13} />
+                      <span>{settings.customServiceTitles?.[act]?.trim() || t.actions[act]}</span>
+                    </div>
+                  ))}
+                  <div className="inline-flex items-center gap-1 h-[32px] px-2.5 rounded-[var(--tile-radius)] text-[12px] text-[var(--text-secondary)]">
+                    <span>⋯</span>
+                    <span>{t.actions.more}</span>
                   </div>
                 </div>
               </div>
@@ -832,24 +867,8 @@ export const SettingsWindow: React.FC = () => {
                 </div>
               </div>
 
-              {/* Radial Scale + Bubble Controls */}
+              {/* Bubble Controls */}
               <div className="space-y-3 pt-2 border-t border-[var(--surface-border)]">
-                <div className="space-y-1">
-                  <div className="flex justify-between text-xs">
-                    <span>{t.common.radialScaleLabel}</span>
-                    <span style={{ color: primaryHex }}>{Math.round(settings.radialPopupScale * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.75}
-                    max={1.35}
-                    step={0.05}
-                    value={settings.radialPopupScale}
-                    onChange={(e) => updateSettings({ radialPopupScale: Number(e.target.value) })}
-                    className="w-full accent-cyan-400"
-                  />
-                </div>
-
                 <div className="flex items-center justify-between text-xs">
                   <span>{t.common.bubbleEdgeLabel}</span>
                   <div className="flex gap-1.5">

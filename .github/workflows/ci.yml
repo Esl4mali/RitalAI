@@ -46,6 +46,7 @@ jobs:
         working-directory: windows
         run: |
           npm ci
+          npm test
           npm run build
       - name: Run Rust unit tests & cargo check
         working-directory: windows/src-tauri

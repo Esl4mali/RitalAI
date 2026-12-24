@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen, UnlistenFn } from "@tauri-apps/api/event";
-import { writeText as tauriWriteClipboard } from "@tauri-apps/plugin-clipboard-manager";
+import {
+  readText as tauriReadClipboard,
+  writeText as tauriWriteClipboard,
+} from "@tauri-apps/plugin-clipboard-manager";
 import { open as shellOpen } from "@tauri-apps/plugin-shell";
 import {
   AiError,
@@ -40,6 +43,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   quickPanelHotkey: "Ctrl+Shift+Space",
   radialHotkey: "Alt+Shift+T",
   dragBubbleToSelectText: true,
+  translateOnDrop: false,
   autoPopupOnTextSelection: true,
   appearanceMode: "dark",
   accentTheme: "aura",
@@ -281,6 +285,13 @@ export async function replaceSelectedText(text: string): Promise<void> {
   await invoke("replace_selected_text", { text });
 }
 
+export async function readFromClipboard(): Promise<string> {
+  if (isTauriRuntime()) {
+    return (await tauriReadClipboard()) ?? "";
+  }
+  return (await navigator.clipboard?.readText()) ?? "";
+}
+
 export async function copyToClipboard(text: string): Promise<void> {
   if (!text) return;
   if (isTauriRuntime()) {
@@ -345,9 +356,27 @@ export async function setRadialTyping(typing: boolean): Promise<void> {
   await invoke("set_radial_typing", { typing });
 }
 
-export async function resizeRadialWindow(width: number, height: number): Promise<void> {
+export async function popupLayout(session: number, width: number, height: number): Promise<void> {
   if (!isTauriRuntime()) return;
-  await invoke("resize_radial_window", { width, height });
+  await invoke("popup_layout", { session, width, height });
+}
+
+export interface ExpandPopupPayload {
+  text: string;
+  outputText?: string;
+  lastWasTranslate?: boolean;
+  targetLang?: TranslationLanguage;
+  actionTitle?: string;
+}
+
+export async function expandPopup(payload: ExpandPopupPayload): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("expand_popup", { payload });
+}
+
+export async function getHotkeyErrors(): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<string[]>("get_hotkey_errors");
 }
 
 export async function getAppVersion(): Promise<string> {

@@ -3,7 +3,7 @@ import ReactDOM from "react-dom/client";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import "./index.css";
 import { FloatingBubbleWindow } from "./windows/FloatingBubbleWindow";
-import { RadialOrbitWindow } from "./windows/RadialOrbitWindow";
+import { PopupWindow } from "./windows/PopupWindow";
 import { QuickPanelWindow } from "./windows/QuickPanelWindow";
 import { SettingsWindow } from "./windows/SettingsWindow";
 import { isTauriRuntime } from "./lib/tauri";
@@ -30,7 +30,7 @@ function renderRoot() {
       element = <FloatingBubbleWindow />;
       break;
     case "radial":
-      element = <RadialOrbitWindow />;
+      element = <PopupWindow />;
       break;
     case "quick":
       element = <QuickPanelWindow />;

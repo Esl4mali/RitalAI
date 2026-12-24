@@ -7,6 +7,7 @@ pub mod clipboard_watch;
 pub mod extensions;
 pub mod models;
 pub mod oauth;
+mod popup;
 pub mod settings;
 pub mod translate;
 pub mod update;
@@ -29,7 +30,7 @@ use std::sync::{
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Listener, LogicalSize, Manager, PhysicalPosition, State, WindowEvent,
+    AppHandle, Emitter, Listener, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_shell::ShellExt;
@@ -48,6 +49,17 @@ pub struct AppState {
     /// PKCE verifier of the paste-a-code sign-in. Memory only, never logged.
     pub manual_verifier: Mutex<Option<String>>,
     pub hooks: HookSharedState,
+    popup: Mutex<PopupSession>,
+    /// Shortcuts that could not be registered, shown in settings.
+    hotkey_errors: Mutex<Vec<String>>,
+}
+
+/// The popup being shown. `generation` goes up on every open and hide, so late work is dropped.
+#[derive(Default)]
+struct PopupSession {
+    generation: u64,
+    shown: bool,
+    anchor: Option<popup::Anchor>,
 }
 
 fn work_area_for_point(x: i32, y: i32) -> (i32, i32, i32, i32) {
@@ -68,14 +80,46 @@ fn primary_monitor_bounds(app: &AppHandle) -> (i32, i32, i32, i32) {
     (0, 0, 1920, 1080)
 }
 
-fn position_bubble_at_edge(app: &AppHandle, edge: &str, vertical_ratio: f64, visible: bool) {
+/// Scale factor of the monitor that holds the point.
+fn scale_at(app: &AppHandle, x: i32, y: i32) -> f64 {
+    app.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .find(|m| {
+            let (p, s) = (m.position(), m.size());
+            x >= p.x && x < p.x + s.width as i32 && y >= p.y && y < p.y + s.height as i32
+        })
+        .map(|m| m.scale_factor())
+        .unwrap_or(1.0)
+}
+
+fn window_rect(app: &AppHandle, label: &str) -> Option<popup::Rect> {
+    let window = app.get_webview_window(label)?;
+    let pos = window.outer_position().ok()?;
+    let size = window.outer_size().ok()?;
+    Some(popup::Rect {
+        x: pos.x,
+        y: pos.y,
+        w: size.width as i32,
+        h: size.height as i32,
+    })
+}
+
+/// `on_screen` picks the monitor to dock on; without it the bubble stays on the one it is on.
+fn position_bubble_at_edge(
+    app: &AppHandle,
+    edge: &str,
+    vertical_ratio: f64,
+    visible: bool,
+    on_screen: Option<(i32, i32)>,
+) {
     let Some(bubble) = app.get_webview_window("bubble") else {
         return;
     };
-    let (mx, my, mw, mh) = if let Ok(pos) = bubble.outer_position() {
-        work_area_for_point(pos.x, pos.y)
-    } else {
-        primary_monitor_bounds(app)
+    let centre = on_screen.or_else(|| window_rect(app, "bubble").map(|r| (r.x + r.w / 2, r.y + r.h / 2)));
+    let (mx, my, mw, mh) = match centre {
+        Some((x, y)) => work_area_for_point(x, y),
+        None => primary_monitor_bounds(app),
     };
     let win_size = bubble.outer_size().unwrap_or(tauri::PhysicalSize { width: 84, height: 84 });
     let ww = win_size.width as i32;
@@ -111,55 +155,152 @@ fn capture_selected_text_safely(allow_clipboard: bool) -> String {
     win_system::copy_selection_preserving_clipboard(|| {}).unwrap_or_default()
 }
 
-fn show_radial_at(app: &AppHandle, text: String, x: i32, y: i32) {
+/// Where a popup was asked from.
+#[derive(Clone, Copy, PartialEq)]
+enum Origin {
+    Bubble,
+    Cursor(i32, i32),
+    Drop(i32, i32),
+}
+
+/// Opens the one popup. The window stays hidden until the page reports its measured size.
+/// `editable` says whether Replace can work: None when Windows does not tell.
+fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bool>) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let is_drop = matches!(origin, Origin::Drop(..));
+    // A shortcut with nothing selected must not wipe what the open popup holds.
+    if text.trim().is_empty() && !is_drop && state.hooks.radial_visible.load(Ordering::Relaxed) {
+        return;
+    }
     let fg = win_system::get_foreground_hwnd();
+    if fg != 0 {
+        state.hooks.prev_foreground_hwnd.store(fg, Ordering::Relaxed);
+    }
+
+    let settings = state.settings_mgr.get_settings();
+    let bubble = window_rect(app, "bubble").filter(|_| origin == Origin::Bubble);
+    let (x, y) = match origin {
+        Origin::Cursor(x, y) | Origin::Drop(x, y) => (x, y),
+        Origin::Bubble => bubble
+            .map(|r| (r.x + r.w / 2, r.y + r.h / 2))
+            .or_else(win_system::get_cursor_pos)
+            .unwrap_or((600, 380)),
+    };
     let (mx, my, mw, mh) = work_area_for_point(x, y);
+    let work = popup::Rect { x: mx, y: my, w: mw, h: mh };
+    let scale = scale_at(app, x, y);
+    let anchor = match bubble {
+        Some(rect) => popup::beside_bubble(rect, work, scale),
+        None => popup::beside_cursor(x, y, work, scale, settings.ui_language == "ar"),
+    };
+
+    hide_radial(app);
+    let generation = {
+        let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
+        session.generation += 1;
+        session.shown = false;
+        session.anchor = Some(anchor);
+        session.generation
+    };
+    let (max_width, max_height) = popup::max_size(&anchor);
     let smart_context = extensions::detect_smart_context(&text);
-    if let Some(radial) = app.get_webview_window("radial") {
-        let sz = radial.outer_size().unwrap_or(tauri::PhysicalSize { width: 260, height: 270 });
-        let rw = sz.width as i32;
-        let rh = sz.height as i32;
-        let clamped_x = (x - rw / 2).clamp(mx + 12, (mx + mw - rw - 12).max(mx + 12));
-        let clamped_y = (y - rh / 2).clamp(my + 12, (my + mh - rh - 12).max(my + 12));
-        let _ = radial.set_position(PhysicalPosition::new(clamped_x, clamped_y));
-        let _ = radial.show();
-        if let Some(state) = app.try_state::<AppState>() {
-            if fg != 0 {
-                state.hooks.prev_foreground_hwnd.store(fg, Ordering::Relaxed);
-            }
-            state.hooks.radial_visible.store(true, Ordering::Relaxed);
-            state.hooks.radial_pinned.store(false, Ordering::Relaxed);
-            state.hooks.radial_typing.store(false, Ordering::Relaxed);
-            state
-                .hooks
-                .radial_shown_ms
-                .store(win_system::now_epoch_ms(), Ordering::Relaxed);
+    let _ = app.emit_to(
+        "radial",
+        "rital://open-radial",
+        OpenRadialPayload {
+            text,
+            x,
+            y,
+            smart_context,
+            session: generation,
+            is_drop,
+            editable,
+            max_width,
+            max_height,
+        },
+    );
+
+    // A page that never answers still gets a visible window.
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        let shown = app
+            .try_state::<AppState>()
+            .map(|s| s.popup.lock().unwrap_or_else(|e| e.into_inner()).shown)
+            .unwrap_or(true);
+        if !shown {
+            layout_popup(&app, generation, 360.0, 80.0);
         }
-        let _ = radial.emit(
-            "rital://open-radial",
-            OpenRadialPayload {
-                text,
-                source_app: None,
-                x,
-                y,
-                smart_context,
-            },
-        );
+    });
+}
+
+/// Sizes and places the popup from its measured content, then shows it if it is new.
+fn layout_popup(app: &AppHandle, generation: u64, width: f64, height: f64) {
+    let (Some(state), Some(radial)) = (app.try_state::<AppState>(), app.get_webview_window("radial")) else {
+        return;
+    };
+    let (anchor, first) = {
+        let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(anchor) = session.anchor.filter(|_| session.generation == generation) else {
+            return;
+        };
+        let first = !session.shown;
+        session.shown = true;
+        (anchor, first)
+    };
+    let rect = popup::place(&anchor, width, height);
+    let position = PhysicalPosition::new(rect.x, rect.y);
+    // Moved first, so a change of monitor scale happens before the size is applied.
+    let _ = radial.set_position(position);
+    let _ = radial.set_size(PhysicalSize::new(rect.w as u32, rect.h as u32));
+    let _ = radial.set_position(position);
+    if first {
+        state.hooks.radial_pinned.store(false, Ordering::Relaxed);
+        state.hooks.radial_typing.store(false, Ordering::Relaxed);
+        state
+            .hooks
+            .radial_shown_ms
+            .store(win_system::now_epoch_ms(), Ordering::Relaxed);
+        state.hooks.radial_visible.store(true, Ordering::Relaxed);
+        let _ = radial.show();
     }
 }
 
 fn hide_radial(app: &AppHandle) {
-    if let Some(radial) = app.get_webview_window("radial") {
-        let _ = radial.hide();
-    }
-    if let Some(state) = app.try_state::<AppState>() {
-        let hwnd_raw = state.hooks.radial_hwnd.load(Ordering::Relaxed);
-        win_system::set_window_no_activate(hwnd_raw, true);
-        state.hooks.radial_visible.store(false, Ordering::Relaxed);
-        state.hooks.radial_typing.store(false, Ordering::Relaxed);
-    }
-    // The popup stops its running request: nobody is looking at the answer any more.
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let generation = {
+        let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
+        session.generation += 1;
+        session.shown = false;
+        session.anchor = None;
+        session.generation
+    };
+    let hwnd_raw = state.hooks.radial_hwnd.load(Ordering::Relaxed);
+    win_system::set_window_no_activate(hwnd_raw, true);
+    state.hooks.radial_visible.store(false, Ordering::Relaxed);
+    state.hooks.radial_typing.store(false, Ordering::Relaxed);
+    // The page stops its request and empties itself, so old content never flashes on the next open.
     let _ = app.emit("rital://radial-hidden", ());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        // One or two frames for the empty page to be painted.
+        std::thread::sleep(std::time::Duration::from_millis(32));
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        let session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
+        let still_hidden = session.generation == generation || !session.shown;
+        drop(session);
+        if still_hidden {
+            if let Some(radial) = app.get_webview_window("radial") {
+                let _ = radial.hide();
+            }
+        }
+    });
 }
 
 fn hide_quick(app: &AppHandle) {
@@ -172,53 +313,37 @@ fn hide_quick(app: &AppHandle) {
 
 fn register_global_hotkeys(app: &AppHandle, settings: &AppSettings) {
     let _ = app.global_shortcut().unregister_all();
+    let mut failed = Vec::new();
+    let mut registered = String::new();
 
-    let quick_key = settings.quick_panel_hotkey.trim().to_string();
-    if !quick_key.is_empty() {
+    for key in [&settings.quick_panel_hotkey, &settings.radial_hotkey] {
+        let key = key.trim().to_string();
+        if key.is_empty() || key == registered {
+            continue;
+        }
         let app_for_hotkey = app.clone();
-        let _ = app.global_shortcut().on_shortcut(quick_key.as_str(), move |_app, _sc, event| {
+        let result = app.global_shortcut().on_shortcut(key.as_str(), move |_app, _sc, event| {
             if event.state == ShortcutState::Pressed {
-                let fg = win_system::get_foreground_hwnd();
-                if let Some(state) = app_for_hotkey.try_state::<AppState>() {
-                    if fg != 0 {
-                        state.hooks.prev_foreground_hwnd.store(fg, Ordering::Relaxed);
-                    }
-                }
                 // Reading the selection can take a moment, so it stays off the UI thread.
-                let app_for_hotkey = app_for_hotkey.clone();
-                std::thread::spawn(move || {
-                    let selected = capture_selected_text_safely(true);
-                    if let Some(w) = app_for_hotkey.get_webview_window("quick") {
-                        if let Some((cx, cy)) = win_system::get_cursor_pos() {
-                            let (mx, my, mw, mh) = work_area_for_point(cx, cy);
-                            let sz = w.outer_size().unwrap_or(tauri::PhysicalSize { width: 520, height: 600 });
-                            let px = (cx + 14).clamp(mx + 12, (mx + mw - sz.width as i32 - 12).max(mx + 12));
-                            let py = (cy - 40).clamp(my + 12, (my + mh - sz.height as i32 - 12).max(my + 12));
-                            let _ = w.set_position(PhysicalPosition::new(px, py));
-                        }
-                        let _ = w.show();
-                        let _ = w.set_focus();
-                        let _ = w.emit("rital://open-quick", serde_json::json!({ "text": selected }));
-                    }
-                });
-            }
-        });
-    }
-
-    let radial_key = settings.radial_hotkey.trim().to_string();
-    if !radial_key.is_empty() && radial_key != quick_key {
-        let app_for_radial = app.clone();
-        let _ = app.global_shortcut().on_shortcut(radial_key.as_str(), move |_app, _sc, event| {
-            if event.state == ShortcutState::Pressed {
-                let app_for_radial = app_for_radial.clone();
+                let app = app_for_hotkey.clone();
                 std::thread::spawn(move || {
                     let text = capture_selected_text_safely(true);
-                    let (cx, cy) = win_system::get_cursor_pos().unwrap_or((600, 380));
-                    show_radial_at(&app_for_radial, text, cx, cy);
+                    let editable = win_system::focused_is_editable();
+                    let (x, y) = win_system::get_cursor_pos().unwrap_or((600, 380));
+                    show_popup(&app, text, Origin::Cursor(x, y), editable);
                 });
             }
         });
+        match result {
+            Ok(()) => registered = key,
+            Err(err) => failed.push(format!("{key}: {err}")),
+        }
     }
+
+    if let Some(state) = app.try_state::<AppState>() {
+        *state.hotkey_errors.lock().unwrap_or_else(|e| e.into_inner()) = failed.clone();
+    }
+    let _ = app.emit("rital://hotkey-errors", failed);
 }
 
 #[tauri::command]
@@ -244,6 +369,7 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: AppSettin
             &settings.bubble_edge,
             settings.bubble_vertical_ratio,
             settings.show_floating_bubble,
+            None,
         );
     }
 
@@ -780,24 +906,39 @@ fn set_radial_typing(app: AppHandle, state: State<'_, AppState>, typing: bool) {
 }
 
 #[tauri::command]
-fn resize_radial_window(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
-    if let Some(radial) = app.get_webview_window("radial") {
-        let w = width.clamp(160.0, 640.0);
-        let h = height.clamp(140.0, 620.0);
-        let _ = radial.set_size(LogicalSize::new(w, h));
-        // Re-clamp window position inside active monitor work area so expanding menus never clip off-screen!
-        if let (Ok(pos), Ok(sz)) = (radial.outer_position(), radial.outer_size()) {
-            let (mx, my, mw, mh) = work_area_for_point(pos.x, pos.y);
-            let rw = sz.width as i32;
-            let rh = sz.height as i32;
-            let cx = pos.x.clamp(mx + 8, (mx + mw - rw - 8).max(mx + 8));
-            let cy = pos.y.clamp(my + 8, (my + mh - rh - 8).max(my + 8));
-            if cx != pos.x || cy != pos.y {
-                let _ = radial.set_position(PhysicalPosition::new(cx, cy));
-            }
-        }
-    }
-    Ok(())
+fn popup_layout(app: AppHandle, session: u64, width: f64, height: f64) {
+    layout_popup(&app, session, width, height);
+}
+
+#[tauri::command]
+fn get_hotkey_errors(state: State<'_, AppState>) -> Vec<String> {
+    state.hotkey_errors.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Puts the full panel beside the point, inside that screen.
+fn open_quick_near(app: &AppHandle, x: i32, y: i32, payload: serde_json::Value) {
+    let Some(quick) = app.get_webview_window("quick") else {
+        return;
+    };
+    let (mx, my, mw, mh) = work_area_for_point(x, y);
+    let size = quick.outer_size().unwrap_or(PhysicalSize { width: 520, height: 600 });
+    let px = (x - size.width as i32 / 2).clamp(mx + 12, (mx + mw - size.width as i32 - 12).max(mx + 12));
+    let py = (y - 40).clamp(my + 12, (my + mh - size.height as i32 - 12).max(my + 12));
+    let _ = quick.set_position(PhysicalPosition::new(px, py));
+    let _ = quick.show();
+    let _ = quick.set_focus();
+    let _ = quick.emit("rital://open-quick", payload);
+}
+
+/// "Expand": the full panel takes over the popup's text and result.
+#[tauri::command]
+fn expand_popup(app: AppHandle, payload: serde_json::Value) {
+    let (x, y) = window_rect(&app, "radial")
+        .map(|r| (r.x + r.w / 2, r.y))
+        .or_else(win_system::get_cursor_pos)
+        .unwrap_or((600, 380));
+    hide_radial(&app);
+    open_quick_near(&app, x, y, payload);
 }
 
 #[tauri::command]
@@ -835,6 +976,9 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
                     if let Some(state) = app_clone.try_state::<AppState>() {
                         state.hooks.bubble_dragging.store(true, Ordering::Relaxed);
                     }
+                    hide_radial(&app_clone);
+                    // Click-through while dragged, so the preview can look at the very point a drop will use.
+                    let _ = bubble.set_ignore_cursor_events(true);
                     let _ = bubble.emit(
                         "rital://bubble-drag-state",
                         serde_json::json!({ "dragging": true, "targeting": drag_to_select, "hasTarget": false }),
@@ -846,7 +990,7 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
                         let now_ms = win_system::now_epoch_ms();
                         if now_ms.saturating_sub(last_probe_ms) >= 120 {
                             last_probe_ms = now_ms;
-                            let preview = win_system::probe_hover_target_at_point(cx + half_w + 6, cy);
+                            let preview = win_system::probe_hover_target_at_point(cx, cy);
                             let has_target = preview.is_some();
                             if has_target != last_has_target {
                                 last_has_target = has_target;
@@ -867,6 +1011,9 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
             std::thread::sleep(std::time::Duration::from_millis(8));
         }
 
+        if dragged {
+            let _ = bubble.set_ignore_cursor_events(false);
+        }
         if let Some(state) = app_clone.try_state::<AppState>() {
             state.hooks.bubble_dragging.store(false, Ordering::Relaxed);
         }
@@ -879,31 +1026,18 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
         let (mx, my, mw, mh) = work_area_for_point(rx, ry);
 
         if !dragged {
-            // Single click -> open Quick Panel beside the bubble
-            let fg = win_system::get_foreground_hwnd();
-            if let Some(state) = app_clone.try_state::<AppState>() {
-                if fg != 0 {
-                    state.hooks.prev_foreground_hwnd.store(fg, Ordering::Relaxed);
-                }
+            // A click opens the popup beside the bubble; a second click closes it.
+            let open = app_clone
+                .try_state::<AppState>()
+                .map(|s| s.hooks.radial_visible.load(Ordering::Relaxed))
+                .unwrap_or(false);
+            if open {
+                hide_radial(&app_clone);
+                return;
             }
             let selected = capture_selected_text_safely(true);
-            if let Some(quick) = app_clone.get_webview_window("quick") {
-                let s = app_clone
-                    .try_state::<AppState>()
-                    .map(|st| st.settings_mgr.get_settings())
-                    .unwrap_or_default();
-                let qsz = quick.outer_size().unwrap_or(tauri::PhysicalSize { width: 520, height: 600 });
-                let qx = if s.bubble_edge == "left" {
-                    mx + 88
-                } else {
-                    (mx + mw - qsz.width as i32 - 88).max(mx + 12)
-                };
-                let qy = (ry - (qsz.height as i32 / 2)).clamp(my + 12, (my + mh - qsz.height as i32 - 12).max(my + 12));
-                let _ = quick.set_position(PhysicalPosition::new(qx, qy));
-                let _ = quick.show();
-                let _ = quick.set_focus();
-                let _ = quick.emit("rital://open-quick", serde_json::json!({ "text": selected }));
-            }
+            let editable = win_system::focused_is_editable();
+            show_popup(&app_clone, selected, Origin::Bubble, editable);
             return;
         }
 
@@ -920,7 +1054,7 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
                 let _ = state.settings_mgr.save_settings(s.clone());
                 let _ = app_clone.emit("rital://settings-updated", s);
             }
-            position_bubble_at_edge(&app_clone, new_edge, new_ratio, true);
+            position_bubble_at_edge(&app_clone, new_edge, new_ratio, true, Some((rx, ry)));
             return;
         }
 
@@ -929,6 +1063,8 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
         std::thread::sleep(std::time::Duration::from_millis(24));
 
         let mut captured = win_system::capture_paragraph_at_point(rx, ry).unwrap_or_default();
+        // A paragraph read through UI Automation is not selected, so there is nothing to replace.
+        let mut editable = Some(false);
         if captured.trim().is_empty()
             && !win_system::is_point_interactive_control(rx, ry)
             && !win_system::is_foreground_terminal_app()
@@ -939,17 +1075,22 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
                 std::thread::sleep(std::time::Duration::from_millis(60));
             })
             .unwrap_or_default();
+            editable = win_system::focused_is_editable();
         }
 
-        // Restore bubble to docked edge
+        // Restore the bubble to its edge on the monitor it was dragged from
         if let Some(state) = app_clone.try_state::<AppState>() {
             let s = state.settings_mgr.get_settings();
-            position_bubble_at_edge(&app_clone, &s.bubble_edge, s.bubble_vertical_ratio, s.show_floating_bubble);
+            position_bubble_at_edge(
+                &app_clone,
+                &s.bubble_edge,
+                s.bubble_vertical_ratio,
+                s.show_floating_bubble,
+                Some(start),
+            );
         }
 
-        if !captured.trim().is_empty() {
-            show_radial_at(&app_clone, captured, rx, ry);
-        }
+        show_popup(&app_clone, captured, Origin::Drop(rx, ry), editable);
     });
     Ok(())
 }
@@ -966,7 +1107,8 @@ async fn capture_paragraph_at_cursor(app: AppHandle, x: i32, y: i32) -> Result<(
     .await
     .map_err(|e| e.to_string())?;
     if !text.trim().is_empty() {
-        show_radial_at(&app, text, x, y);
+        let editable = win_system::focused_is_editable();
+        show_popup(&app, text, Origin::Cursor(x, y), editable);
     }
     Ok(())
 }
@@ -1026,6 +1168,7 @@ pub fn run() {
                 radial_pinned: Arc::new(AtomicBool::new(false)),
                 radial_typing: Arc::new(AtomicBool::new(false)),
                 radial_hwnd: Arc::new(AtomicIsize::new(0)),
+                bubble_hwnd: Arc::new(AtomicIsize::new(0)),
                 radial_shown_ms: Arc::new(AtomicU64::new(0)),
                 prev_foreground_hwnd: Arc::new(AtomicIsize::new(0)),
             };
@@ -1039,6 +1182,8 @@ pub fn run() {
                 sign_in_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
                 manual_verifier: Mutex::new(None),
                 hooks: hooks.clone(),
+                popup: Mutex::new(PopupSession::default()),
+                hotkey_errors: Mutex::new(Vec::new()),
             });
 
             // Apply Win32 overlay styles & record radial HWND for outside-click detection
@@ -1050,6 +1195,8 @@ pub fn run() {
                         win_system::apply_overlay_styles(raw);
                         if label == "radial" {
                             hooks.radial_hwnd.store(raw, Ordering::Relaxed);
+                        } else {
+                            hooks.bubble_hwnd.store(raw, Ordering::Relaxed);
                         }
                     }
                 }
@@ -1061,6 +1208,7 @@ pub fn run() {
                 &initial_settings.bubble_edge,
                 initial_settings.bubble_vertical_ratio,
                 initial_settings.show_floating_bubble,
+                None,
             );
 
             // Show Settings window automatically on first launch so user sees the app
@@ -1092,7 +1240,8 @@ pub fn run() {
                     let text = capture_selected_text_safely(false);
                     let len = text.chars().count();
                     if (2..=4000).contains(&len) {
-                        show_radial_at(&app_work, text, x, y);
+                        let editable = win_system::focused_is_editable();
+                        show_popup(&app_work, text, Origin::Cursor(x, y), editable);
                     }
                 });
             });
@@ -1152,7 +1301,7 @@ pub fn run() {
                             let mut s = state.settings_mgr.get_settings();
                             s.show_floating_bubble = !s.show_floating_bubble;
                             let _ = state.settings_mgr.save_settings(s.clone());
-                            position_bubble_at_edge(app, &s.bubble_edge, s.bubble_vertical_ratio, s.show_floating_bubble);
+                            position_bubble_at_edge(app, &s.bubble_edge, s.bubble_vertical_ratio, s.show_floating_bubble, None);
                             let _ = app.emit("rital://settings-updated", s);
                         }
                     }
@@ -1271,7 +1420,9 @@ pub fn run() {
             get_app_version,
             set_radial_pinned,
             set_radial_typing,
-            resize_radial_window,
+            popup_layout,
+            expand_popup,
+            get_hotkey_errors,
             begin_bubble_drag,
             check_for_updates,
             install_update,
