@@ -380,7 +380,7 @@ export async function getHotkeyErrors(): Promise<string[]> {
 }
 
 export async function getAppVersion(): Promise<string> {
-  if (!isTauriRuntime()) return "1.1.1";
+  if (!isTauriRuntime()) return "1.2.0";
   return invoke<string>("get_app_version");
 }
 
