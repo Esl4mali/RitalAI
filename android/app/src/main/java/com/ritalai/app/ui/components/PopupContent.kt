@@ -9,15 +9,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccessibilityNew
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.ImageSearch
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,6 +68,8 @@ fun PopupContent(
     dropProblem: DropProblem,
     onReplace: (() -> Unit)?,
     onSignIn: () -> Unit,
+    onOpenFullApp: () -> Unit = {},
+    onClose: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val hasText = ui.inputText.isNotBlank()
@@ -76,22 +84,47 @@ fun PopupContent(
         if (!hasText && dropProblem != DropProblem.NONE) DropHint(dropProblem, l10n)
 
         if (popup.showsInput) {
-            PopupField(
-                value = ui.inputText,
-                onValueChange = vm::setInputText,
-                hint = if (popup.isAsking) l10n.askQuestion else l10n.inputPlaceholder,
-                l10n = l10n,
-                maxLines = 4,
-                onSend = ask.takeIf { popup.isAsking },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(inputFocus),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceXs),
+            ) {
+                PopupField(
+                    value = ui.inputText,
+                    onValueChange = vm::setInputText,
+                    hint = if (popup.isAsking) l10n.askQuestion else l10n.inputPlaceholder,
+                    l10n = l10n,
+                    maxLines = 4,
+                    onSend = ask.takeIf { popup.isAsking },
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(inputFocus),
+                )
+                HeaderIconButton(Icons.Outlined.Apps, l10n.openFullApp, onOpenFullApp)
+                HeaderIconButton(Icons.Outlined.Close, l10n.close, onClose)
+            }
             LaunchedEffect(popup.isAsking, popup.isEditing) {
                 if (popup.isAsking || popup.isEditing) inputFocus.requestFocus()
             }
         } else if (hasText) {
-            TextPreview(ui.inputText, l10n) { vm.updatePopup { it.edit() } }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceXs),
+            ) {
+                TextPreview(ui.inputText, l10n, Modifier.weight(1f)) { vm.updatePopup { it.edit() } }
+                HeaderIconButton(Icons.Outlined.Apps, l10n.openFullApp, onOpenFullApp)
+                HeaderIconButton(Icons.Outlined.Close, l10n.close, onClose)
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                HeaderIconButton(Icons.Outlined.Apps, l10n.openFullApp, onOpenFullApp)
+                HeaderIconButton(Icons.Outlined.Close, l10n.close, onClose)
+            }
         }
 
         if (!ui.pendingImageBase64.isNullOrEmpty() && popup.result == PopupResult.NONE && !ui.isLoading) {
@@ -175,13 +208,31 @@ fun PopupContent(
     }
 }
 
+@Composable
+private fun HeaderIconButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(34.dp)
+            .clip(RitalTokens.TileShape)
+            .clickable(onClickLabel = label, role = Role.Button, onClick = onClick),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = LocalRitalColors.current.textSecondary,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
 /** One line of what the actions below will work on, so nothing is ever sent unseen. */
 @Composable
-private fun TextPreview(text: String, l10n: L10n, onEdit: () -> Unit) {
+private fun TextPreview(text: String, l10n: L10n, modifier: Modifier = Modifier, onEdit: () -> Unit) {
     val line = remember(text) { text.trim().take(300).replace(Regex("\\s+"), " ") }
     Box(
         contentAlignment = Alignment.CenterStart,
-        modifier = Modifier
+        modifier = modifier
             .heightIn(min = RitalTokens.TouchTarget)
             .clip(RitalTokens.TileShape)
             .clickable(onClickLabel = l10n.edit, role = Role.Button, onClick = onEdit)

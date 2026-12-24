@@ -122,7 +122,7 @@ fn position_bubble_at_edge(
         Some((x, y)) => work_area_for_point(x, y),
         None => primary_monitor_bounds(app),
     };
-    let win_size = bubble.outer_size().unwrap_or(tauri::PhysicalSize { width: 84, height: 84 });
+    let win_size = bubble.outer_size().unwrap_or(tauri::PhysicalSize { width: 96, height: 96 });
     let ww = win_size.width as i32;
     let wh = win_size.height as i32;
     let ratio = vertical_ratio.clamp(0.08, 0.90);
@@ -197,7 +197,7 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
         None => popup::beside_cursor(x, y, work, scale, settings.ui_language == "ar"),
     };
 
-    hide_radial(app);
+    hide_radial_internal(app, false);
     let generation = {
         let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
         session.generation += 1;
@@ -205,6 +205,14 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
         session.from_bubble = origin == Origin::Bubble;
         session.anchor = Some(anchor);
         session.generation
+    };
+    let edge = if origin == Origin::Bubble {
+        Some(match anchor.x {
+            popup::EdgeX::Left(_) => "left".to_string(),
+            popup::EdgeX::Right(_) => "right".to_string(),
+        })
+    } else {
+        None
     };
     let (max_width, max_height) = popup::max_size(&anchor);
     let smart_context = extensions::detect_smart_context(&text);
@@ -221,6 +229,7 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
             editable,
             max_width,
             max_height,
+            edge,
         },
     );
 
@@ -276,6 +285,10 @@ fn layout_popup(app: &AppHandle, generation: u64, width: f64, height: f64) {
 }
 
 fn hide_radial(app: &AppHandle) {
+    hide_radial_internal(app, true);
+}
+
+fn hide_radial_internal(app: &AppHandle, animate: bool) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
@@ -288,21 +301,28 @@ fn hide_radial(app: &AppHandle) {
         session.anchor = None;
         (session.generation, was_from_bubble)
     };
-    if was_from_bubble && state.settings_mgr.get_settings().show_floating_bubble {
-        if let Some(b) = app.get_webview_window("bubble") {
-            let _ = b.show();
-        }
-    }
     let hwnd_raw = state.hooks.radial_hwnd.load(Ordering::Relaxed);
     win_system::set_window_no_activate(hwnd_raw, true);
     state.hooks.radial_visible.store(false, Ordering::Relaxed);
     state.hooks.radial_typing.store(false, Ordering::Relaxed);
+    if !animate && was_from_bubble && state.settings_mgr.get_settings().show_floating_bubble {
+        if let Some(b) = app.get_webview_window("bubble") {
+            let _ = b.show();
+        }
+    }
     // The page stops its request and empties itself, so old content never flashes on the next open.
     let _ = app.emit("rital://radial-hidden", ());
+    let wait_ms = if !animate {
+        32
+    } else if was_from_bubble {
+        140
+    } else {
+        115
+    };
     let app = app.clone();
     std::thread::spawn(move || {
-        // One or two frames for the empty page to be painted.
-        std::thread::sleep(std::time::Duration::from_millis(32));
+        // Wait for CSS fold-out animation (or one to two frames when instant).
+        std::thread::sleep(std::time::Duration::from_millis(wait_ms));
         let Some(state) = app.try_state::<AppState>() else {
             return;
         };
@@ -312,6 +332,11 @@ fn hide_radial(app: &AppHandle) {
         if still_hidden {
             if let Some(radial) = app.get_webview_window("radial") {
                 let _ = radial.hide();
+            }
+            if animate && was_from_bubble && state.settings_mgr.get_settings().show_floating_bubble {
+                if let Some(b) = app.get_webview_window("bubble") {
+                    let _ = b.show();
+                }
             }
         }
     });
@@ -951,7 +976,7 @@ fn expand_popup(app: AppHandle, payload: serde_json::Value) {
         .map(|r| (r.x + r.w / 2, r.y))
         .or_else(win_system::get_cursor_pos)
         .unwrap_or((600, 380));
-    hide_radial(&app);
+    hide_radial_internal(&app, false);
     open_quick_near(&app, x, y, payload);
 }
 
@@ -965,7 +990,7 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
         let Some(bubble) = app_clone.get_webview_window("bubble") else {
             return;
         };
-        let win_size = bubble.outer_size().unwrap_or(tauri::PhysicalSize { width: 84, height: 84 });
+        let win_size = bubble.outer_size().unwrap_or(tauri::PhysicalSize { width: 96, height: 96 });
         let half_w = win_size.width as i32 / 2;
         let half_h = win_size.height as i32 / 2;
         let mut dragged = false;
@@ -1132,7 +1157,7 @@ async fn replace_selected_text(app: AppHandle, state: State<'_, AppState>, text:
     let prev_hwnd = state.hooks.prev_foreground_hwnd.load(Ordering::Relaxed);
     tokio::task::spawn_blocking(move || {
         win_system::paste_text_preserving_clipboard(&text, || {
-            hide_radial(&app);
+            hide_radial_internal(&app, false);
             hide_quick(&app);
             win_system::restore_foreground_hwnd(prev_hwnd);
         })

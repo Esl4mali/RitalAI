@@ -337,6 +337,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateSettings { it.copy(translationEngine = engine) }
     }
 
+    fun translateCurrentOutput() {
+        val current = _ui.value
+        val text = current.outputText.trim()
+        if (text.isEmpty() || current.isLoading) return
+        val s = settings.value
+        val smartTarget = SmartLanguageOrder.targetsFor(
+            inputText = text,
+            defaultTarget = s.defaultTranslateTarget,
+            uiLanguage = s.uiLanguage,
+            recent = s.recentTranslationLanguages,
+            pinned = s.pinnedTranslationLanguages,
+        ).firstOrNull() ?: TranslationLanguage.AUTO.resolvedTarget(text)
+        _ui.update {
+            it.copy(
+                inputText = text,
+                smartContext = SmartContextDetector.detect(text, s.uiLanguage),
+                dictionaryResult = null,
+            )
+        }
+        _popup.update { it.open(PopupPanel.LANGUAGES) }
+        recordUse(SmartAction.Write(WritingAction.TRANSLATE))
+        runAction(WritingAction.TRANSLATE, languageOverride = smartTarget)
+    }
+
     private fun recordUse(action: SmartAction) =
         updateSettings { it.copy(actionUseCounts = ActionUsage.record(it.actionUseCounts, action.id)) }
 

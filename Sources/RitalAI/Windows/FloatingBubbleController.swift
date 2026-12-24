@@ -26,6 +26,7 @@ public final class FloatingBubbleController {
     private var currentHoveredTarget: HoveredTextTarget?
     private var suppressedByPopup = false
     private var suppressGeneration = 0
+    private var idleCollapseTask: Task<Void, Never>?
 
     public var onBubbleClicked: ((NSRect) -> Void)?
     public var onBubbleDroppedOnText: ((CGPoint, String?, NSRunningApplication?, HoveredTextTarget?) -> Void)?
@@ -73,11 +74,18 @@ public final class FloatingBubbleController {
                 self?.cycleDragScope(deltaY: deltaY)
             },
             onHoverChanged: { [weak self] hovering in
-                self?.viewModel.isHovering = hovering
+                guard let self, self.viewModel.isHovering != hovering else { return }
+                self.viewModel.isHovering = hovering
+                if hovering {
+                    self.idleCollapseTask?.cancel()
+                    self.viewModel.isCollapsedToEdge = false
+                } else {
+                    self.scheduleIdleCollapse()
+                }
             },
             isExpandedProvider: { [weak self] in
                 guard let self else { return false }
-                return self.viewModel.isHovering || self.viewModel.isTargetingText
+                return self.viewModel.isHovering || self.viewModel.isTargetingText || !self.viewModel.isCollapsedToEdge
             },
             edgeProvider: { [weak self] in
                 self?.settings.bubbleEdge ?? .right
@@ -99,13 +107,27 @@ public final class FloatingBubbleController {
 
         panel.contentView = container
         positionAtSavedEdge(animated: false)
+        scheduleIdleCollapse()
+    }
+
+    private func scheduleIdleCollapse() {
+        idleCollapseTask?.cancel()
+        idleCollapseTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            guard let self, !Task.isCancelled else { return }
+            if !self.viewModel.isHovering && !self.viewModel.isTargetingText && !self.suppressedByPopup {
+                self.viewModel.isCollapsedToEdge = true
+            }
+        }
     }
 
     public func restoreAfterDrop() {
         positionAtSavedEdge(animated: false)
         if settings.showFloatingBubble && !suppressedByPopup {
+            viewModel.isCollapsedToEdge = false
             panel.alphaValue = 1.0
             panel.orderFrontRegardless()
+            scheduleIdleCollapse()
         }
         panel.ignoresMouseEvents = suppressedByPopup
     }
@@ -116,10 +138,13 @@ public final class FloatingBubbleController {
         if visible {
             guard !suppressedByPopup else { return }
             positionAtSavedEdge(animated: false)
+            viewModel.isCollapsedToEdge = false
             panel.alphaValue = 1.0
             panel.ignoresMouseEvents = false
             panel.orderFrontRegardless()
+            scheduleIdleCollapse()
         } else {
+            idleCollapseTask?.cancel()
             suppressGeneration += 1
             panel.orderOut(nil)
             panel.alphaValue = 1.0
@@ -134,7 +159,9 @@ public final class FloatingBubbleController {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
         if suppressed {
+            idleCollapseTask?.cancel()
             viewModel.isHovering = false
+            viewModel.isCollapsedToEdge = false
             panel.ignoresMouseEvents = true
             if reduceMotion || !panel.isVisible {
                 panel.orderOut(nil)
@@ -154,18 +181,25 @@ public final class FloatingBubbleController {
             }
         } else if settings.showFloatingBubble {
             positionAtSavedEdge(animated: false)
+            viewModel.isCollapsedToEdge = false
             panel.ignoresMouseEvents = false
             if reduceMotion {
                 panel.alphaValue = 1.0
                 panel.orderFrontRegardless()
+                scheduleIdleCollapse()
             } else {
                 panel.alphaValue = 0
                 panel.orderFrontRegardless()
-                NSAnimationContext.runAnimationGroup { ctx in
+                NSAnimationContext.runAnimationGroup({ ctx in
                     ctx.duration = 0.16
                     ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                     panel.animator().alphaValue = 1.0
-                }
+                }, completionHandler: { [weak self] in
+                    Task { @MainActor in
+                        guard let self, self.suppressGeneration == gen, !self.suppressedByPopup else { return }
+                        self.scheduleIdleCollapse()
+                    }
+                })
             }
         }
     }
@@ -194,6 +228,8 @@ public final class FloatingBubbleController {
     }
 
     private func capturePreDragContext() {
+        idleCollapseTask?.cancel()
+        viewModel.isCollapsedToEdge = false
         let frontApp = NSWorkspace.shared.frontmostApplication
         preDragApp = (frontApp?.bundleIdentifier == Bundle.main.bundleIdentifier) ? nil : frontApp
         preDragSelection = TextSelectionService.readSelectedTextViaAccessibility()
@@ -296,6 +332,8 @@ public final class FloatingBubbleController {
     }
 
     private func moveBubble(by delta: CGSize) {
+        idleCollapseTask?.cancel()
+        viewModel.isCollapsedToEdge = false
         let mouseLoc = NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { $0.frame.contains(mouseLoc) }) ?? NSScreen.main ?? NSScreen.screens.first
         let isTargeting: Bool
@@ -361,6 +399,7 @@ public final class FloatingBubbleController {
             preDragSelection = nil
             preDragApp = nil
             snapToNearestEdge(animated: true)
+            scheduleIdleCollapse()
         }
     }
 
@@ -500,7 +539,7 @@ private final class BubbleInteractionView: NSView {
         }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -508,8 +547,25 @@ private final class BubbleInteractionView: NSView {
         self.trackingArea = area
     }
 
+    private func isInEdgeSensorZone(_ local: NSPoint) -> Bool {
+        guard abs(local.y - bounds.midY) <= 30 else { return false }
+        let edge = edgeProvider()
+        if isExpandedProvider() {
+            return (edge == .right) ? (local.x >= 14) : (local.x <= bounds.width - 14)
+        }
+        return (edge == .right) ? (local.x >= bounds.width - 24) : (local.x <= 24)
+    }
+
     override func mouseEntered(with event: NSEvent) {
-        onHoverChanged(true)
+        let local = convert(event.locationInWindow, from: nil)
+        if isInEdgeSensorZone(local) {
+            onHoverChanged(true)
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        onHoverChanged(isInEdgeSensorZone(local))
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -520,15 +576,7 @@ private final class BubbleInteractionView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        guard abs(local.y - bounds.midY) <= 26 else { return nil }
-        let edge = edgeProvider()
-        if isExpandedProvider() {
-            let inZone = (edge == .right) ? (local.x >= 20) : (local.x <= bounds.width - 20)
-            return inZone ? self : nil
-        } else {
-            let inPeek = (edge == .right) ? (local.x >= bounds.width - 28) : (local.x <= 28)
-            return inPeek ? self : nil
-        }
+        return isInEdgeSensorZone(local) ? self : nil
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -559,7 +607,7 @@ private final class BubbleInteractionView: NSView {
         } else {
             onClicked()
         }
-        if !bounds.contains(convert(event.locationInWindow, from: nil)) {
+        if !isInEdgeSensorZone(convert(event.locationInWindow, from: nil)) {
             onHoverChanged(false)
         }
     }

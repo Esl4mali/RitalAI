@@ -52,6 +52,8 @@ open class ProcessTextActivity : ComponentActivity() {
 
     /** Covered or left since it was last in front. Android delivers a new intent before resuming. */
     private var leftScreen = true
+    private var suppressedBubble = false
+    private var isClosingState by mutableStateOf(false)
 
     private var payloadState by mutableStateOf<LaunchPayload?>(null)
 
@@ -139,7 +141,7 @@ open class ProcessTextActivity : ComponentActivity() {
                     translateNow = payload.dragDropMode && vm.settings.value.translateAfterDrop,
                 )
             }
-            BackHandler { if (!vm.popupBack()) finish() }
+            BackHandler { if (!vm.popupBack()) requestClose() }
 
             RitalTheme(settings = settings) {
                 // Drawing earlier would flash the default language and an empty row.
@@ -147,6 +149,7 @@ open class ProcessTextActivity : ComponentActivity() {
                     RitalPopupHost(
                         anchor = payload.anchor,
                         isFullScreen = popup.isFullScreen,
+                        isClosing = isClosingState,
                         onDismiss = ::finish,
                     ) { availableWidth ->
                         PopupContent(
@@ -168,6 +171,8 @@ open class ProcessTextActivity : ComponentActivity() {
                                 null
                             },
                             onSignIn = ::signInWithOpenRouter,
+                            onOpenFullApp = { openFullApp(ui.inputText) },
+                            onClose = ::requestClose,
                         )
                     }
                 }
@@ -187,6 +192,28 @@ open class ProcessTextActivity : ComponentActivity() {
             )
         }
         finish()
+    }
+
+    private fun requestClose() {
+        isClosingState = true
+    }
+
+    private fun releaseBubbleSuppression() {
+        if (suppressedBubble) {
+            suppressedBubble = false
+            FloatingBubbleService.setSuppressedByPopup(false)
+        }
+    }
+
+    private fun openFullApp(currentText: String) {
+        val clean = currentText.trim()
+        val intent = Intent(this, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_OPEN_QUICK, true)
+            if (clean.isNotEmpty()) putExtra(MainActivity.EXTRA_PREFILL_TEXT, clean)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        runCatching { startActivity(intent) }
+        requestClose()
     }
 
     /** The code is pasted in settings, so that screen has to be behind the browser. */
@@ -211,8 +238,9 @@ open class ProcessTextActivity : ComponentActivity() {
         )
         when (relaunch) {
             Relaunch.KEEP -> Unit
-            Relaunch.CLOSE -> finish()
+            Relaunch.CLOSE -> requestClose()
             Relaunch.RESTART -> {
+                isClosingState = false
                 setIntent(intent)
                 payloadState = next
             }
@@ -222,11 +250,21 @@ open class ProcessTextActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         leftScreen = false
+        if (payloadState?.fromBubble == true && !suppressedBubble) {
+            suppressedBubble = true
+            FloatingBubbleService.setSuppressedByPopup(true)
+        }
     }
 
     override fun onStop() {
         super.onStop()
         leftScreen = true
+        releaseBubbleSuppression()
+    }
+
+    override fun finish() {
+        releaseBubbleSuppression()
+        super.finish()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

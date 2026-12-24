@@ -98,6 +98,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             handleIncomingImage(intent)
             handleOpenProviders(intent)
+            handleOpenQuick(intent)
         }
 
         setContent {
@@ -241,11 +242,21 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         handleIncomingImage(intent)
         handleOpenProviders(intent)
+        handleOpenQuick(intent)
     }
 
     /** Only navigates: this activity is exported, so an extra must never start a sign-in by itself. */
     private fun handleOpenProviders(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_OPEN_PROVIDERS, false) == true) openProvidersCounter++
+    }
+
+    private fun handleOpenQuick(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_QUICK, false) == true) openQuickCounter++
+        val prefill = intent?.getStringExtra(EXTRA_PREFILL_TEXT)?.trim()?.take(12_000)
+        if (!prefill.isNullOrEmpty()) {
+            openQuickCounter++
+            vm.setInputText(prefill)
+        }
     }
 
     private fun handleIncomingImage(intent: Intent?) {
@@ -265,6 +276,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_PROVIDERS = "extra_open_providers"
+        const val EXTRA_OPEN_QUICK = "extra_open_quick"
+        const val EXTRA_PREFILL_TEXT = "extra_prefill_text"
     }
 }
 

@@ -33,6 +33,8 @@ public final class QuickPanelState: ObservableObject {
     @Published public var isPinned: Bool = false
     @Published public var popup: PopupState = PopupState()
     @Published public var presentationStyle: QuickPanelPresentationStyle = .popup
+    @Published public var morphEdge: BubbleEdge? = nil
+    @Published public var morphExpanded: Bool = true
     @Published public var activeActionIcon: String = "sparkles"
     @Published public var capturedScopes: CapturedTextScopes = CapturedTextScopes()
     @Published public var smartContextDetection: SmartContextDetection? = nil
@@ -251,6 +253,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             },
             copyInput: { [weak self] in
                 self?.copyInput()
+            },
+            translateOutput: { [weak self] in
+                self?.translateCurrentOutput()
             },
             regenerate: { [weak self] in
                 self?.regenerateLast()
@@ -602,10 +607,14 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private func show(at origin: CGPoint, size: CGSize, takesFocus: Bool = true, morphFromEdge: BubbleEdge? = nil) {
         userManuallyResized = false
         visibilityGeneration += 1
+        let gen = visibilityGeneration
         lastShownAt = Date()
         let targetFrame = NSRect(origin: origin, size: size)
         panel.becomesKeyOnlyIfNeeded = !takesFocus
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if reduceMotion {
+            state.morphEdge = morphFromEdge
+            state.morphExpanded = true
             panel.alphaValue = 1.0
             panel.setFrame(targetFrame, display: true)
             if takesFocus {
@@ -614,14 +623,30 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             } else {
                 panel.orderFrontRegardless()
             }
-        } else {
-            let startOrigin: CGPoint
-            if let morphFromEdge {
-                startOrigin = CGPoint(x: origin.x + (morphFromEdge == .right ? 26 : -26), y: origin.y)
+        } else if let edge = morphFromEdge {
+            state.morphEdge = edge
+            state.morphExpanded = false
+            panel.alphaValue = 0
+            panel.setFrame(targetFrame, display: true)
+            if takesFocus {
+                panel.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: false)
             } else {
-                startOrigin = CGPoint(x: origin.x, y: origin.y - 6)
+                panel.orderFrontRegardless()
             }
-            let startFrame = NSRect(origin: startOrigin, size: size)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.12
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1.0
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.visibilityGeneration == gen else { return }
+                self.state.morphExpanded = true
+            }
+        } else {
+            state.morphEdge = nil
+            state.morphExpanded = true
+            let startFrame = NSRect(origin: CGPoint(x: origin.x, y: origin.y - 6), size: size)
             panel.alphaValue = 0
             panel.setFrame(startFrame, display: true)
             if takesFocus {
@@ -650,27 +675,27 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         removeMonitors()
 
         if wasFromBubble && panel.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            let shiftX: CGFloat = settings.bubbleEdge == .right ? 20 : -20
-            let exitFrame = NSRect(
-                origin: CGPoint(x: panel.frame.origin.x + shiftX, y: panel.frame.origin.y),
-                size: panel.frame.size
-            )
+            if state.presentationStyle == .popup {
+                state.morphEdge = state.morphEdge ?? settings.bubbleEdge
+                state.morphExpanded = false
+            }
             NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.14
+                ctx.duration = 0.15
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
                 panel.animator().alphaValue = 0
-                panel.animator().setFrame(exitFrame, display: true)
             }, completionHandler: { [weak self] in
                 Task { @MainActor in
                     guard let self, self.visibilityGeneration == gen else { return }
                     self.panel.orderOut(nil)
                     self.panel.alphaValue = 1.0
+                    self.state.morphExpanded = true
                     self.onBubbleSuppressedChanged?(false)
                 }
             })
         } else {
             panel.orderOut(nil)
             panel.alphaValue = 1.0
+            state.morphExpanded = true
             if wasFromBubble {
                 onBubbleSuppressedChanged?(false)
             }
@@ -790,11 +815,38 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
 
     private func expandToFullPanel() {
         userManuallyResized = false
+        state.morphEdge = nil
+        state.morphExpanded = true
         state.presentationStyle = .fullPanel
         panel.hasShadow = true
         panel.becomesKeyOnlyIfNeeded = false
         panel.makeKeyAndOrderFront(nil)
         updatePanelSize(animated: true)
+    }
+
+    private func translateCurrentOutput() {
+        let text = state.outputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !state.isStreaming else { return }
+        state.inputText = text
+        state.capturedScopes = CapturedTextScopes(sentence: text, activeScope: .sentence)
+        state.smartContextDetection = settings.isBuiltInExtensionEnabled(.smartConverter)
+            ? SmartContextDetector.detect(in: text, uiLanguage: settings.uiLanguage)
+            : nil
+        state.dictionaryResult = nil
+        state.showingSmartCard = false
+        state.activeExtensionID = nil
+        let smartTarget = SmartLanguageOrder.targets(
+            for: text,
+            defaultTarget: settings.defaultTranslateTarget,
+            uiLanguage: settings.uiLanguage,
+            recent: settings.recentTranslationLanguages,
+            pinned: settings.pinnedTranslationLanguages
+        ).first ?? TranslationLanguage.auto.resolvedTarget(for: text)
+        if state.presentationStyle == .popup {
+            state.popup = state.popup.opening(.languages)
+        }
+        settings.recordActionUse(WritingAction.translate.rawValue)
+        runWritingAction(.translate, tone: nil, language: smartTarget)
     }
 
     private func toggleSpeak(_ text: String) {

@@ -137,6 +137,13 @@ fun ResultSection(
                 }
                 if (hasText) {
                     CopyTile(l10n) { SystemHelpers.copyToClipboard(context, ui.outputText) }
+                    if (ui.activeAction != WritingAction.TRANSLATE) {
+                        PopupTile(
+                            label = l10n.actionTitle(WritingAction.TRANSLATE),
+                            onClick = vm::translateCurrentOutput,
+                            icon = Icons.Outlined.Translate,
+                        )
+                    }
                     // A cut-off answer is worth copying, but not worth putting into the user's document.
                     if (onReplace != null && !hasError) {
                         PopupTile(l10n.replaceInApp, onReplace, icon = Icons.Outlined.FindReplace)

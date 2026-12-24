@@ -456,4 +456,5 @@ pub struct OpenRadialPayload {
     /// Largest logical size that fits this screen.
     pub max_width: f64,
     pub max_height: f64,
+    pub edge: Option<String>,
 }

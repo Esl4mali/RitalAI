@@ -35,6 +35,8 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import java.lang.ref.WeakReference
 import androidx.core.app.NotificationCompat
 import com.ritalai.app.MainActivity
 import com.ritalai.app.R
@@ -76,6 +78,8 @@ class FloatingBubbleService : Service() {
     private var currentRatio: Float = 0.36f
     private var dragToSelectEnabled: Boolean = true
     private var isDragging: Boolean = false
+    private var suppressedByPopup: Boolean = false
+    private var suppressGeneration: Int = 0
 
     private var lastHoverX: Float = -1f
     private var lastHoverY: Float = -1f
@@ -86,8 +90,14 @@ class FloatingBubbleService : Service() {
     private var hoverJob: Job? = null
 
     private val fadeRunnable = Runnable {
-        if (!isDragging) {
-            bubbleView?.animate()?.alpha(idleOpacity)?.setDuration(260)?.start()
+        if (!isDragging && !suppressedByPopup) {
+            bubbleView?.setCollapsed(true, animated = true)
+            val targetAlpha = minOf(idleOpacity, 0.58f)
+            if (ValueAnimator.areAnimatorsEnabled()) {
+                bubbleView?.animate()?.alpha(targetAlpha)?.setDuration(260L)?.start()
+            } else {
+                bubbleView?.alpha = targetAlpha
+            }
         }
     }
 
@@ -96,6 +106,7 @@ class FloatingBubbleService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        activeInstance = WeakReference(this)
         createNotificationChannel()
         if (!Settings.canDrawOverlays(this)) {
             // startForegroundService() still requires this call before stopping.
@@ -208,7 +219,8 @@ class FloatingBubbleService : Service() {
                     currentEdge = cfg.edge
                     currentRatio = cfg.ratio.coerceIn(0.12f, 0.88f)
                     dragToSelectEnabled = cfg.dragToSelect
-                    if (!isDragging) {
+                    bubbleView?.setEdge(currentEdge)
+                    if (!isDragging && !suppressedByPopup) {
                         applyPosition(currentEdge, currentRatio, animated = true)
                         scheduleFade()
                     }
@@ -227,8 +239,7 @@ class FloatingBubbleService : Service() {
     }
 
     private fun edgeXFor(edge: BubbleEdge, screenW: Int, sizePx: Int): Int {
-        val peekInset = dp(8f)
-        return if (edge == BubbleEdge.RIGHT) screenW - sizePx + peekInset else -peekInset
+        return if (edge == BubbleEdge.RIGHT) screenW - sizePx else 0
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -260,6 +271,7 @@ class FloatingBubbleService : Service() {
         attachHighlightOverlay()
 
         val view = RitalBubbleOrbView(this).apply {
+            setEdge(currentEdge)
             contentDescription = getString(R.string.bubble_open_label)
             // Also the only way in for TalkBack, which clicks instead of touching.
             setOnClickListener { openQuickPopup(dragDropMode = false) }
@@ -278,7 +290,9 @@ class FloatingBubbleService : Service() {
                     snapAnimator?.cancel()
                     handler.removeCallbacks(fadeRunnable)
                     isDragging = true
-                    view.animate().alpha(1f).scaleX(1.08f).scaleY(1.08f).setDuration(110).start()
+                    view.setCollapsed(false, animated = true)
+                    val downDuration = if (ValueAnimator.areAnimatorsEnabled()) 110L else 0L
+                    view.animate().alpha(1f).scaleX(1.06f).scaleY(1.06f).setDuration(downDuration).start()
                     startX = params.x
                     startY = params.y
                     touchX = event.rawX
@@ -298,7 +312,7 @@ class FloatingBubbleService : Service() {
                     }
 
                     val (curW, curH) = screenBounds()
-                    params.x = (startX + dx.toInt()).coerceIn(-dp(8f), curW - sizePx + dp(8f))
+                    params.x = (startX + dx.toInt()).coerceIn(0, (curW - sizePx).coerceAtLeast(0))
                     params.y = (startY + dy.toInt()).coerceIn(dp(36f), curH - sizePx - dp(36f))
                     runCatching { wm.updateViewLayout(view, params) }
 
@@ -330,7 +344,8 @@ class FloatingBubbleService : Service() {
                     isDragging = false
                     stopHover(view)
                     view.setTargeting(false)
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+                    val upDuration = if (ValueAnimator.areAnimatorsEnabled()) 140L else 0L
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(upDuration).start()
 
                     val (curW, curH) = screenBounds()
                     if (cancelled) {
@@ -372,6 +387,7 @@ class FloatingBubbleService : Service() {
                         val ratio = (params.y.toFloat() / curH.coerceAtLeast(1)).coerceIn(0.12f, 0.88f)
                         currentEdge = edge
                         currentRatio = ratio
+                        view.setEdge(edge)
                         animateToPosition(edgeXFor(edge, curW, sizePx), params.y)
                         val app = application as RitalApplication
                         scope.launch {
@@ -518,9 +534,77 @@ class FloatingBubbleService : Service() {
         }
     }
 
+    private fun applySuppressedByPopup(suppressed: Boolean) {
+        val view = bubbleView ?: return
+        if (suppressedByPopup == suppressed) return
+        suppressedByPopup = suppressed
+        suppressGeneration += 1
+        val gen = suppressGeneration
+        val reduceMotion = !ValueAnimator.areAnimatorsEnabled()
+        val edgeShiftPx = dp(18f).toFloat() * if (currentEdge == BubbleEdge.RIGHT) 1f else -1f
+
+        if (suppressed) {
+            handler.removeCallbacks(fadeRunnable)
+            view.animate().cancel()
+            view.isEnabled = false
+            if (reduceMotion) {
+                view.visibility = View.GONE
+                view.alpha = 0f
+                view.scaleX = 1f
+                view.scaleY = 1f
+                view.translationX = 0f
+            } else {
+                view.animate()
+                    .alpha(0f)
+                    .scaleX(0.35f)
+                    .scaleY(0.35f)
+                    .translationX(edgeShiftPx)
+                    .setDuration(110L)
+                    .setInterpolator(DecelerateInterpolator(1.5f))
+                    .withEndAction {
+                        if (suppressGeneration == gen && suppressedByPopup) {
+                            view.visibility = View.GONE
+                            view.translationX = 0f
+                        }
+                    }
+                    .start()
+            }
+        } else {
+            view.animate().cancel()
+            view.isEnabled = true
+            view.setCollapsed(false, animated = false)
+            view.visibility = View.VISIBLE
+            if (reduceMotion) {
+                view.alpha = 1f
+                view.scaleX = 1f
+                view.scaleY = 1f
+                view.translationX = 0f
+                scheduleFade()
+            } else {
+                view.alpha = 0f
+                view.scaleX = 0.45f
+                view.scaleY = 0.45f
+                view.translationX = edgeShiftPx
+                view.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .translationX(0f)
+                    .setDuration(210L)
+                    .setInterpolator(OvershootInterpolator(1.25f))
+                    .withEndAction {
+                        if (suppressGeneration == gen && !suppressedByPopup) {
+                            scheduleFade()
+                        }
+                    }
+                    .start()
+            }
+        }
+    }
+
     private fun scheduleFade() {
         handler.removeCallbacks(fadeRunnable)
-        handler.postDelayed(fadeRunnable, 2400L)
+        handler.postDelayed(fadeRunnable, 2200L)
     }
 
     private fun openQuickPopup(
@@ -556,6 +640,7 @@ class FloatingBubbleService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        activeInstance = null
         hoverJob?.cancel()
         snapAnimator?.cancel()
         handler.removeCallbacksAndMessages(null)
@@ -694,6 +779,14 @@ class FloatingBubbleService : Service() {
     private class RitalBubbleOrbView(context: Context) : View(context) {
         private var isTargeting: Boolean = false
         private var hasLockedTarget: Boolean = false
+        private var edge: BubbleEdge = BubbleEdge.RIGHT
+        private var collapsedProgress: Float = 0f
+        private var collapseAnimator: ValueAnimator? = null
+
+        private val pillW = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 5f, resources.displayMetrics)
+        private val pillH = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 38f, resources.displayMetrics)
+        private val pillInset = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1f, resources.displayMetrics)
+        private val orbInset = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 4f, resources.displayMetrics)
 
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -701,6 +794,14 @@ class FloatingBubbleService : Service() {
             color = Color.argb(145, 34, 211, 238)
             strokeWidth = 3f
         }
+        private val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val pillBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 0.8f, resources.displayMetrics)
+        }
+        private val pillRect = RectF()
         private val crosshairPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             color = Color.rgb(34, 211, 238)
@@ -723,6 +824,33 @@ class FloatingBubbleService : Service() {
             style = Paint.Style.FILL
         }
 
+        fun setEdge(newEdge: BubbleEdge) {
+            if (edge != newEdge) {
+                edge = newEdge
+                invalidate()
+            }
+        }
+
+        fun setCollapsed(collapsed: Boolean, animated: Boolean = true) {
+            val target = if (collapsed) 1f else 0f
+            collapseAnimator?.cancel()
+            if (!animated || !ValueAnimator.areAnimatorsEnabled()) {
+                collapsedProgress = target
+                invalidate()
+                return
+            }
+            if (abs(collapsedProgress - target) < 0.001f) return
+            collapseAnimator = ValueAnimator.ofFloat(collapsedProgress, target).apply {
+                duration = if (collapsed) 260L else 170L
+                interpolator = DecelerateInterpolator(1.6f)
+                addUpdateListener { anim ->
+                    collapsedProgress = anim.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        }
+
         fun setTargeting(targeting: Boolean) {
             if (isTargeting != targeting) {
                 isTargeting = targeting
@@ -737,6 +865,11 @@ class FloatingBubbleService : Service() {
             }
         }
 
+        override fun onDetachedFromWindow() {
+            collapseAnimator?.cancel()
+            super.onDetachedFromWindow()
+        }
+
         override fun onDraw(canvas: Canvas) {
             val w = width.toFloat()
             val h = height.toFloat()
@@ -749,6 +882,7 @@ class FloatingBubbleService : Service() {
                 crosshairPaint.color = activeColor
                 sparkPaint.color = activeColor
                 bgPaint.shader = null
+                bgPaint.alpha = 255
                 bgPaint.color = if (hasLockedTarget) Color.argb(195, 10, 28, 24) else Color.argb(165, 12, 18, 30)
                 canvas.drawCircle(cx, cy, r, bgPaint)
                 canvas.drawCircle(cx, cy, r * 0.88f, crosshairPaint)
@@ -762,43 +896,71 @@ class FloatingBubbleService : Service() {
                 return
             }
 
-            sparkPaint.color = Color.rgb(34, 211, 238)
+            val t = collapsedProgress.coerceIn(0f, 1f)
+            val fullD = (minOf(w, h) - orbInset * 2f).coerceAtLeast(pillW)
+            val pillCx = if (edge == BubbleEdge.RIGHT) w - pillInset - pillW / 2f else pillInset + pillW / 2f
+            val curW = fullD + (pillW - fullD) * t
+            val curH = fullD + (pillH - fullD) * t
+            val curCx = cx + (pillCx - cx) * t
+            val cornerR = minOf(curW, curH) / 2f
+            pillRect.set(curCx - curW / 2f, cy - curH / 2f, curCx + curW / 2f, cy + curH / 2f)
 
             bgPaint.shader = LinearGradient(
-                0f, 0f, w, h,
+                pillRect.left, pillRect.top, pillRect.right, pillRect.bottom,
                 Color.rgb(12, 18, 30),
                 Color.rgb(19, 28, 48),
                 Shader.TileMode.CLAMP,
             )
-            canvas.drawCircle(cx, cy, r, bgPaint)
-            canvas.drawCircle(cx, cy, r, borderPaint)
+            bgPaint.alpha = ((1f - t * 0.65f).coerceIn(0f, 1f) * 255).toInt()
+            canvas.drawRoundRect(pillRect, cornerR, cornerR, bgPaint)
 
-            // Stylized "R"
-            letterPaint.strokeWidth = r * 0.16f
-            val rPath = Path().apply {
-                moveTo(cx - r * 0.28f, cy + r * 0.34f)
-                lineTo(cx - r * 0.28f, cy - r * 0.34f)
-                lineTo(cx + r * 0.08f, cy - r * 0.34f)
-                quadTo(cx + r * 0.32f, cy - r * 0.34f, cx + r * 0.32f, cy - r * 0.10f)
-                quadTo(cx + r * 0.32f, cy + r * 0.10f, cx + r * 0.04f, cy + r * 0.10f)
-                lineTo(cx - r * 0.28f, cy + r * 0.10f)
+            if (t > 0.01f) {
+                pillBgPaint.color = Color.argb((125 * t).toInt(), 148, 163, 184)
+                canvas.drawRoundRect(pillRect, cornerR, cornerR, pillBgPaint)
+                pillBorderPaint.color = Color.argb((120 * t).toInt(), 34, 211, 238)
+                canvas.drawRoundRect(pillRect, cornerR, cornerR, pillBorderPaint)
             }
-            canvas.drawPath(rPath, letterPaint)
 
-            // Cyan wave leg
-            wavePaint.strokeWidth = r * 0.15f
-            val wPath = Path().apply {
-                moveTo(cx - r * 0.02f, cy + r * 0.12f)
-                cubicTo(
-                    cx + r * 0.12f, cy + r * 0.08f,
-                    cx + r * 0.14f, cy + r * 0.38f,
-                    cx + r * 0.34f, cy + r * 0.32f,
-                )
+            borderPaint.alpha = ((1f - t) * 145).toInt().coerceIn(0, 145)
+            if (borderPaint.alpha > 2) {
+                canvas.drawRoundRect(pillRect, cornerR, cornerR, borderPaint)
             }
-            canvas.drawPath(wPath, wavePaint)
 
-            // Small spark dot
-            canvas.drawCircle(cx + r * 0.38f, cy - r * 0.36f, r * 0.10f, sparkPaint)
+            val logoAlpha = ((1f - t / 0.55f).coerceIn(0f, 1f) * 255).toInt()
+            if (logoAlpha > 2) {
+                val logoScale = 1f - 0.35f * t
+                canvas.save()
+                canvas.translate(curCx, cy)
+                canvas.scale(logoScale, logoScale)
+
+                letterPaint.alpha = logoAlpha
+                letterPaint.strokeWidth = r * 0.16f
+                val rPath = Path().apply {
+                    moveTo(-r * 0.28f, r * 0.34f)
+                    lineTo(-r * 0.28f, -r * 0.34f)
+                    lineTo(r * 0.08f, -r * 0.34f)
+                    quadTo(r * 0.32f, -r * 0.34f, r * 0.32f, -r * 0.10f)
+                    quadTo(r * 0.32f, r * 0.10f, r * 0.04f, r * 0.10f)
+                    lineTo(-r * 0.28f, r * 0.10f)
+                }
+                canvas.drawPath(rPath, letterPaint)
+
+                wavePaint.alpha = logoAlpha
+                wavePaint.strokeWidth = r * 0.15f
+                val wPath = Path().apply {
+                    moveTo(-r * 0.02f, r * 0.12f)
+                    cubicTo(
+                        r * 0.12f, r * 0.08f,
+                        r * 0.14f, r * 0.38f,
+                        r * 0.34f, r * 0.32f,
+                    )
+                }
+                canvas.drawPath(wPath, wavePaint)
+
+                sparkPaint.color = Color.argb(logoAlpha, 34, 211, 238)
+                canvas.drawCircle(r * 0.38f, -r * 0.36f, r * 0.10f, sparkPaint)
+                canvas.restore()
+            }
         }
     }
 
@@ -812,6 +974,14 @@ class FloatingBubbleService : Service() {
 
         @Volatile
         private var isRunning = false
+
+        @Volatile
+        private var activeInstance: WeakReference<FloatingBubbleService>? = null
+
+        fun setSuppressedByPopup(suppressed: Boolean) {
+            val instance = activeInstance?.get() ?: return
+            instance.handler.post { instance.applySuppressedByPopup(suppressed) }
+        }
 
         fun start(context: Context): Boolean {
             if (!Settings.canDrawOverlays(context)) return false

@@ -42,6 +42,7 @@ class L10n(val lang: AppLanguage) {
     val back get() = t("رجوع", "Back")
     val expand get() = t("تكبير", "Expand")
     val collapse get() = t("تصغير", "Collapse")
+    val openFullApp get() = t("القائمة الكاملة", "Full Panel")
     val openLink get() = t("فتح الرابط", "Open link")
     val moveUp get() = t("نقل لأعلى", "Move up")
     val moveDown get() = t("نقل لأسفل", "Move down")

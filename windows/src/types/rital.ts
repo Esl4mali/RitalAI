@@ -240,6 +240,7 @@ export interface OpenRadialPayload {
   editable?: boolean | null;
   maxWidth: number;
   maxHeight: number;
+  edge?: "left" | "right" | null;
 }
 
 export type ErrorClass =

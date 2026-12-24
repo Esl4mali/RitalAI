@@ -11,7 +11,7 @@ enum PopupTokens {
     static let padding: CGFloat = 10
     /// Content widths; with the padding the popup stays within about 430.
     static let wideWidth: CGFloat = 400
-    static let emptyWidth: CGFloat = 336
+    static let emptyWidth: CGFloat = 356
     static let rowLimit: CGFloat = 408
     static let minWidth: CGFloat = 200
     static let resultMaxHeight: CGFloat = 240
@@ -28,6 +28,7 @@ struct PopupActions {
     var replace: () -> Void = {}
     var copy: () -> Void = {}
     var copyInput: () -> Void = {}
+    var translateOutput: () -> Void = {}
     var regenerate: () -> Void = {}
     var switchEngine: (TranslationEngine) -> Void = { _ in }
     var convert: () -> Void = {}
@@ -174,10 +175,23 @@ struct PopupView: View {
     let actions: PopupActions
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
     @FocusState private var focusedField: Field?
     @State private var resultHeight: CGFloat = 0
 
     private enum Field { case input, question, followUp, search }
+
+    private var morphAnchor: UnitPoint {
+        guard let edge = state.morphEdge else { return .center }
+        let anchorX: CGFloat = ((edge == .right) != (layoutDirection == .rightToLeft)) ? 1.0 : 0.0
+        return UnitPoint(x: anchorX, y: 0.25)
+    }
+
+    private var morphOffsetX: CGFloat {
+        guard !state.morphExpanded, let edge = state.morphEdge else { return 0 }
+        let physicalShift: CGFloat = (edge == .right) ? 18 : -18
+        return layoutDirection == .rightToLeft ? -physicalShift : physicalShift
+    }
 
     private var l10n: L10n { settings.l10n }
     private var accent: Color { settings.resolvedPrimaryColor }
@@ -241,6 +255,17 @@ struct PopupView: View {
             }
         )
         .animation(reduceMotion ? nil : PopupTokens.spring, value: popup)
+        .scaleEffect(
+            x: (state.morphExpanded || reduceMotion || state.morphEdge == nil) ? 1.0 : 0.28,
+            y: (state.morphExpanded || reduceMotion || state.morphEdge == nil) ? 1.0 : 0.62,
+            anchor: morphAnchor
+        )
+        .offset(x: reduceMotion ? 0 : morphOffsetX)
+        .opacity((state.morphExpanded || reduceMotion || state.morphEdge == nil) ? 1.0 : 0.0)
+        .animation(
+            reduceMotion ? nil : (state.morphExpanded ? PopupTokens.spring : .easeIn(duration: 0.14)),
+            value: state.morphExpanded
+        )
     }
 
     // MARK: - Preview, input
@@ -272,6 +297,7 @@ struct PopupView: View {
                     } else {
                         Spacer(minLength: 0)
                     }
+                    headerButton("rectangle.grid.2x2", l10n.openFullPanelLabel, actions.expand)
                     headerButton(state.isPinned ? "pin.fill" : "pin", state.isPinned ? l10n.unpinPanel : l10n.pinPanel) {
                         state.isPinned.toggle()
                     }
@@ -382,6 +408,7 @@ struct PopupView: View {
                 }
                 if isEmptyCompact {
                     Spacer(minLength: 4)
+                    headerButton("rectangle.grid.2x2", l10n.openFullPanelLabel, actions.expand)
                     headerButton(state.isPinned ? "pin.fill" : "pin", state.isPinned ? l10n.unpinPanel : l10n.pinPanel) {
                         state.isPinned.toggle()
                     }
@@ -710,6 +737,14 @@ struct PopupView: View {
             } else {
                 if !state.outputText.isEmpty {
                     copyTile
+                    if !state.lastActionWasTranslate {
+                        PopupTile(
+                            label: l10n.title(for: .translate),
+                            icon: WritingAction.translate.symbolName,
+                            accent: accent,
+                            action: actions.translateOutput
+                        )
+                    }
                     // A cut-off answer is worth copying, but not worth putting into the user's document.
                     if state.hasSelectionContext && state.errorMessage == nil && state.dictionaryResult == nil {
                         PopupTile(label: l10n.replaceInApp, icon: "arrow.left.arrow.right", accent: accent, action: actions.replace)

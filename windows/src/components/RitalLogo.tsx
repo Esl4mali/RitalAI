@@ -3,6 +3,7 @@ import React from "react";
 interface RitalLogoProps {
   size?: number;
   circular?: boolean;
+  frameless?: boolean;
   accentColor?: string;
   className?: string;
 }
@@ -10,6 +11,7 @@ interface RitalLogoProps {
 export const RitalLogo: React.FC<RitalLogoProps> = ({
   size = 40,
   circular = false,
+  frameless = false,
   accentColor = "#22D3EE",
   className = "",
 }) => {
@@ -19,12 +21,17 @@ export const RitalLogo: React.FC<RitalLogoProps> = ({
       height={size}
       viewBox="0 0 100 100"
       fill="none"
+      shapeRendering="geometricPrecision"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
       aria-label="RitalAI"
     >
       {circular ? (
-        <circle cx="50" cy="50" r="48" fill="#0E1420" stroke="rgba(255,255,255,0.14)" strokeWidth="2" />
+        frameless ? (
+          <circle cx="50" cy="50" r="50" fill="#0E1420" />
+        ) : (
+          <circle cx="50" cy="50" r="48" fill="#0E1420" stroke="rgba(255,255,255,0.14)" strokeWidth="2" />
+        )
       ) : (
         <rect
           x="4"

@@ -1,7 +1,7 @@
 //! Where the popup sits. Pure geometry in physical pixels, so it can be tested without a window.
 
 /// Logical size limit of the popup window, shadow padding included.
-pub const MAX_WIDTH: f64 = 446.0;
+pub const MAX_WIDTH: f64 = 458.0;
 /// Gap kept to the edges of the work area, logical pixels.
 const MARGIN: f64 = 8.0;
 /// Half the height of the single row, padding included: the row is centred on the bubble.
@@ -137,15 +137,15 @@ mod tests {
     };
 
     fn bubble(x: i32, y: i32) -> Rect {
-        Rect { x, y, w: 84, h: 84 }
+        Rect { x, y, w: 96, h: 96 }
     }
 
     #[test]
     fn sits_beside_the_bubble_and_keeps_that_edge() {
-        let right = beside_bubble(bubble(3756, 300), WORK, 1.0);
+        let right = beside_bubble(bubble(3744, 300), WORK, 1.0);
         for width in [200.0, 430.0] {
             let r = place(&right, width, 72.0);
-            assert_eq!((r.x + r.w, r.y), (3832, 306));
+            assert_eq!((r.x + r.w, r.y), (3832, 312));
         }
         let left = beside_bubble(bubble(1920, 300), WORK, 1.0);
         assert_eq!(place(&left, 300.0, 72.0).x, 1928);

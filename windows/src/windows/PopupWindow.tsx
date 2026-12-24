@@ -10,6 +10,7 @@ import {
   Copy,
   ExternalLink,
   Globe,
+  LayoutGrid,
   Maximize2,
   MoreHorizontal,
   Pin,
@@ -107,7 +108,7 @@ interface RowOption {
   onClick: () => void;
 }
 
-const SHADOW_PAD = 16; // 8px around the card so drop shadow never clips
+const SHADOW_PAD = 28; // 14px around the card so drop shadow never clips
 const MAX_POPUP_WIDTH = 430;
 
 function tileClass(style: "normal" | "suggested" | "selected" | "quiet" | "danger", iconOnly = false): string {
@@ -130,6 +131,9 @@ function tileClass(style: "normal" | "suggested" | "selected" | "quiet" | "dange
 export const PopupWindow: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [visible, setVisible] = useState(false);
+  const [morphEdge, setMorphEdge] = useState<"left" | "right" | null>(null);
+  const [closing, setClosing] = useState(false);
+  const [openKey, setOpenKey] = useState(0);
   const [popup, setPopup] = useState<PopupState>(() => initialState(false));
   const [sourceText, setSourceText] = useState("");
   const [askInput, setAskInput] = useState("");
@@ -160,6 +164,7 @@ export const PopupWindow: React.FC = () => {
   const searchRef = useRef<HTMLInputElement | null>(null);
   const sessionRef = useRef(0);
   const lastSizeRef = useRef({ w: 0, h: 0 });
+  const hideTimerRef = useRef<number | null>(null);
   const activeReqId = useRef<string | null>(null);
   const streamOutputRef = useRef("");
   const runSeq = useRef(0);
@@ -231,9 +236,8 @@ export const PopupWindow: React.FC = () => {
     const session = sessionRef.current;
     const node = boxRef.current;
     if (!session || !node) return;
-    const rect = node.getBoundingClientRect();
-    const w = Math.ceil(rect.width) + SHADOW_PAD;
-    const h = Math.ceil(rect.height) + SHADOW_PAD;
+    const w = Math.ceil(node.offsetWidth) + SHADOW_PAD;
+    const h = Math.ceil(node.offsetHeight) + SHADOW_PAD;
     if (w < 60 || h < 40) return;
     if (Math.abs(w - lastSizeRef.current.w) < 1 && Math.abs(h - lastSizeRef.current.h) < 1) return;
     lastSizeRef.current = { w, h };
@@ -254,7 +258,7 @@ export const PopupWindow: React.FC = () => {
       cancelAnimationFrame(raf);
       observer.disconnect();
     };
-  }, [visible, maxBounds.width, maxBounds.height]);
+  }, [visible, openKey, maxBounds.width, maxBounds.height]);
 
   useEffect(() => {
     if (showsInput(popup) || popup.panel === "ask") {
@@ -552,11 +556,18 @@ export const PopupWindow: React.FC = () => {
         applyThemeToDocument(s);
       }),
       onEvent<OpenRadialPayload>("rital://open-radial", async (payload) => {
+        if (hideTimerRef.current !== null) {
+          window.clearTimeout(hideTimerRef.current);
+          hideTimerRef.current = null;
+        }
         const seq = beginRun();
         const text = payload.text || "";
         const hasText = Boolean(text.trim());
         sessionRef.current = payload.session;
         lastSizeRef.current = { w: 0, h: 0 };
+        setMorphEdge(payload.edge ?? null);
+        setClosing(false);
+        setOpenKey(payload.session);
         setMaxBounds({ width: payload.maxWidth || MAX_POPUP_WIDTH + SHADOW_PAD, height: payload.maxHeight || 600 });
         setIsPinned(false);
         void setRadialPinned(false);
@@ -592,15 +603,31 @@ export const PopupWindow: React.FC = () => {
         }
       }),
       onEvent("rital://radial-hidden", () => {
+        if (hideTimerRef.current !== null) {
+          window.clearTimeout(hideTimerRef.current);
+          hideTimerRef.current = null;
+        }
         beginRun();
         sessionRef.current = 0;
         lastSizeRef.current = { w: 0, h: 0 };
-        setVisible(false);
-        setError(null);
-        setOutputText("");
-        setDictResult(null);
-        setSmartCtx(null);
-        setInputCopyState("idle");
+        const clearHiddenState = () => {
+          setVisible(false);
+          setClosing(false);
+          setError(null);
+          setOutputText("");
+          setDictResult(null);
+          setSmartCtx(null);
+          setInputCopyState("idle");
+        };
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          clearHiddenState();
+          return;
+        }
+        setClosing(true);
+        hideTimerRef.current = window.setTimeout(() => {
+          hideTimerRef.current = null;
+          if (sessionRef.current === 0) clearHiddenState();
+        }, 135);
       }),
       onEvent("rital://popup-escape", () => {
         stepBackRef.current();
@@ -643,6 +670,10 @@ export const PopupWindow: React.FC = () => {
     };
     window.addEventListener("keydown", onKey);
     return () => {
+      if (hideTimerRef.current !== null) {
+        window.clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
       window.removeEventListener("keydown", onKey);
       subs.forEach((p) => p.then((fn) => fn()));
     };
@@ -741,6 +772,29 @@ export const PopupWindow: React.FC = () => {
       targetLang: activeTargetLang,
       actionTitle: resultTitle || undefined,
     });
+  };
+
+  const handleTranslateOutput = () => {
+    const text = copyableText.trim();
+    if (!text || isStreaming) return;
+    const s = settingsRef.current;
+    const smartTarget =
+      targetLanguages({
+        text,
+        defaultTarget: s.defaultTranslateTarget,
+        recent: loadRecentLanguages(),
+        pinned: s.pinnedTranslationLanguages?.length
+          ? s.pinnedTranslationLanguages
+          : DEFAULT_PINNED_LANGUAGES,
+        all: ALL_LANGUAGES.map((l) => ({ id: l.id, iso: l.iso })),
+      })[0] ?? "auto";
+    sourceTextRef.current = text;
+    setSourceText(text);
+    setLangQuery("");
+    setDictResult(null);
+    setPopup((cur) => openPanel(cur, "languages"));
+    trackUse("translate");
+    void runTranslate(smartTarget, undefined, text);
   };
 
   const handlePaste = async () => {
@@ -1077,17 +1131,30 @@ export const PopupWindow: React.FC = () => {
       ? dictResult.externalUrl.trim()
       : null;
 
+  const morphClass = closing
+    ? morphEdge === "right"
+      ? "popup-morph-out-right"
+      : morphEdge === "left"
+      ? "popup-morph-out-left"
+      : "popup-morph-out-center"
+    : morphEdge === "right"
+    ? "popup-morph-in-right"
+    : morphEdge === "left"
+    ? "popup-morph-in-left"
+    : "popup-morph-in-center";
+
   return (
     <div
       dir={rtl ? "rtl" : "ltr"}
-      className="w-full h-full flex items-start justify-start p-[8px] bg-transparent overflow-hidden"
+      className="w-full h-full flex items-start justify-start p-[14px] bg-transparent overflow-hidden"
     >
       <div
+        key={openKey}
         ref={boxRef}
-        className="popup-surface flex flex-col gap-[var(--popup-space)]"
+        className={`popup-surface ${morphClass} flex flex-col gap-[var(--popup-space)]`}
         style={{
           width: isEmptyCompact
-            ? `${Math.min(336, maxCardWidth)}px`
+            ? `${Math.min(356, maxCardWidth)}px`
             : wide
             ? `${maxCardWidth}px`
             : "max-content",
@@ -1095,7 +1162,7 @@ export const PopupWindow: React.FC = () => {
           maxWidth: `${maxCardWidth}px`,
         }}
       >
-        {/* Header: 1-line clickable text preview, pin & close */}
+        {/* Header: 1-line clickable text preview, menu, pin & close */}
         {!isEmptyCompact && (
           <div className="flex items-center gap-1 min-h-[22px] w-full">
             {hasText && !inputShown ? (
@@ -1111,6 +1178,15 @@ export const PopupWindow: React.FC = () => {
             ) : (
               <div className="flex-1" />
             )}
+            <button
+              type="button"
+              onClick={() => void handleExpand()}
+              aria-label={t.common.expandPanel}
+              title={t.common.expandPanel}
+              className="w-[22px] h-[22px] rounded-md flex items-center justify-center border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+            >
+              <LayoutGrid size={12} />
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -1197,6 +1273,15 @@ export const PopupWindow: React.FC = () => {
             </button>
             {isEmptyCompact && (
               <div className="ms-auto flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => void handleExpand()}
+                  aria-label={t.common.expandPanel}
+                  title={t.common.expandPanel}
+                  className="w-[22px] h-[22px] rounded-md flex items-center justify-center border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                >
+                  <LayoutGrid size={12} />
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -1361,6 +1446,12 @@ export const PopupWindow: React.FC = () => {
                       <span>
                         {copyState === "ok" ? t.common.copied : copyState === "failed" ? t.ai.copyFailed : t.common.copy}
                       </span>
+                    </button>
+                  )}
+                  {copyableText && !lastWasTranslate && (
+                    <button type="button" className={tileClass("normal")} onClick={handleTranslateOutput}>
+                      <ExpressiveServiceIcon id="translate" size={13} />
+                      <span>{t.actions.translate}</span>
                     </button>
                   )}
                   {canReplace && (

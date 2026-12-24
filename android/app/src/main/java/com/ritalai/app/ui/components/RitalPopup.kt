@@ -1,7 +1,9 @@
 package com.ritalai.app.ui.components
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -53,12 +55,14 @@ import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.core.popup.PopupAnchor
 import com.ritalai.app.core.popup.PopupBounds
 import com.ritalai.app.core.popup.PopupPlacement
+import com.ritalai.app.ui.theme.LocalReduceMotion
 import com.ritalai.app.ui.theme.LocalRitalColors
 import com.ritalai.app.ui.theme.RitalTokens
+import kotlinx.coroutines.delay
 
-/** Visible part of the docked bubble (52dp minus the 8dp hidden behind the edge) plus a gap. */
-private val BubbleReach = 52.dp
+/** Flush to the screen edge when the bubble morphs into the popup bar. */
 private val PopupMargin = 8.dp
+private val BubbleReach = PopupMargin
 
 /**
  * The one surface every popup and dialog of the app is drawn on.
@@ -101,6 +105,7 @@ fun RitalPopup(
 fun RitalPopupHost(
     anchor: PopupAnchor?,
     isFullScreen: Boolean,
+    isClosing: Boolean = false,
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.(availableWidth: Dp) -> Unit,
 ) {
@@ -108,16 +113,37 @@ fun RitalPopupHost(
     val direction = LocalLayoutDirection.current
     val insets = WindowInsets.safeDrawing
     val motion = RitalTokens.motion<Float>()
-    var shown by remember { mutableStateOf(false) }
+    val reduceMotion = LocalReduceMotion.current
+    var dismissRequested by remember(anchor, isClosing) { mutableStateOf(false) }
+    val closing = dismissRequested || isClosing
+    var shown by remember { mutableStateOf(reduceMotion) }
     LaunchedEffect(Unit) { shown = true }
-    val progress by animateFloatAsState(if (shown) 1f else 0f, motion, label = "popupIn")
+    LaunchedEffect(closing) {
+        if (closing) {
+            if (!reduceMotion) delay(135L)
+            onDismiss()
+        }
+    }
+    val progress by animateFloatAsState(
+        targetValue = if (shown && !closing) 1f else 0f,
+        animationSpec = if (closing) {
+            tween(durationMillis = if (reduceMotion) 0 else 130, easing = FastOutLinearInEasing)
+        } else {
+            motion
+        },
+        label = "popupMorph",
+    )
 
     // A full-size popup covers the bubble's side too.
     val sideAnchor = anchor.takeUnless { isFullScreen }
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(onDismiss) { detectTapGestures { onDismiss() } },
+            .pointerInput(onDismiss, reduceMotion) {
+                detectTapGestures {
+                    if (reduceMotion) onDismiss() else dismissRequested = true
+                }
+            },
     ) {
         val cap = if (isFullScreen) Int.MAX_VALUE else with(density) { RitalTokens.PopupMaxWidth.roundToPx() }
         val availableWidth = with(density) {
@@ -131,14 +157,23 @@ fun RitalPopupHost(
             content = {
                 RitalPopup(
                     modifier = Modifier.graphicsLayer {
-                        alpha = progress.coerceIn(0f, 1f)
-                        val scale = 0.85f + 0.15f * progress
-                        scaleX = scale
-                        scaleY = scale
-                        transformOrigin = when {
-                            sideAnchor == null -> TransformOrigin(0.5f, 1f)
-                            sideAnchor.onRight -> TransformOrigin(1f, 0f)
-                            else -> TransformOrigin(0f, 0f)
+                        val clampedAlpha = progress.coerceIn(0f, 1f)
+                        alpha = clampedAlpha
+                        if (sideAnchor != null) {
+                            scaleX = (0.22f + 0.78f * progress).coerceAtLeast(0.01f)
+                            scaleY = (0.55f + 0.45f * progress).coerceAtLeast(0.01f)
+                            translationX = (1f - clampedAlpha) * with(density) { 10.dp.toPx() } *
+                                if (sideAnchor.onRight) 1f else -1f
+                            transformOrigin = if (sideAnchor.onRight) {
+                                TransformOrigin(1f, 0.22f)
+                            } else {
+                                TransformOrigin(0f, 0.22f)
+                            }
+                        } else {
+                            val scale = (0.86f + 0.14f * progress).coerceAtLeast(0.01f)
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = TransformOrigin(0.5f, 1f)
                         }
                     },
                 ) { content(availableWidth) }

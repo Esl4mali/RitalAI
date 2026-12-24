@@ -10,7 +10,7 @@ val appVersionName: String = rootProject.file("../VERSION")
     ?.trim()
     ?.removePrefix("v")
     ?.takeIf { it.isNotEmpty() }
-    ?: "1.2.1"
+    ?: "1.2.2"
 
 fun versionCodeFor(versionName: String): Int {
     val core = versionName.substringBefore('-').substringBefore('+')
