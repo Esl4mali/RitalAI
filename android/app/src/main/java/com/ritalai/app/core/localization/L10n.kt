@@ -5,6 +5,7 @@ import com.ritalai.app.core.model.AccentTheme
 import com.ritalai.app.core.model.AppLanguage
 import com.ritalai.app.core.model.AppearanceMode
 import com.ritalai.app.core.model.GlassStyle
+import com.ritalai.app.core.model.OfflineProblem
 import com.ritalai.app.core.model.TranslationEngine
 import com.ritalai.app.core.model.WritingAction
 import com.ritalai.app.core.model.WritingTone
@@ -37,6 +38,34 @@ class L10n(val lang: AppLanguage) {
     val use get() = t("استخدام", "Use")
     val active get() = t("مفعّل", "Active")
     val more get() = t("المزيد", "More")
+    val less get() = t("أقل", "Less")
+    val back get() = t("رجوع", "Back")
+    val expand get() = t("تكبير", "Expand")
+    val collapse get() = t("تصغير", "Collapse")
+    val openLink get() = t("فتح الرابط", "Open link")
+    val moveUp get() = t("نقل لأعلى", "Move up")
+    val moveDown get() = t("نقل لأسفل", "Move down")
+    val pin get() = t("تثبيت", "Pin")
+    val unpin get() = t("إلغاء التثبيت", "Unpin")
+    val showKey get() = t("إظهار المفتاح", "Show key")
+    val hideKey get() = t("إخفاء المفتاح", "Hide key")
+
+    // Popup
+    val convert get() = t("تحويل", "Convert")
+    val ask get() = t("اسأل", "Ask")
+    val askQuestion get() = t("اكتب سؤالك...", "Write your question...")
+    val emptyInputHint get() = t("اكتب نصاً أو الصقه أولاً.", "Type or paste some text first.")
+    val changeEngine get() = t("محرك الترجمة", "Translation engine")
+    val translateAfterDrop get() = t("الترجمة فور إفلات الفقاعة", "Translate immediately after a drop")
+    val translateAfterDropHint get() = t(
+        "عند إيقافه لا يُرسل أي نص قبل أن تختار إجراءً.",
+        "When off, no text is sent until you choose an action."
+    )
+    val clearUseCounts get() = t("مسح ترتيب الاستخدام", "Clear usage order")
+    val useCountsHint get() = t(
+        "يقترب ما تستخدمه كثيراً من أول القائمة. نحفظ على جهازك عدد مرات الاستخدام فقط، دون أي نص.",
+        "Tools you use often move closer to the front. Only the number of uses is kept on your device, never any text."
+    )
 
     // Navigation
     val navQuick get() = t("الرئيسية", "Quick")
@@ -59,7 +88,6 @@ class L10n(val lang: AppLanguage) {
     val webSearch get() = t("بحث ويب", "Web Search")
     val extensions get() = t("إضافات", "Extensions")
     val customPrompts get() = t("أوامر مخصّصة", "Custom Prompts")
-    val pickTone get() = t("اختر النبرة", "Pick a Tone")
     val pickLanguage get() = t("اختر اللغة", "Select Language")
     val searchLanguages get() = t("ابحث بالعربية أو الإنجليزية أو رمز اللغة...", "Search by name or ISO code...")
     val pinnedLanguages get() = t("اللغات المثبّتة", "Pinned Languages")
@@ -76,12 +104,24 @@ class L10n(val lang: AppLanguage) {
     val downloading get() = t("جارٍ التنزيل...", "Downloading...")
     val scanImageOcr get() = t("قراءة صورة OCR", "Scan Image OCR")
     val visionAnalyze get() = t("تحليل الصورة بالذكاء", "Analyze Image (AI)")
-    val attachedImage get() = t("صورة مرفقة جاهزة للتحليل", "Image attached and ready")
     val searchModels get() = t("بحث في الموديلات...", "Search models...")
+    val imageWithoutText get() = t(
+        "لم يُقرأ نص من الصورة. اضغط «تحليل الصورة بالذكاء» لقراءتها.",
+        "No text was read from the image. Tap Analyze Image (AI) to read it."
+    )
+    val imageUnreadable get() = t("تعذّر فتح الصورة.", "Couldn't open the image.")
+    val noDefinition get() = t("لم يُعثر على تعريف", "No definition found")
+    val noArticle get() = t("لا توجد مقالة مطابقة في ويكيبيديا", "No matching Wikipedia article")
+    val offlineTranslationNote get() = t("ترجمة محلية دون إنترنت", "Offline translation")
+    val invalidServerUrl get() = t("رابط خادم الترجمة غير صحيح.", "The translation server address isn't valid.")
+    val noModelsReturned get() = t("لم يُرجع المزوّد أي موديلات", "The provider returned no models")
+    fun modelsCount(count: Int): String = t("عدد الموديلات: $count", "Models: $count")
+    fun offlineError(problem: OfflineProblem, detail: String): String = when (problem) {
+        OfflineProblem.UNSUPPORTED_LANGUAGE -> t("الترجمة المحلية لا تدعم هذه اللغة ($detail).", "Offline translation doesn't support this language ($detail).")
+        OfflineProblem.PACK_MISSING -> t("حزمة اللغة غير منزّلة ($detail). نزّلها من الإعدادات.", "The language pack isn't downloaded ($detail). Get it in settings.")
+        OfflineProblem.TIMEOUT -> t("استغرقت الترجمة المحلية وقتاً طويلاً. أعد المحاولة.", "Offline translation took too long. Try again.")
+    }
     val editService get() = t("تخصيص الخدمة", "Customize Service")
-
-    // ProcessText Sheet
-    val processTextHint get() = t("اضغط استبدال لتغيير النص داخل التطبيق مباشرةً", "Tap Replace to update text directly in-app")
 
     // Settings Tabs
     val settingsProviders get() = t("المزوّدات", "Providers")
@@ -222,8 +262,8 @@ class L10n(val lang: AppLanguage) {
     val startOnBoot get() = t("تشغيل تلقائي بعد إعادة التشغيل", "Start on Boot")
     val dragToSelectLabel get() = t("سحب الفقاعة لالتقاط الفقرة تلقائياً", "Drag bubble to auto-select paragraph")
     val dragToSelectHint get() = t(
-        "اسحب الفقاعة فوق أي فقرة لتحديدها وإبرازها وترجمتها فوراً (يتطلب إمكانية الوصول).",
-        "Drag the bubble over any paragraph to highlight, capture, and translate it (requires Accessibility)."
+        "اسحب الفقاعة فوق أي فقرة لتحديدها، ثم اختر ما تريد (يتطلب إمكانية الوصول).",
+        "Drag the bubble over any paragraph to capture it, then choose an action (requires Accessibility)."
     )
     val accessibilityDragBanner get() = t(
         "لتحديد الفقرة تلقائياً عند السحب والإفلات، فعّل خدمة إمكانية الوصول لـ RitalAI.",
@@ -254,8 +294,8 @@ class L10n(val lang: AppLanguage) {
     val downloadAndInstall get() = t("تنزيل وتثبيت APK", "Download & Install APK")
     val installPermissionNote get() = t("اسمح بتثبيت التطبيقات من هذا المصدر لإكمال التحديث.", "Allow installing unknown apps from RitalAI to complete the update.")
     val bubblePhase2Note get() = t(
-        "اسحب الفقاعة لحافة الشاشة لتحريكها، أو أسقطها فوق أي فقرة لالتقاطها وترجمتها تلقائياً، أو اضغط لفتح اللوحة السريعة.",
-        "Drag to a screen edge to reposition, drop over any paragraph to capture & translate, or tap to open Quick Panel."
+        "اسحب الفقاعة لحافة الشاشة لتحريكها، أو أسقطها فوق أي فقرة لالتقاطها، أو اضغط لفتح النافذة السريعة.",
+        "Drag to a screen edge to reposition, drop over any paragraph to capture it, or tap to open the popup."
     )
     val updatesTitle get() = t("التحديثات", "Updates")
     val autoCheckUpdates get() = t("فحص تلقائي للتحديثات", "Auto-check for updates")

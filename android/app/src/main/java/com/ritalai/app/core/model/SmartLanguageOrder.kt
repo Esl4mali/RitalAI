@@ -1,8 +1,7 @@
 package com.ritalai.app.core.model
 
 /**
- * Computes a smart, context-aware ordering of translation languages for the horizontal
- * pill strip displayed above the Services Grid when Translate is active.
+ * Computes a smart, context-aware ordering of translation languages for the Translate row.
  *
  * Priority order:
  * 1. Smart opposite of detected input text language (Arabic text -> English first; non-Arabic -> Arabic first).
@@ -64,6 +63,28 @@ object SmartLanguageOrder {
         }
 
         return result.toList()
+    }
+
+    /**
+     * Targets for the popup row: the default language the user chose, then the smart order.
+     * The language the text is already in goes last, because translating into it does nothing.
+     */
+    fun targetsFor(
+        inputText: String,
+        defaultTarget: TranslationLanguage,
+        uiLanguage: AppLanguage,
+        recent: List<TranslationLanguage>,
+        pinned: List<TranslationLanguage>,
+    ): List<TranslationLanguage> {
+        val ordered = orderedForStrip(inputText, defaultTarget, uiLanguage, recent, pinned)
+        val preferred = listOf(defaultTarget).filter { it != TranslationLanguage.AUTO }
+        val source = if (inputText.any { it.isLetter() }) {
+            LanguageDetector.detectSourceISO(inputText).substringBefore('-')
+        } else {
+            null
+        }
+        val (sameAsSource, others) = (preferred + ordered).distinct().partition { it.isoCode == source }
+        return others + sameAsSource
     }
 
     fun recordRecent(

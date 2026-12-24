@@ -92,7 +92,12 @@ class RitalAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    private fun hitTestPoint(screenX: Int, screenY: Int, ignorePackage: String): CapturedTextTarget? {
+    private fun hitTestPoint(
+        screenX: Int,
+        screenY: Int,
+        ignorePackage: String,
+        isCancelled: () -> Boolean,
+    ): CapturedTextTarget? {
         val candidateRoots = mutableListOf<AccessibilityNodeInfo>()
 
         val windowList = runCatching { windows }.getOrNull().orEmpty()
@@ -125,7 +130,7 @@ class RitalAccessibilityService : AccessibilityService() {
         var best: CandidateNode? = null
         try {
             for (root in candidateRoots) {
-                val found = findBestTextNode(root, screenX, screenY, depth = 0)
+                val found = findBestTextNode(root, screenX, screenY, depth = 0, isCancelled)
                 if (found != null) {
                     best = found
                     break
@@ -135,6 +140,8 @@ class RitalAccessibilityService : AccessibilityService() {
             candidateRoots.forEach { recycleSafely(it) }
         }
 
+        // A scan that was cut short may hold the wrong node.
+        if (isCancelled()) return null
         val winner = best ?: return null
         val height = winner.bounds.height().coerceAtLeast(1)
         val relY = ((screenY - winner.bounds.top).toFloat() / height).coerceIn(0f, 1f)
@@ -175,13 +182,14 @@ class RitalAccessibilityService : AccessibilityService() {
         screenX: Int,
         screenY: Int,
         depth: Int,
+        isCancelled: () -> Boolean,
     ): CandidateNode? {
         var best: CandidateNode? = null
         val tmpRect = Rect()
         val expandedMargin = 80
 
         fun visit(node: AccessibilityNodeInfo, curDepth: Int) {
-            if (curDepth > MAX_DEPTH) return
+            if (curDepth > MAX_DEPTH || isCancelled()) return
             if (!node.isVisibleToUser) return
 
             node.getBoundsInScreen(tmpRect)
@@ -236,6 +244,7 @@ class RitalAccessibilityService : AccessibilityService() {
 
             val childCount = node.childCount
             for (i in 0 until childCount) {
+                if (isCancelled()) return
                 val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
                 try {
                     visit(child, curDepth + 1)
@@ -297,9 +306,15 @@ class RitalAccessibilityService : AccessibilityService() {
             return if (lastSelectedAtMs > 0L && age in 0..SELECTION_TTL_MS) _lastSelectedText.value else ""
         }
 
-        fun findTextTargetAtPoint(screenX: Int, screenY: Int, ignorePackage: String): CapturedTextTarget? {
+        /** Walks another app's whole screen, so [isCancelled] is checked at every node. */
+        fun findTextTargetAtPoint(
+            screenX: Int,
+            screenY: Int,
+            ignorePackage: String,
+            isCancelled: () -> Boolean,
+        ): CapturedTextTarget? {
             val svc = instance ?: return null
-            return runCatching { svc.hitTestPoint(screenX, screenY, ignorePackage) }.getOrNull()
+            return runCatching { svc.hitTestPoint(screenX, screenY, ignorePackage, isCancelled) }.getOrNull()
         }
 
         /** Retries until the target app is back in front, then falls back to the clipboard. */

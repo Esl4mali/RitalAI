@@ -3,6 +3,9 @@ package com.ritalai.app.ui
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ritalai.app.BuildConfig
@@ -18,6 +21,7 @@ import com.ritalai.app.core.model.FreeLlmApiPreset
 import com.ritalai.app.core.model.HistoryItem
 import com.ritalai.app.core.model.ModelCatalogs
 import com.ritalai.app.core.model.ModelInfo
+import com.ritalai.app.core.model.OfflineTranslationException
 import com.ritalai.app.core.model.SavedModelProfile
 import com.ritalai.app.core.model.SmartContextDetection
 import com.ritalai.app.core.model.SmartLanguageOrder
@@ -25,10 +29,16 @@ import com.ritalai.app.core.model.TranslationEngine
 import com.ritalai.app.core.model.TranslationLanguage
 import com.ritalai.app.core.model.WritingAction
 import com.ritalai.app.core.model.WritingTone
+import com.ritalai.app.core.popup.ActionUsage
+import com.ritalai.app.core.popup.PopupPanel
+import com.ritalai.app.core.popup.PopupResult
+import com.ritalai.app.core.popup.PopupState
+import com.ritalai.app.core.popup.SmartAction
 import com.ritalai.app.core.service.AIErrorClassifier
 import com.ritalai.app.core.service.AIErrorKind
 import com.ritalai.app.core.service.AIServiceException
 import com.ritalai.app.core.service.DictionaryAndReferenceService
+import com.ritalai.app.core.service.FreeTranslationException
 import com.ritalai.app.core.service.GitHubReleaseInfo
 import com.ritalai.app.core.service.GlossaryParser
 import com.ritalai.app.core.service.ModelCatalogService
@@ -45,11 +55,9 @@ import com.ritalai.app.system.SystemHelpers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -78,7 +86,6 @@ data class WorkbenchUiState(
     val activeTone: WritingTone? = null,
     val activeEngine: TranslationEngine = TranslationEngine.GOOGLE_DIRECT,
     val targetLanguage: TranslationLanguage = TranslationLanguage.AUTO,
-    val showLanguageStrip: Boolean = false,
     val dictionaryResult: DictionaryResult? = null,
     val smartContext: SmartContextDetection? = null,
     val conversation: List<ChatMessage> = emptyList(),
@@ -134,10 +141,13 @@ private data class AiRequest(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as RitalApplication
 
-    val settings: StateFlow<RitalSettings> = app.settingsStore.settings
-        .stateIn(viewModelScope, SharingStarted.Eagerly, RitalSettings())
+    private val _settings = MutableStateFlow(RitalSettings())
+    val settings: StateFlow<RitalSettings> = _settings.asStateFlow()
+
+    private val l10n: L10n get() = L10n(settings.value.uiLanguage)
 
     private val _settingsReady = MutableStateFlow(false)
+    /** True once [settings] holds the saved values rather than the defaults. */
     val settingsReady: StateFlow<Boolean> = _settingsReady.asStateFlow()
 
     val history: StateFlow<List<HistoryItem>> = app.historyStore.items
@@ -148,15 +158,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _ui = MutableStateFlow(WorkbenchUiState())
     val ui: StateFlow<WorkbenchUiState> = _ui.asStateFlow()
 
+    private val _popup = MutableStateFlow(PopupState())
+    val popup: StateFlow<PopupState> = _popup.asStateFlow()
+
     private var activeJob: Job? = null
     private var fetchModelsJob: Job? = null
     private var testModelJob: Job? = null
     private var signInJob: Job? = null
     private var lastTask: LastExecutedTask? = null
     private var pendingAiRequest: AiRequest? = null
+    private var startedSpeech = false
 
-    /** The popup launch that was already handled, so a rotation doesn't run it again. */
-    var handledPayloadId: Long = 0L
+    /** The popup launch that was already handled, so a rotation doesn't start it again. */
+    var handledPayloadId by mutableLongStateOf(0L)
 
     /** Null until the encrypted store has been read once. */
     private val _providersWithKeys = MutableStateFlow<Set<AIProvider>?>(null)
@@ -167,21 +181,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            val first = app.settingsStore.settings.first()
-            _settingsReady.value = true
-            _ui.update { cur ->
-                if (cur.outputText.isEmpty() && !cur.isLoading) {
-                    cur.copy(activeEngine = first.translationEngine, targetLanguage = first.defaultTranslateTarget)
-                } else cur
-            }
-        }
-        viewModelScope.launch {
-            settings.collect { s ->
-                _ui.update { cur ->
-                    if (cur.outputText.isEmpty() && !cur.isLoading) {
-                        cur.copy(activeEngine = s.translationEngine, targetLanguage = s.defaultTranslateTarget)
-                    } else cur
+            app.settingsStore.settings.collect { s ->
+                _settings.value = s
+                // A shown result, error or question belongs to the engine and language it was asked with.
+                if (_popup.value.result != PopupResult.TEXT) {
+                    _ui.update { it.copy(activeEngine = s.translationEngine, targetLanguage = s.defaultTranslateTarget) }
                 }
+                _settingsReady.value = true
                 // Also reached when the choice was made on another screen (settings, sign-in).
                 if (pendingAiRequest != null && (s.selectedProvider != AIProvider.AUTO || s.freeSourceConsent)) {
                     resumePendingRequest()
@@ -212,11 +218,119 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setInputText(text: String) {
         val detected = SmartContextDetector.detect(text, settings.value.uiLanguage)
-        _ui.update { it.copy(inputText = text, smartContext = detected, errorMessage = null) }
+        // An error or a conversion describes the old text, so it goes away with it.
+        if (_ui.value.errorMessage != null || _popup.value.result == PopupResult.CONVERSION) {
+            _popup.update { it.copy(result = PopupResult.NONE) }
+        }
+        if (text.isBlank()) _popup.update { it.copy(panel = PopupPanel.ACTIONS, isExpanded = false) }
+        _ui.update { it.copy(inputText = text, smartContext = detected, errorMessage = null, infoMessage = null) }
     }
 
-    fun setLanguageStripVisible(visible: Boolean) {
-        _ui.update { it.copy(showLanguageStrip = visible) }
+    // Popup stages
+    fun updatePopup(change: (PopupState) -> PopupState) = _popup.update(change)
+
+    /** Starts the popup afresh. Nothing is sent here: every request needs a tap, or the drop setting. */
+    fun startPopup(text: String, translateNow: Boolean = false) {
+        clearWorkspace()
+        setInputText(text)
+        _popup.value = PopupState(hasInput = text.isBlank())
+        if (translateNow && text.isNotBlank()) {
+            _popup.update { it.open(PopupPanel.LANGUAGES) }
+            runAction(WritingAction.TRANSLATE)
+        }
+    }
+
+    /** False when there is no earlier stage, so the caller should close. */
+    fun popupBack(): Boolean {
+        val current = _popup.value
+        val previous = current.back() ?: return false
+        if (current.result != PopupResult.NONE && previous.result == PopupResult.NONE) dismissResult()
+        _popup.value = previous
+        return true
+    }
+
+    private fun dismissResult() {
+        cancelActive()
+        _popup.update { it.copy(result = PopupResult.NONE, showsTools = false) }
+        _ui.update {
+            it.copy(
+                outputText = "",
+                errorMessage = null,
+                infoMessage = null,
+                dictionaryResult = null,
+                conversation = emptyList(),
+            )
+        }
+    }
+
+    /** The Stop button. Whatever has arrived stays; with nothing to show, the row is enough. */
+    fun stopActive() {
+        if (_ui.value.outputText.isEmpty()) dismissResult() else cancelActive()
+    }
+
+    /** A tap on a tool. Translate and Tone ask for a language or tone in the same row first. */
+    fun pickAction(action: SmartAction) {
+        if (_ui.value.inputText.isBlank()) {
+            showEmptyInputHint()
+            return
+        }
+        when (action) {
+            SmartAction.Convert -> {
+                dismissResult()
+                recordUse(action)
+                _popup.update { it.showResult(PopupResult.CONVERSION) }
+            }
+            is SmartAction.Write -> when (action.action) {
+                WritingAction.TRANSLATE -> _popup.update { it.open(PopupPanel.LANGUAGES) }
+                WritingAction.TONE -> _popup.update { it.open(PopupPanel.TONES) }
+                else -> {
+                    runAction(action.action)
+                    recordUse(action)
+                }
+            }
+        }
+    }
+
+    fun pickLanguage(language: TranslationLanguage) {
+        runAction(WritingAction.TRANSLATE, languageOverride = language)
+        recordUse(SmartAction.Write(WritingAction.TRANSLATE))
+        updateSettings {
+            it.copy(recentTranslationLanguages = SmartLanguageOrder.recordRecent(it.recentTranslationLanguages, language))
+        }
+    }
+
+    fun pickTone(tone: WritingTone) {
+        runAction(WritingAction.TONE, tone = tone)
+        recordUse(SmartAction.Write(WritingAction.TONE))
+    }
+
+    fun pickEngine(engine: TranslationEngine) {
+        runAction(WritingAction.TRANSLATE, engineOverride = engine)
+        updateSettings { it.copy(translationEngine = engine) }
+    }
+
+    private fun recordUse(action: SmartAction) =
+        updateSettings { it.copy(actionUseCounts = ActionUsage.record(it.actionUseCounts, action.id)) }
+
+    private fun showEmptyInputHint() {
+        _ui.update { it.copy(infoMessage = l10n.emptyInputHint) }
+    }
+
+    /** Every request starts here: one at a time, with a clean result area. */
+    private fun beginTask(change: (WorkbenchUiState) -> WorkbenchUiState) {
+        cancelActive()
+        _popup.update { it.showResult() }
+        _ui.update {
+            change(
+                it.copy(
+                    isLoading = true,
+                    outputText = "",
+                    errorMessage = null,
+                    infoMessage = null,
+                    dictionaryResult = null,
+                )
+            )
+        }
     }
 
     fun clearPendingImage() {
@@ -225,6 +339,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearWorkspace() {
         cancelActive()
+        _popup.value = PopupState()
         _ui.update {
             WorkbenchUiState(
                 activeEngine = settings.value.translationEngine,
@@ -264,29 +379,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val promptQuestion = question?.trim()
         val attachedImg = _ui.value.pendingImageBase64
 
-        if (action == WritingAction.TRANSLATE) {
-            _ui.update { it.copy(showLanguageStrip = true, activeAction = WritingAction.TRANSLATE) }
-        } else {
-            _ui.update { it.copy(showLanguageStrip = false) }
+        val hasImageInput = !attachedImg.isNullOrEmpty() && action != WritingAction.TRANSLATE
+        if (text.isEmpty() && promptQuestion.isNullOrEmpty() && !hasImageInput) {
+            showEmptyInputHint()
+            return
         }
-
-        if (text.isEmpty() && promptQuestion.isNullOrEmpty() && attachedImg.isNullOrEmpty()) return
 
         lastTask = LastExecutedTask.Action(action, tone, promptQuestion)
         val engine = engineOverride ?: _ui.value.activeEngine
         val target = languageOverride ?: _ui.value.targetLanguage
 
-        cancelActive()
-        _ui.update {
+        beginTask {
             it.copy(
-                isLoading = true,
-                outputText = "",
-                errorMessage = null,
                 conversation = if (action == WritingAction.TRANSLATE && engine != TranslationEngine.AI_MODEL) emptyList() else it.conversation,
                 infoMessage = if (action == WritingAction.TRANSLATE && engine == TranslationEngine.MLKIT_ON_DEVICE) {
-                    if (s.uiLanguage.rawValue == "ar") "ترجمة محلية ML Kit (دون إنترنت)" else "Offline ML Kit Translation"
+                    l10n.offlineTranslationNote
                 } else null,
-                dictionaryResult = null,
                 activeAction = action,
                 activeTone = tone,
                 activeEngine = engine,
@@ -314,15 +422,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             userQuestion = promptQuestion,
             customInstruction = customInstruction,
         )
+        // Text already read from the image is enough for the writing tools, and the free source takes text only.
+        val image = attachedImg?.takeIf {
+            it.isNotEmpty() && (text.isEmpty() || action == WritingAction.VISION_SEARCH || action == WritingAction.ASK_AI)
+        }
         val userMsg = ChatMessage(
             role = ChatMessage.Role.USER,
             text = built.userPrompt,
-            imageBase64 = if (action == WritingAction.VISION_SEARCH || !attachedImg.isNullOrEmpty()) attachedImg else null,
-            imageMimeType = if (!attachedImg.isNullOrEmpty()) {
-                _ui.value.pendingImageMimeType ?: "image/jpeg"
-            } else {
-                null
-            },
+            imageBase64 = image,
+            imageMimeType = image?.let { _ui.value.pendingImageMimeType ?: "image/jpeg" },
         )
         streamAI(
             actionLabel = action.rawValue,
@@ -338,17 +446,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         lastTask = LastExecutedTask.CustomPromptTask(prompt)
         val text = _ui.value.inputText.trim()
         val built = PromptBuilder.buildCustom(prompt.instruction, text)
-        cancelActive()
-        _ui.update {
-            it.copy(
-                isLoading = true,
-                outputText = "",
-                errorMessage = null,
-                dictionaryResult = null,
-                activeAction = WritingAction.ASK_AI,
-                showLanguageStrip = false,
-            )
-        }
+        beginTask { it.copy(activeAction = WritingAction.ASK_AI) }
         streamAI(
             actionLabel = prompt.title,
             inputForHistory = text.ifEmpty { prompt.title },
@@ -373,8 +471,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             add(ChatMessage(role = ChatMessage.Role.USER, text = q))
         }
-        cancelActive()
-        _ui.update { it.copy(isLoading = true, outputText = "", errorMessage = null, dictionaryResult = null) }
+        beginTask { it }
         val langNote = if (s.uiLanguage.rawValue == "ar") "Respond in clear Arabic unless requested otherwise." else "Respond in clear English unless requested otherwise."
         streamAI(
             actionLabel = WritingAction.ASK_AI.rawValue,
@@ -386,16 +483,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun switchTranslationEngine(engine: TranslationEngine) {
-        _ui.update { it.copy(activeEngine = engine) }
-        viewModelScope.launch {
-            app.settingsStore.update { it.copy(translationEngine = engine) }
-        }
-        if (_ui.value.inputText.isNotBlank()) {
-            runAction(WritingAction.TRANSLATE, engineOverride = engine)
-        }
-    }
-
+    /** From the full picker: also becomes the default target. */
     fun switchTargetLanguage(language: TranslationLanguage) {
         _ui.update { it.copy(targetLanguage = language) }
         viewModelScope.launch {
@@ -407,16 +495,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         if (_ui.value.inputText.isNotBlank()) {
+            _popup.update { it.open(PopupPanel.LANGUAGES) }
             runAction(WritingAction.TRANSLATE, languageOverride = language)
         }
     }
 
     // OCR & Vision AI
     fun processImageForOcr(uri: Uri) {
-        cancelActive()
-        _ui.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
+        dismissResult()
+        _ui.update { it.copy(isLoading = true) }
         activeJob = viewModelScope.launch {
-            val isAr = settings.value.uiLanguage.rawValue == "ar"
             var encoded: EncodedImage? = null
             try {
                 encoded = OcrService.encodeUriToResizedBase64(app, uri)
@@ -429,8 +517,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         inputText = if (text.isNotBlank()) text else it.inputText,
                         smartContext = if (text.isNotBlank()) SmartContextDetector.detect(text, settings.value.uiLanguage) else it.smartContext,
                         infoMessage = if (text.isBlank()) {
-                            if (isAr) "تم إرفاق الصورة — OCR المحلي للنص اللاتيني؛ اضغط «تحليل بالذكاء» للنص العربي"
-                            else "Image attached — local OCR is Latin-only; tap Analyze with AI for other scripts"
+                            l10n.imageWithoutText
                         } else null,
                     )
                 }
@@ -443,10 +530,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isLoading = false,
                         pendingImageBase64 = encoded?.base64 ?: it.pendingImageBase64,
                         pendingImageMimeType = encoded?.mimeType ?: it.pendingImageMimeType,
-                        errorMessage = if (encoded != null) null else (e.message ?: "OCR failed"),
-                        infoMessage = if (encoded != null) {
-                            if (isAr) "تم إرفاق الصورة — اضغط «تحليل بالذكاء» لقراءتها" else "Image attached — tap Analyze with AI to read it"
-                        } else null,
+                        errorMessage = if (encoded != null) null else l10n.imageUnreadable,
+                        infoMessage = if (encoded != null) l10n.imageWithoutText else null,
                     )
                 }
             }
@@ -462,10 +547,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Reference & Extensions
     fun lookupDictionary() {
         val text = _ui.value.inputText.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty()) {
+            showEmptyInputHint()
+            return
+        }
         lastTask = LastExecutedTask.Dictionary
-        cancelActive()
-        _ui.update { it.copy(isLoading = true, errorMessage = null, dictionaryResult = null, outputText = "", conversation = emptyList(), showLanguageStrip = false) }
+        beginTask { it.copy(activeAction = null, conversation = emptyList()) }
         activeJob = viewModelScope.launch {
             val result = app.dictionaryService.lookupDictionary(text, glossaries.value, settings.value.uiLanguage)
             if (result != null) {
@@ -474,7 +561,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _ui.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = if (settings.value.uiLanguage.rawValue == "ar") "لم يُعثر على تعريف" else "No definition found",
+                        errorMessage = l10n.noDefinition,
                     )
                 }
             }
@@ -483,10 +570,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun lookupWikipedia() {
         val text = _ui.value.inputText.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty()) {
+            showEmptyInputHint()
+            return
+        }
         lastTask = LastExecutedTask.Wikipedia
-        cancelActive()
-        _ui.update { it.copy(isLoading = true, errorMessage = null, dictionaryResult = null, outputText = "", conversation = emptyList(), showLanguageStrip = false) }
+        beginTask { it.copy(activeAction = null, conversation = emptyList()) }
         activeJob = viewModelScope.launch {
             val result = app.dictionaryService.lookupWikipedia(text, settings.value.uiLanguage)
             if (result != null) {
@@ -495,7 +584,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _ui.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = if (settings.value.uiLanguage.rawValue == "ar") "لا توجد مقالة مطابقة في ويكيبيديا" else "No matching Wikipedia article",
+                        errorMessage = l10n.noArticle,
                     )
                 }
             }
@@ -504,14 +593,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun runExtension(ext: ExternalExtension) {
         val text = _ui.value.inputText.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty()) {
+            showEmptyInputHint()
+            return
+        }
         if (ext.kind == ExternalExtension.Kind.URL_TEMPLATE) {
             SystemHelpers.openUrl(app, DictionaryAndReferenceService.formatExtensionUrl(ext, text))
             return
         }
         lastTask = LastExecutedTask.ExtensionTask(ext)
-        cancelActive()
-        _ui.update { it.copy(isLoading = true, outputText = "", errorMessage = null, dictionaryResult = null, conversation = emptyList()) }
+        beginTask { it.copy(activeAction = null, conversation = emptyList()) }
         activeJob = viewModelScope.launch {
             try {
                 val out = app.dictionaryService.executeJSONAPIExtension(ext, text)
@@ -519,7 +610,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _ui.update { it.copy(isLoading = false, errorMessage = e.message ?: "Extension error") }
+                showTaskError(e)
             }
         }
     }
@@ -578,7 +669,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(downloadingMlKitCode = lang.isoCode) }
         viewModelScope.launch {
             runCatching { app.mlKitTranslationService.downloadModel(lang) }
-                .onFailure { e -> _ui.update { it.copy(errorMessage = e.message) } }
+                .onFailure { e -> if (e is Exception && e !is CancellationException) showTaskError(e) }
             refreshMlKitModels()
             _ui.update { it.copy(downloadingMlKitCode = null) }
         }
@@ -609,7 +700,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _ui.update { it.copy(isLoading = false, errorMessage = e.message ?: "ML Kit translation failed") }
+                showTaskError(e)
             }
         }
     }
@@ -649,7 +740,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _ui.update { it.copy(isLoading = false, errorMessage = e.message ?: "Translation failed") }
+                showTaskError(e)
             }
         }
     }
@@ -724,8 +815,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun showAiError(kind: AIErrorKind, details: String?) {
-        val info = AiErrorInfo(kind, L10n(settings.value.uiLanguage).aiError(kind), details?.takeIf { it.isNotBlank() })
+        val info = AiErrorInfo(kind, l10n.aiError(kind), details?.takeIf { it.isNotBlank() })
         _ui.update { it.copy(isLoading = false, errorMessage = info.message, aiError = info) }
+    }
+
+    /** Translation, offline and extension errors, in the interface language. */
+    private fun showTaskError(e: Exception) {
+        when (e) {
+            is OfflineTranslationException -> showPlainError(l10n.offlineError(e.problem, e.detail))
+            is FreeTranslationException.InvalidURL -> showPlainError(l10n.invalidServerUrl)
+            is FreeTranslationException.RateLimited -> showAiError(AIErrorKind.RATE_LIMIT, e.message)
+            is FreeTranslationException.HttpError ->
+                showAiError(if (e.code >= 500) AIErrorKind.SERVER else AIErrorKind.UNKNOWN, e.message)
+            is IOException -> showAiError(AIErrorClassifier.classifyNetwork(e), e.message)
+            // OkHttp can quote a whole URL or header here, including a key.
+            is IllegalArgumentException -> showAiError(AIErrorKind.UNKNOWN, details = null)
+            else -> showAiError(AIErrorKind.UNKNOWN, e.message)
+        }
+    }
+
+    private fun showPlainError(message: String) {
+        _ui.update { it.copy(isLoading = false, errorMessage = message) }
     }
 
     /** "Use the free source": remembers the answer, then the waiting action continues by itself. */
@@ -760,7 +870,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // TTS
     fun toggleSpeak(text: String) {
-        if (isSpeaking.value) app.readAloudManager.stop() else app.readAloudManager.speak(text)
+        startedSpeech = !isSpeaking.value
+        if (startedSpeech) app.readAloudManager.speak(text) else app.readAloudManager.stop()
+    }
+
+    override fun onCleared() {
+        // The reader is shared by the whole app, so only stop what this screen started.
+        if (startedSpeech) app.readAloudManager.stop()
+        super.onCleared()
     }
 
     // API Keys
@@ -855,22 +972,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         cur.copy(cachedModelsByProvider = nextCache)
                     }
                     if (!silent && settings.value.selectedProvider == provider) {
-                        _ui.update { it.copy(isFetchingModels = false, modelsStatus = "${list.size} models") }
+                        _ui.update { it.copy(isFetchingModels = false, modelsStatus = l10n.modelsCount(list.size)) }
                     } else {
                         _ui.update { it.copy(isFetchingModels = false) }
                     }
                 } else {
-                    _ui.update { it.copy(isFetchingModels = false, modelsStatus = if (silent) null else "No models returned") }
+                    _ui.update { it.copy(isFetchingModels = false, modelsStatus = if (silent) null else l10n.noModelsReturned) }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (!silent && settings.value.selectedProvider == provider) {
                     val message = when (e) {
-                        is AIServiceException -> L10n(settings.value.uiLanguage).aiError(e.kind)
-                        is IOException -> L10n(settings.value.uiLanguage).aiError(AIErrorClassifier.classifyNetwork(e))
+                        is AIServiceException -> l10n.aiError(e.kind)
+                        is IOException -> l10n.aiError(AIErrorClassifier.classifyNetwork(e))
                         // A malformed key makes OkHttp quote it in the message, so never show that text.
-                        is IllegalArgumentException -> L10n(settings.value.uiLanguage).aiError(AIErrorKind.BAD_KEY)
+                        is IllegalArgumentException -> l10n.aiError(AIErrorKind.BAD_KEY)
                         else -> e.message
                     }
                     _ui.update { it.copy(isFetchingModels = false, modelsStatus = message) }

@@ -7,6 +7,9 @@
     <string name="bubble_notification_text">اضغط لفتح الإعدادات أو إيقاف الفقاعة العائمة</string>
     <string name="bubble_action_stop">إيقاف</string>
     <string name="accessibility_service_description">خدمة اختيارية لمساعدة RitalAI على قراءة النص المحدّد واستبداله في التطبيقات التي لا تدعم قائمة النص العائمة.</string>
+    <string name="bubble_open_label">فتح RitalAI</string>
+    <string name="update_channel_name">التحديثات</string>
+    <string name="update_downloading">جارٍ تنزيل التحديث…</string>
     <string name="update_ready_title">تحديث RitalAI جاهز للتثبيت</string>
     <string name="update_ready_text">اضغط لتثبيت التحديث فوق الإصدار الحالي مباشرةً — بياناتك تبقى كما هي</string>
     <string name="update_rejected_title">لم يتم تثبيت تحديث RitalAI</string>

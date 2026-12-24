@@ -93,6 +93,10 @@ data class RitalSettings(
     val bubbleIdleOpacity: Float = 0.72f,
     val startBubbleOnBoot: Boolean = false,
     val dragBubbleToSelectText: Boolean = true,
+    /** Off by default, so dropping the bubble never sends text by itself. */
+    val translateAfterDrop: Boolean = false,
+    /** How often each popup tool was used. Counts only, kept on this device. */
+    val actionUseCounts: Map<String, Int> = emptyMap(),
 ) {
     fun activeModelFor(provider: AIProvider): String {
         val saved = modelByProvider[provider.rawValue]
@@ -159,6 +163,8 @@ class SettingsStore(private val context: Context) {
         val bubbleIdleOpacity = floatPreferencesKey("bubble_idle_opacity")
         val startBubbleOnBoot = booleanPreferencesKey("start_bubble_on_boot")
         val dragBubbleToSelectText = booleanPreferencesKey("drag_bubble_to_select_text")
+        val translateAfterDrop = booleanPreferencesKey("translate_after_drop")
+        val actionUseCounts = stringPreferencesKey("action_use_counts")
     }
 
     private fun readSettings(p: Preferences): RitalSettings = RitalSettings(
@@ -214,6 +220,10 @@ class SettingsStore(private val context: Context) {
         bubbleIdleOpacity = (p[Keys.bubbleIdleOpacity] ?: 0.72f).coerceIn(0.25f, 1.0f),
         startBubbleOnBoot = p[Keys.startBubbleOnBoot] ?: false,
         dragBubbleToSelectText = p[Keys.dragBubbleToSelectText] ?: true,
+        translateAfterDrop = p[Keys.translateAfterDrop] ?: false,
+        actionUseCounts = decodeStringMap(p[Keys.actionUseCounts])
+            .mapNotNull { (id, count) -> count.toIntOrNull()?.let { id to it } }
+            .toMap(),
     )
 
     val settings: Flow<RitalSettings> = context.ritalDataStore.data.map { readSettings(it) }
@@ -252,6 +262,8 @@ class SettingsStore(private val context: Context) {
             p[Keys.bubbleIdleOpacity] = next.bubbleIdleOpacity.coerceIn(0.25f, 1.0f)
             p[Keys.startBubbleOnBoot] = next.startBubbleOnBoot
             p[Keys.dragBubbleToSelectText] = next.dragBubbleToSelectText
+            p[Keys.translateAfterDrop] = next.translateAfterDrop
+            p[Keys.actionUseCounts] = encodeStringMap(next.actionUseCounts.mapValues { it.value.toString() })
         }
     }
 

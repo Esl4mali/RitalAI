@@ -1,5 +1,6 @@
 package com.ritalai.app.ui.theme
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -12,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -144,6 +146,7 @@ fun RitalTheme(
         )
     }
 
+    val reduceMotion = remember { !ValueAnimator.areAnimatorsEnabled() }
     val direction = if (settings.uiLanguage == AppLanguage.ARABIC) LayoutDirection.Rtl else LayoutDirection.Ltr
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -159,6 +162,7 @@ fun RitalTheme(
     CompositionLocalProvider(
         LocalRitalColors provides ritalColors,
         LocalLayoutDirection provides direction,
+        LocalReduceMotion provides reduceMotion,
     ) {
         MaterialTheme(
             colorScheme = m3Scheme,

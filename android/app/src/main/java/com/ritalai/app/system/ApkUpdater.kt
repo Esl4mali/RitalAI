@@ -114,7 +114,7 @@ object ApkUpdater {
 
         val request = DownloadManager.Request(uri)
             .setTitle("RitalAI $versionTag")
-            .setDescription("Downloading update...")
+            .setDescription(context.getString(R.string.update_downloading))
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
             .setMimeType("application/vnd.android.package-archive")
@@ -272,7 +272,7 @@ object ApkUpdater {
         val intent = buildInstallIntent(context, apkFile) ?: return
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         nm.createNotificationChannel(
-            NotificationChannel(UPDATE_CHANNEL_ID, "Updates", NotificationManager.IMPORTANCE_HIGH)
+            NotificationChannel(UPDATE_CHANNEL_ID, context.getString(R.string.update_channel_name), NotificationManager.IMPORTANCE_HIGH)
         )
         val pi = PendingIntent.getActivity(
             context,
@@ -294,7 +294,7 @@ object ApkUpdater {
     private fun postRejectedNotification(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         nm.createNotificationChannel(
-            NotificationChannel(UPDATE_CHANNEL_ID, "Updates", NotificationManager.IMPORTANCE_HIGH)
+            NotificationChannel(UPDATE_CHANNEL_ID, context.getString(R.string.update_channel_name), NotificationManager.IMPORTANCE_HIGH)
         )
         val message = context.getString(R.string.update_rejected_text)
         val notification = NotificationCompat.Builder(context, UPDATE_CHANNEL_ID)
