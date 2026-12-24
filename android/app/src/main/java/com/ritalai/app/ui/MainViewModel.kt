@@ -57,6 +57,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -66,6 +67,7 @@ import kotlin.coroutines.cancellation.CancellationException
 
 sealed interface LastExecutedTask {
     data class Action(val action: WritingAction, val tone: WritingTone?, val question: String?) : LastExecutedTask
+    data class FollowUp(val question: String, val messages: List<ChatMessage>) : LastExecutedTask
     data object Dictionary : LastExecutedTask
     data object Wikipedia : LastExecutedTask
     data class CustomPromptTask(val prompt: CustomPrompt) : LastExecutedTask
@@ -182,17 +184,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             app.settingsStore.settings.collect { s ->
+                val old = _settings.value.takeIf { _settingsReady.value }
                 _settings.value = s
-                // A shown result, error or question belongs to the engine and language it was asked with.
-                if (_popup.value.result != PopupResult.TEXT) {
-                    _ui.update { it.copy(activeEngine = s.translationEngine, targetLanguage = s.defaultTranslateTarget) }
+                // Only when the setting itself changes, so other changes don't undo a choice made in the row.
+                if (s.translationEngine != old?.translationEngine) {
+                    _ui.update { it.copy(activeEngine = s.translationEngine) }
+                }
+                if (s.defaultTranslateTarget != old?.defaultTranslateTarget) {
+                    _ui.update { it.copy(targetLanguage = s.defaultTranslateTarget) }
                 }
                 _settingsReady.value = true
-                // Also reached when the choice was made on another screen (settings, sign-in).
-                if (pendingAiRequest != null && (s.selectedProvider != AIProvider.AUTO || s.freeSourceConsent)) {
-                    resumePendingRequest()
-                }
+                // Selecting another provider is not an answer to the question, so it doesn't send anything.
+                if (s.freeSourceConsent) resumePendingRequest()
             }
+        }
+        viewModelScope.launch {
+            app.completedSignIns.drop(1).collect { resumePendingRequest() }
         }
         refreshMlKitModels()
         refreshAccountState()
@@ -218,12 +225,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setInputText(text: String) {
         val detected = SmartContextDetector.detect(text, settings.value.uiLanguage)
-        // An error or a conversion describes the old text, so it goes away with it.
-        if (_ui.value.errorMessage != null || _popup.value.result == PopupResult.CONVERSION) {
+        val current = _ui.value
+        // The waiting request holds the old text, which must not be sent any more.
+        if (current.awaitingFreeConsent && text != current.inputText) dismissResult()
+        // An error or a conversion describes the old text, so it goes away with it. A cut-off answer stays,
+        // together with the error that marks it as incomplete.
+        val isCutOff = current.outputText.isNotEmpty() && _popup.value.result == PopupResult.TEXT
+        if ((current.errorMessage != null && !isCutOff) || _popup.value.result == PopupResult.CONVERSION) {
             _popup.update { it.copy(result = PopupResult.NONE) }
         }
-        if (text.isBlank()) _popup.update { it.copy(panel = PopupPanel.ACTIONS, isExpanded = false) }
-        _ui.update { it.copy(inputText = text, smartContext = detected, errorMessage = null, infoMessage = null) }
+        if (text.isBlank()) {
+            _popup.update { it.copy(panel = PopupPanel.ACTIONS, isExpanded = false, hasInput = true) }
+        }
+        _ui.update {
+            it.copy(
+                inputText = text,
+                smartContext = detected,
+                errorMessage = it.errorMessage.takeIf { isCutOff },
+                infoMessage = null,
+            )
+        }
     }
 
     // Popup stages
@@ -358,6 +379,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun retryLast() {
         when (val task = lastTask) {
+            is LastExecutedTask.FollowUp -> runFollowUp(task)
             is LastExecutedTask.Dictionary -> lookupDictionary()
             is LastExecutedTask.Wikipedia -> lookupWikipedia()
             is LastExecutedTask.CustomPromptTask -> runCustomPrompt(task.prompt)
@@ -460,7 +482,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun sendFollowUp(followUp: String) {
         val q = followUp.trim()
         if (q.isEmpty()) return
-        val s = settings.value
         val cur = _ui.value
         val msgs = buildList {
             if (cur.conversation.isNotEmpty()) {
@@ -471,13 +492,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             add(ChatMessage(role = ChatMessage.Role.USER, text = q))
         }
+        runFollowUp(LastExecutedTask.FollowUp(q, msgs))
+    }
+
+    private fun runFollowUp(task: LastExecutedTask.FollowUp) {
+        lastTask = task
         beginTask { it }
-        val langNote = if (s.uiLanguage.rawValue == "ar") "Respond in clear Arabic unless requested otherwise." else "Respond in clear English unless requested otherwise."
+        val langNote = if (settings.value.uiLanguage.rawValue == "ar") "Respond in clear Arabic unless requested otherwise." else "Respond in clear English unless requested otherwise."
         streamAI(
             actionLabel = WritingAction.ASK_AI.rawValue,
-            inputForHistory = q,
+            inputForHistory = task.question,
             systemPrompt = "You are RitalAI, a helpful Android AI assistant refining the previous response. $langNote",
-            messages = msgs,
+            messages = task.messages,
             isFastTask = false,
             targetRaw = null,
         )
@@ -916,6 +942,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 app.secureKeyStore.clearPendingSignIn()
                 _signIn.value = SignInState()
                 app.settingsStore.update { it.copy(selectedProvider = AIProvider.OPENROUTER, activeSavedModelId = null) }
+                app.completedSignIns.update { it + 1 }
                 fetchModels(AIProvider.OPENROUTER, silent = true)
             } catch (e: CancellationException) {
                 throw e
@@ -1064,6 +1091,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         customBaseURL = baseURLDraft,
                         modelByProvider = cur.modelByProvider + (provider.rawValue to rawModelInput),
                     )
+                }
+            }
+            if (finished.unavailableModel != null) {
+                val before = s.modelByProvider[provider.rawValue]
+                app.settingsStore.update { cur ->
+                    // Another model picked while the test ran is the newer choice.
+                    if (cur.modelByProvider[provider.rawValue] == before) cur.withDefaultModel(provider) else cur
                 }
             }
             _ui.update { it.copy(connectionTest = finished) }

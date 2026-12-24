@@ -53,6 +53,7 @@ class L10n(val lang: AppLanguage) {
     // Popup
     val convert get() = t("تحويل", "Convert")
     val ask get() = t("اسأل", "Ask")
+    val askAboutText get() = t("اسأل عن هذا النص...", "Ask about this text...")
     val askQuestion get() = t("اكتب سؤالك...", "Write your question...")
     val emptyInputHint get() = t("اكتب نصاً أو الصقه أولاً.", "Type or paste some text first.")
     val changeEngine get() = t("محرك الترجمة", "Translation engine")
@@ -208,6 +209,7 @@ class L10n(val lang: AppLanguage) {
         AIErrorKind.OFFLINE -> t("تعذّر الاتصال. تحقق من الإنترنت.", "Couldn't connect. Check your internet connection.")
         AIErrorKind.SERVER -> t("المزوّد يواجه عطلاً مؤقتاً. أعد المحاولة بعد قليل.", "The provider is having a problem. Try again shortly.")
         AIErrorKind.FREE_EXHAUSTED -> t("انتهى الحد المجاني حالياً. انتظر قليلاً أو سجّل الدخول عبر OpenRouter.", "Free limit reached. Wait a little or sign in with OpenRouter.")
+        AIErrorKind.FREE_UNAVAILABLE -> t("المصدر المجاني غير متاح حالياً. سجّل الدخول عبر OpenRouter أو أضف مفتاحاً.", "The free source isn't available right now. Sign in with OpenRouter or add a key.")
         AIErrorKind.CONSENT_REQUIRED -> t("وافق على استخدام المصدر المجاني أولاً.", "Allow the free source first.")
         AIErrorKind.IMAGE_UNSUPPORTED -> t("المصدر المجاني للنصوص فقط. للصور سجّل الدخول عبر OpenRouter أو أضف مفتاحاً.", "The free source is text only. For images, sign in with OpenRouter or add a key.")
         AIErrorKind.UNKNOWN -> t("تعذّر إكمال الطلب.", "The request couldn't be completed.")

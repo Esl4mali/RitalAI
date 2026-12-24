@@ -17,6 +17,8 @@ import androidx.compose.runtime.setValue
 import com.ritalai.app.MainActivity
 import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.core.popup.PopupAnchor
+import com.ritalai.app.core.popup.PopupEntry
+import com.ritalai.app.core.popup.Relaunch
 import com.ritalai.app.ui.MainViewModel
 import com.ritalai.app.ui.components.DropProblem
 import com.ritalai.app.ui.components.PopupContent
@@ -47,6 +49,9 @@ open class ProcessTextActivity : ComponentActivity() {
         /** Null without a bubble, which puts the popup at the bottom centre. */
         val anchor: PopupAnchor?,
     )
+
+    /** Covered or left since it was last in front. Android delivers a new intent before resuming. */
+    private var leftScreen = true
 
     private var payloadState by mutableStateOf<LaunchPayload?>(null)
 
@@ -198,14 +203,30 @@ open class ProcessTextActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val next = parsePayload(intent)
-        val current = payloadState
-        // Tapping the bubble again brings nothing new, so keep what the user already has on screen.
-        if (next.incomingText.isEmpty() && (!next.fromBubble || vm.ui.value.inputText.isNotEmpty())) return
-        if (current != null && next.incomingText.isNotEmpty() &&
-            next.incomingText == current.incomingText && next.capturedPackage == current.capturedPackage
-        ) return
-        setIntent(intent)
-        payloadState = next
+        val relaunch = PopupEntry.relaunch(
+            wasVisible = !leftScreen,
+            isDrop = next.dragDropMode,
+            isBubbleTap = next.anchor != null,
+            hasText = next.incomingText.isNotEmpty(),
+        )
+        when (relaunch) {
+            Relaunch.KEEP -> Unit
+            Relaunch.CLOSE -> finish()
+            Relaunch.RESTART -> {
+                setIntent(intent)
+                payloadState = next
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        leftScreen = false
+    }
+
+    override fun onStop() {
+        super.onStop()
+        leftScreen = true
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

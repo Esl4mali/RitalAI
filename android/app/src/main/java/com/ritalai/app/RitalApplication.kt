@@ -12,6 +12,7 @@ import com.ritalai.app.data.SecureKeyStore
 import com.ritalai.app.data.SettingsStore
 import com.ritalai.app.system.MlKitTranslationService
 import com.ritalai.app.system.ReadAloudManager
+import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -40,6 +41,9 @@ class RitalApplication : Application() {
         private set
     lateinit var readAloudManager: ReadAloudManager
         private set
+
+    /** Counts finished sign-ins, so a request waiting in another screen of the app can continue. */
+    val completedSignIns = MutableStateFlow(0)
 
     override fun onCreate() {
         super.onCreate()

@@ -8,7 +8,6 @@ import com.ritalai.app.core.model.ModelCatalogs
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -18,11 +17,13 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 
 data class ConnectionTestResult(val model: String, val elapsedMs: Long)
@@ -36,6 +37,11 @@ class AIService(
     private val fallback: AutoFallback = AutoFallback(),
     private val catalog: () -> ModelCatalog = { ModelCatalogs.current },
 ) {
+    /** A local server may stay silent while it loads the model; the guard in [runStream] limits the rest. */
+    private val patientClient by lazy {
+        client.newBuilder().readTimeout(LOCAL_FIRST_TOKEN_MS, TimeUnit.MILLISECONDS).build()
+    }
+
     private class StreamSpec(
         val provider: AIProvider,
         val model: String,
@@ -64,7 +70,7 @@ class AIService(
             onModelResolved(model)
             var shown = false
             val spec = StreamSpec(provider, model, apiKey, baseURL, systemPrompt, messages, isFastTask)
-            openStream(spec, { FIRST_TOKEN_MS }) { text ->
+            openStream(spec, { firstTokenLimitMs(provider, baseURL) }) { text ->
                 if (text != null) {
                     shown = true
                     emit(text)
@@ -88,6 +94,7 @@ class AIService(
             throw AIServiceException("The free source accepts text only.", AIErrorKind.IMAGE_UNSUPPORTED)
         }
         val failures = mutableListOf<AIServiceException>()
+        val rejected = mutableListOf<AutoEntry>()
         for (entry in fallback.candidates(catalog().auto)) {
             var shown = false
             try {
@@ -95,6 +102,7 @@ class AIService(
                     if (text != null) {
                         if (!shown) {
                             shown = true
+                            fallback.recordRejectedByEntry(rejected)
                             onModelResolved(entry.model)
                         }
                         onDelta(text)
@@ -106,6 +114,7 @@ class AIService(
             } catch (e: AIServiceException) {
                 if (shown) throw e
                 failures += e
+                if (e.statusCode == 400) rejected += entry
                 if (!registerAutoFailure(entry, e)) break
             }
         }
@@ -119,8 +128,12 @@ class AIService(
     }
 
     private fun autoFailure(failures: List<AIServiceException>): AIServiceException = AIServiceException(
-        message = failures.lastOrNull()?.message ?: "Every free source is resting after reaching its limit.",
-        kind = AutoFallback.summarize(failures.map { it.kind }),
+        message = failures.lastOrNull()?.message ?: "No free source can be tried right now.",
+        kind = if (failures.isEmpty() && fallback.allSkippedForSession(catalog().auto)) {
+            AIErrorKind.FREE_UNAVAILABLE
+        } else {
+            AutoFallback.summarize(failures.map { it.kind })
+        },
     )
 
     private fun requireConsent(granted: Boolean) {
@@ -157,13 +170,16 @@ class AIService(
         if (provider == AIProvider.AUTO) {
             requireConsent(freeSourceConsent)
             val failures = mutableListOf<AIServiceException>()
+            val rejected = mutableListOf<AutoEntry>()
             for (entry in fallback.candidates(catalog().auto)) {
                 if (elapsed() >= TEST_LIMIT_MS) break
                 try {
                     probe(entry.toSpec("", messages, isFastTask = true), remaining)
+                    fallback.recordRejectedByEntry(rejected)
                     return@withContext ConnectionTestResult(entry.model, elapsed().coerceAtLeast(1L))
                 } catch (e: AIServiceException) {
                     failures += e
+                    if (e.statusCode == 400) rejected += entry
                     if (!registerAutoFailure(entry, e)) break
                 }
             }
@@ -248,19 +264,25 @@ class AIService(
         firstTokenMs: Long,
         onToken: suspend (String?) -> Boolean,
     ): Unit = coroutineScope {
-        val call = client.newCall(request)
+        val call = (if (firstTokenMs > IDLE_MS) patientClient else client).newCall(request)
+        val now = { System.nanoTime() / 1_000_000L }
+        val startedAt = now()
+        val lastLineAt = AtomicLong(startedAt)
         val gotToken = AtomicBoolean(false)
         val timedOut = AtomicBoolean(false)
-        // OkHttp blocks its thread, so a sibling coroutine enforces the first-token limit and closes the
+        // OkHttp blocks its thread, so a sibling coroutine enforces the time limits and closes the
         // connection as soon as the caller is cancelled. UNDISPATCHED guarantees the finally block is armed.
         val guard = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                delay(firstTokenMs)
-                if (!gotToken.get()) {
-                    timedOut.set(true)
-                    call.cancel()
+                while (true) {
+                    val deadline = if (gotToken.get()) lastLineAt.get() + IDLE_MS else startedAt + firstTokenMs
+                    val left = deadline - now()
+                    if (left <= 0) {
+                        timedOut.set(true)
+                        break
+                    }
+                    delay(minOf(left, IDLE_MS))
                 }
-                awaitCancellation()
             } finally {
                 call.cancel()
             }
@@ -280,6 +302,7 @@ class AIService(
                 while (true) {
                     currentCoroutineContext().ensureActive()
                     val line = source.readUtf8Line() ?: break
+                    lastLineAt.set(now())
                     val keepGoing = when (val parsed = SSEParser.parseLine(line, spec.provider.sseStyle)) {
                         is SSEParseResult.Delta -> {
                             gotToken.set(true)
@@ -299,7 +322,7 @@ class AIService(
         } catch (e: IOException) {
             currentCoroutineContext().ensureActive()
             if (timedOut.get()) {
-                throw AIServiceException("No answer within ${firstTokenMs / 1000} s.", AIErrorKind.TIMEOUT)
+                throw AIServiceException("No answer in time.", AIErrorKind.TIMEOUT)
             }
             if (call.isCanceled()) throw CancellationException("Request cancelled")
             throw AIServiceException(e.message ?: "Network error", AIErrorClassifier.classifyNetwork(e))
@@ -310,13 +333,23 @@ class AIService(
 
     companion object {
         const val FIRST_TOKEN_MS = 25_000L
+        const val LOCAL_FIRST_TOKEN_MS = 120_000L
         const val AUTO_FIRST_TOKEN_MS = 8_000L
         const val TEST_LIMIT_MS = 8_000L
+        private const val IDLE_MS = 30_000L
+
+        /** Loading a model on the user's own machine is slow. */
+        fun firstTokenLimitMs(provider: AIProvider, baseURL: String): Long {
+            val host = baseURL.trim().toHttpUrlOrNull()?.host.orEmpty()
+            val isLocal = provider == AIProvider.OLLAMA ||
+                (provider == AIProvider.CUSTOM && AIRequestBuilder.isLocalDevelopmentHost(host))
+            return if (isLocal) LOCAL_FIRST_TOKEN_MS else FIRST_TOKEN_MS
+        }
 
         /** Connect 8 s, then at most 30 s of silence; the first token has its own, shorter limit. */
         fun defaultClient(base: OkHttpClient = OkHttpClient()): OkHttpClient = base.newBuilder()
             .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(IDLE_MS, TimeUnit.MILLISECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()

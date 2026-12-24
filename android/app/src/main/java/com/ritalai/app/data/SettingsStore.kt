@@ -33,16 +33,23 @@ import org.json.JSONObject
 private val SELECTED_PROVIDER = stringPreferencesKey("selected_provider")
 private val AUTO_PROVIDER_MIGRATED = booleanPreferencesKey("auto_provider_migrated")
 
-/** Runs once, before the first read, so no request can start with the wrong provider. */
+/**
+ * Runs before the first read, so no request can start with the wrong provider, and only once unless the
+ * saved keys can't be read.
+ */
 private class AutoProviderMigration(private val context: Context) : DataMigration<Preferences> {
     override suspend fun shouldMigrate(currentData: Preferences): Boolean = currentData[AUTO_PROVIDER_MIGRATED] != true
 
     override suspend fun migrate(currentData: Preferences): Preferences {
         val keyStore = (context.applicationContext as RitalApplication).secureKeyStore
-        val provider = AIProvider.afterUpgrade(currentData[SELECTED_PROVIDER]) { keyStore.hasApiKey(it) }
+        val canReadKeys = keyStore.canReadKeys()
+        // Nothing to keep yet, and nothing to decide on until the keys can be read.
+        if (!canReadKeys && currentData.asMap().isEmpty()) return currentData
+        val provider = AIProvider.afterUpgrade(currentData[SELECTED_PROVIDER], canReadKeys) { keyStore.hasApiKey(it) }
         return currentData.toMutablePreferences().apply {
             this[SELECTED_PROVIDER] = provider.rawValue
-            this[AUTO_PROVIDER_MIGRATED] = true
+            // Otherwise decided at the next start, when the Keystore may work again.
+            if (canReadKeys) this[AUTO_PROVIDER_MIGRATED] = true
         }
     }
 
@@ -112,6 +119,12 @@ data class RitalSettings(
         AIProvider.OLLAMA -> ollamaBaseURL.ifBlank { provider.defaultBaseURL }
         else -> provider.defaultBaseURL
     }
+
+    /** Selects the provider's default model, which a blank choice stands for. */
+    fun withDefaultModel(provider: AIProvider): RitalSettings = copy(
+        modelByProvider = modelByProvider + (provider.rawValue to ""),
+        activeSavedModelId = activeSavedModelId.takeIf { selectedProvider != provider },
+    )
 
     fun visibleServices(): List<WritingAction> {
         val merged = serviceOrder.filter { it in WritingAction.customizableServices } +

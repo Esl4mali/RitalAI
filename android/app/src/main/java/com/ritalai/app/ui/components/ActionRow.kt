@@ -4,19 +4,26 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -70,14 +77,14 @@ fun ActionRow(
     availableWidth: Dp,
     modifier: Modifier = Modifier,
     isEditable: Boolean = false,
-    /** The main screen shows its converter card instead of a Convert tool. */
-    offersConversion: Boolean = true,
+    /** The main screen has its own converter card and question field. */
+    isPopup: Boolean = true,
 ) {
     val hasResult = popup.result == PopupResult.TEXT
     when (popup.panel) {
         PopupPanel.ACTIONS -> {
             val services = settings.visibleServices()
-            val hasConversion = offersConversion && ui.smartContext != null
+            val hasConversion = isPopup && ui.smartContext != null
             val ranked = remember(
                 ui.inputText, settings.uiLanguage, services, isEditable, hasConversion, settings.actionUseCounts,
             ) {
@@ -111,7 +118,22 @@ fun ActionRow(
                     )
                 }
             }
-            OptionRow(options, options.take(SmartActionRanker.VISIBLE_COUNT), vm, popup, l10n, availableWidth, modifier)
+            val ask = RowOption(
+                id = "ask",
+                label = l10n.ask,
+                isSelected = false,
+                onClick = { vm.updatePopup { it.open(PopupPanel.ASK) } },
+                icon = Icons.Outlined.AutoAwesome,
+            )
+            OptionRow(
+                all = if (isPopup) options + ask else options,
+                best = options.take(SmartActionRanker.VISIBLE_COUNT),
+                vm = vm,
+                popup = popup,
+                l10n = l10n,
+                availableWidth = availableWidth,
+                modifier = modifier,
+            )
         }
 
         PopupPanel.LANGUAGES -> {
@@ -188,6 +210,32 @@ fun ActionRow(
             }
             val best = shortList(engines, selected).map { engine -> options[engines.indexOf(engine)] }
             OptionRow(options, best, vm, popup, l10n, availableWidth, modifier)
+        }
+
+        PopupPanel.ASK -> {
+            var question by rememberSaveable { mutableStateOf("") }
+            val focus = remember { FocusRequester() }
+            Row(
+                modifier = modifier,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
+            ) {
+                BackTile(l10n) { vm.updatePopup { it.leavePanel() } }
+                PopupField(
+                    value = question,
+                    onValueChange = { question = it },
+                    hint = l10n.askAboutText,
+                    l10n = l10n,
+                    maxLines = 3,
+                    onSend = { if (question.isNotBlank()) vm.runAction(WritingAction.ASK_AI, question = question) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(focus),
+                )
+            }
+            LaunchedEffect(Unit) {
+                if (popup.result == PopupResult.NONE) focus.requestFocus()
+            }
         }
     }
 }

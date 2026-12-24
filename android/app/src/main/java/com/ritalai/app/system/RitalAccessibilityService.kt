@@ -18,6 +18,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
 import com.ritalai.app.R
 import com.ritalai.app.core.model.SmartParagraphExtractor
+import com.ritalai.app.core.popup.PopupEntry
 import com.ritalai.app.core.service.TextReplaceMatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -302,8 +303,29 @@ class RitalAccessibilityService : AccessibilityService() {
         }
 
         fun freshSelectedText(): String {
-            val age = SystemClock.uptimeMillis() - lastSelectedAtMs
-            return if (lastSelectedAtMs > 0L && age in 0..SELECTION_TTL_MS) _lastSelectedText.value else ""
+            val svc = instance ?: return ""
+            if (lastSelectedAtMs == 0L) return ""
+            return PopupEntry.usableSelection(
+                text = _lastSelectedText.value,
+                selectedIn = lastSelectedPackage,
+                foreground = foregroundPackage(svc),
+                ageMs = SystemClock.uptimeMillis() - lastSelectedAtMs,
+                maxAgeMs = SELECTION_TTL_MS,
+            )
+        }
+
+        /** The app in front, looking past our own popup. In split screen the focused half wins. */
+        private fun foregroundPackage(svc: RitalAccessibilityService): String? {
+            val appWindows = runCatching { svc.windows }.getOrNull().orEmpty()
+                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .sortedWith(compareByDescending<AccessibilityWindowInfo> { it.isFocused }.thenByDescending { it.layer })
+            for (window in appWindows) {
+                val root = runCatching { window.root }.getOrNull() ?: continue
+                val pkg = root.packageName?.toString()
+                recycleSafely(root)
+                if (pkg != svc.packageName) return pkg
+            }
+            return null
         }
 
         /** Walks another app's whole screen, so [isCancelled] is checked at every node. */

@@ -3,11 +3,14 @@ package com.ritalai.app.ui.components
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccessibilityNew
@@ -19,10 +22,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,9 +87,11 @@ fun PopupContent(
                     .fillMaxWidth()
                     .focusRequester(inputFocus),
             )
-            LaunchedEffect(popup.isAsking) {
-                if (popup.isAsking) inputFocus.requestFocus()
+            LaunchedEffect(popup.isAsking, popup.isEditing) {
+                if (popup.isAsking || popup.isEditing) inputFocus.requestFocus()
             }
+        } else if (hasText) {
+            TextPreview(ui.inputText, l10n) { vm.updatePopup { it.edit() } }
         }
 
         if (!ui.pendingImageBase64.isNullOrEmpty() && popup.result == PopupResult.NONE && !ui.isLoading) {
@@ -163,6 +172,28 @@ fun PopupContent(
                 onReplace = onReplace,
             )
         }
+    }
+}
+
+/** One line of what the actions below will work on, so nothing is ever sent unseen. */
+@Composable
+private fun TextPreview(text: String, l10n: L10n, onEdit: () -> Unit) {
+    val line = remember(text) { text.trim().take(300).replace(Regex("\\s+"), " ") }
+    Box(
+        contentAlignment = Alignment.CenterStart,
+        modifier = Modifier
+            .heightIn(min = RitalTokens.TouchTarget)
+            .clip(RitalTokens.TileShape)
+            .clickable(onClickLabel = l10n.edit, role = Role.Button, onClick = onEdit)
+            .padding(horizontal = 8.dp),
+    ) {
+        Text(
+            text = line,
+            color = LocalRitalColors.current.textSecondary,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

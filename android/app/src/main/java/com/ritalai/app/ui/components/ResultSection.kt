@@ -73,6 +73,7 @@ import kotlinx.coroutines.delay
 /** Errors that signing in with OpenRouter solves. */
 private val SIGN_IN_KINDS = setOf(
     AIErrorKind.FREE_EXHAUSTED,
+    AIErrorKind.FREE_UNAVAILABLE,
     AIErrorKind.IMAGE_UNSUPPORTED,
     AIErrorKind.MISSING_KEY,
 )
@@ -133,9 +134,11 @@ fun ResultSection(
                         )
                     }
                     PopupTile(l10n.regenerate, vm::retryLast, icon = Icons.Outlined.Refresh)
-                } else if (hasText) {
+                }
+                if (hasText) {
                     CopyTile(l10n) { SystemHelpers.copyToClipboard(context, ui.outputText) }
-                    if (onReplace != null) {
+                    // A cut-off answer is worth copying, but not worth putting into the user's document.
+                    if (onReplace != null && !hasError) {
                         PopupTile(l10n.replaceInApp, onReplace, icon = Icons.Outlined.FindReplace)
                     }
                 }
@@ -185,12 +188,8 @@ private fun ResultText(ui: WorkbenchUiState, uiLanguage: AppLanguage, l10n: L10n
             Text(ui.infoMessage, color = colors.textSecondary, fontSize = 12.sp)
         }
         when {
-            ui.errorMessage != null -> {
-                Text(ui.errorMessage, color = colors.danger, fontSize = 14.sp)
-                ui.shownAiError?.details?.let { ErrorDetails(it, l10n) }
-            }
             ui.outputText.isEmpty() && ui.isLoading -> WorkingLine(l10n)
-            else -> Box(
+            ui.outputText.isNotEmpty() -> Box(
                 modifier = if (isCapped) {
                     Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState())
                 } else {
@@ -209,6 +208,10 @@ private fun ResultText(ui: WorkbenchUiState, uiLanguage: AppLanguage, l10n: L10n
                     }
                 }
             }
+        }
+        if (ui.errorMessage != null) {
+            Text(ui.errorMessage, color = colors.danger, fontSize = 14.sp)
+            ui.shownAiError?.details?.let { ErrorDetails(it, l10n) }
         }
     }
 }

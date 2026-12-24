@@ -293,6 +293,10 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
         }
     }
 
+    // The test switched to the provider's default, so the field must not keep showing the missing model.
+    LaunchedEffect(test?.unavailableModel) {
+        if (test != null && modelInput.trim() == test.unavailableModel) modelInput = ""
+    }
     LaunchedEffect(test?.isSuccess, test?.model) {
         if (test?.isSuccess == true) {
             saveNicknameDraft = "${provider.shortName} · ${test.model}"

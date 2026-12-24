@@ -130,10 +130,15 @@ enum class AIProvider(
         /**
          * One-time choice for the version that introduced [AUTO]. Earlier versions defaulted to Gemini
          * without storing it, so a missing value still means Gemini when a Gemini key exists.
+         * While the keys can't be read, nothing is known about them, so the provider stays as it was.
          */
-        fun afterUpgrade(storedRaw: String?, hasKey: (AIProvider) -> Boolean): AIProvider {
+        fun afterUpgrade(
+            storedRaw: String?,
+            canReadKeys: Boolean = true,
+            hasKey: (AIProvider) -> Boolean,
+        ): AIProvider {
             val previous = fromRawOrNull(storedRaw) ?: GEMINI
-            return if (previous.requiresAPIKey && !hasKey(previous)) AUTO else previous
+            return if (canReadKeys && previous.requiresAPIKey && !hasKey(previous)) AUTO else previous
         }
     }
 }

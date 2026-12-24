@@ -7,11 +7,13 @@ import com.ritalai.app.core.model.WritingAction
 import com.ritalai.app.core.popup.ActionUsage
 import com.ritalai.app.core.popup.PopupAnchor
 import com.ritalai.app.core.popup.PopupBounds
+import com.ritalai.app.core.popup.PopupEntry
 import com.ritalai.app.core.popup.PopupPanel
 import com.ritalai.app.core.popup.PopupPlacement
 import com.ritalai.app.core.popup.PopupResult
 import com.ritalai.app.core.popup.PopupState
 import com.ritalai.app.core.popup.RankContext
+import com.ritalai.app.core.popup.Relaunch
 import com.ritalai.app.core.popup.SmartAction
 import com.ritalai.app.core.popup.SmartActionRanker
 import com.ritalai.app.core.popup.shortList
@@ -154,6 +156,48 @@ class PopupCoreTest {
         assertEquals(listOf("a", "b", "d"), shortList(all, "d"))
         assertEquals(listOf("a", "b", "c"), shortList(all, "x"))
         assertEquals(listOf("a"), shortList(listOf("a"), "a"))
+    }
+
+    @Test
+    fun editingShowsTheInputUntilBackOrAResult() {
+        val captured = PopupState()
+        assertFalse(captured.showsInput)
+        val editing = captured.showResult().edit()
+        assertTrue(editing.showsInput)
+        assertEquals(PopupResult.TEXT, editing.back()?.result)
+        assertFalse(editing.back()!!.showsInput)
+        assertFalse(editing.showResult().showsInput)
+    }
+
+    @Test
+    fun askingAboutTheTextStepsBackToTheActions() {
+        val answered = PopupState().toggleExpanded().open(PopupPanel.ASK).showResult()
+        assertEquals(PopupPanel.ASK, answered.back()?.panel)
+        assertEquals(PopupState(), answered.back()?.back())
+    }
+
+    // Opening
+    @Test
+    fun onlyAVisiblePopupKeepsOrClosesItsState() {
+        fun decide(visible: Boolean, drop: Boolean = false, bubble: Boolean = false, text: Boolean = false) =
+            PopupEntry.relaunch(wasVisible = visible, isDrop = drop, isBubbleTap = bubble, hasText = text)
+        assertEquals(Relaunch.CLOSE, decide(visible = true, bubble = true))
+        assertEquals(Relaunch.CLOSE, decide(visible = true, bubble = true, text = true))
+        assertEquals(Relaunch.KEEP, decide(visible = true))
+        assertEquals(Relaunch.RESTART, decide(visible = true, text = true))
+        assertEquals(Relaunch.RESTART, decide(visible = true, drop = true, bubble = true))
+        assertEquals(Relaunch.RESTART, decide(visible = false, bubble = true))
+        assertEquals(Relaunch.RESTART, decide(visible = false))
+    }
+
+    @Test
+    fun selectionsAreOfferedOnlyInTheirOwnApp() {
+        fun offered(foreground: String?, age: Long = 1_000) =
+            PopupEntry.usableSelection("secret", "app.a", foreground, age, maxAgeMs = 45_000)
+        assertEquals("secret", offered("app.a"))
+        assertEquals("", offered("app.b"))
+        assertEquals("", offered(null))
+        assertEquals("", offered("app.a", age = 45_001))
     }
 
     // Placement

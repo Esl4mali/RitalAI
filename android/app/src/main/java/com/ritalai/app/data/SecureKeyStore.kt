@@ -26,9 +26,8 @@ class SecureKeyStore(private val context: Context) {
         }
     }
 
-    /** True when keys are persisted in the encrypted store; false means session-only memory. */
-    val isPersistent: Boolean
-        get() = prefs != null
+    /** False during a Keystore failure, when a missing key proves nothing. */
+    fun canReadKeys(): Boolean = prefs?.let { runCatching { it.all }.isSuccess } == true
 
     private fun createEncryptedPrefs(ctx: Context): SharedPreferences? = runCatching {
         val masterKey = MasterKey.Builder(ctx)

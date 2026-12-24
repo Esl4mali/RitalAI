@@ -269,7 +269,7 @@ fun QuickPanelScreen(
             settings = settings,
             l10n = l10n,
             availableWidth = (LocalConfiguration.current.screenWidthDp - 32).dp,
-            offersConversion = false,
+            isPopup = false,
         )
 
         // Reference, External Extensions & Custom Prompts Row

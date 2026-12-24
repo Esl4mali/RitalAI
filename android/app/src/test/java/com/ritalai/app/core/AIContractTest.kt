@@ -18,6 +18,7 @@ import com.ritalai.app.core.service.OpenRouterAuth
 import com.ritalai.app.core.service.SSEParseResult
 import com.ritalai.app.core.service.SSEParser
 import com.ritalai.app.core.service.TextReplaceMatcher
+import com.ritalai.app.data.RitalSettings
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
@@ -100,6 +101,37 @@ class AIContractTest {
         assertEquals(AIProvider.AUTO, AIProvider.afterUpgrade("openai") { false })
         assertEquals(AIProvider.OLLAMA, AIProvider.afterUpgrade("ollama") { false })
         assertEquals(AIProvider.AUTO, AIProvider.entries.first())
+    }
+
+    @Test
+    fun upgrade_keepsTheProviderWhileKeysAreUnreadable() {
+        assertEquals(AIProvider.OPENAI, AIProvider.afterUpgrade("openai", canReadKeys = false) { false })
+        assertEquals(AIProvider.GEMINI, AIProvider.afterUpgrade(null, canReadKeys = false) { false })
+    }
+
+    @Test
+    fun defaultModel_replacesTheChoiceOfThatProviderOnly() {
+        val saved = RitalSettings(
+            selectedProvider = AIProvider.OPENAI,
+            modelByProvider = mapOf("openai" to "missing-model", "groq" to "kept"),
+            activeSavedModelId = "profile",
+        )
+        val replaced = saved.withDefaultModel(AIProvider.OPENAI)
+        assertEquals(mapOf("openai" to "", "groq" to "kept"), replaced.modelByProvider)
+        assertNull(replaced.activeSavedModelId)
+        assertEquals("profile", saved.withDefaultModel(AIProvider.GROQ).activeSavedModelId)
+    }
+
+    @Test
+    fun firstToken_isPatientWithLocalServersOnly() {
+        val limit = AIService.Companion::firstTokenLimitMs
+        assertEquals(120_000L, limit(AIProvider.OLLAMA, "http://192.168.1.5:11434/v1"))
+        listOf("http://localhost:3001/v1", "http://127.0.0.1:8080", "http://[::1]:8080/v1").forEach {
+            assertEquals(it, 120_000L, limit(AIProvider.CUSTOM, it))
+        }
+        assertEquals(25_000L, limit(AIProvider.CUSTOM, "https://127.0.0.1.example.com/v1"))
+        assertEquals(25_000L, limit(AIProvider.CUSTOM, "not a url"))
+        assertEquals(25_000L, limit(AIProvider.OPENAI, "http://localhost"))
     }
 
     // endregion
@@ -196,6 +228,10 @@ class AIContractTest {
         assertFalse(AutoFallback.shouldTryNext(401))
         assertEquals(AIErrorKind.OFFLINE, AutoFallback.summarize(listOf(AIErrorKind.OFFLINE)))
         assertEquals(AIErrorKind.FREE_EXHAUSTED, AutoFallback.summarize(emptyList()))
+        assertEquals(
+            AIErrorKind.FREE_UNAVAILABLE,
+            AutoFallback.summarize(listOf(AIErrorKind.RATE_LIMIT, AIErrorKind.BAD_KEY)),
+        )
     }
 
     // endregion
@@ -297,6 +333,32 @@ class AIContractTest {
         assertEquals(2, server.requests.size)
         val image = listOf(ChatMessage(role = ChatMessage.Role.USER, text = "x", imageBase64 = "AAAA"))
         assertEquals(AIErrorKind.IMAGE_UNSUPPORTED, kindOf { service.auto(consent = true, messages = image) })
+    }
+
+    @Test
+    fun auto_blamesTheTextWhenEveryEntryAnswers400() = runBlocking {
+        val server = FakeServer(
+            listOf(
+                Triple(400, "{}", null), Triple(400, "{}", null),
+                Triple(400, "{}", null), Triple(200, okBody, null),
+                Triple(200, okBody, null),
+            )
+        )
+        val service = service(server)
+        assertEquals(AIErrorKind.UNKNOWN, kindOf { service.auto(consent = true) })
+        // Both are still tried, and only the one that refused what the other accepted is dropped.
+        assertEquals(listOf("OK"), service.auto(consent = true))
+        assertEquals(listOf("OK"), service.auto(consent = true))
+        assertEquals(5, server.requests.size)
+        assertEquals("second/free", JSONObject(server.requests.last().bodyText()).getString("model"))
+    }
+
+    @Test
+    fun auto_neverReportsAWrongKey() {
+        for (status in listOf(401, 402, 403)) {
+            val server = FakeServer(listOf(Triple(status, "{}", null)))
+            assertEquals(AIErrorKind.FREE_UNAVAILABLE, kindOf { service(server).auto(consent = true) })
+        }
     }
 
     @Test
