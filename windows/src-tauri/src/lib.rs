@@ -1,17 +1,26 @@
 pub mod ai;
+pub mod ai_error;
+pub mod ai_request;
+pub mod auto_engine;
+pub mod catalog;
 pub mod extensions;
 pub mod models;
+pub mod oauth;
 pub mod settings;
 pub mod translate;
 pub mod update;
 pub mod win_system;
 
-use ai::StreamRegistry;
+use ai::{StreamEvent, StreamRegistry};
+use ai_error::{AiError, ErrorClass};
+use ai_request::AiRequest;
+use catalog::{Catalog, CatalogStore};
 use models::{
     AIProvider, AppSettings, DictionaryResult, HistoryItem, ModelInfo, OpenRadialPayload,
     SmartContextDetection, TestConnectionResult, TranslationEngine, TranslationLanguage,
 };
 use settings::SettingsManager;
+use std::ops::ControlFlow;
 use std::sync::{
     atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering},
     Arc, Mutex, OnceLock,
@@ -21,12 +30,10 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Listener, LogicalSize, Manager, PhysicalPosition, State, WindowEvent,
 };
-use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_shell::ShellExt;
 use translate::TranslationCache;
 use win_system::HookSharedState;
-
-const CLIPBOARD_SENTINEL: &str = "__RITALAI_CLIP_PROBE__";
 
 fn clipboard_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -37,6 +44,13 @@ pub struct AppState {
     pub settings_mgr: SettingsManager,
     pub cache: TranslationCache,
     pub streams: StreamRegistry,
+    /// Connection tests live apart from user requests, so testing never cancels one.
+    pub tests: StreamRegistry,
+    pub catalog: CatalogStore,
+    /// Cancel flag of the browser sign-in that is waiting right now.
+    pub sign_in_cancel: Mutex<Arc<AtomicBool>>,
+    /// PKCE verifier of the paste-a-code sign-in. Memory only, never logged.
+    pub manual_verifier: Mutex<Option<String>>,
     pub hooks: HookSharedState,
 }
 
@@ -81,7 +95,9 @@ fn position_bubble_at_edge(app: &AppHandle, edge: &str, vertical_ratio: f64, vis
     }
 }
 
-fn capture_selected_text_safely(app: &AppHandle) -> String {
+/// Reads the selection. Ctrl+C is sent only when the user explicitly asked (`allow_clipboard`):
+/// a drag or double-click alone must never press keys in someone else's window.
+fn capture_selected_text_safely(allow_clipboard: bool) -> String {
     // 1. UIA selection read first: instant, zero clipboard mutation, zero terminal SIGINT risk.
     if let Some(uia_text) = win_system::read_selected_text_via_uia() {
         let clean = uia_text.trim().to_string();
@@ -89,37 +105,15 @@ fn capture_selected_text_safely(app: &AppHandle) -> String {
             return clean;
         }
     }
-
-    // 2. Never send synthetic Ctrl+C into terminals (would kill running command with SIGINT).
-    if win_system::is_foreground_terminal_app() {
+    // 2. Never send Ctrl+C into terminals: it would interrupt the running command.
+    if !allow_clipboard
+        || win_system::is_foreground_terminal_app()
+        || win_system::is_focus_in_embedded_terminal()
+    {
         return String::new();
     }
-
-    // 3. Never clobber non-text clipboard contents (images, files, RTF-only).
-    if !win_system::can_safely_probe_clipboard_text() {
-        return String::new();
-    }
-
     let _guard = clipboard_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let prev = app.clipboard().read_text().ok();
-    let _ = app.clipboard().write_text(CLIPBOARD_SENTINEL.to_string());
-    let seq_after_probe = win_system::get_clipboard_sequence();
-    win_system::trigger_copy_shortcut();
-    std::thread::sleep(std::time::Duration::from_millis(95));
-    let copied = app.clipboard().read_text().unwrap_or_default();
-    if win_system::get_clipboard_sequence() != seq_after_probe || copied == CLIPBOARD_SENTINEL {
-        if let Some(orig) = prev {
-            let _ = app.clipboard().write_text(orig);
-        } else {
-            let _ = app.clipboard().write_text(String::new());
-        }
-    }
-    let clean = copied.trim().to_string();
-    if clean == CLIPBOARD_SENTINEL || clean.is_empty() {
-        String::new()
-    } else {
-        clean
-    }
+    win_system::copy_selection_preserving_clipboard(|| {}).unwrap_or_default()
 }
 
 fn show_radial_at(app: &AppHandle, text: String, x: i32, y: i32) {
@@ -169,6 +163,8 @@ fn hide_radial(app: &AppHandle) {
         state.hooks.radial_visible.store(false, Ordering::Relaxed);
         state.hooks.radial_typing.store(false, Ordering::Relaxed);
     }
+    // The popup stops its running request: nobody is looking at the answer any more.
+    let _ = app.emit("rital://radial-hidden", ());
 }
 
 fn register_global_hotkeys(app: &AppHandle, settings: &AppSettings) {
@@ -185,19 +181,23 @@ fn register_global_hotkeys(app: &AppHandle, settings: &AppSettings) {
                         state.hooks.prev_foreground_hwnd.store(fg, Ordering::Relaxed);
                     }
                 }
-                let selected = capture_selected_text_safely(&app_for_hotkey);
-                if let Some(w) = app_for_hotkey.get_webview_window("quick") {
-                    if let Some((cx, cy)) = win_system::get_cursor_pos() {
-                        let (mx, my, mw, mh) = work_area_for_point(cx, cy);
-                        let sz = w.outer_size().unwrap_or(tauri::PhysicalSize { width: 520, height: 600 });
-                        let px = (cx + 14).clamp(mx + 12, (mx + mw - sz.width as i32 - 12).max(mx + 12));
-                        let py = (cy - 40).clamp(my + 12, (my + mh - sz.height as i32 - 12).max(my + 12));
-                        let _ = w.set_position(PhysicalPosition::new(px, py));
+                // Reading the selection can take a moment, so it stays off the UI thread.
+                let app_for_hotkey = app_for_hotkey.clone();
+                std::thread::spawn(move || {
+                    let selected = capture_selected_text_safely(true);
+                    if let Some(w) = app_for_hotkey.get_webview_window("quick") {
+                        if let Some((cx, cy)) = win_system::get_cursor_pos() {
+                            let (mx, my, mw, mh) = work_area_for_point(cx, cy);
+                            let sz = w.outer_size().unwrap_or(tauri::PhysicalSize { width: 520, height: 600 });
+                            let px = (cx + 14).clamp(mx + 12, (mx + mw - sz.width as i32 - 12).max(mx + 12));
+                            let py = (cy - 40).clamp(my + 12, (my + mh - sz.height as i32 - 12).max(my + 12));
+                            let _ = w.set_position(PhysicalPosition::new(px, py));
+                        }
+                        let _ = w.show();
+                        let _ = w.set_focus();
+                        let _ = w.emit("rital://open-quick", serde_json::json!({ "text": selected }));
                     }
-                    let _ = w.show();
-                    let _ = w.set_focus();
-                    let _ = w.emit("rital://open-quick", serde_json::json!({ "text": selected }));
-                }
+                });
             }
         });
     }
@@ -207,9 +207,12 @@ fn register_global_hotkeys(app: &AppHandle, settings: &AppSettings) {
         let app_for_radial = app.clone();
         let _ = app.global_shortcut().on_shortcut(radial_key.as_str(), move |_app, _sc, event| {
             if event.state == ShortcutState::Pressed {
-                let text = capture_selected_text_safely(&app_for_radial);
-                let (cx, cy) = win_system::get_cursor_pos().unwrap_or((600, 380));
-                show_radial_at(&app_for_radial, text, cx, cy);
+                let app_for_radial = app_for_radial.clone();
+                std::thread::spawn(move || {
+                    let text = capture_selected_text_safely(true);
+                    let (cx, cy) = win_system::get_cursor_pos().unwrap_or((600, 380));
+                    show_radial_at(&app_for_radial, text, cx, cy);
+                });
             }
         });
     }
@@ -250,33 +253,211 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: AppSettin
     Ok(())
 }
 
+/// Stored keys never travel to the UI; it only learns whether one exists.
 #[tauri::command]
-fn get_api_key(state: State<'_, AppState>, account: String) -> String {
-    state.settings_mgr.get_api_key(&account)
+fn has_api_key(state: State<'_, AppState>, account: String) -> bool {
+    !state.settings_mgr.get_api_key(&account).is_empty()
+}
+
+/// Returns false when the key works for this session only because Credential Manager refused it.
+#[tauri::command]
+fn save_api_key(state: State<'_, AppState>, account: String, key: String) -> bool {
+    state.settings_mgr.save_api_key(&account, &key).is_ok()
 }
 
 #[tauri::command]
-fn save_api_key(state: State<'_, AppState>, account: String, key: String) -> Result<(), String> {
-    state.settings_mgr.save_api_key(&account, &key)
+fn copy_api_key(state: State<'_, AppState>, from: String, to: String) -> bool {
+    let key = state.settings_mgr.get_api_key(&from);
+    key.is_empty() || state.settings_mgr.save_api_key(&to, &key).is_ok()
+}
+
+#[tauri::command]
+fn get_catalog(state: State<'_, AppState>) -> Catalog {
+    state.catalog.get().as_ref().clone()
+}
+
+/// Saves settings changed on the Rust side and tells every window.
+fn apply_settings(app: &AppHandle, change: impl FnOnce(&mut AppSettings)) {
+    let state = app.state::<AppState>();
+    let mut settings = state.settings_mgr.get_settings();
+    change(&mut settings);
+    let _ = state.settings_mgr.save_settings(settings.clone());
+    let _ = app.emit("rital://settings-updated", settings);
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AcceptedKey {
+    provider: AIProvider,
+    persisted: bool,
+}
+
+/// Stores a pasted key under the provider it belongs to and selects that provider.
+/// None = the provider cannot be told from the key and `fallback` cannot use one either.
+#[tauri::command]
+fn accept_pasted_key(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    key: String,
+    fallback: AIProvider,
+) -> Option<AcceptedKey> {
+    let key = key.trim();
+    if key.is_empty() {
+        return None;
+    }
+    let provider = ai_request::detect_provider_from_key(key).or_else(|| {
+        (fallback.requires_api_key() || fallback == AIProvider::Custom).then_some(fallback)
+    })?;
+    let persisted = state.settings_mgr.save_api_key(provider.raw_id(), key).is_ok();
+    let is_free_llm_api = key.starts_with("freellmapi-");
+    apply_settings(&app, |s| {
+        s.selected_provider = provider;
+        s.active_saved_model_id = None;
+        if is_free_llm_api {
+            s.custom_base_url = "http://localhost:3001/v1".into();
+            s.model_by_provider.insert(provider.raw_id().into(), "auto".into());
+        }
+    });
+    Some(AcceptedKey { provider, persisted })
 }
 
 #[tauri::command]
 async fn fetch_models(
+    state: State<'_, AppState>,
     provider: AIProvider,
-    api_key: String,
-    base_url: Option<String>,
-) -> Result<Vec<ModelInfo>, String> {
-    ai::fetch_models(provider, &api_key, base_url.as_deref()).await
+) -> Result<Vec<ModelInfo>, AiError> {
+    let key = state.settings_mgr.get_api_key(provider.raw_id());
+    let base_url = ai_request::base_url_for(provider, &state.settings_mgr.get_settings());
+    ai::fetch_models(provider, &key, &base_url).await
+}
+
+/// Tests the saved key and model of `provider`.
+#[tauri::command]
+async fn test_connection(
+    state: State<'_, AppState>,
+    test_id: String,
+    provider: AIProvider,
+) -> Result<TestConnectionResult, String> {
+    let settings = state.settings_mgr.get_settings();
+    let catalog = state.catalog.get();
+    let requested = settings.model_by_provider.get(provider.raw_id()).cloned().unwrap_or_default();
+    let model = catalog.resolve_model(provider, &requested);
+    let api_key = state.settings_mgr.get_api_key(provider.raw_id());
+    let base_url = ai_request::base_url_for(provider, &settings);
+    let tested_model = model.clone();
+    let task = tokio::spawn(async move {
+        ai::test_connection(ai::TestTarget {
+            provider,
+            api_key,
+            model,
+            base_url,
+            catalog: &catalog,
+            free_source_consent: settings.free_source_consent,
+        })
+        .await
+    });
+    let token = state.tests.insert(test_id.clone(), task.abort_handle());
+    let result = task.await;
+    state.tests.remove_if_token(&test_id, token);
+    Ok(result.unwrap_or_else(|_| TestConnectionResult {
+        success: false,
+        resolved_model: tested_model,
+        latency_ms: 0,
+        used_default: false,
+        error: Some(AiError::new(ErrorClass::Cancelled, "")),
+    }))
 }
 
 #[tauri::command]
-async fn test_provider_connection(
-    provider: AIProvider,
-    api_key: String,
-    model_id: String,
-    base_url: Option<String>,
-) -> TestConnectionResult {
-    ai::test_provider_connection(provider, &api_key, &model_id, base_url.as_deref()).await
+fn cancel_connection_test(state: State<'_, AppState>, test_id: String) {
+    state.tests.cancel(&test_id);
+}
+
+fn open_in_browser(app: &AppHandle, url: &str) -> Result<(), AiError> {
+    #[allow(deprecated)]
+    app.shell()
+        .open(url, None)
+        .map_err(|_| AiError::new(ErrorClass::SignInFailed, "Could not open the browser"))
+}
+
+fn stop_waiting_sign_in(state: &AppState) -> Arc<AtomicBool> {
+    let fresh = Arc::new(AtomicBool::new(false));
+    let mut current = state.sign_in_cancel.lock().unwrap_or_else(|e| e.into_inner());
+    current.store(true, Ordering::Relaxed);
+    *current = fresh.clone();
+    fresh
+}
+
+async fn finish_openrouter_sign_in(app: &AppHandle, code: &str, verifier: &str) -> Result<bool, AiError> {
+    let key = ai::exchange_openrouter_code(code, verifier).await?;
+    let provider = AIProvider::Openrouter;
+    let persisted = app.state::<AppState>().settings_mgr.save_api_key(provider.raw_id(), &key).is_ok();
+    apply_settings(app, |s| {
+        s.selected_provider = provider;
+        s.active_saved_model_id = None;
+    });
+    Ok(persisted)
+}
+
+/// Opens the browser and waits for the approval. Resolves to whether the key could be stored for good.
+#[tauri::command]
+async fn openrouter_sign_in(app: AppHandle, state: State<'_, AppState>) -> Result<bool, AiError> {
+    let failed = |e: String| AiError::new(ErrorClass::SignInFailed, e);
+    let cancel = stop_waiting_sign_in(&state);
+    let verifier = oauth::random_token().map_err(failed)?;
+    let expected_state = oauth::random_token().map_err(failed)?;
+    let listener = oauth::Loopback::bind().map_err(failed)?;
+    open_in_browser(&app, &oauth::authorize_url(&verifier, Some((listener.port, &expected_state))))?;
+    let flag = cancel.clone();
+    let code = tokio::task::spawn_blocking(move || {
+        listener.wait_for_code(&expected_state, &flag, oauth::SIGN_IN_TIMEOUT)
+    })
+    .await
+    .map_err(|e| failed(e.to_string()))?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(AiError::new(ErrorClass::Cancelled, ""));
+    }
+    let code = code.ok_or_else(|| failed(String::new()))?;
+    finish_openrouter_sign_in(&app, &code, &verifier).await
+}
+
+#[tauri::command]
+fn openrouter_sign_in_cancel(state: State<'_, AppState>) {
+    stop_waiting_sign_in(&state);
+}
+
+/// Fallback when the browser cannot reach this PC's loopback address: the site shows a code to paste.
+#[tauri::command]
+fn openrouter_sign_in_manual_start(app: AppHandle, state: State<'_, AppState>) -> Result<(), AiError> {
+    stop_waiting_sign_in(&state);
+    let verifier = oauth::random_token().map_err(|e| AiError::new(ErrorClass::SignInFailed, e))?;
+    let url = oauth::authorize_url(&verifier, None);
+    *state.manual_verifier.lock().unwrap_or_else(|e| e.into_inner()) = Some(verifier);
+    open_in_browser(&app, &url)
+}
+
+#[tauri::command]
+async fn openrouter_sign_in_manual_finish(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    code: String,
+) -> Result<bool, AiError> {
+    let verifier = state.manual_verifier.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let verifier = verifier.ok_or_else(|| AiError::new(ErrorClass::SignInFailed, "Start again"))?;
+    let persisted = finish_openrouter_sign_in(&app, &code, &verifier).await?;
+    *state.manual_verifier.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    Ok(persisted)
+}
+
+#[tauri::command]
+fn openrouter_sign_out(app: AppHandle, state: State<'_, AppState>) {
+    let _ = state.settings_mgr.save_api_key(AIProvider::Openrouter.raw_id(), "");
+    apply_settings(&app, |s| {
+        if s.selected_provider == AIProvider::Openrouter {
+            s.selected_provider = AIProvider::Auto;
+            s.active_saved_model_id = None;
+        }
+    });
 }
 
 #[tauri::command]
@@ -290,47 +471,84 @@ async fn translate_free(
     translate::translate_free(&state.cache, &text, target_lang, engine, libre_url.as_deref()).await
 }
 
+/// Runs one request with the provider, model and key from the saved settings.
+async fn execute_ai(
+    app: &AppHandle,
+    request_id: &str,
+    system_prompt: String,
+    user_prompt: String,
+    fast: bool,
+) -> Result<(), AiError> {
+    let state = app.state::<AppState>();
+    let settings = state.settings_mgr.get_settings();
+    let catalog = state.catalog.get();
+    let target = ai_request::resolve_target(&settings, &catalog);
+    let mut on_event = |event: StreamEvent| {
+        if let StreamEvent::Text(chunk) = event {
+            let _ = app.emit(
+                "rital://ai-chunk",
+                serde_json::json!({ "requestId": request_id, "chunk": chunk }),
+            );
+        }
+        ControlFlow::Continue(())
+    };
+    if target.provider == AIProvider::Auto {
+        let prompt = ai::AutoPrompt { system: &system_prompt, user: &user_prompt, fast };
+        ai::stream_auto(&catalog, settings.free_source_consent, prompt, &mut on_event).await?;
+        return Ok(());
+    }
+    let api_key = state.settings_mgr.first_api_key(&target.key_accounts);
+    if target.provider.requires_api_key() && api_key.is_empty() {
+        return Err(AiError::new(ErrorClass::MissingKey, ""));
+    }
+    let model = ai::resolve_local_model(target.provider, &target.model, &target.base_url, &api_key).await?;
+    let request = AiRequest {
+        provider: target.provider,
+        base_url: target.base_url,
+        api_key,
+        model,
+        system_prompt,
+        user_prompt,
+        fast,
+        reasoning_effort: None,
+    };
+    ai::stream_request(&request, ai::Limits::for_provider(target.provider), &mut on_event)
+        .await
+        .map_err(|e| e.with_model(&request.model))
+}
+
 #[tauri::command]
 async fn run_ai_stream(
     app: AppHandle,
     state: State<'_, AppState>,
     request_id: String,
-    provider: AIProvider,
-    api_key: String,
-    model_id: String,
-    base_url: Option<String>,
     system_prompt: String,
     user_prompt: String,
+    fast: bool,
 ) -> Result<(), String> {
     let app_clone = app.clone();
-    let req_id_clone = request_id.clone();
+    let req_id = request_id.clone();
     let token_cell = Arc::new(AtomicU64::new(0));
     let token_for_task = token_cell.clone();
     let task = tokio::spawn(async move {
-        if let Err(err) = ai::stream_ai_request(
-            app_clone.clone(),
-            req_id_clone.clone(),
-            provider,
-            api_key,
-            model_id,
-            base_url,
-            system_prompt,
-            user_prompt,
-        )
-        .await
-        {
-            let _ = app_clone.emit(
+        let _ = match execute_ai(&app_clone, &req_id, system_prompt, user_prompt, fast).await {
+            Ok(()) => app_clone.emit("rital://ai-done", serde_json::json!({ "requestId": req_id })),
+            Err(err) => app_clone.emit(
                 "rital://ai-error",
-                serde_json::json!({ "requestId": req_id_clone, "error": err }),
-            );
-        }
+                serde_json::json!({ "requestId": req_id, "error": err }),
+            ),
+        };
         let tok = token_for_task.load(Ordering::Acquire);
         if tok != 0 {
-            app_clone.state::<AppState>().streams.remove_if_token(&req_id_clone, tok);
+            app_clone.state::<AppState>().streams.remove_if_token(&req_id, tok);
         }
     });
-    let tok = state.streams.insert(request_id, task.abort_handle());
+    let handle = task.abort_handle();
+    let tok = state.streams.insert(request_id.clone(), handle.clone());
     token_cell.store(tok, Ordering::Release);
+    if handle.is_finished() {
+        state.streams.remove_if_token(&request_id, tok);
+    }
     Ok(())
 }
 
@@ -560,7 +778,7 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
                     state.hooks.prev_foreground_hwnd.store(fg, Ordering::Relaxed);
                 }
             }
-            let selected = capture_selected_text_safely(&app_clone);
+            let selected = capture_selected_text_safely(true);
             if let Some(quick) = app_clone.get_webview_window("quick") {
                 let s = app_clone
                     .try_state::<AppState>()
@@ -606,29 +824,14 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
         if captured.trim().is_empty()
             && !win_system::is_point_interactive_control(rx, ry)
             && !win_system::is_foreground_terminal_app()
-            && win_system::can_safely_probe_clipboard_text()
         {
-            // Safe fallback: triple-click + serialized clipboard-preserving Ctrl+C on non-interactive text
+            // Fallback on non-interactive text: triple-click, copy, then restore the clipboard
             let _guard = clipboard_lock().lock().unwrap_or_else(|e| e.into_inner());
-            let prev = app_clone.clipboard().read_text().ok();
-            let _ = app_clone.clipboard().write_text(CLIPBOARD_SENTINEL.to_string());
-            let seq_after_probe = win_system::get_clipboard_sequence();
-            win_system::send_triple_click_at(rx, ry);
-            std::thread::sleep(std::time::Duration::from_millis(60));
-            win_system::trigger_copy_shortcut();
-            std::thread::sleep(std::time::Duration::from_millis(110));
-            let next = app_clone.clipboard().read_text().unwrap_or_default();
-            if win_system::get_clipboard_sequence() != seq_after_probe || next == CLIPBOARD_SENTINEL {
-                if let Some(orig) = prev {
-                    let _ = app_clone.clipboard().write_text(orig);
-                } else {
-                    let _ = app_clone.clipboard().write_text(String::new());
-                }
-            }
-            let clean = next.trim().to_string();
-            if !clean.is_empty() && clean != CLIPBOARD_SENTINEL {
-                captured = clean;
-            }
+            captured = win_system::copy_selection_preserving_clipboard(|| {
+                win_system::send_triple_click_at(rx, ry);
+                std::thread::sleep(std::time::Duration::from_millis(60));
+            })
+            .unwrap_or_default();
         }
 
         // Restore bubble to docked edge
@@ -646,11 +849,10 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 async fn capture_paragraph_at_cursor(app: AppHandle, x: i32, y: i32) -> Result<(), String> {
-    let app_clone = app.clone();
     let text = tokio::task::spawn_blocking(move || {
         let mut t = win_system::capture_paragraph_at_point(x, y).unwrap_or_default();
         if t.trim().is_empty() {
-            t = capture_selected_text_safely(&app_clone);
+            t = capture_selected_text_safely(true);
         }
         t
     })
@@ -665,37 +867,18 @@ async fn capture_paragraph_at_cursor(app: AppHandle, x: i32, y: i32) -> Result<(
 #[tauri::command]
 async fn replace_selected_text(app: AppHandle, state: State<'_, AppState>, text: String) -> Result<(), String> {
     let prev_hwnd = state.hooks.prev_foreground_hwnd.load(Ordering::Relaxed);
-    let can_restore = win_system::can_safely_probe_clipboard_text();
-    let prev_text = if can_restore {
-        app.clipboard().read_text().ok()
-    } else {
-        None
-    };
-
-    {
+    tokio::task::spawn_blocking(move || {
         let _guard = clipboard_lock().lock().unwrap_or_else(|e| e.into_inner());
-        app.clipboard()
-            .write_text(text)
-            .map_err(|e| e.to_string())?;
-    }
-    let seq_after_write = win_system::get_clipboard_sequence();
-
-    hide_radial(&app);
-    if let Some(quick) = app.get_webview_window("quick") {
-        let _ = quick.hide();
-    }
-    win_system::restore_foreground_hwnd(prev_hwnd);
-    tokio::time::sleep(std::time::Duration::from_millis(95)).await;
-    win_system::trigger_paste_shortcut();
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-
-    if let Some(orig) = prev_text {
-        if win_system::get_clipboard_sequence() == seq_after_write {
-            let _guard = clipboard_lock().lock().unwrap_or_else(|e| e.into_inner());
-            let _ = app.clipboard().write_text(orig);
-        }
-    }
-    Ok(())
+        win_system::paste_text_preserving_clipboard(&text, || {
+            hide_radial(&app);
+            if let Some(quick) = app.get_webview_window("quick") {
+                let _ = quick.hide();
+            }
+            win_system::restore_foreground_hwnd(prev_hwnd);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -721,7 +904,12 @@ pub fn run() {
                 .app_config_dir()
                 .unwrap_or_else(|_| std::path::PathBuf::from("."));
             let is_first_run = !config_dir.join("settings.json").exists();
+            let catalog = CatalogStore::new(config_dir.clone());
             let settings_mgr = SettingsManager::new(config_dir);
+            if !is_first_run {
+                let target = ai_request::resolve_target(&settings_mgr.get_settings(), &catalog.get());
+                settings_mgr.migrate_keyless_provider(&target.key_accounts);
+            }
             let initial_settings = settings_mgr.get_settings();
 
             let hooks = HookSharedState {
@@ -739,6 +927,10 @@ pub fn run() {
                 settings_mgr,
                 cache: TranslationCache::new(300),
                 streams: StreamRegistry::new(),
+                tests: StreamRegistry::new(),
+                catalog,
+                sign_in_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
+                manual_verifier: Mutex::new(None),
                 hooks: hooks.clone(),
             });
 
@@ -790,7 +982,7 @@ pub fn run() {
                             return;
                         }
                     }
-                    let text = capture_selected_text_safely(&app_work);
+                    let text = capture_selected_text_safely(false);
                     let len = text.chars().count();
                     if (2..=4000).contains(&len) {
                         show_radial_at(&app_work, text, x, y);
@@ -906,6 +1098,24 @@ pub fn run() {
             // Global Win32 mouse & keyboard hooks
             win_system::start_global_hooks(app.handle().clone(), hooks);
 
+            // Model catalogue refresh: at most once a day, never in the way of a request
+            let app_catalog = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                loop {
+                    let state = app_catalog.state::<AppState>();
+                    let store = &state.catalog;
+                    if store.needs_refresh(std::time::SystemTime::now()) {
+                        if let Some(raw) = ai::download_catalog().await {
+                            if store.accept_remote(&raw) {
+                                let _ = app_catalog.emit("rital://catalog-updated", ());
+                            }
+                        }
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(6 * 60 * 60)).await;
+                }
+            });
+
             // Silent auto-update check 5s after launch
             if initial_settings.auto_check_updates {
                 let app_upd = app.handle().clone();
@@ -925,10 +1135,19 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_settings,
-            get_api_key,
+            has_api_key,
             save_api_key,
+            copy_api_key,
+            accept_pasted_key,
+            get_catalog,
             fetch_models,
-            test_provider_connection,
+            test_connection,
+            cancel_connection_test,
+            openrouter_sign_in,
+            openrouter_sign_in_cancel,
+            openrouter_sign_in_manual_start,
+            openrouter_sign_in_manual_finish,
+            openrouter_sign_out,
             translate_free,
             run_ai_stream,
             cancel_ai_stream,

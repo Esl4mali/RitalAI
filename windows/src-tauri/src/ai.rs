@@ -1,22 +1,49 @@
+//! Network side of the AI providers. Free of Tauri so it can be tested on any host:
+//! callers pass a callback and forward the events to the UI themselves.
+
+use crate::ai_error::{classify_http, extract_message, AiError, ErrorClass};
+use crate::ai_request::{is_chat_model_id, AiRequest, Omit};
+use crate::auto_engine::{exhausted_error, AutoHealth};
+use crate::catalog::{auto_source_base_url, Catalog, MAX_CATALOG_BYTES, REMOTE_URL};
 use crate::models::{AIProvider, ModelInfo, TestConnectionResult};
 use futures_util::StreamExt;
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use tauri::{AppHandle, Emitter};
+use std::time::Duration;
 use tokio::task::AbortHandle;
+use tokio::time::{timeout, timeout_at, Instant};
 
-fn ai_client() -> Result<&'static reqwest::Client, String> {
+const TEST_LIMIT: Duration = Duration::from_secs(8);
+const AUTO_FIRST_TOKEN: Duration = Duration::from_secs(8);
+const LIST_LIMIT: Duration = Duration::from_secs(12);
+
+fn ai_client() -> Result<&'static reqwest::Client, AiError> {
     static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
+            // No overall timeout: every caller sets first-token and between-chunk limits instead.
             reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(90))
+                .connect_timeout(Duration::from_secs(8))
                 .build()
                 .map_err(|e| e.to_string())
         })
         .as_ref()
-        .map_err(|e| e.clone())
+        .map_err(|e| AiError::new(ErrorClass::Server, e.clone()))
+}
+
+fn network_error(e: reqwest::Error) -> AiError {
+    let class = if e.is_timeout() {
+        ErrorClass::Timeout
+    } else {
+        ErrorClass::Offline
+    };
+    AiError::new(class, e.without_url().to_string())
+}
+
+fn timed_out() -> AiError {
+    AiError::new(ErrorClass::Timeout, "")
 }
 
 pub struct StreamRegistry {
@@ -42,7 +69,12 @@ impl StreamRegistry {
     }
 
     pub fn cancel(&self, id: &str) {
-        if let Some((_, handle)) = self.handles.lock().unwrap_or_else(|e| e.into_inner()).remove(id) {
+        if let Some((_, handle)) = self
+            .handles
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id)
+        {
             handle.abort();
         }
     }
@@ -57,342 +89,74 @@ impl StreamRegistry {
     }
 }
 
-pub fn select_best_free_model(provider: AIProvider, models: &[ModelInfo]) -> String {
-    if models.is_empty() {
-        return provider.best_free_default_model().to_string();
-    }
-    match provider {
-        AIProvider::Openrouter => {
-            if let Some(m) = models
-                .iter()
-                .find(|m| m.is_free && (m.id.contains("gemini") || m.id.contains("llama-3.3") || m.id.contains("deepseek")))
-            {
-                return m.id.clone();
-            }
-            if let Some(m) = models.iter().find(|m| m.is_free || m.id.ends_with(":free")) {
-                return m.id.clone();
-            }
-        }
-        AIProvider::Gemini => {
-            for needle in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "flash"] {
-                if let Some(m) = models.iter().find(|m| m.id.contains(needle) && !m.id.contains("image") && !m.id.contains("tts")) {
-                    return m.id.clone();
-                }
-            }
-        }
-        AIProvider::Groq => {
-            for needle in ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "gemma2"] {
-                if let Some(m) = models.iter().find(|m| m.id.contains(needle)) {
-                    return m.id.clone();
-                }
-            }
-        }
-        AIProvider::Ollama | AIProvider::Custom => {
-            return models[0].id.clone();
-        }
-        _ => {
-            let def = provider.best_free_default_model();
-            if models.iter().any(|m| m.id == def) {
-                return def.to_string();
-            }
-        }
-    }
-    models
-        .iter()
-        .find(|m| m.is_free)
-        .map(|m| m.id.clone())
-        .unwrap_or_else(|| provider.best_free_default_model().to_string())
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub first_token: Duration,
+    pub between_chunks: Duration,
 }
 
-pub async fn fetch_models(
-    provider: AIProvider,
-    api_key: &str,
-    base_url: Option<&str>,
-) -> Result<Vec<ModelInfo>, String> {
-    let base = base_url
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| provider.default_base_url())
-        .trim_end_matches('/');
-
-    let client = ai_client()?;
-
-    match provider {
-        AIProvider::Gemini => {
-            let url = format!("{base}/models?pageSize=100");
-            let resp = client
-                .get(&url)
-                .header("x-goog-api-key", api_key.trim())
-                .send()
-                .await
-                .map_err(|e| e.to_string())?;
-            if !resp.status().is_success() {
-                let code = resp.status().as_u16();
-                let body = resp.text().await.unwrap_or_default();
-                return Err(format!("HTTP {code}: {}", body.chars().take(180).collect::<String>()));
-            }
-            let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-            let mut list = vec![];
-            if let Some(arr) = json.get("models").and_then(|v| v.as_array()) {
-                for item in arr {
-                    let raw_name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                    let id = raw_name.trim_start_matches("models/").to_string();
-                    if id.is_empty() {
-                        continue;
-                    }
-                    let methods = item
-                        .get("supportedGenerationMethods")
-                        .and_then(|v| v.as_array())
-                        .map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>())
-                        .unwrap_or_default();
-                    if !methods.is_empty() && !methods.contains(&"generateContent") {
-                        continue;
-                    }
-                    let display = item
-                        .get("displayName")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or(&id)
-                        .to_string();
-                    let is_free = id.contains("flash");
-                    list.push(ModelInfo {
-                        id,
-                        display_name: display,
-                        is_free,
-                        context_length: None,
-                    });
-                }
-            }
-            Ok(list)
-        }
-        AIProvider::Anthropic => {
-            let url = format!("{base}/models");
-            let json: serde_json::Value = client
-                .get(&url)
-                .header("x-api-key", api_key)
-                .header("anthropic-version", "2023-06-01")
-                .send()
-                .await
-                .map_err(|e| e.to_string())?
-                .json()
-                .await
-                .map_err(|e| e.to_string())?;
-            let mut list = vec![];
-            if let Some(arr) = json.get("data").and_then(|v| v.as_array()) {
-                for item in arr {
-                    if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
-                        list.push(ModelInfo {
-                            id: id.to_string(),
-                            display_name: item
-                                .get("display_name")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or(id)
-                                .to_string(),
-                            is_free: id.contains("haiku"),
-                            context_length: None,
-                        });
-                    }
-                }
-            }
-            Ok(list)
-        }
-        AIProvider::Ollama => {
-            let root = base.trim_end_matches("/v1");
-            let url = format!("{root}/api/tags");
-            let json: serde_json::Value = client
-                .get(&url)
-                .send()
-                .await
-                .map_err(|e| e.to_string())?
-                .json()
-                .await
-                .map_err(|e| e.to_string())?;
-            let mut list = vec![];
-            if let Some(arr) = json.get("models").and_then(|v| v.as_array()) {
-                for item in arr {
-                    if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
-                        list.push(ModelInfo {
-                            id: name.to_string(),
-                            display_name: name.to_string(),
-                            is_free: true,
-                            context_length: None,
-                        });
-                    }
-                }
-            }
-            Ok(list)
-        }
-        _ => {
-            let url = format!("{base}/models");
-            let mut req = client.get(&url);
-            if !api_key.trim().is_empty() {
-                req = req.bearer_auth(api_key.trim());
-            }
-            let json: serde_json::Value = req
-                .send()
-                .await
-                .map_err(|e| e.to_string())?
-                .json()
-                .await
-                .map_err(|e| e.to_string())?;
-            let mut list = vec![];
-            if let Some(arr) = json.get("data").and_then(|v| v.as_array()) {
-                for item in arr {
-                    if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
-                        let is_free = id.ends_with(":free")
-                            || item
-                                .get("pricing")
-                                .and_then(|p| p.get("prompt"))
-                                .and_then(|s| s.as_str())
-                                == Some("0");
-                        let ctx = item.get("context_length").and_then(|v| v.as_u64());
-                        list.push(ModelInfo {
-                            id: id.to_string(),
-                            display_name: id.to_string(),
-                            is_free,
-                            context_length: ctx,
-                        });
-                    }
-                }
-            }
-            Ok(list)
+impl Limits {
+    pub fn for_provider(provider: AIProvider) -> Self {
+        // Ollama loads the model from disk on the first call, which can take longer than a cloud reply.
+        let first = if provider == AIProvider::Ollama {
+            90
+        } else {
+            25
+        };
+        Self {
+            first_token: Duration::from_secs(first),
+            between_chunks: Duration::from_secs(30),
         }
     }
 }
 
-pub async fn test_provider_connection(
-    provider: AIProvider,
-    api_key: &str,
-    model_id: &str,
-    base_url: Option<&str>,
-) -> TestConnectionResult {
-    let resolved = if model_id.trim().is_empty() {
-        let models = fetch_models(provider, api_key, base_url).await.unwrap_or_default();
-        select_best_free_model(provider, &models)
-    } else {
-        model_id.trim().to_string()
-    };
-
-    let started = std::time::Instant::now();
-    match run_one_shot(provider, api_key, &resolved, base_url, "Reply with OK.").await {
-        Ok(_) => {
-            let ms = started.elapsed().as_millis().max(1);
-            TestConnectionResult {
-                success: true,
-                resolved_model: resolved.clone(),
-                message: format!("تم الاتصال بنجاح ✓ ({resolved} • {ms} ms)"),
-            }
-        }
-        Err(err) => TestConnectionResult {
-            success: false,
-            resolved_model: resolved,
-            message: format!("فشل الاتصال: {err}"),
-        },
-    }
+#[derive(Debug, PartialEq)]
+pub enum StreamEvent {
+    Text(String),
+    /// The model is thinking: proves the connection works, never shown.
+    Reasoning,
 }
 
-async fn run_one_shot(
-    provider: AIProvider,
-    api_key: &str,
-    model: &str,
-    base_url: Option<&str>,
-    prompt: &str,
-) -> Result<String, String> {
-    let base = base_url
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| provider.default_base_url())
-        .trim_end_matches('/');
-
-    let client = ai_client()?;
-
-    let resp = match provider {
-        AIProvider::Gemini => {
-            let clean_model = model.trim_start_matches("models/");
-            let encoded_model = urlencoding::encode(clean_model);
-            let url = format!("{base}/models/{encoded_model}:generateContent");
-            client
-                .post(&url)
-                .header("x-goog-api-key", api_key.trim())
-                .json(&serde_json::json!({
-                    "contents": [{ "role": "user", "parts": [{ "text": prompt }] }]
-                }))
-                .send()
-                .await
-        }
-        AIProvider::Anthropic => {
-            let url = format!("{base}/messages");
-            client
-                .post(&url)
-                .header("x-api-key", api_key)
-                .header("anthropic-version", "2023-06-01")
-                .json(&serde_json::json!({
-                    "model": model,
-                    "max_tokens": 64,
-                    "messages": [{ "role": "user", "content": prompt }]
-                }))
-                .send()
-                .await
-        }
-        _ => {
-            let url = format!("{base}/chat/completions");
-            let mut req = client.post(&url).json(&serde_json::json!({
-                "model": model,
-                "messages": [{ "role": "user", "content": prompt }]
-            }));
-            if !api_key.trim().is_empty() {
-                req = req.bearer_auth(api_key.trim());
-            }
-            req.send().await
-        }
-    }
-    .map_err(|e| e.to_string())?;
-
-    let status = resp.status();
-    let text = resp.text().await.map_err(|e| e.to_string())?;
-    if !status.is_success() {
-        return Err(format!("HTTP {}: {}", status.as_u16(), text.chars().take(180).collect::<String>()));
-    }
-    if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
-        if let Some(msg) = json.get("error").and_then(|e| e.get("message")).and_then(|m| m.as_str()) {
-            if !msg.is_empty() {
-                return Err(msg.to_string());
-            }
-        }
-    }
-    Ok(text)
-}
-
+#[derive(Debug, PartialEq)]
 pub enum SseParsed {
-    Delta(String),
+    Event(StreamEvent),
     Done,
-    Error(String),
+    Error(AiError),
     Ignore,
 }
 
-pub fn parse_sse_payload(provider: AIProvider, json_line: &str) -> SseParsed {
-    let val: serde_json::Value = match serde_json::from_str(json_line) {
+fn text_event(text: &str) -> SseParsed {
+    if text.is_empty() {
+        SseParsed::Ignore
+    } else {
+        SseParsed::Event(StreamEvent::Text(text.to_string()))
+    }
+}
+
+pub fn parse_sse_payload(provider: AIProvider, payload: &str) -> SseParsed {
+    let val: serde_json::Value = match serde_json::from_str(payload) {
         Ok(v) => v,
         Err(_) => return SseParsed::Ignore,
     };
-    if let Some(msg) = val.get("error").and_then(|e| e.get("message")).and_then(|m| m.as_str()) {
-        if !msg.is_empty() {
-            return SseParsed::Error(msg.to_string());
-        }
+    if let Some(err) = val.get("error").filter(|e| !e.is_null()) {
+        let status = err
+            .get("code")
+            .and_then(|c| c.as_u64())
+            .filter(|c| (400..600).contains(c));
+        return SseParsed::Error(match status {
+            Some(code) => classify_http(code as u16, payload),
+            None => AiError::new(ErrorClass::Server, extract_message(payload)),
+        });
     }
     match provider {
         AIProvider::Gemini => {
-            if let Some(reason) = val
-                .get("promptFeedback")
-                .and_then(|f| f.get("blockReason"))
-                .and_then(|r| r.as_str())
-            {
+            if let Some(reason) = val["promptFeedback"]["blockReason"].as_str() {
                 if !reason.is_empty() && reason != "BLOCK_REASON_UNSPECIFIED" {
-                    return SseParsed::Error(format!("Gemini blocked the request: {reason}"));
+                    return SseParsed::Error(AiError::new(ErrorClass::Blocked, reason));
                 }
             }
-            let candidate = val.get("candidates").and_then(|c| c.get(0));
-            let finish_reason = candidate
-                .and_then(|c| c.get("finishReason"))
-                .and_then(|r| r.as_str())
-                .unwrap_or("");
+            let candidate = &val["candidates"][0];
+            let finish_reason = candidate["finishReason"].as_str().unwrap_or("");
             const BLOCKED_REASONS: &[&str] = &[
                 "SAFETY",
                 "RECITATION",
@@ -402,230 +166,726 @@ pub fn parse_sse_payload(provider: AIProvider, json_line: &str) -> SseParsed {
                 "IMAGE_SAFETY",
             ];
             if BLOCKED_REASONS.contains(&finish_reason) {
-                return SseParsed::Error(format!("Gemini stopped generating: {finish_reason}"));
+                return SseParsed::Error(AiError::new(ErrorClass::Blocked, finish_reason));
             }
-            let parts = candidate
-                .and_then(|c| c.get("content"))
-                .and_then(|c| c.get("parts"))
-                .and_then(|p| p.as_array());
-            if let Some(arr) = parts {
-                let mut combined = String::new();
-                for p in arr {
-                    if p.get("thought").and_then(|v| v.as_bool()) == Some(true) {
-                        continue;
-                    }
-                    if let Some(t) = p.get("text").and_then(|v| v.as_str()) {
-                        combined.push_str(t);
-                    }
+            let mut combined = String::new();
+            let mut thought = false;
+            for part in candidate["content"]["parts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                if part["thought"].as_bool() == Some(true) {
+                    thought = true;
+                } else if let Some(t) = part["text"].as_str() {
+                    combined.push_str(t);
                 }
-                if !combined.is_empty() {
-                    return SseParsed::Delta(combined);
-                }
+            }
+            if !combined.is_empty() {
+                return text_event(&combined);
+            }
+            if thought {
+                return SseParsed::Event(StreamEvent::Reasoning);
             }
             if !finish_reason.is_empty() && finish_reason != "STOP" {
-                return SseParsed::Error(format!("Gemini stopped generating: {finish_reason}"));
+                let detail = format!("Gemini stopped generating: {finish_reason}");
+                return SseParsed::Error(AiError::new(ErrorClass::Server, detail));
             }
             SseParsed::Ignore
         }
-        AIProvider::Anthropic => {
-            let typ = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
-            if typ == "message_stop" {
-                return SseParsed::Done;
-            }
-            if typ == "content_block_delta" {
-                if let Some(t) = val.get("delta").and_then(|d| d.get("text")).and_then(|v| v.as_str()) {
-                    if !t.is_empty() {
-                        return SseParsed::Delta(t.to_string());
-                    }
+        AIProvider::Anthropic => match val["type"].as_str().unwrap_or("") {
+            "message_stop" => SseParsed::Done,
+            "content_block_delta" => match val["delta"]["text"].as_str() {
+                Some(t) => text_event(t),
+                None if val["delta"]["type"] == "thinking_delta" => {
+                    SseParsed::Event(StreamEvent::Reasoning)
                 }
-            }
-            SseParsed::Ignore
-        }
+                None => SseParsed::Ignore,
+            },
+            _ => SseParsed::Ignore,
+        },
         _ => {
-            if let Some(t) = val
-                .get("choices")
-                .and_then(|c| c.get(0))
-                .and_then(|c| c.get("delta"))
-                .and_then(|d| d.get("content"))
-                .and_then(|v| v.as_str())
-            {
-                if !t.is_empty() {
-                    return SseParsed::Delta(t.to_string());
-                }
+            let delta = &val["choices"][0]["delta"];
+            if let Some(t) = delta["content"].as_str().filter(|t| !t.is_empty()) {
+                return text_event(t);
             }
-            SseParsed::Ignore
+            let thinking = ["reasoning", "reasoning_content"]
+                .iter()
+                .any(|k| delta[*k].as_str().map_or(false, |s| !s.is_empty()));
+            if thinking {
+                SseParsed::Event(StreamEvent::Reasoning)
+            } else {
+                SseParsed::Ignore
+            }
         }
     }
 }
 
-pub fn extract_sse_delta(provider: AIProvider, json_line: &str) -> Option<String> {
-    match parse_sse_payload(provider, json_line) {
-        SseParsed::Delta(t) => Some(t),
-        _ => None,
-    }
-}
-
-pub async fn stream_ai_request(
-    app: AppHandle,
-    request_id: String,
-    provider: AIProvider,
-    api_key: String,
-    model_id: String,
-    base_url: Option<String>,
-    system_prompt: String,
-    user_prompt: String,
-) -> Result<(), String> {
-    let model = if model_id.trim().is_empty() {
-        let fetched = fetch_models(provider, &api_key, base_url.as_deref()).await.unwrap_or_default();
-        select_best_free_model(provider, &fetched)
-    } else {
-        model_id.trim().to_string()
+async fn send(req: &AiRequest, omit: Omit) -> Result<reqwest::Response, AiError> {
+    let mut builder = ai_client()?.post(req.endpoint()).json(&req.body(omit));
+    let key = req.api_key.trim();
+    builder = match req.provider {
+        AIProvider::Gemini => builder.header("x-goog-api-key", key),
+        AIProvider::Anthropic => builder
+            .header("x-api-key", key)
+            .header("anthropic-version", "2023-06-01"),
+        _ if key.is_empty() => builder,
+        _ => builder.bearer_auth(key),
     };
+    builder.send().await.map_err(network_error)
+}
 
-    let base = base_url
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| provider.default_base_url())
-        .trim_end_matches('/');
-
-    let client = ai_client()?;
-
-    let resp = match provider {
-        AIProvider::Gemini => {
-            let clean_model = model.trim_start_matches("models/");
-            let encoded_model = urlencoding::encode(clean_model);
-            let url = format!("{base}/models/{encoded_model}:streamGenerateContent?alt=sse");
-            client
-                .post(&url)
-                .header("x-goog-api-key", api_key.trim())
-                .json(&serde_json::json!({
-                    "systemInstruction": { "parts": [{ "text": system_prompt }] },
-                    "contents": [{ "role": "user", "parts": [{ "text": user_prompt }] }]
-                }))
-                .send()
-                .await
+/// Opens the stream; a 400 that names an optional parameter is retried once without it.
+async fn open_stream(req: &AiRequest) -> Result<reqwest::Response, AiError> {
+    let mut omit = Omit::default();
+    loop {
+        let resp = send(req, omit).await?;
+        let status = resp.status().as_u16();
+        if resp.status().is_success() {
+            return Ok(resp);
         }
-        AIProvider::Anthropic => {
-            let url = format!("{base}/messages");
-            client
-                .post(&url)
-                .header("x-api-key", &api_key)
-                .header("anthropic-version", "2023-06-01")
-                .json(&serde_json::json!({
-                    "model": model,
-                    "max_tokens": 2048,
-                    "stream": true,
-                    "system": system_prompt,
-                    "messages": [{ "role": "user", "content": user_prompt }]
-                }))
-                .send()
-                .await
-        }
-        _ => {
-            let url = format!("{base}/chat/completions");
-            let mut req = client.post(&url).json(&serde_json::json!({
-                "model": model,
-                "stream": true,
-                "messages": [
-                    { "role": "system", "content": system_prompt },
-                    { "role": "user", "content": user_prompt }
-                ]
-            }));
-            if !api_key.trim().is_empty() {
-                req = req.bearer_auth(api_key.trim());
-            }
-            req.send().await
-        }
-    }
-    .map_err(|e| e.to_string())?;
-
-    if !resp.status().is_success() {
-        let code = resp.status().as_u16();
+        let retry_after_secs = resp
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse().ok());
         let body = resp.text().await.unwrap_or_default();
-        return Err(format!("HTTP {code}: {}", body.chars().take(240).collect::<String>()));
+        if status == 400 && omit == Omit::default() {
+            if let Some(next) = Omit::from_rejection(&body) {
+                omit = next;
+                continue;
+            }
+        }
+        return Err(AiError {
+            retry_after_secs,
+            ..classify_http(status, &body)
+        });
     }
+}
 
+/// Streams one request. `on_event` may return `Break` to stop early (used by the connection test).
+pub async fn stream_request<F>(
+    req: &AiRequest,
+    limits: Limits,
+    on_event: &mut F,
+) -> Result<(), AiError>
+where
+    F: FnMut(StreamEvent) -> ControlFlow<()> + Send,
+{
+    let deadline = Instant::now() + limits.first_token;
+    let resp = timeout_at(deadline, open_stream(req))
+        .await
+        .map_err(|_| timed_out())??;
     let mut stream = resp.bytes_stream();
-    // Accumulate raw bytes so multi-byte UTF-8 (Arabic) never splits mid-character across TCP chunks
-    let mut byte_buf: Vec<u8> = Vec::new();
-    while let Some(chunk_res) = stream.next().await {
-        let bytes = chunk_res.map_err(|e| e.to_string())?;
-        byte_buf.extend_from_slice(&bytes);
-        while let Some(newline_pos) = byte_buf.iter().position(|&b| b == b'\n') {
-            let raw_line: Vec<u8> = byte_buf.drain(..=newline_pos).collect();
-            let line = String::from_utf8_lossy(&raw_line).trim().to_string();
-            if let Some(data) = line.strip_prefix("data:") {
-                let payload = data.trim();
-                if payload.is_empty() {
-                    continue;
-                }
-                if payload == "[DONE]" {
-                    let _ = app.emit("rital://ai-done", serde_json::json!({ "requestId": request_id }));
-                    return Ok(());
-                }
-                match parse_sse_payload(provider, payload) {
-                    SseParsed::Delta(delta) => {
-                        let _ = app.emit(
-                            "rital://ai-chunk",
-                            serde_json::json!({ "requestId": request_id, "chunk": delta }),
-                        );
-                    }
-                    SseParsed::Done => {
-                        let _ = app.emit("rital://ai-done", serde_json::json!({ "requestId": request_id }));
+    // Raw bytes are buffered so multi-byte UTF-8 (Arabic) never splits across network chunks.
+    let mut buf: Vec<u8> = Vec::new();
+    let mut alive = false;
+    let mut got_text = false;
+    loop {
+        let limit = if alive {
+            Instant::now() + limits.between_chunks
+        } else {
+            deadline
+        };
+        let chunk = timeout_at(limit, stream.next())
+            .await
+            .map_err(|_| timed_out())?;
+        let ended = chunk.is_none();
+        match chunk {
+            Some(bytes) => buf.extend_from_slice(&bytes.map_err(network_error)?),
+            None => buf.push(b'\n'),
+        }
+        while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+            let raw: Vec<u8> = buf.drain(..=pos).collect();
+            let line = String::from_utf8_lossy(&raw);
+            let Some(payload) = line.trim().strip_prefix("data:").map(str::trim) else {
+                continue;
+            };
+            let parsed = if payload == "[DONE]" {
+                SseParsed::Done
+            } else {
+                parse_sse_payload(req.provider, payload)
+            };
+            match parsed {
+                SseParsed::Event(event) => {
+                    alive = true;
+                    got_text |= matches!(event, StreamEvent::Text(_));
+                    if on_event(event).is_break() {
                         return Ok(());
                     }
-                    SseParsed::Error(msg) => {
-                        return Err(msg);
-                    }
-                    SseParsed::Ignore => {}
                 }
+                SseParsed::Error(e) => return Err(e),
+                SseParsed::Done if got_text => return Ok(()),
+                SseParsed::Done => return Err(AiError::new(ErrorClass::Server, "Empty response")),
+                SseParsed::Ignore => {}
+            }
+        }
+        if ended {
+            return if got_text {
+                Ok(())
+            } else {
+                Err(AiError::new(ErrorClass::Server, "Empty response"))
+            };
+        }
+    }
+}
+
+fn auto_health() -> &'static Mutex<AutoHealth> {
+    static HEALTH: OnceLock<Mutex<AutoHealth>> = OnceLock::new();
+    HEALTH.get_or_init(|| Mutex::new(AutoHealth::default()))
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+pub struct AutoPrompt<'a> {
+    pub system: &'a str,
+    pub user: &'a str,
+    pub fast: bool,
+}
+
+/// Runs the keyless free source, moving to the next entry until something visible was produced.
+/// `consent` is checked here, below every caller, so nothing can be sent before the user agrees.
+/// Returns the model that answered.
+pub async fn stream_auto<F>(
+    catalog: &Catalog,
+    consent: bool,
+    prompt: AutoPrompt<'_>,
+    on_event: &mut F,
+) -> Result<String, AiError>
+where
+    F: FnMut(StreamEvent) -> ControlFlow<()> + Send,
+{
+    if !consent {
+        return Err(AiError::new(ErrorClass::ConsentRequired, ""));
+    }
+    let entries = auto_health()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .candidates(catalog, now_ms());
+    let mut attempts = vec![];
+    for entry in entries {
+        let Some(base_url) = auto_source_base_url(&entry.source) else {
+            continue;
+        };
+        let req = AiRequest {
+            provider: AIProvider::Auto,
+            base_url: base_url.to_string(),
+            api_key: String::new(),
+            model: entry.model.clone(),
+            system_prompt: prompt.system.to_string(),
+            user_prompt: prompt.user.to_string(),
+            fast: prompt.fast,
+            reasoning_effort: entry.reasoning_effort.clone(),
+        };
+        let limits = Limits {
+            first_token: AUTO_FIRST_TOKEN,
+            between_chunks: Duration::from_secs(30),
+        };
+        let mut shown = false;
+        let result = stream_request(&req, limits, &mut |event| {
+            shown |= matches!(event, StreamEvent::Text(_));
+            on_event(event)
+        })
+        .await;
+        match result {
+            Ok(()) => return Ok(entry.model),
+            Err(e) if shown => return Err(e.with_model(&entry.model)),
+            Err(e) => {
+                auto_health()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .record_failure(&entry, &e, now_ms());
+                attempts.push((entry, e));
             }
         }
     }
-    let _ = app.emit("rital://ai-done", serde_json::json!({ "requestId": request_id }));
-    Ok(())
+    Err(exhausted_error(&attempts))
+}
+
+pub struct TestTarget<'a> {
+    pub provider: AIProvider,
+    pub api_key: String,
+    pub model: String,
+    pub base_url: String,
+    pub catalog: &'a Catalog,
+    pub free_source_consent: bool,
+}
+
+/// One streaming request that stops at the first sign of life; 8 s for the whole test.
+pub async fn test_connection(target: TestTarget<'_>) -> TestConnectionResult {
+    let started = Instant::now();
+    let outcome = timeout(TEST_LIMIT, run_test(&target))
+        .await
+        .unwrap_or_else(|_| Err(timed_out()));
+    let latency_ms = started.elapsed().as_millis().max(1) as u64;
+    match outcome {
+        Ok((resolved_model, used_default)) => TestConnectionResult {
+            success: true,
+            resolved_model,
+            latency_ms,
+            used_default,
+            error: None,
+        },
+        Err(error) => TestConnectionResult {
+            success: false,
+            resolved_model: target.model.clone(),
+            latency_ms,
+            used_default: false,
+            error: Some(error),
+        },
+    }
+}
+
+async fn run_test(t: &TestTarget<'_>) -> Result<(String, bool), AiError> {
+    const PROMPT: &str = "Reply with OK.";
+    let mut stop = |_: StreamEvent| ControlFlow::Break(());
+    if t.provider == AIProvider::Auto {
+        let prompt = AutoPrompt {
+            system: "",
+            user: PROMPT,
+            fast: true,
+        };
+        return stream_auto(t.catalog, t.free_source_consent, prompt, &mut stop)
+            .await
+            .map(|m| (m, false));
+    }
+    if t.provider.requires_api_key() && t.api_key.trim().is_empty() {
+        return Err(AiError::new(ErrorClass::MissingKey, ""));
+    }
+    let mut req = AiRequest {
+        provider: t.provider,
+        base_url: t.base_url.clone(),
+        api_key: t.api_key.clone(),
+        model: resolve_local_model(t.provider, &t.model, &t.base_url, &t.api_key).await?,
+        system_prompt: String::new(),
+        user_prompt: PROMPT.into(),
+        fast: true,
+        reasoning_effort: None,
+    };
+    let limits = Limits {
+        first_token: TEST_LIMIT,
+        between_chunks: TEST_LIMIT,
+    };
+    match stream_request(&req, limits, &mut stop).await {
+        Ok(()) => Ok((req.model, false)),
+        Err(e) if e.class == ErrorClass::ModelUnavailable => {
+            let fallback = t
+                .catalog
+                .default_model(t.provider)
+                .filter(|d| *d != req.model);
+            let Some(default) = fallback else {
+                return Err(e.with_model(&req.model));
+            };
+            req.model = default.to_string();
+            stream_request(&req, limits, &mut stop)
+                .await
+                .map_err(|e| e.with_model(&req.model))?;
+            Ok((req.model, true))
+        }
+        Err(e) => Err(e.with_model(&req.model)),
+    }
+}
+
+/// Ollama and Custom have no catalogue default, so a blank model means "first one the server lists".
+pub async fn resolve_local_model(
+    provider: AIProvider,
+    model: &str,
+    base_url: &str,
+    api_key: &str,
+) -> Result<String, AiError> {
+    if !model.trim().is_empty() {
+        return Ok(model.trim().to_string());
+    }
+    fetch_models(provider, api_key, base_url)
+        .await?
+        .into_iter()
+        .next()
+        .map(|m| m.id)
+        .ok_or_else(|| AiError::new(ErrorClass::ModelUnavailable, "The server lists no models"))
+}
+
+pub async fn fetch_models(
+    provider: AIProvider,
+    api_key: &str,
+    base_url: &str,
+) -> Result<Vec<ModelInfo>, AiError> {
+    let base = base_url.trim().trim_end_matches('/');
+    let key = api_key.trim();
+    let client = ai_client()?;
+    let req = match provider {
+        AIProvider::Auto => return Ok(vec![]),
+        AIProvider::Gemini => client
+            .get(format!("{base}/models?pageSize=200"))
+            .header("x-goog-api-key", key),
+        AIProvider::Anthropic => client
+            .get(format!("{base}/models?limit=100"))
+            .header("x-api-key", key)
+            .header("anthropic-version", "2023-06-01"),
+        AIProvider::Ollama => client.get(format!("{}/api/tags", base.trim_end_matches("/v1"))),
+        _ if key.is_empty() => client.get(format!("{base}/models")),
+        _ => client.get(format!("{base}/models")).bearer_auth(key),
+    };
+    let load = async {
+        let resp = req.send().await.map_err(network_error)?;
+        let status = resp.status();
+        let body = resp.text().await.map_err(network_error)?;
+        if !status.is_success() {
+            return Err(classify_http(status.as_u16(), &body));
+        }
+        Ok(parse_model_list(provider, &body))
+    };
+    timeout(LIST_LIMIT, load).await.map_err(|_| timed_out())?
+}
+
+pub fn parse_model_list(provider: AIProvider, body: &str) -> Vec<ModelInfo> {
+    let json: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let (list, id_key) = match provider {
+        AIProvider::Gemini | AIProvider::Ollama => (&json["models"], "name"),
+        _ => (&json["data"], "id"),
+    };
+    let mut out: Vec<ModelInfo> = vec![];
+    for item in list.as_array().into_iter().flatten() {
+        let id = item[id_key]
+            .as_str()
+            .unwrap_or("")
+            .trim_start_matches("models/");
+        if id.is_empty() || !is_chat_model_id(id) || out.iter().any(|m| m.id == id) {
+            continue;
+        }
+        if let Some(methods) = item["supportedGenerationMethods"].as_array() {
+            if !methods.iter().any(|m| m == "generateContent") {
+                continue;
+            }
+        }
+        let display = item["displayName"]
+            .as_str()
+            .or(item["display_name"].as_str())
+            .unwrap_or(id);
+        // Only what the provider states: guessing "free" from a model name misled users before.
+        let free_price = item["pricing"]["prompt"] == "0" && item["pricing"]["completion"] == "0";
+        out.push(ModelInfo {
+            id: id.to_string(),
+            display_name: display.to_string(),
+            is_free: provider == AIProvider::Ollama || id.ends_with(":free") || free_price,
+            context_length: item["context_length"].as_u64(),
+        });
+    }
+    out
+}
+
+/// Exchanges a one-time OpenRouter code for a key. Never include the response body in errors.
+pub async fn exchange_openrouter_code(code: &str, verifier: &str) -> Result<String, AiError> {
+    let body = serde_json::json!({
+        "code": code.trim(),
+        "code_verifier": verifier,
+        "code_challenge_method": "S256",
+    });
+    let load = async {
+        let resp = ai_client()?
+            .post(crate::oauth::EXCHANGE_URL)
+            .json(&body)
+            .send()
+            .await
+            .map_err(network_error)?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(AiError::new(
+                ErrorClass::SignInFailed,
+                format!("HTTP {}", status.as_u16()),
+            ));
+        }
+        let json: serde_json::Value = resp.json().await.map_err(network_error)?;
+        json["key"]
+            .as_str()
+            .filter(|k| !k.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| AiError::new(ErrorClass::SignInFailed, "No key in response"))
+    };
+    timeout(Duration::from_secs(15), load)
+        .await
+        .map_err(|_| timed_out())?
+}
+
+/// Downloads the catalogue: 5 s limit and a hard size cap. The caller validates the content.
+pub async fn download_catalog() -> Option<String> {
+    let load = async {
+        let resp = ai_client().ok()?.get(REMOTE_URL).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let mut out: Vec<u8> = vec![];
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            out.extend_from_slice(&chunk.ok()?);
+            if out.len() > MAX_CATALOG_BYTES {
+                return None;
+            }
+        }
+        String::from_utf8(out).ok()
+    };
+    timeout(Duration::from_secs(5), load).await.ok().flatten()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::bundled;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
 
-    #[test]
-    fn picks_best_free_model_openrouter_and_gemini() {
-        let or_models = vec![
-            ModelInfo { id: "openai/gpt-4o".into(), display_name: "GPT-4o".into(), is_free: false, context_length: None },
-            ModelInfo { id: "meta-llama/llama-3.3-70b-instruct:free".into(), display_name: "Llama Free".into(), is_free: true, context_length: None },
-        ];
-        assert_eq!(select_best_free_model(AIProvider::Openrouter, &or_models), "meta-llama/llama-3.3-70b-instruct:free");
-
-        let gem_models = vec![
-            ModelInfo { id: "gemini-2.5-pro".into(), display_name: "Pro".into(), is_free: false, context_length: None },
-            ModelInfo { id: "gemini-2.5-flash".into(), display_name: "Flash".into(), is_free: true, context_length: None },
-        ];
-        assert_eq!(select_best_free_model(AIProvider::Gemini, &gem_models), "gemini-2.5-flash");
+    fn text(s: &str) -> SseParsed {
+        SseParsed::Event(StreamEvent::Text(s.into()))
     }
 
     #[test]
     fn parses_sse_deltas_for_all_styles() {
         let openai = r#"{"choices":[{"delta":{"content":"مرحباً"}}]}"#;
-        assert_eq!(extract_sse_delta(AIProvider::Openai, openai).as_deref(), Some("مرحباً"));
-
+        assert_eq!(parse_sse_payload(AIProvider::Openai, openai), text("مرحباً"));
         let gemini = r#"{"candidates":[{"content":{"parts":[{"text":"thinking...","thought":true},{"text":"Hello"}]}}]}"#;
-        assert_eq!(extract_sse_delta(AIProvider::Gemini, gemini).as_deref(), Some("Hello"));
-
+        assert_eq!(parse_sse_payload(AIProvider::Gemini, gemini), text("Hello"));
         let anthropic = r#"{"type":"content_block_delta","delta":{"text":"أهلاً"}}"#;
-        assert_eq!(extract_sse_delta(AIProvider::Anthropic, anthropic).as_deref(), Some("أهلاً"));
+        assert_eq!(
+            parse_sse_payload(AIProvider::Anthropic, anthropic),
+            text("أهلاً")
+        );
     }
 
     #[test]
-    fn surfaces_gemini_block_reasons_instead_of_silent_ignore() {
+    fn reasoning_counts_as_a_sign_of_life_but_not_as_text() {
+        let reasoning = SseParsed::Event(StreamEvent::Reasoning);
+        let kilo = r#"{"choices":[{"delta":{"content":"","reasoning":"hmm"}}]}"#;
+        assert_eq!(parse_sse_payload(AIProvider::Auto, kilo), reasoning);
+        let gemini = r#"{"candidates":[{"content":{"parts":[{"text":"x","thought":true}]}}]}"#;
+        assert_eq!(parse_sse_payload(AIProvider::Gemini, gemini), reasoning);
+        let claude =
+            r#"{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"x"}}"#;
+        assert_eq!(parse_sse_payload(AIProvider::Anthropic, claude), reasoning);
+    }
+
+    #[test]
+    fn surfaces_blocks_and_mid_stream_errors() {
+        let class = |p, s| match parse_sse_payload(p, s) {
+            SseParsed::Error(e) => Some(e.class),
+            _ => None,
+        };
         let blocked = r#"{"promptFeedback":{"blockReason":"SAFETY"}}"#;
-        assert!(matches!(parse_sse_payload(AIProvider::Gemini, blocked), SseParsed::Error(_)));
+        assert_eq!(
+            class(AIProvider::Gemini, blocked),
+            Some(ErrorClass::Blocked)
+        );
+        let finish = r#"{"candidates":[{"finishReason":"PROHIBITED_CONTENT"}]}"#;
+        assert_eq!(class(AIProvider::Gemini, finish), Some(ErrorClass::Blocked));
+        assert_eq!(
+            class(
+                AIProvider::Gemini,
+                r#"{"candidates":[{"finishReason":"STOP"}]}"#
+            ),
+            None
+        );
+        let limited = r#"{"error":{"code":429,"message":"slow down"}}"#;
+        assert_eq!(
+            class(AIProvider::Openrouter, limited),
+            Some(ErrorClass::RateLimited)
+        );
+    }
 
-        let finish_blocked = r#"{"candidates":[{"finishReason":"PROHIBITED_CONTENT"}]}"#;
-        assert!(matches!(parse_sse_payload(AIProvider::Gemini, finish_blocked), SseParsed::Error(_)));
+    #[test]
+    fn model_list_keeps_chat_models_and_marks_only_stated_free_ones() {
+        let body = r#"{"data":[{"id":"a/b:free"},{"id":"x/embed-1"},{"id":"p","pricing":{"prompt":"0","completion":"0"}},{"id":"paid-flash"}]}"#;
+        let list = parse_model_list(AIProvider::Openrouter, body);
+        let got: Vec<_> = list.iter().map(|m| (m.id.as_str(), m.is_free)).collect();
+        assert_eq!(
+            got,
+            [("a/b:free", true), ("p", true), ("paid-flash", false)]
+        );
+    }
 
-        let normal_stop = r#"{"candidates":[{"finishReason":"STOP"}]}"#;
-        assert!(matches!(parse_sse_payload(AIProvider::Gemini, normal_stop), SseParsed::Ignore));
+    /// Local HTTP server that answers each connection with the next canned response.
+    /// Returns its base URL and the request bodies it received.
+    fn serve(replies: Vec<&'static str>) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(vec![]));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for reply in replies {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut buf = vec![];
+                let mut chunk = [0u8; 4096];
+                loop {
+                    let n = s.read(&mut chunk).unwrap_or(0);
+                    buf.extend_from_slice(&chunk[..n]);
+                    let all = String::from_utf8_lossy(&buf).into_owned();
+                    if let Some((head, body)) = all.split_once("\r\n\r\n") {
+                        let len = head
+                            .lines()
+                            .find_map(|l| {
+                                l.to_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap())
+                            })
+                            .unwrap_or(0);
+                        if body.len() >= len {
+                            log.lock().unwrap().push(all);
+                            break;
+                        }
+                    }
+                    if n == 0 {
+                        break;
+                    }
+                }
+                let _ = s.write_all(reply.as_bytes());
+            }
+        });
+        (url, seen)
+    }
+
+    const OK: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n: keepalive\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\n\ndata: [DONE]\n\n";
+    const EMPTY: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndata: [DONE]\n\n";
+    const BAD_PARAM: &str = "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n{\"error\":{\"message\":\"Unknown parameter reasoning_effort\"}}";
+    const NO_MODEL: &str = "HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n{\"error\":{\"message\":\"model not found\"}}";
+    const LIMITED: &str =
+        "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 120\r\nConnection: close\r\n\r\n{}";
+
+    fn request(base_url: String, model: &str) -> AiRequest {
+        AiRequest {
+            provider: AIProvider::Openai,
+            base_url,
+            api_key: "secret-key".into(),
+            model: model.into(),
+            system_prompt: String::new(),
+            user_prompt: "hi".into(),
+            fast: true,
+            reasoning_effort: None,
+        }
+    }
+
+    async fn collect(req: &AiRequest) -> Result<String, AiError> {
+        let mut out = String::new();
+        let limits = Limits {
+            first_token: Duration::from_secs(10),
+            between_chunks: Duration::from_secs(10),
+        };
+        stream_request(req, limits, &mut |e| {
+            if let StreamEvent::Text(t) = e {
+                out.push_str(&t);
+            }
+            ControlFlow::Continue(())
+        })
+        .await?;
+        Ok(out)
+    }
+
+    #[tokio::test]
+    async fn rejected_parameter_is_dropped_and_retried_once() {
+        let (url, seen) = serve(vec![BAD_PARAM, OK]);
+        assert_eq!(collect(&request(url, "gpt-6-luna")).await.unwrap(), "OK");
+        let seen = seen.lock().unwrap();
+        assert!(seen[0].contains("reasoning_effort") && !seen[1].contains("reasoning_effort"));
+
+        let (url, _) = serve(vec![BAD_PARAM, BAD_PARAM]);
+        assert_eq!(
+            collect(&request(url, "gpt-6-luna"))
+                .await
+                .unwrap_err()
+                .class,
+            ErrorClass::BadRequest
+        );
+    }
+
+    #[tokio::test]
+    async fn reports_empty_replies_retry_after_and_unreachable_servers() {
+        let (url, _) = serve(vec![EMPTY]);
+        assert_eq!(
+            collect(&request(url, "m")).await.unwrap_err().class,
+            ErrorClass::Server
+        );
+
+        let (url, _) = serve(vec![LIMITED]);
+        let e = collect(&request(url, "m")).await.unwrap_err();
+        assert_eq!(
+            (e.class, e.retry_after_secs),
+            (ErrorClass::RateLimited, Some(120))
+        );
+
+        let e = collect(&request("http://127.0.0.1:1/v1".into(), "m"))
+            .await
+            .unwrap_err();
+        assert_eq!(e.class, ErrorClass::Offline);
+        assert!(!e.detail.contains("secret-key"));
+    }
+
+    #[tokio::test]
+    async fn silent_server_times_out() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let limits = Limits {
+            first_token: Duration::from_millis(200),
+            between_chunks: Duration::from_secs(1),
+        };
+        let e = stream_request(&request(url, "m"), limits, &mut |_| {
+            ControlFlow::Continue(())
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(e.class, ErrorClass::Timeout);
+    }
+
+    #[tokio::test]
+    async fn connection_test_falls_back_to_the_default_model_and_says_so() {
+        let cat = bundled();
+        let target = |url: String| TestTarget {
+            provider: AIProvider::Openai,
+            api_key: "k".into(),
+            model: "gone-model".into(),
+            base_url: url,
+            catalog: &cat,
+            free_source_consent: false,
+        };
+        let (url, _) = serve(vec![NO_MODEL, OK]);
+        let r = test_connection(target(url)).await;
+        assert!(r.success && r.used_default);
+        assert_eq!(
+            r.resolved_model,
+            cat.default_model(AIProvider::Openai).unwrap()
+        );
+
+        let (url, _) = serve(vec![NO_MODEL, NO_MODEL]);
+        let r = test_connection(target(url)).await;
+        assert_eq!(r.error.unwrap().class, ErrorClass::ModelUnavailable);
+    }
+
+    #[tokio::test]
+    async fn free_source_sends_nothing_before_consent() {
+        let cat = bundled();
+        let prompt = AutoPrompt {
+            system: "",
+            user: "private",
+            fast: true,
+        };
+        let mut events = 0;
+        let e = stream_auto(&cat, false, prompt, &mut |_| {
+            events += 1;
+            ControlFlow::Continue(())
+        })
+        .await
+        .unwrap_err();
+        assert_eq!((e.class, events), (ErrorClass::ConsentRequired, 0));
+
+        let r = test_connection(TestTarget {
+            provider: AIProvider::Auto,
+            api_key: String::new(),
+            model: String::new(),
+            base_url: String::new(),
+            catalog: &cat,
+            free_source_consent: false,
+        })
+        .await;
+        assert_eq!(r.error.unwrap().class, ErrorClass::ConsentRequired);
     }
 }

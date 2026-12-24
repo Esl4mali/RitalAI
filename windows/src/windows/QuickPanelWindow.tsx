@@ -13,12 +13,14 @@ import {
   X,
 } from "lucide-react";
 import { AuraShimmer, AutoDirText, ObsidianSurface } from "../components/AuraChrome";
+import { AiNotice } from "../components/AiNotice";
 import { ServiceTileGrid, ServiceTileItem } from "../components/ServiceTileGrid";
 import { ProviderBrandIcon } from "../components/ProviderBrandIcon";
 import { RitalLogo } from "../components/RitalLogo";
 import { SmartLanguagePicker } from "../components/SmartLanguagePicker";
 import { TranslationEngineIcon } from "../components/TranslationEngineIcon";
 import { useStrings } from "../lib/i18n";
+import { activeModelLabel, providerName, useCatalog } from "../lib/providers";
 import { ALL_SERVICES, getLanguageMeta } from "../lib/languages";
 import { applyThemeToDocument, isArabicText, resolveAccentColors, rgbToHex } from "../lib/themes";
 import {
@@ -28,7 +30,6 @@ import {
   clearHistory,
   copyToClipboard,
   DEFAULT_SETTINGS,
-  getApiKey,
   getHistory,
   getSettings,
   hideCurrentWindow,
@@ -37,9 +38,10 @@ import {
   replaceSelectedText,
   runAiStream,
   saveSettings,
+  toAiError,
   translateFree,
 } from "../lib/tauri";
-import { AppSettings, HistoryItem, TranslationEngine, TranslationLanguage, WritingAction } from "../types/rital";
+import { AiError, AppSettings, HistoryItem, TranslationEngine, TranslationLanguage, WritingAction } from "../types/rital";
 
 const ROW1_ACTIONS: WritingAction[] = ["translate", "fixGrammar", "rewrite", "summarize"];
 const ROW2_ACTIONS: WritingAction[] = ["expand", "explain", "smartReply", "toneChange"];
@@ -50,8 +52,8 @@ export const QuickPanelWindow: React.FC = () => {
   const [askText, setAskText] = useState("");
   const [outputText, setOutputText] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<AiError | null>(null);
+  const [copyState, setCopyState] = useState<"idle" | "ok" | "failed">("idle");
   const [showHistory, setShowHistory] = useState(false);
   const [showModelMenu, setShowModelMenu] = useState(false);
   const [showLangPicker, setShowLangPicker] = useState(false);
@@ -61,12 +63,34 @@ export const QuickPanelWindow: React.FC = () => {
   const activeReqId = useRef<string | null>(null);
   const streamOutputRef = useRef("");
   const inputTextRef = useRef("");
+  /** Text the current result belongs to; the input box may be edited meanwhile. */
+  const runInputRef = useRef("");
+  const settingsRef = useRef<AppSettings>(settings);
+  /** Goes up on every run and on new text; late results of older runs are dropped. */
+  const runSeq = useRef(0);
+  const rerunRef = useRef<(() => void) | null>(null);
   const lastActionTitleRef = useRef("AI");
 
   useEffect(() => {
     inputTextRef.current = inputText;
   }, [inputText]);
 
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  /** Stops whatever is running and returns the id of the new run. */
+  const beginRun = () => {
+    if (activeReqId.current) {
+      void cancelAiStream(activeReqId.current);
+      activeReqId.current = null;
+    }
+    setIsStreaming(false);
+    runSeq.current += 1;
+    return runSeq.current;
+  };
+
+  const catalog = useCatalog();
   const t = useStrings(settings.uiLanguage);
   const primaryHex = rgbToHex(resolveAccentColors(settings).primary);
   const secondaryHex = rgbToHex(resolveAccentColors(settings).secondary);
@@ -85,9 +109,15 @@ export const QuickPanelWindow: React.FC = () => {
         applyThemeToDocument(s);
       }),
       onEvent<{ text: string }>("rital://open-quick", (payload) => {
-        if (payload?.text) setInputText(payload.text);
+        // New text must never sit above the previous result. The same or no text keeps it.
+        if (payload?.text && payload.text !== inputTextRef.current) {
+          beginRun();
+          setInputText(payload.text);
+          setOutputText("");
+          setLastWasTranslate(false);
+          setError(null);
+        }
         setShowHistory(false);
-        setErrorMsg(null);
       }),
       onEvent<{ requestId: string; chunk: string }>("rital://ai-chunk", ({ requestId, chunk }) => {
         if (activeReqId.current === requestId) {
@@ -101,7 +131,7 @@ export const QuickPanelWindow: React.FC = () => {
           setIsStreaming(false);
           activeReqId.current = null;
           if (finalOut) {
-            void addHistory(lastActionTitleRef.current, inputTextRef.current, finalOut).then(() =>
+            void addHistory(lastActionTitleRef.current, runInputRef.current, finalOut).then(() =>
               getHistory().then(setHistory).catch(() => {})
             );
           } else {
@@ -109,9 +139,9 @@ export const QuickPanelWindow: React.FC = () => {
           }
         }
       }),
-      onEvent<{ requestId: string; error: string }>("rital://ai-error", ({ requestId, error }) => {
+      onEvent<{ requestId: string; error: AiError }>("rital://ai-error", ({ requestId, error }) => {
         if (activeReqId.current === requestId) {
-          setErrorMsg(error);
+          setError(error);
           setIsStreaming(false);
           activeReqId.current = null;
         }
@@ -128,6 +158,18 @@ export const QuickPanelWindow: React.FC = () => {
     };
   }, []);
 
+  const agreeToFreeSource = async () => {
+    const seq = runSeq.current;
+    const updated = { ...settingsRef.current, freeSourceConsent: true };
+    setSettings(updated);
+    try {
+      await saveSettings(updated);
+      if (runSeq.current === seq) rerunRef.current?.();
+    } catch (err) {
+      setError(toAiError(err));
+    }
+  };
+
   const runAction = async (
     action: WritingAction,
     customPrompt?: string,
@@ -139,8 +181,11 @@ export const QuickPanelWindow: React.FC = () => {
     const targetLang = langOverride ?? activeTargetLang ?? settings.defaultTranslateTarget;
     const effectiveEngine = engineOverride ?? settings.translationEngine;
     if (action === "translate") setActiveTargetLang(targetLang);
+    const seq = beginRun();
+    rerunRef.current = () => void runAction(action, customPrompt, langOverride, engineOverride);
+    runInputRef.current = cleanInput || customPrompt || "";
     lastActionTitleRef.current = settings.customServiceTitles?.[action]?.trim() || t.actions[action];
-    setErrorMsg(null);
+    setError(null);
     setOutputText("");
     setShowHistory(false);
     setShowLangPicker(false);
@@ -155,25 +200,18 @@ export const QuickPanelWindow: React.FC = () => {
           effectiveEngine,
           settings.libreTranslateUrl
         );
+        if (runSeq.current !== seq) return;
         setOutputText(res);
-        await addHistory(t.actions.translate, cleanInput, res);
+        await addHistory(t.actions.translate, cleanInput, res).catch(() => {});
         setHistory(await getHistory().catch(() => []));
       } catch (err) {
-        setErrorMsg(String(err));
+        if (runSeq.current === seq) setError(toAiError(err));
       } finally {
-        setIsStreaming(false);
+        if (runSeq.current === seq) setIsStreaming(false);
       }
       return;
     }
 
-    if (activeReqId.current) await cancelAiStream(activeReqId.current);
-    const activeProfile = settings.savedModels.find((m) => m.id === settings.activeSavedModelId);
-    const provider = activeProfile?.provider ?? settings.selectedProvider;
-    const modelId = activeProfile?.modelId ?? settings.modelByProvider[provider] ?? "";
-    const baseUrl =
-      activeProfile?.baseUrl ??
-      (provider === "ollama" ? settings.ollamaBaseUrl : provider === "custom" ? settings.customBaseUrl : undefined);
-    const apiKey = await getApiKey(activeProfile ? `profile:${activeProfile.id}` : provider).catch(() => "");
     const serviceOverride = settings.customServicePrompts?.[action]?.trim();
     const reqId = crypto.randomUUID();
     activeReqId.current = reqId;
@@ -183,15 +221,13 @@ export const QuickPanelWindow: React.FC = () => {
     try {
       await runAiStream({
         requestId: reqId,
-        provider,
-        apiKey,
-        modelId,
-        baseUrl,
         systemPrompt: customPrompt ?? serviceOverride ?? buildSystemPrompt(action, targetLang),
-        userPrompt: cleanInput || askText,
+        userPrompt: cleanInput || customPrompt || "",
+        fast: !customPrompt && (action === "translate" || action === "fixGrammar"),
       });
     } catch (err) {
-      setErrorMsg(String(err));
+      if (activeReqId.current !== reqId) return;
+      setError(toAiError(err));
       setIsStreaming(false);
       activeReqId.current = null;
     }
@@ -206,8 +242,14 @@ export const QuickPanelWindow: React.FC = () => {
 
   const activeProfile = settings.savedModels.find((m) => m.id === settings.activeSavedModelId);
   const activeProvider = activeProfile?.provider ?? settings.selectedProvider;
-  const activeLabel =
-    activeProfile?.name || settings.modelByProvider[activeProvider] || activeProvider;
+  const activeLabel = activeModelLabel(settings, catalog);
+
+  const selectAutomatic = async () => {
+    const updated: AppSettings = { ...settings, activeSavedModelId: null, selectedProvider: "auto" };
+    setSettings(updated);
+    setShowModelMenu(false);
+    await saveSettings(updated);
+  };
 
   const inputDir = inputText.trim() ? (isArabicText(inputText) ? "rtl" : "ltr") : settings.uiLanguage === "ar" ? "rtl" : "ltr";
 
@@ -234,8 +276,21 @@ export const QuickPanelWindow: React.FC = () => {
                 <ChevronDown size={11} />
               </button>
 
-              {showModelMenu && settings.savedModels.length > 0 && (
+              {showModelMenu && (
                 <div className="obsidian-surface absolute top-8 end-0 w-56 rounded-xl p-1.5 z-40 shadow-2xl space-y-1">
+                  <button
+                    type="button"
+                    onClick={selectAutomatic}
+                    className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between text-xs cursor-pointer ${
+                      activeProvider === "auto" ? "bg-white/12 font-semibold" : "hover:bg-white/8"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <ProviderBrandIcon provider="auto" size={14} />
+                      <span className="truncate">{providerName("auto", settings.uiLanguage === "ar")}</span>
+                    </span>
+                    {activeProvider === "auto" && <Check size={12} />}
+                  </button>
                   {settings.savedModels.map((p) => (
                     <button
                       key={p.id}
@@ -315,6 +370,8 @@ export const QuickPanelWindow: React.FC = () => {
                     key={item.id}
                     type="button"
                     onClick={() => {
+                      beginRun();
+                      setError(null);
                       setInputText(item.inputPreview);
                       setOutputText(item.outputText);
                       setShowHistory(false);
@@ -435,8 +492,14 @@ export const QuickPanelWindow: React.FC = () => {
               )}
 
               <div className="flex-1 min-h-[58px] max-h-[192px] overflow-y-auto pe-1">
-                {errorMsg ? (
-                  <div className="p-2.5 rounded-lg bg-rose-500/15 text-rose-300 text-xs">{errorMsg}</div>
+                {error ? (
+                  <AiNotice
+                    error={error}
+                    lang={settings.uiLanguage}
+                    accent={`linear-gradient(135deg, ${primaryHex}, ${secondaryHex})`}
+                    onAgree={agreeToFreeSource}
+                    onSignedIn={() => rerunRef.current?.()}
+                  />
                 ) : isStreaming && !outputText ? (
                   <AuraShimmer lines={4} />
                 ) : (
@@ -450,18 +513,21 @@ export const QuickPanelWindow: React.FC = () => {
                     type="button"
                     onClick={async () => {
                       if (!outputText) return;
-                      await copyToClipboard(outputText);
-                      setCopied(true);
-                      setTimeout(() => setCopied(false), 1400);
+                      const ok = await copyToClipboard(outputText).then(
+                        () => true,
+                        () => false
+                      );
+                      setCopyState(ok ? "ok" : "failed");
+                      setTimeout(() => setCopyState("idle"), 1400);
                     }}
                     className="obsidian-card px-2.5 py-1 rounded-lg text-xs flex items-center gap-1 cursor-pointer"
                   >
-                    {copied ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
-                    {copied ? t.common.copied : t.common.copy}
+                    {copyState === "ok" ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                    {copyState === "ok" ? t.common.copied : copyState === "failed" ? t.ai.copyFailed : t.common.copy}
                   </button>
                   <button
                     type="button"
-                    onClick={() => outputText && replaceSelectedText(outputText)}
+                    onClick={() => outputText && replaceSelectedText(outputText).catch((err) => setError(toAiError(err)))}
                     className="px-2.5 py-1 rounded-lg text-xs text-white flex items-center gap-1 cursor-pointer border-0"
                     style={{ background: `linear-gradient(135deg, ${primaryHex}, ${secondaryHex})` }}
                   >
@@ -488,12 +554,7 @@ export const QuickPanelWindow: React.FC = () => {
                   {isStreaming && (
                     <button
                       type="button"
-                      onClick={() => {
-                        const id = activeReqId.current;
-                        activeReqId.current = null;
-                        setIsStreaming(false);
-                        if (id) void cancelAiStream(id);
-                      }}
+                      onClick={beginRun}
                       className="w-7 h-7 rounded-lg obsidian-card flex items-center justify-center cursor-pointer text-rose-400"
                     >
                       <Square size={12} />

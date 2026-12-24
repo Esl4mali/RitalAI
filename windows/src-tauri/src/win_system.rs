@@ -32,8 +32,8 @@ mod platform {
     use std::thread;
     use std::time::Duration;
     use tauri::Emitter;
-    use windows::core::PWSTR;
-    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows::core::{w, PCWSTR, PWSTR};
+    use windows::Win32::Foundation::{CloseHandle, GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
@@ -42,7 +42,12 @@ mod platform {
         COINIT_APARTMENTTHREADED,
     };
     use windows::Win32::System::DataExchange::{
-        CountClipboardFormats, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
+        CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
+        GetClipboardFormatNameW, GetClipboardSequenceNumber, OpenClipboard,
+        RegisterClipboardFormatW, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
     };
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -70,11 +75,9 @@ mod platform {
     };
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const CF_BITMAP: u32 = 2;
-    const CF_DIB: u32 = 8;
     const CF_UNICODETEXT: u32 = 13;
-    const CF_HDROP: u32 = 15;
-    const CF_DIBV5: u32 = 17;
+    /// Larger clipboards are left alone instead of being copied around.
+    const MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
 
     pub fn apply_overlay_styles(hwnd_raw: isize) {
         unsafe {
@@ -206,29 +209,242 @@ mod platform {
                     | "wezterm-gui.exe"
                     | "alacritty.exe"
                     | "kitty.exe"
+                    | "putty.exe"
+                    | "kitty_portable.exe"
+                    | "securecrt.exe"
+                    | "mobaxterm.exe"
+                    | "hyper.exe"
+                    | "tabby.exe"
+                    | "warp.exe"
+                    | "terminus.exe"
+                    | "termius.exe"
+                    | "rio.exe"
+                    | "ghostty.exe"
+                    | "conemu.exe"
+                    | "conemu64.exe"
+                    | "cmder.exe"
+                    | "xshell.exe"
             )
         }
     }
 
-    pub fn get_clipboard_sequence() -> u32 {
+    /// Terminals embedded in editors (VS Code, JetBrains) share the editor's process name.
+    pub fn is_focus_in_embedded_terminal() -> bool {
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let _com = ComGuard(hr.is_ok());
+            let Ok(automation) =
+                CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+            else {
+                return false;
+            };
+            let Ok(focused) = automation.GetFocusedElement() else {
+                return false;
+            };
+            let class = focused.CurrentClassName().map(|b| b.to_string()).unwrap_or_default();
+            let name = focused.CurrentName().map(|b| b.to_string()).unwrap_or_default();
+            let class = class.to_lowercase();
+            class.contains("xterm")
+                || class.contains("terminal")
+                || name.to_lowercase().starts_with("terminal")
+        }
+    }
+
+    fn clipboard_sequence() -> u32 {
         unsafe { GetClipboardSequenceNumber() }
     }
 
-    pub fn can_safely_probe_clipboard_text() -> bool {
+    struct ClipboardGuard;
+    impl ClipboardGuard {
+        /// Another program may hold the clipboard for a moment, so retry for about 100 ms.
+        fn open() -> Option<Self> {
+            for _ in 0..10 {
+                if unsafe { OpenClipboard(HWND::default()) }.is_ok() {
+                    return Some(Self);
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            None
+        }
+    }
+    impl Drop for ClipboardGuard {
+        fn drop(&mut self) {
+            let _ = unsafe { CloseClipboard() };
+        }
+    }
+
+    /// Every clipboard format that lives in plain memory: text, HTML, RTF, images, file lists.
+    struct ClipboardSnapshot(Vec<(u32, Vec<u8>)>);
+
+    /// Bytes of an HGLOBAL clipboard entry. The clipboard must be open.
+    unsafe fn read_global(format: u32) -> Option<Vec<u8>> {
+        let mem = HGLOBAL(GetClipboardData(format).ok()?.0);
+        let size = GlobalSize(mem);
+        let ptr = GlobalLock(mem) as *const u8;
+        if ptr.is_null() {
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts(ptr, size).to_vec();
+        let _ = GlobalUnlock(mem);
+        Some(bytes)
+    }
+
+    /// Hands a copy of `bytes` to the clipboard, which must be open and owned by us.
+    unsafe fn write_global(format: u32, bytes: &[u8]) -> bool {
+        let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1)) else {
+            return false;
+        };
+        let ptr = GlobalLock(mem) as *mut u8;
+        if ptr.is_null() {
+            let _ = GlobalFree(mem);
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+        let _ = GlobalUnlock(mem);
+        // On success Windows owns the memory.
+        if SetClipboardData(format, HANDLE(mem.0)).is_err() {
+            let _ = GlobalFree(mem);
+            return false;
+        }
+        true
+    }
+
+    /// None = the content cannot be put back faithfully, so it must not be touched.
+    fn snapshot_clipboard() -> Option<ClipboardSnapshot> {
+        let _open = ClipboardGuard::open()?;
+        let mut items = vec![];
+        let mut total = 0usize;
+        let mut found = 0;
+        let mut format = 0u32;
+        loop {
+            format = unsafe { EnumClipboardFormats(format) };
+            if format == 0 {
+                break;
+            }
+            found += 1;
+            // GDI handles and private ranges are not memory blocks. Windows recreates bitmaps from DIB.
+            if matches!(format, 2 | 3 | 9 | 14 | 0x80..=0x8E | 0x200..=0x3FF) {
+                continue;
+            }
+            let mut buf = [0u16; 128];
+            let len = unsafe { GetClipboardFormatNameW(format, &mut buf) }.max(0) as usize;
+            let name = String::from_utf16_lossy(&buf[..len]);
+            if name == "FileContents" {
+                return None;
+            }
+            if name == "DataObject" || name == "Ole Private Data" {
+                continue;
+            }
+            if let Some(bytes) = unsafe { read_global(format) } {
+                total += bytes.len();
+                if total > MAX_SNAPSHOT_BYTES {
+                    return None;
+                }
+                items.push((format, bytes));
+            }
+        }
+        (found == 0 || !items.is_empty()).then_some(ClipboardSnapshot(items))
+    }
+
+    /// Replaces the clipboard and asks clipboard managers, history and cloud sync to skip it.
+    fn write_clipboard(items: &[(u32, Vec<u8>)]) -> bool {
+        let Some(_open) = ClipboardGuard::open() else {
+            return false;
+        };
         unsafe {
-            if IsClipboardFormatAvailable(CF_BITMAP).is_ok()
-                || IsClipboardFormatAvailable(CF_DIB).is_ok()
-                || IsClipboardFormatAvailable(CF_DIBV5).is_ok()
-                || IsClipboardFormatAvailable(CF_HDROP).is_ok()
-            {
+            if EmptyClipboard().is_err() {
                 return false;
             }
-            let count = CountClipboardFormats();
-            if count == 0 {
-                return true;
+            let mut ok = true;
+            for (format, bytes) in items {
+                ok &= write_global(*format, bytes);
             }
-            IsClipboardFormatAvailable(CF_UNICODETEXT).is_ok()
+            if !items.is_empty() {
+                let zero = 0u32.to_le_bytes();
+                let markers: [PCWSTR; 3] = [
+                    w!("ExcludeClipboardContentFromMonitorProcessing"),
+                    w!("CanIncludeInClipboardHistory"),
+                    w!("CanUploadToCloudClipboard"),
+                ];
+                for marker in markers {
+                    let format = RegisterClipboardFormatW(marker);
+                    if format != 0 && !items.iter().any(|(f, _)| *f == format) {
+                        write_global(format, &zero);
+                    }
+                }
+            }
+            ok
         }
+    }
+
+    /// Text and the sequence number of that content. Reading can itself raise the number, because
+    /// some apps only produce the text on request, so it is taken after the read while still open.
+    fn read_clipboard_text() -> Option<(String, u32)> {
+        let _open = ClipboardGuard::open()?;
+        let bytes = unsafe { read_global(CF_UNICODETEXT) }.unwrap_or_default();
+        let units: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|p| u16::from_le_bytes([p[0], p[1]]))
+            .take_while(|u| *u != 0)
+            .collect();
+        Some((String::from_utf16_lossy(&units), clipboard_sequence()))
+    }
+
+    /// Copies the selection of the focused app and puts the previous clipboard back, whatever it held.
+    /// `select` runs just before Ctrl+C. Callers must hold the app's clipboard lock.
+    pub fn copy_selection_preserving_clipboard(select: impl FnOnce()) -> Option<String> {
+        let before = snapshot_clipboard()?;
+        select();
+        let start = clipboard_sequence();
+        trigger_copy_shortcut();
+
+        // Wait for the app to answer, then until it stops adding formats.
+        let mut current = start;
+        for _ in 0..50 {
+            thread::sleep(Duration::from_millis(10));
+            current = clipboard_sequence();
+            if current != start {
+                break;
+            }
+        }
+        if current == start {
+            return None;
+        }
+        for _ in 0..10 {
+            thread::sleep(Duration::from_millis(30));
+            let now = clipboard_sequence();
+            if now == current {
+                break;
+            }
+            current = now;
+        }
+        let (text, copied) = read_clipboard_text()?;
+        if clipboard_sequence() == copied {
+            write_clipboard(&before.0);
+        }
+        Some(text.trim().to_string()).filter(|t| !t.is_empty())
+    }
+
+    /// Pastes `text` through the clipboard and puts the previous clipboard back afterwards.
+    /// `focus_target` brings the target window forward. Callers must hold the app's clipboard lock.
+    pub fn paste_text_preserving_clipboard(text: &str, focus_target: impl FnOnce()) -> Result<(), String> {
+        let before = snapshot_clipboard();
+        let bytes: Vec<u8> = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+        if !write_clipboard(&[(CF_UNICODETEXT, bytes)]) {
+            return Err("The clipboard is in use by another program.".into());
+        }
+        let ours = clipboard_sequence();
+        focus_target();
+        thread::sleep(Duration::from_millis(95));
+        trigger_paste_shortcut();
+        // Slow apps read the clipboard well after the key press.
+        thread::sleep(Duration::from_millis(450));
+        if let Some(before) = before {
+            if clipboard_sequence() == ours {
+                write_clipboard(&before.0);
+            }
+        }
+        Ok(())
     }
 
     pub fn get_cursor_pos() -> Option<(i32, i32)> {
@@ -636,11 +852,11 @@ mod platform {
         });
     }
 
-    pub fn trigger_copy_shortcut() {
+    fn trigger_copy_shortcut() {
         send_ctrl_combo(VK_C);
     }
 
-    pub fn trigger_paste_shortcut() {
+    fn trigger_paste_shortcut() {
         send_ctrl_combo(VK_V);
     }
 
@@ -699,13 +915,11 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 pub use platform::{
-    apply_overlay_styles, can_safely_probe_clipboard_text, capture_paragraph_at_point,
-    get_clipboard_sequence, get_cursor_pos, get_foreground_hwnd, get_launch_at_login,
-    get_monitor_work_area_for_point, get_window_rect, is_foreground_terminal_app,
-    is_left_mouse_down, is_point_in_own_process, is_point_interactive_control,
-    probe_hover_target_at_point, read_selected_text_via_uia, restore_foreground_hwnd,
+    apply_overlay_styles, capture_paragraph_at_point, copy_selection_preserving_clipboard, get_cursor_pos, get_foreground_hwnd, get_launch_at_login,
+    get_monitor_work_area_for_point, get_window_rect, is_focus_in_embedded_terminal,
+    is_foreground_terminal_app, is_left_mouse_down, is_point_in_own_process, is_point_interactive_control,
+    paste_text_preserving_clipboard, probe_hover_target_at_point, read_selected_text_via_uia, restore_foreground_hwnd,
     send_triple_click_at, set_launch_at_login, set_window_no_activate, start_global_hooks,
-    trigger_copy_shortcut, trigger_paste_shortcut,
 };
 
 #[cfg(not(target_os = "windows"))]
@@ -727,12 +941,16 @@ pub fn is_foreground_terminal_app() -> bool {
     false
 }
 #[cfg(not(target_os = "windows"))]
-pub fn get_clipboard_sequence() -> u32 {
-    0
+pub fn is_focus_in_embedded_terminal() -> bool {
+    false
 }
 #[cfg(not(target_os = "windows"))]
-pub fn can_safely_probe_clipboard_text() -> bool {
-    false
+pub fn copy_selection_preserving_clipboard(_select: impl FnOnce()) -> Option<String> {
+    None
+}
+#[cfg(not(target_os = "windows"))]
+pub fn paste_text_preserving_clipboard(_text: &str, _focus_target: impl FnOnce()) -> Result<(), String> {
+    Err("Only available on Windows.".into())
 }
 #[cfg(not(target_os = "windows"))]
 pub fn read_selected_text_via_uia() -> Option<String> {
@@ -770,10 +988,6 @@ pub fn is_point_in_own_process(_x: i32, _y: i32) -> bool {
 pub fn send_triple_click_at(_x: i32, _y: i32) {}
 #[cfg(not(target_os = "windows"))]
 pub fn start_global_hooks(_app: AppHandle, _state: HookSharedState) {}
-#[cfg(not(target_os = "windows"))]
-pub fn trigger_copy_shortcut() {}
-#[cfg(not(target_os = "windows"))]
-pub fn trigger_paste_shortcut() {}
 #[cfg(not(target_os = "windows"))]
 pub fn get_launch_at_login() -> bool {
     false

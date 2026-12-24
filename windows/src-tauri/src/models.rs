@@ -4,6 +4,8 @@ use std::collections::HashMap;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AIProvider {
+    /// "Automatic (free)": keyless, used only after the user agreed to the free source.
+    Auto,
     Gemini,
     Openai,
     Anthropic,
@@ -19,6 +21,8 @@ pub enum AIProvider {
 impl AIProvider {
     pub fn default_base_url(self) -> &'static str {
         match self {
+            // The free source's host is fixed in `catalog::auto_source_base_url`.
+            AIProvider::Auto => "",
             AIProvider::Gemini => "https://generativelanguage.googleapis.com/v1beta",
             AIProvider::Openai => "https://api.openai.com/v1",
             AIProvider::Anthropic => "https://api.anthropic.com/v1",
@@ -31,18 +35,25 @@ impl AIProvider {
         }
     }
 
-    pub fn best_free_default_model(self) -> &'static str {
+    /// Id used in settings, the catalogue and the secure store. Matches the serde name.
+    pub fn raw_id(self) -> &'static str {
         match self {
-            AIProvider::Gemini => "gemini-2.5-flash",
-            AIProvider::Openai => "gpt-4.1-mini",
-            AIProvider::Anthropic => "claude-haiku-4-5",
-            AIProvider::Openrouter => "google/gemini-2.0-flash-exp:free",
-            AIProvider::Deepseek => "deepseek-chat",
-            AIProvider::Xai => "grok-3-mini",
-            AIProvider::Groq => "llama-3.3-70b-versatile",
-            AIProvider::Mistral => "mistral-small-latest",
-            AIProvider::Ollama | AIProvider::Custom => "llama3.3",
+            AIProvider::Auto => "auto",
+            AIProvider::Gemini => "gemini",
+            AIProvider::Openai => "openai",
+            AIProvider::Anthropic => "anthropic",
+            AIProvider::Openrouter => "openrouter",
+            AIProvider::Deepseek => "deepseek",
+            AIProvider::Xai => "xai",
+            AIProvider::Groq => "groq",
+            AIProvider::Mistral => "mistral",
+            AIProvider::Ollama => "ollama",
+            AIProvider::Custom => "custom",
         }
+    }
+
+    pub fn requires_api_key(self) -> bool {
+        !matches!(self, AIProvider::Auto | AIProvider::Ollama | AIProvider::Custom)
     }
 }
 
@@ -231,6 +242,8 @@ pub struct SmartContextDetection {
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub selected_provider: AIProvider,
+    /// The user agreed to send text to the keyless free source, which may store it.
+    pub free_source_consent: bool,
     pub model_by_provider: HashMap<String, String>,
     pub custom_base_url: String,
     pub ollama_base_url: String,
@@ -310,11 +323,10 @@ fn default_service_order() -> Vec<String> {
 
 impl Default for AppSettings {
     fn default() -> Self {
-        let mut model_by_provider = HashMap::new();
-        model_by_provider.insert("gemini".into(), "gemini-2.5-flash".into());
         Self {
-            selected_provider: AIProvider::Gemini,
-            model_by_provider,
+            selected_provider: AIProvider::Auto,
+            free_source_consent: false,
+            model_by_provider: HashMap::new(),
             custom_base_url: "http://localhost:11434/v1".into(),
             ollama_base_url: "http://localhost:11434/v1".into(),
             ui_language: "ar".into(),
@@ -407,12 +419,15 @@ impl Default for AppSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestConnectionResult {
     pub success: bool,
     pub resolved_model: String,
-    pub message: String,
+    pub latency_ms: u64,
+    /// The requested model was unavailable and the provider default answered instead.
+    pub used_default: bool,
+    pub error: Option<crate::ai_error::AiError>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

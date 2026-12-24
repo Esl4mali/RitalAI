@@ -1,4 +1,4 @@
-import { AppLanguage, TranslationEngine, TranslationLanguage, WritingAction } from "../types/rital";
+import { AppLanguage, ErrorClass, TranslationEngine, TranslationLanguage, WritingAction } from "../types/rital";
 
 export function useStrings(lang: AppLanguage) {
   const ar = lang === "ar";
@@ -62,18 +62,14 @@ export function useStrings(lang: AppLanguage) {
       settings: ar ? "الإعدادات" : "Settings",
       expandPanel: ar ? "اللوحة الكاملة" : "Full Panel",
       history: ar ? "السجل" : "History",
-      getApiKey: ar ? "Get API Key" : "Get API Key",
+      getApiKey: ar ? "الحصول على مفتاح" : "Get API Key",
       testConnection: ar ? "اختبار الاتصال" : "Test Connection",
-      testing: ar ? "جارٍ الاختبار..." : "Testing...",
       saveModel: ar ? "حفظ الموديل" : "Save Model",
-      autoFreeHint: ar
-        ? "اترك الحقل فارغاً لاختيار أفضل موديل مجاني تلقائياً"
-        : "Leave blank to auto-pick the best free model",
       modelSearchPlaceholder: ar ? "ابحث أو اكتب اسم الموديل..." : "Search or enter model ID...",
       savedModelsTitle: ar ? "الموديلات المحفوظة" : "Saved Models",
       noSavedModels: ar
-        ? "لا توجد موديلات محفوظة بعد. اختبر أي موديل ثم اضغط «حفظ الموديل»."
-        : "No saved models yet. Test a model, then click Save Model.",
+        ? "لا توجد موديلات محفوظة بعد. اختر موديلًا ثم اضغط «حفظ الموديل»."
+        : "No saved models yet. Pick a model, then click Save Model.",
       askPlaceholder: ar ? "اسأل RitalAI عن النص..." : "Ask RitalAI about this text...",
       inputPlaceholder: ar ? "اكتب أو الصق النص هنا..." : "Type or paste text here...",
       autoPopupLabel: ar ? "إظهار الدائرة تلقائياً عند تحديد أي نص" : "Auto-show radial menu on text selection",
@@ -91,6 +87,70 @@ export function useStrings(lang: AppLanguage) {
       livePreview: ar ? "معاينة مباشرة" : "Live Preview",
       clearHistory: ar ? "مسح السجل" : "Clear History",
       emptyHistory: ar ? "السجل فارغ حالياً" : "History is empty",
+    },
+    ai: {
+      errors: {
+        consentRequired: ar ? "وافق أولًا على المصدر المجاني." : "Approve the free source first.",
+        missingKey: ar ? "هذا المزود يحتاج مفتاح API." : "This provider needs an API key.",
+        badKey: ar ? "المفتاح غير صحيح أو لا يملك الصلاحية." : "The key is wrong or has no access.",
+        rateLimited: ar ? "وصلت إلى حد الاستخدام. انتظر قليلًا ثم حاول." : "Usage limit reached. Wait a little and try again.",
+        noCredit: ar ? "لا يوجد رصيد كافٍ في حساب المزود." : "The provider account has no credit left.",
+        modelUnavailable: ar ? "هذا الموديل غير متاح. اختر موديلًا آخر." : "This model is not available. Pick another one.",
+        timeout: ar ? "تأخر الرد أكثر من اللازم. حاول مرة أخرى." : "The reply took too long. Try again.",
+        offline: ar ? "تعذر الاتصال. تحقق من الإنترنت أو من تشغيل الخادم المحلي." : "Could not connect. Check your internet or that the local server is running.",
+        server: ar ? "حدث خطأ لدى الخدمة. حاول بعد قليل." : "The service had an error. Try again shortly.",
+        badRequest: ar ? "رفض المزود هذا الطلب." : "The provider rejected this request.",
+        blocked: ar ? "امتنع المزود عن الرد على هذا النص." : "The provider declined to answer this text.",
+        freeExhausted: ar
+          ? "انتهى الحد المجاني حاليًا. انتظر قليلًا أو سجّل الدخول بـ OpenRouter."
+          : "Free limit reached. Wait a little or sign in with OpenRouter.",
+        cancelled: ar ? "تم الإلغاء." : "Cancelled.",
+        signInFailed: ar ? "لم يكتمل تسجيل الدخول. حاول مرة أخرى." : "Sign-in was not completed. Try again.",
+      } as Record<ErrorClass, string>,
+      details: ar ? "التفاصيل" : "Details",
+      model: ar ? "الموديل" : "Model",
+      consentText: ar
+        ? "المصدر المجاني (Kilo) قد يمرر النص إلى مزودين يسجلونه ويستخدمونه لتحسين خدماتهم. لا ترسل نصوصًا حساسة."
+        : "The free source (Kilo) may pass your text to providers that log it and use it to improve their services. Avoid sensitive text.",
+      useFree: ar ? "استخدام المصدر المجاني" : "Use the free source",
+      signIn: ar ? "تسجيل الدخول بـ OpenRouter" : "Sign in with OpenRouter",
+      waitingBrowser: ar ? "في انتظار موافقتك في المتصفح..." : "Waiting for your approval in the browser...",
+      sessionOnly: ar
+        ? "تعذر حفظ المفتاح في Windows، وسيعمل حتى إغلاق البرنامج فقط."
+        : "Windows could not store the key, so it works only until the app closes.",
+      autoTitle: ar ? "تلقائي (مجاني)" : "Automatic (free)",
+      autoText: ar
+        ? "بدون حساب ولا مفتاح. يختار موديلًا مجانيًا متاحًا."
+        : "No account, no key. Picks a free model that is available.",
+      consentGiven: ar ? "وافقت على المصدر المجاني." : "You approved the free source.",
+      revoke: ar ? "سحب الموافقة" : "Revoke",
+      openRouterText: ar
+        ? "حساب مجاني بموديلات أكثر وبدون نسخ مفاتيح."
+        : "A free account with more models and no keys to copy.",
+      signedIn: ar ? "تم تسجيل الدخول." : "Signed in.",
+      signOut: ar ? "تسجيل الخروج" : "Sign out",
+      useCode: ar ? "لم يعمل؟ استخدم رمزًا" : "Not working? Use a code",
+      codePlaceholder: ar ? "الصق الرمز من الموقع" : "Paste the code from the site",
+      confirm: ar ? "تأكيد" : "Confirm",
+      pasteTitle: ar ? "لصق مفتاح API" : "Paste an API key",
+      pasteText: ar ? "نتعرف على المزود ونختبر المفتاح تلقائيًا." : "The provider is detected and the key is tested automatically.",
+      pastePlaceholder: ar ? "الصق المفتاح هنا" : "Paste the key here",
+      chooseProvider: ar
+        ? "لا يمكن معرفة المزود من هذا المفتاح. اختره من القائمة."
+        : "This key does not say which provider it is for. Pick it below.",
+      keySaved: ar ? "تم حفظ المفتاح." : "Key saved.",
+      noKey: ar ? "لا يوجد مفتاح." : "No key.",
+      deleteKey: ar ? "حذف المفتاح" : "Delete key",
+      connected: ar ? "متصل" : "Connected",
+      testing: ar ? "جارٍ الاختبار..." : "Testing...",
+      usedDefault: ar ? "الموديل المطلوب غير متاح، فتم اختيار" : "The requested model is not available, now using",
+      advanced: ar ? "خيارات متقدمة" : "Advanced",
+      defaultModel: ar ? "الموديل الافتراضي" : "Default model",
+      firstListed: ar ? "أول موديل في الخادم" : "First model on the server",
+      freeLlmPreset: ar ? "إعداد FreeLLMAPI المحلي" : "Local FreeLLMAPI preset",
+      refreshModels: ar ? "تحديث قائمة الموديلات" : "Refresh models",
+      profileName: ar ? "اسم الموديل المحفوظ" : "Saved model name",
+      copyFailed: ar ? "تعذر النسخ" : "Copy failed",
     },
   };
 }

@@ -1,0 +1,140 @@
+//! Bookkeeping for the keyless "Automatic (free)" provider: order, cooldowns, final error. Pure module.
+
+use crate::ai_error::{AiError, ErrorClass};
+use crate::catalog::{AutoEntry, Catalog};
+use std::collections::{HashMap, HashSet};
+
+const DEFAULT_COOLDOWN_SECS: u64 = 60;
+const MAX_COOLDOWN_SECS: u64 = 24 * 60 * 60;
+
+#[derive(Default)]
+pub struct AutoHealth {
+    cooling_until_ms: HashMap<String, u64>,
+    dead: HashSet<String>,
+}
+
+fn key(entry: &AutoEntry) -> String {
+    format!("{}/{}", entry.source, entry.model)
+}
+
+impl AutoHealth {
+    /// Entries worth trying now, in catalogue order.
+    pub fn candidates(&self, catalog: &Catalog, now_ms: u64) -> Vec<AutoEntry> {
+        catalog
+            .auto
+            .iter()
+            .filter(|e| !self.dead.contains(&key(e)))
+            .filter(|e| {
+                self.cooling_until_ms
+                    .get(&key(e))
+                    .map_or(true, |until| now_ms >= *until)
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub fn record_failure(&mut self, entry: &AutoEntry, err: &AiError, now_ms: u64) {
+        match err.status {
+            Some(429) => {
+                let secs = err
+                    .retry_after_secs
+                    .unwrap_or(DEFAULT_COOLDOWN_SECS)
+                    .min(MAX_COOLDOWN_SECS);
+                self.cooling_until_ms
+                    .insert(key(entry), now_ms + secs * 1000);
+            }
+            // 401/403: the host stopped accepting keyless calls, so retrying cannot help.
+            Some(400) | Some(401) | Some(403) | Some(404) => {
+                self.dead.insert(key(entry));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Error shown when no entry answered.
+pub fn exhausted_error(attempts: &[(AutoEntry, AiError)]) -> AiError {
+    let detail = attempts
+        .iter()
+        .map(|(e, err)| format!("{}: {}", e.model, err.detail))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let offline =
+        !attempts.is_empty() && attempts.iter().all(|(_, e)| e.class == ErrorClass::Offline);
+    AiError::new(
+        if offline {
+            ErrorClass::Offline
+        } else {
+            ErrorClass::FreeExhausted
+        },
+        detail,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai_error::classify_http;
+    use crate::catalog::bundled;
+
+    fn catalog() -> Catalog {
+        let entry = |m: &str| AutoEntry {
+            source: "kilo".into(),
+            model: m.into(),
+            reasoning_effort: None,
+        };
+        Catalog {
+            auto: vec![entry("a"), entry("b"), entry("c")],
+            ..bundled()
+        }
+    }
+
+    fn models(h: &AutoHealth, now_ms: u64) -> Vec<String> {
+        h.candidates(&catalog(), now_ms)
+            .into_iter()
+            .map(|e| e.model)
+            .collect()
+    }
+
+    #[test]
+    fn rate_limit_cools_down_and_missing_model_is_dropped() {
+        let mut h = AutoHealth::default();
+        let all = catalog().auto;
+        h.record_failure(&all[0], &classify_http(429, ""), 1_000);
+        h.record_failure(&all[1], &classify_http(404, ""), 1_000);
+        h.record_failure(&all[2], &classify_http(503, ""), 1_000);
+        assert_eq!(models(&h, 60_999), ["c"]);
+        assert_eq!(models(&h, 61_000), ["a", "c"]);
+    }
+
+    #[test]
+    fn retry_after_is_honoured_up_to_a_day() {
+        let mut h = AutoHealth::default();
+        let all = catalog().auto;
+        let limited = |secs| AiError {
+            retry_after_secs: Some(secs),
+            ..classify_http(429, "")
+        };
+        h.record_failure(&all[0], &limited(300), 0);
+        h.record_failure(&all[1], &limited(u64::MAX), 0);
+        assert_eq!(models(&h, 299_999), ["c"]);
+        assert_eq!(models(&h, 300_000), ["a", "c"]);
+        assert_eq!(models(&h, MAX_COOLDOWN_SECS * 1000), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn final_error_tells_offline_from_exhausted() {
+        let e = catalog().auto[0].clone();
+        let off = AiError::new(ErrorClass::Offline, "x");
+        let limited = AiError::new(ErrorClass::RateLimited, "y");
+        assert_eq!(
+            exhausted_error(&[(e.clone(), off.clone())]).class,
+            ErrorClass::Offline
+        );
+        assert_eq!(
+            exhausted_error(&[(e.clone(), off), (e, limited)]).class,
+            ErrorClass::FreeExhausted
+        );
+        assert_eq!(exhausted_error(&[]).class, ErrorClass::FreeExhausted);
+    }
+}

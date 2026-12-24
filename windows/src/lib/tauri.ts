@@ -3,8 +3,11 @@ import { emit, listen, UnlistenFn } from "@tauri-apps/api/event";
 import { writeText as tauriWriteClipboard } from "@tauri-apps/plugin-clipboard-manager";
 import { open as shellOpen } from "@tauri-apps/plugin-shell";
 import {
+  AcceptedKey,
+  AiError,
   AIProvider,
   AppSettings,
+  Catalog,
   DictionaryResult,
   HistoryItem,
   ModelInfo,
@@ -21,8 +24,9 @@ export function isTauriRuntime(): boolean {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  selectedProvider: "gemini",
-  modelByProvider: { gemini: "gemini-2.5-flash" },
+  selectedProvider: "auto",
+  freeSourceConsent: false,
+  modelByProvider: {},
   customBaseUrl: "http://localhost:11434/v1",
   ollamaBaseUrl: "http://localhost:11434/v1",
   uiLanguage: "ar",
@@ -111,44 +115,76 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
   await emit("rital://settings-updated", settings);
 }
 
-export async function getApiKey(account: string): Promise<string> {
-  if (!isTauriRuntime()) return "";
-  return invoke<string>("get_api_key", { account });
+/** Commands reject with an AiError or a plain string. */
+export function toAiError(err: unknown): AiError {
+  if (err && typeof err === "object" && "class" in err) return err as AiError;
+  return { class: "server", detail: String(err) };
 }
 
-export async function saveApiKey(account: string, key: string): Promise<void> {
-  if (!isTauriRuntime()) return;
-  await invoke("save_api_key", { account, key });
+export async function hasApiKey(account: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("has_api_key", { account });
 }
 
-export async function fetchModels(
-  provider: AIProvider,
-  apiKey: string,
-  baseUrl?: string
-): Promise<ModelInfo[]> {
+/** Resolves to false when the key could only be kept for this session. */
+export async function saveApiKey(account: string, key: string): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  return invoke<boolean>("save_api_key", { account, key });
+}
+
+export async function copyApiKey(from: string, to: string): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  return invoke<boolean>("copy_api_key", { from, to });
+}
+
+/** Stores the key under the provider it belongs to and selects it. null = provider unknown. */
+export async function acceptPastedKey(key: string, fallback: AIProvider): Promise<AcceptedKey | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<AcceptedKey | null>("accept_pasted_key", { key, fallback });
+}
+
+export async function getCatalog(): Promise<Catalog> {
+  if (!isTauriRuntime()) return { updated: "", providers: {} };
+  return invoke<Catalog>("get_catalog");
+}
+
+export async function fetchModels(provider: AIProvider): Promise<ModelInfo[]> {
   if (!isTauriRuntime()) return [];
-  return invoke<ModelInfo[]>("fetch_models", { provider, apiKey, baseUrl: baseUrl ?? null });
+  return invoke<ModelInfo[]>("fetch_models", { provider });
 }
 
-export async function testProviderConnection(
-  provider: AIProvider,
-  apiKey: string,
-  modelId: string,
-  baseUrl?: string
-): Promise<TestConnectionResult> {
+/** Tests the saved key and model of `provider`. */
+export async function testConnection(testId: string, provider: AIProvider): Promise<TestConnectionResult> {
   if (!isTauriRuntime()) {
-    return {
-      success: true,
-      resolvedModel: modelId || "gemini-2.5-flash",
-      message: "تم الاتصال في وضع المعاينة",
-    };
+    return { success: true, resolvedModel: "preview", latencyMs: 1, usedDefault: false };
   }
-  return invoke<TestConnectionResult>("test_provider_connection", {
-    provider,
-    apiKey,
-    modelId,
-    baseUrl: baseUrl ?? null,
-  });
+  return invoke<TestConnectionResult>("test_connection", { testId, provider });
+}
+
+export async function cancelConnectionTest(testId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("cancel_connection_test", { testId });
+}
+
+/** Opens the browser and waits for approval (5 min at most). Resolves like saveApiKey. */
+export async function openRouterSignIn(): Promise<boolean> {
+  return invoke<boolean>("openrouter_sign_in");
+}
+
+export async function openRouterSignInCancel(): Promise<void> {
+  await invoke("openrouter_sign_in_cancel");
+}
+
+export async function openRouterManualStart(): Promise<void> {
+  await invoke("openrouter_sign_in_manual_start");
+}
+
+export async function openRouterManualFinish(code: string): Promise<boolean> {
+  return invoke<boolean>("openrouter_sign_in_manual_finish", { code });
+}
+
+export async function openRouterSignOut(): Promise<void> {
+  await invoke("openrouter_sign_out");
 }
 
 export async function translateFree(
@@ -168,14 +204,13 @@ export async function translateFree(
   });
 }
 
+/** Provider, model and key come from the saved settings on the Rust side. */
 export async function runAiStream(params: {
   requestId: string;
-  provider: AIProvider;
-  apiKey: string;
-  modelId: string;
-  baseUrl?: string;
   systemPrompt: string;
   userPrompt: string;
+  /** Translate and fix need no long reasoning. */
+  fast: boolean;
 }): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("run_ai_stream", params);

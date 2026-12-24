@@ -1,4 +1,5 @@
 export type AIProvider =
+  | "auto"
   | "gemini"
   | "openai"
   | "anthropic"
@@ -174,6 +175,8 @@ export interface SmartContextDetection {
 
 export interface AppSettings {
   selectedProvider: AIProvider;
+  /** The user agreed that "auto" may send text to the free source. */
+  freeSourceConsent: boolean;
   modelByProvider: Record<string, string>;
   customBaseUrl: string;
   ollamaBaseUrl: string;
@@ -228,8 +231,49 @@ export interface OpenRadialPayload {
   smartContext?: SmartContextDetection | null;
 }
 
+export type ErrorClass =
+  | "consentRequired"
+  | "missingKey"
+  | "badKey"
+  | "rateLimited"
+  | "noCredit"
+  | "modelUnavailable"
+  | "timeout"
+  | "offline"
+  | "server"
+  | "badRequest"
+  | "blocked"
+  | "freeExhausted"
+  | "cancelled"
+  | "signInFailed";
+
+export interface AiError {
+  class: ErrorClass;
+  /** Raw text from the provider, shown only under "details". */
+  detail: string;
+  model?: string | null;
+}
+
 export interface TestConnectionResult {
   success: boolean;
   resolvedModel: string;
-  message: string;
+  latencyMs: number;
+  usedDefault: boolean;
+  error?: AiError | null;
+}
+
+export interface AcceptedKey {
+  provider: AIProvider;
+  persisted: boolean;
+}
+
+export interface ProviderCatalog {
+  default: string;
+  suggested: string[];
+  retired: string[];
+}
+
+export interface Catalog {
+  updated: string;
+  providers: Partial<Record<AIProvider, ProviderCatalog>>;
 }

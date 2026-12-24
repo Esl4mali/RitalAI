@@ -8,6 +8,13 @@ interface ProviderBrandIconProps {
 
 export const ProviderBrandIcon: React.FC<ProviderBrandIconProps> = ({ provider, size = 20 }) => {
   switch (provider) {
+    case "auto":
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <rect x="2" y="2" width="20" height="20" rx="6" fill="#0E7490" />
+          <path d="M12 5.5L13.6 10.4L18.5 12L13.6 13.6L12 18.5L10.4 13.6L5.5 12L10.4 10.4L12 5.5Z" fill="#FFFFFF" />
+        </svg>
+      );
     case "gemini":
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="none">

@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { AuraShimmer, AutoDirText, ObsidianSurface } from "../components/AuraChrome";
+import { AiNotice } from "../components/AiNotice";
 import { ServiceTileGrid, ServiceTileItem } from "../components/ServiceTileGrid";
 import { RitalLogo } from "../components/RitalLogo";
 import { SmartLanguagePicker } from "../components/SmartLanguagePicker";
@@ -30,7 +31,6 @@ import {
   copyToClipboard,
   DEFAULT_SETTINGS,
   detectSmartContext,
-  getApiKey,
   getSettings,
   hideCurrentWindow,
   lookupDictionary,
@@ -45,9 +45,11 @@ import {
   saveSettings,
   setRadialPinned,
   setRadialTyping,
+  toAiError,
   translateFree,
 } from "../lib/tauri";
 import {
+  AiError,
   AppSettings,
   DictionaryResult,
   ExternalExtension,
@@ -60,6 +62,13 @@ import {
 
 type RadialMode = "orbit" | "more" | "result";
 
+/** What "Regenerate" and "continue after consent" repeat. */
+type LastRun =
+  | { kind: "translate" }
+  | { kind: "action"; action: WritingAction }
+  | { kind: "smart" | "dictionary" | "wikipedia" }
+  | { kind: "extension"; ext: ExternalExtension };
+
 export const RadialOrbitWindow: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [mode, setMode] = useState<RadialMode>("orbit");
@@ -70,8 +79,8 @@ export const RadialOrbitWindow: React.FC = () => {
   const [resultTitle, setResultTitle] = useState("");
   const [isTranslateResult, setIsTranslateResult] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<AiError | null>(null);
+  const [copyState, setCopyState] = useState<"idle" | "ok" | "failed">("idle");
   const [showEngineMenu, setShowEngineMenu] = useState(false);
   const [showLanguageMenu, setShowLanguageMenu] = useState(false);
   const [isPinned, setIsPinned] = useState(false);
@@ -79,7 +88,9 @@ export const RadialOrbitWindow: React.FC = () => {
   const [smartCtx, setSmartCtx] = useState<SmartContextDetection | null>(null);
   const [dictResult, setDictResult] = useState<DictionaryResult | null>(null);
   const activeReqId = useRef<string | null>(null);
-  const lastActionRef = useRef<WritingAction>("translate");
+  const lastRunRef = useRef<LastRun>({ kind: "translate" });
+  /** Goes up on every run, open and dismiss; late results of older runs are dropped. */
+  const runSeq = useRef(0);
   const showLanguageMenuRef = useRef(false);
   const showEngineMenuRef = useRef(false);
   const settingsRef = useRef<AppSettings>(settings);
@@ -107,6 +118,17 @@ export const RadialOrbitWindow: React.FC = () => {
     showEngineMenuRef.current = showEngineMenu;
   }, [showEngineMenu]);
 
+  /** Stops whatever is running and returns the id of the new run. */
+  const beginRun = () => {
+    if (activeReqId.current) {
+      void cancelAiStream(activeReqId.current);
+      activeReqId.current = null;
+    }
+    setIsStreaming(false);
+    runSeq.current += 1;
+    return runSeq.current;
+  };
+
   const t = useStrings(settings.uiLanguage);
   const colors = resolveAccentColors(settings);
   const primaryHex = rgbToHex(colors.primary);
@@ -124,16 +146,12 @@ export const RadialOrbitWindow: React.FC = () => {
         applyThemeToDocument(s);
       }),
       onEvent<OpenRadialPayload>("rital://open-radial", async (payload) => {
-        if (activeReqId.current) {
-          void cancelAiStream(activeReqId.current);
-          activeReqId.current = null;
-        }
-        setIsStreaming(false);
+        const seq = beginRun();
         setIsPinned(false);
         void setRadialPinned(false);
         setSourceText(payload.text || "");
         setOutputText("");
-        setErrorMsg(null);
+        setError(null);
         setDictResult(null);
         setShowEngineMenu(false);
         setShowLanguageMenu(false);
@@ -143,10 +161,13 @@ export const RadialOrbitWindow: React.FC = () => {
           setSmartCtx(payload.smartContext);
         } else if (payload.text?.trim()) {
           const detected = await detectSmartContext(payload.text).catch(() => null);
-          setSmartCtx(detected);
+          if (runSeq.current === seq) setSmartCtx(detected);
         } else {
           setSmartCtx(null);
         }
+      }),
+      onEvent("rital://radial-hidden", () => {
+        beginRun();
       }),
       onEvent<{ requestId: string; chunk: string }>("rital://ai-chunk", ({ requestId, chunk }) => {
         if (activeReqId.current === requestId) {
@@ -164,9 +185,9 @@ export const RadialOrbitWindow: React.FC = () => {
           }
         }
       }),
-      onEvent<{ requestId: string; error: string }>("rital://ai-error", ({ requestId, error }) => {
+      onEvent<{ requestId: string; error: AiError }>("rital://ai-error", ({ requestId, error }) => {
         if (activeReqId.current === requestId) {
-          setErrorMsg(error);
+          setError(error);
           setIsStreaming(false);
           activeReqId.current = null;
         }
@@ -200,6 +221,13 @@ export const RadialOrbitWindow: React.FC = () => {
 
   const scale = Math.min(Math.max(settings.radialPopupScale || 1, 0.75), 1.35);
   const trayWidth = Math.round(448 * scale);
+  /** Dictionary results carry their content in entries, not always in a summary. */
+  const resultText =
+    outputText ||
+    dictResult?.summaryText ||
+    (dictResult?.entries ?? [])
+      .map((e) => [e.partOfSpeech, ...e.definitions.slice(0, 3).map((d) => `• ${d}`)].join("\n"))
+      .join("\n");
   const resultCardWidth = useMemo(() => {
     const text = outputText || dictResult?.summaryText || "";
     return text.length > 320 ? 488 : text.length > 130 ? 440 : 412;
@@ -228,22 +256,23 @@ export const RadialOrbitWindow: React.FC = () => {
         ? text.split("\n").reduce((acc, p) => acc + Math.max(1, Math.ceil(Math.max(1, p.length) / charsPerLine)), 0)
         : 2;
       const cappedLines = Math.min(7, Math.max(1, lineCount));
-      const bodyH = Math.max(62, cappedLines * 24 + 26);
+      const bodyH = error ? 196 : Math.max(62, cappedLines * 24 + 26);
       const extraDropdown = showLanguageMenu ? 256 : showEngineMenu ? 176 : 0;
       const originalH = isTranslateResult && sourceText.trim() ? 32 : 0;
       void resizeRadialWindow(resultCardWidth + 24, Math.min(600, 134 + originalH + bodyH + extraDropdown));
     }
-  }, [mode, scale, trayWidth, resultCardWidth, outputText, dictResult, showLanguageMenu, showEngineMenu, isTranslateResult, sourceText, settings.externalExtensions, settings.disabledServices, settings.serviceOrder]);
+  }, [mode, scale, trayWidth, resultCardWidth, outputText, dictResult, showLanguageMenu, showEngineMenu, isTranslateResult, sourceText, error, settings.externalExtensions, settings.disabledServices, settings.serviceOrder]);
 
   const runTranslateWithEngine = async (engine: TranslationEngine, langOverride?: TranslationLanguage) => {
     const targetLang = langOverride ?? activeTargetLang ?? settings.defaultTranslateTarget;
     setActiveTargetLang(targetLang);
-    lastActionRef.current = "translate";
+    lastRunRef.current = { kind: "translate" };
+    const seq = beginRun();
     setMode("result");
     setResultTitle(settings.customServiceTitles?.translate?.trim() || t.actions.translate);
     setIsTranslateResult(true);
     setDictResult(null);
-    setErrorMsg(null);
+    setError(null);
     setOutputText("");
     setShowEngineMenu(false);
     setShowLanguageMenu(false);
@@ -261,39 +290,29 @@ export const RadialOrbitWindow: React.FC = () => {
         engine,
         settings.libreTranslateUrl
       );
+      if (runSeq.current !== seq) return;
       setOutputText(translated);
-      await addHistory(t.actions.translate, sourceText, translated);
+      void addHistory(t.actions.translate, sourceText, translated).catch(() => {});
     } catch (err) {
-      setErrorMsg(String(err));
+      if (runSeq.current === seq) setError(toAiError(err));
     } finally {
-      setIsStreaming(false);
+      if (runSeq.current === seq) setIsStreaming(false);
     }
   };
 
   const executeAiAction = async (action: WritingAction, langOverride?: TranslationLanguage) => {
     const targetLang = langOverride ?? activeTargetLang ?? settings.defaultTranslateTarget;
-    lastActionRef.current = action;
+    lastRunRef.current = action === "translate" ? { kind: "translate" } : { kind: "action", action };
+    beginRun();
     setMode("result");
     setResultTitle(settings.customServiceTitles?.[action]?.trim() || t.actions[action]);
     setIsTranslateResult(action === "translate");
     setDictResult(null);
-    setErrorMsg(null);
+    setError(null);
     setOutputText("");
     setShowEngineMenu(false);
     setShowLanguageMenu(false);
 
-    if (activeReqId.current) {
-      await cancelAiStream(activeReqId.current);
-    }
-
-    const activeProfile = settings.savedModels.find((m) => m.id === settings.activeSavedModelId);
-    const provider = activeProfile?.provider ?? settings.selectedProvider;
-    const modelId = activeProfile?.modelId ?? settings.modelByProvider[provider] ?? "";
-    const baseUrl =
-      activeProfile?.baseUrl ??
-      (provider === "ollama" ? settings.ollamaBaseUrl : provider === "custom" ? settings.customBaseUrl : undefined);
-    const keyAccount = activeProfile ? `profile:${activeProfile.id}` : provider;
-    const apiKey = await getApiKey(keyAccount).catch(() => "");
     const customOverride = settings.customServicePrompts?.[action]?.trim();
 
     const reqId = crypto.randomUUID();
@@ -304,15 +323,13 @@ export const RadialOrbitWindow: React.FC = () => {
     try {
       await runAiStream({
         requestId: reqId,
-        provider,
-        apiKey,
-        modelId,
-        baseUrl,
         systemPrompt: customOverride || buildSystemPrompt(action, targetLang),
         userPrompt: sourceText,
+        fast: action === "translate" || action === "fixGrammar",
       });
     } catch (err) {
-      setErrorMsg(String(err));
+      if (activeReqId.current !== reqId) return;
+      setError(toAiError(err));
       setIsStreaming(false);
       activeReqId.current = null;
     }
@@ -320,45 +337,53 @@ export const RadialOrbitWindow: React.FC = () => {
 
   const runSmartCard = () => {
     if (!smartCtx) return;
+    lastRunRef.current = { kind: "smart" };
+    beginRun();
     setMode("result");
     setResultTitle(smartCtx.title);
     setIsTranslateResult(false);
     setDictResult(null);
-    setErrorMsg(null);
+    setError(null);
     setOutputText(smartCtx.formattedResult);
   };
 
   const runDictionaryLookup = async () => {
+    lastRunRef.current = { kind: "dictionary" };
+    const seq = beginRun();
     setMode("result");
     setResultTitle(t.actions.dictionary);
     setIsTranslateResult(false);
-    setErrorMsg(null);
+    setDictResult(null);
+    setError(null);
     setOutputText("");
     setIsStreaming(true);
     try {
       const res = await lookupDictionary(sourceText.trim().split(/\s+/)[0] || sourceText.trim());
-      setDictResult(res);
+      if (runSeq.current === seq) setDictResult(res);
     } catch (err) {
-      setErrorMsg(String(err));
+      if (runSeq.current === seq) setError(toAiError(err));
     } finally {
-      setIsStreaming(false);
+      if (runSeq.current === seq) setIsStreaming(false);
     }
   };
 
   const runWikiLookup = async () => {
+    lastRunRef.current = { kind: "wikipedia" };
+    const seq = beginRun();
     setMode("result");
     setResultTitle(t.actions.wikipedia);
     setIsTranslateResult(false);
-    setErrorMsg(null);
+    setDictResult(null);
+    setError(null);
     setOutputText("");
     setIsStreaming(true);
     try {
       const res = await lookupWikipedia(sourceText.trim());
-      setDictResult(res);
+      if (runSeq.current === seq) setDictResult(res);
     } catch (err) {
-      setErrorMsg(String(err));
+      if (runSeq.current === seq) setError(toAiError(err));
     } finally {
-      setIsStreaming(false);
+      if (runSeq.current === seq) setIsStreaming(false);
     }
   };
 
@@ -368,20 +393,44 @@ export const RadialOrbitWindow: React.FC = () => {
       await openExternalUrl(ext.endpoint.replace("{text}", encoded));
       return;
     }
+    lastRunRef.current = { kind: "extension", ext };
+    const seq = beginRun();
     setMode("result");
     setResultTitle(ext.name);
     setIsTranslateResult(false);
     setDictResult(null);
-    setErrorMsg(null);
+    setError(null);
     setOutputText("");
     setIsStreaming(true);
     try {
       const res = await runJsonExtension(ext.endpoint, ext.jsonResponsePath ?? null, sourceText.trim());
-      setOutputText(res);
+      if (runSeq.current === seq) setOutputText(res);
     } catch (err) {
-      setErrorMsg(String(err));
+      if (runSeq.current === seq) setError(toAiError(err));
     } finally {
-      setIsStreaming(false);
+      if (runSeq.current === seq) setIsStreaming(false);
+    }
+  };
+
+  const rerun = () => {
+    const last = lastRunRef.current;
+    if (last.kind === "translate") return runTranslateWithEngine(settings.translationEngine);
+    if (last.kind === "action") return executeAiAction(last.action);
+    if (last.kind === "dictionary") return runDictionaryLookup();
+    if (last.kind === "wikipedia") return runWikiLookup();
+    if (last.kind === "extension") return runExternalExt(last.ext);
+    return runSmartCard();
+  };
+
+  const agreeToFreeSource = async () => {
+    const seq = runSeq.current;
+    const updated = { ...settingsRef.current, freeSourceConsent: true };
+    setSettings(updated);
+    try {
+      await saveSettings(updated);
+      if (runSeq.current === seq) await rerun();
+    } catch (err) {
+      setError(toAiError(err));
     }
   };
 
@@ -393,15 +442,22 @@ export const RadialOrbitWindow: React.FC = () => {
   };
 
   const handleCopy = async () => {
-    const txt = outputText || dictResult?.summaryText || "";
-    if (!txt) return;
-    await copyToClipboard(txt);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    if (!resultText) return;
+    const ok = await copyToClipboard(resultText).then(
+      () => true,
+      () => false
+    );
+    setCopyState(ok ? "ok" : "failed");
+    setTimeout(() => setCopyState("idle"), 1500);
+  };
+
+  const goBack = () => {
+    beginRun();
+    setMode("orbit");
   };
 
   const handleSpeak = () => {
-    const txt = outputText || sourceText;
+    const txt = resultText || sourceText;
     if (!txt || !("speechSynthesis" in window)) return;
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(txt);
@@ -580,7 +636,7 @@ export const RadialOrbitWindow: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setMode("orbit")}
+                    onClick={goBack}
                     className="w-7 h-7 rounded-lg obsidian-card flex items-center justify-center cursor-pointer"
                     title={t.common.back}
                   >
@@ -711,11 +767,16 @@ export const RadialOrbitWindow: React.FC = () => {
               )}
 
               {/* Result Body — Dynamic 1 to 7 lines with smooth scroll */}
-              <div className="min-h-[54px] max-h-[184px] overflow-y-auto px-2 py-1.5 rounded-xl bg-white/4 border border-[var(--surface-border)]">
-                {errorMsg ? (
-                  <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs leading-relaxed">
-                    {errorMsg}
-                  </div>
+              <div className="min-h-[54px] max-h-[196px] overflow-y-auto px-2 py-1.5 rounded-xl bg-white/4 border border-[var(--surface-border)]">
+                {error ? (
+                  <AiNotice
+                    error={error}
+                    lang={settings.uiLanguage}
+                    accent={`linear-gradient(135deg, ${primaryHex}, ${secondaryHex})`}
+                    onAgree={agreeToFreeSource}
+                    onSignedIn={rerun}
+                    onWaitingChange={(waiting) => void setRadialPinned(waiting || isPinned)}
+                  />
                 ) : isStreaming && !outputText && !dictResult ? (
                   <AuraShimmer lines={3} />
                 ) : dictResult ? (
@@ -756,12 +817,12 @@ export const RadialOrbitWindow: React.FC = () => {
                     onClick={handleCopy}
                     className="obsidian-card px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer"
                   >
-                    {copied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
-                    {copied ? t.common.copied : t.common.copy}
+                    {copyState === "ok" ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                    {copyState === "ok" ? t.common.copied : copyState === "failed" ? t.ai.copyFailed : t.common.copy}
                   </button>
                   <button
                     type="button"
-                    onClick={() => outputText && replaceSelectedText(outputText)}
+                    onClick={() => outputText && replaceSelectedText(outputText).catch((err) => setError(toAiError(err)))}
                     className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-white flex items-center gap-1.5 cursor-pointer border-0"
                     style={{ background: `linear-gradient(135deg, ${primaryHex}, ${secondaryHex})` }}
                   >
@@ -782,12 +843,7 @@ export const RadialOrbitWindow: React.FC = () => {
                   {isStreaming ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        const id = activeReqId.current;
-                        activeReqId.current = null;
-                        setIsStreaming(false);
-                        if (id) void cancelAiStream(id);
-                      }}
+                      onClick={beginRun}
                       className="w-7 h-7 rounded-lg obsidian-card flex items-center justify-center cursor-pointer text-rose-400"
                       title={t.common.stop}
                     >
@@ -796,11 +852,7 @@ export const RadialOrbitWindow: React.FC = () => {
                   ) : (
                     <button
                       type="button"
-                      onClick={() =>
-                        isTranslateResult
-                          ? runTranslateWithEngine(settings.translationEngine)
-                          : executeAiAction(lastActionRef.current)
-                      }
+                      onClick={rerun}
                       className="w-7 h-7 rounded-lg obsidian-card flex items-center justify-center cursor-pointer"
                       title={t.common.regenerate}
                     >
