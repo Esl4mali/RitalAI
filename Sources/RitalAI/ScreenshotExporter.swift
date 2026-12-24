@@ -21,31 +21,29 @@ enum ScreenshotExporter {
         settings.accentTheme = .aura
         settings.glassStyle = .liquidGlass
         settings.uiLanguage = .arabic
-        settings.radialPopupScale = 1.05
         settings.showFloatingBubble = true
         settings.bubbleEdge = .right
-        settings.compactFloatingBarMode = false
         settings.translationEngine = .googleDirect
         settings.enabledTranslationEngines = TranslationEngine.allCases
 
         let geminiProfile = SavedModelProfile(
             name: "Gemini Flash المجاني",
             provider: .gemini,
-            modelID: "gemini-2.5-flash",
+            modelID: "gemini-3.6-flash",
             isAutoFree: true
         )
         let openaiProfile = SavedModelProfile(
-            name: "OpenAI GPT-4.1 Mini",
+            name: "OpenAI GPT-6 Luna",
             provider: .openai,
-            modelID: "gpt-4.1-mini",
+            modelID: "gpt-6-luna",
             isAutoFree: false
         )
         settings.savedModels = [geminiProfile, openaiProfile]
         settings.activeSavedModelID = geminiProfile.id
         settings.selectedProvider = .gemini
         settings.modelByProvider = [
-            AIProvider.gemini.rawValue: "gemini-2.5-flash",
-            AIProvider.openai.rawValue: "gpt-4.1-mini"
+            AIProvider.gemini.rawValue: "gemini-3.6-flash",
+            AIProvider.openai.rawValue: "gpt-6-luna"
         ]
 
         let tempHistoryURL = FileManager.default.temporaryDirectory.appendingPathComponent("ritalai-demo-history-\(UUID().uuidString).json")
@@ -62,14 +60,12 @@ enum ScreenshotExporter {
             outputText: "هذا النص يحتاج إلى مراجعة نحوية سريعة."
         )
 
-        // 1. Radial Orbit Menu + Edge-Peek Floating Bubble
+        // 1. Unified Compact Popup + Edge-Peek Floating Bubble
         let radialState = QuickPanelState()
-        radialState.presentationStyle = .dropIconDock
-        radialState.dockRevealed = true
+        radialState.presentationStyle = .popup
+        radialState.popup = PopupState(panel: .actions)
         radialState.hasSelectionContext = true
         radialState.inputText = "Precision in language makes complex ideas effortless to understand."
-        radialState.smartSuggestedAction = .translate
-        radialState.hoveredDockID = "translate"
 
         let bubbleVM = FloatingBubbleViewModel()
         bubbleVM.isHovering = true
@@ -106,32 +102,7 @@ enum ScreenshotExporter {
                         )
                 )
 
-                DropIconDockView(
-                    state: radialState,
-                    settings: settings,
-                    onRunAction: { _, _, _ in },
-                    onExpandFullPanel: {},
-                    onOpenMoreTools: {},
-                    onReturnToIconDock: {},
-                    onStopStreaming: {},
-                    onReplaceInApp: {},
-                    onCopyOutput: {},
-                    onRegenerate: {},
-                    onSwitchTranslationEngine: { _ in },
-                    onSwitchTranslationLanguage: { _ in },
-                    onRunDictionary: {},
-                    onRunWikipedia: {},
-                    onShowSmartCard: {},
-                    onRunExternalExtension: { _ in },
-                    onRunCustomPrompt: { _ in },
-                    onCircleToSearch: {},
-                    onSwitchScope: { _ in },
-                    onToggleSpeak: { _ in },
-                    onRequestAccessibility: {},
-                    onOpenSettings: {},
-                    onClose: {}
-                )
-                .frame(width: 458, height: 193)
+                PopupView(state: radialState, settings: settings, actions: PopupActions())
             }
 
             HStack {
@@ -149,49 +120,24 @@ enum ScreenshotExporter {
             outputURL: outputDir.appendingPathComponent("radial-menu.png")
         )
 
-        // 2. Translation Result Card + Engine Switcher Dropdown
+        // 2. Translation Result Card
         let resultState = QuickPanelState()
-        resultState.presentationStyle = .dropMorphResult
-        resultState.dockRevealed = true
+        resultState.presentationStyle = .popup
+        resultState.popup = PopupState(panel: .languages, result: .text)
         resultState.hasSelectionContext = true
         resultState.lastActionWasTranslate = true
+        resultState.lastWritingAction = .translate
         resultState.lastActionTitle = "ترجمة"
         resultState.activeActionIcon = "globe"
         resultState.activeTranslationEngineUsed = .googleDirect
-        resultState.showEngineDropdown = true
         resultState.inputText = "RitalAI brings instant translation and refined writing to every app on your desktop."
         resultState.outputText = "يقدّم RitalAI ترجمة فورية وكتابة متقنة في كل تطبيق على جهازك."
 
-        let resultView = DropIconDockView(
-            state: resultState,
-            settings: settings,
-            onRunAction: { _, _, _ in },
-            onExpandFullPanel: {},
-            onOpenMoreTools: {},
-            onReturnToIconDock: {},
-            onStopStreaming: {},
-            onReplaceInApp: {},
-            onCopyOutput: {},
-            onRegenerate: {},
-            onSwitchTranslationEngine: { _ in },
-            onSwitchTranslationLanguage: { _ in },
-            onRunDictionary: {},
-            onRunWikipedia: {},
-            onShowSmartCard: {},
-            onRunExternalExtension: { _ in },
-            onRunCustomPrompt: { _ in },
-            onCircleToSearch: {},
-            onSwitchScope: { _ in },
-            onToggleSpeak: { _ in },
-            onRequestAccessibility: {},
-            onOpenSettings: {},
-            onClose: {}
-        )
-        .frame(width: 440, height: 425)
+        let resultView = PopupView(state: resultState, settings: settings, actions: PopupActions())
 
         try renderShowcasePNG(
             resultView,
-            contentSize: CGSize(width: 480, height: 445),
+            contentSize: CGSize(width: 480, height: 280),
             padding: 28,
             wrapInWindowCard: false,
             outputURL: outputDir.appendingPathComponent("translation-result.png")
@@ -200,7 +146,6 @@ enum ScreenshotExporter {
         // 3. Quick Panel (Spotlight-style Full Panel)
         let quickState = QuickPanelState()
         quickState.presentationStyle = .fullPanel
-        quickState.isCompactMode = false
         quickState.hasSelectionContext = true
         quickState.lastActionWasTranslate = true
         quickState.lastActionTitle = "ترجمة"
@@ -226,10 +171,7 @@ enum ScreenshotExporter {
             onRequestAccessibility: {},
             onSwitchTranslationEngine: { _ in },
             onSwitchTranslationLanguage: { _ in },
-            onCompleteAppleTranslation: { _ in },
-            onReturnToIconDock: {},
-            onExpandFromDropDock: {},
-            onOpenMoreTools: {},
+            onCompleteAppleTranslation: { _, _ in },
             onRunDictionary: {},
             onRunWikipedia: {},
             onShowSmartCard: {},
@@ -254,10 +196,10 @@ enum ScreenshotExporter {
         let providersVM = SettingsViewModel()
         providersVM.selectedTab = 0
         providersVM.apiKeyDraft = "AIzaSyDemoKeyForShowcaseScreenshot0000"
-        providersVM.modelInputDraft = "gemini-2.5-flash"
+        providersVM.modelInputDraft = "gemini-3.6-flash"
         providersVM.lastTestedSuccess = true
-        providersVM.lastTestedResolvedModel = "gemini-2.5-flash"
-        providersVM.testStatusMessage = "تم الاتصال بنجاح ✓ (gemini-2.5-flash)"
+        providersVM.lastTestedResolvedModel = "gemini-3.6-flash"
+        providersVM.testStatusMessage = "تم الاتصال بنجاح ✓ (gemini-3.6-flash)"
         providersVM.testStatusIsError = false
         providersVM.showModelDropdown = false
 
@@ -296,37 +238,12 @@ enum ScreenshotExporter {
 
         // 6. More Tools Panel (expanded writing actions + built-ins + external extensions)
         let moreState = QuickPanelState()
-        moreState.presentationStyle = .dropMoreTools
-        moreState.dockRevealed = true
+        moreState.presentationStyle = .popup
+        moreState.popup = PopupState(panel: .actions, isExpanded: true)
         moreState.hasSelectionContext = true
         moreState.inputText = "RitalAI makes translating and refining paragraphs effortless."
 
-        let moreView = DropIconDockView(
-            state: moreState,
-            settings: settings,
-            onRunAction: { _, _, _ in },
-            onExpandFullPanel: {},
-            onOpenMoreTools: {},
-            onReturnToIconDock: {},
-            onStopStreaming: {},
-            onReplaceInApp: {},
-            onCopyOutput: {},
-            onRegenerate: {},
-            onSwitchTranslationEngine: { _ in },
-            onSwitchTranslationLanguage: { _ in },
-            onRunDictionary: {},
-            onRunWikipedia: {},
-            onShowSmartCard: {},
-            onRunExternalExtension: { _ in },
-            onRunCustomPrompt: { _ in },
-            onCircleToSearch: {},
-            onSwitchScope: { _ in },
-            onToggleSpeak: { _ in },
-            onRequestAccessibility: {},
-            onOpenSettings: {},
-            onClose: {}
-        )
-        .frame(width: 444)
+        let moreView = PopupView(state: moreState, settings: settings, actions: PopupActions())
 
         try renderShowcasePNG(
             moreView,
@@ -338,8 +255,8 @@ enum ScreenshotExporter {
 
         // 7. Smart Converter Card (instant offline currency detection)
         let smartState = QuickPanelState()
-        smartState.presentationStyle = .dropMorphResult
-        smartState.dockRevealed = true
+        smartState.presentationStyle = .popup
+        smartState.popup = PopupState(panel: .actions, result: .conversion)
         smartState.hasSelectionContext = true
         smartState.showingSmartCard = true
         smartState.inputText = "$250"
@@ -348,32 +265,7 @@ enum ScreenshotExporter {
         smartState.activeActionIcon = "wand.and.rays"
         smartState.outputText = smartState.smartContextDetection?.formattedResult ?? "$250"
 
-        let smartView = DropIconDockView(
-            state: smartState,
-            settings: settings,
-            onRunAction: { _, _, _ in },
-            onExpandFullPanel: {},
-            onOpenMoreTools: {},
-            onReturnToIconDock: {},
-            onStopStreaming: {},
-            onReplaceInApp: {},
-            onCopyOutput: {},
-            onRegenerate: {},
-            onSwitchTranslationEngine: { _ in },
-            onSwitchTranslationLanguage: { _ in },
-            onRunDictionary: {},
-            onRunWikipedia: {},
-            onShowSmartCard: {},
-            onRunExternalExtension: { _ in },
-            onRunCustomPrompt: { _ in },
-            onCircleToSearch: {},
-            onSwitchScope: { _ in },
-            onToggleSpeak: { _ in },
-            onRequestAccessibility: {},
-            onOpenSettings: {},
-            onClose: {}
-        )
-        .frame(width: 420)
+        let smartView = PopupView(state: smartState, settings: settings, actions: PopupActions())
 
         try renderShowcasePNG(
             smartView,

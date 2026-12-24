@@ -65,7 +65,7 @@ class CoreServicesTest {
     fun aiRequestBuilder_rejectsMissingKeyForCloudProvider() {
         AIRequestBuilder.makeStreamingRequest(
             provider = AIProvider.OPENAI,
-            model = "gpt-4.1-mini",
+            model = "gpt-6-luna",
             apiKey = "",
             baseURL = AIProvider.OPENAI.defaultBaseURL,
             systemPrompt = "sys",
@@ -77,7 +77,7 @@ class CoreServicesTest {
     fun aiRequestBuilder_setsExpectedHeaders() {
         val gemini = AIRequestBuilder.makeStreamingRequest(
             provider = AIProvider.GEMINI,
-            model = "gemini-2.5-flash",
+            model = "gemini-3.6-flash",
             apiKey = "test-key",
             baseURL = AIProvider.GEMINI.defaultBaseURL,
             systemPrompt = "Translate",
@@ -89,7 +89,7 @@ class CoreServicesTest {
 
         val or = AIRequestBuilder.makeStreamingRequest(
             provider = AIProvider.OPENROUTER,
-            model = "google/gemini-2.0-flash-exp:free",
+            model = "google/gemma-4-31b-it:free",
             apiKey = "or-key",
             baseURL = AIProvider.OPENROUTER.defaultBaseURL,
             systemPrompt = "",
@@ -125,7 +125,7 @@ class CoreServicesTest {
             SSEParser.parseLine("""data: {"candidates":[{"content":{"parts":[{"text":"internal thought","thought":true},{"text":"مرحباً"}]}}]}""", SSEStyle.GEMINI),
         )
         assertEquals(
-            SSEParseResult.Ignore,
+            SSEParseResult.Reasoning,
             SSEParser.parseLine("""data: {"candidates":[{"content":{"parts":[{"text":"only thought","thought":true}]}}]}""", SSEStyle.GEMINI),
         )
         assertEquals(
@@ -193,14 +193,15 @@ class CoreServicesTest {
         val raw = """
             {"models":[
               {"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]},
-              {"name":"models/gemini-2.5-flash","displayName":"Gemini 2.5 Flash","supportedGenerationMethods":["generateContent"]},
+              {"name":"models/gemini-3.6-flash","displayName":"Gemini 3.6 Flash","supportedGenerationMethods":["generateContent"]},
               {"name":"models/gemini-4-neon","displayName":"Gemini 4 Neon","supportedGenerationMethods":["generateContent"]}
             ]}
         """.trimIndent()
-        val parsed = ModelCatalogService.parseModelsResponse(raw, AIProvider.GEMINI)
+        val parsed = ModelCatalogService.parseModelsResponse(raw, AIProvider.GEMINI, preferred = emptyList())
         assertEquals(2, parsed.size)
         assertEquals("gemini-4-neon", parsed.first().id)
-        assertEquals("gemini-2.5-flash", ModelCatalogService.selectBestFreeModel(AIProvider.GEMINI, parsed))
+        val ranked = ModelCatalogService.parseModelsResponse(raw, AIProvider.GEMINI, preferred = listOf("gemini-3.6-flash"))
+        assertEquals("gemini-3.6-flash", ranked.first().id)
     }
 
     @Test
@@ -298,7 +299,7 @@ class CoreServicesTest {
         try {
             AIRequestBuilder.makeStreamingRequest(
                 provider = AIProvider.OPENAI,
-                model = "gpt-4.1-mini",
+                model = "gpt-6-luna",
                 apiKey = "k",
                 baseURL = "http://example.com/v1",
                 systemPrompt = "sys",

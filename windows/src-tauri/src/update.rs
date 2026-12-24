@@ -1,5 +1,6 @@
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::sync::OnceLock;
 
@@ -65,27 +66,46 @@ fn update_client() -> Result<&'static reqwest::Client, String> {
         .map_err(|e| e.clone())
 }
 
+/// Installer links must point at this repository's own release downloads.
 pub fn is_allowed_update_url(url: &str) -> bool {
-    let trimmed = url.trim();
-    if !trimmed.starts_with("https://") {
+    let Some(rest) = url.trim().strip_prefix("https://") else {
         return false;
-    }
-    let without_scheme = &trimmed["https://".len()..];
-    let lower = without_scheme.to_lowercase();
-    let allowed_host = lower.starts_with("github.com/esl4mali/ritalai/releases/download/")
-        || lower.starts_with("objects.githubusercontent.com/");
-    if !allowed_host {
-        return false;
-    }
-    let path_part = lower.split('?').next().unwrap_or(&lower);
-    path_part.ends_with(".exe") || path_part.ends_with(".msi")
+    };
+    let lower = rest.to_lowercase();
+    let path = lower.split(['?', '#']).next().unwrap_or("");
+    path.starts_with("github.com/esl4mali/ritalai/releases/download/")
+        && !path.contains("..")
+        && (path.ends_with(".exe") || path.ends_with(".msi"))
 }
 
-pub async fn check_github_updates(current_version: &str) -> Result<UpdateCheckResult, String> {
-    let url = "https://api.github.com/repos/Esl4mali/RitalAI/releases/latest";
-    let client = update_client()?;
-    let resp = client
-        .get(url)
+/// GitHub redirects downloads to its asset storage. Those paths carry an id, not a file name.
+pub fn is_allowed_download_host(url: &str) -> bool {
+    is_allowed_update_url(url)
+        || ["https://release-assets.githubusercontent.com/", "https://objects.githubusercontent.com/"]
+            .iter()
+            .any(|prefix| url.to_lowercase().starts_with(prefix))
+}
+
+/// SHA-256 GitHub publishes for the asset behind `url`, as lowercase hex.
+pub fn expected_sha256(release: &serde_json::Value, url: &str) -> Option<String> {
+    release["assets"]
+        .as_array()?
+        .iter()
+        .find(|a| a["browser_download_url"].as_str() == Some(url))
+        .and_then(|a| a["digest"].as_str())
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .filter(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()))
+        .map(|h| h.to_lowercase())
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+async fn fetch_latest_release() -> Result<serde_json::Value, String> {
+    let resp = update_client()?
+        .get("https://api.github.com/repos/Esl4mali/RitalAI/releases/latest")
+        .timeout(std::time::Duration::from_secs(20))
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", "RitalAI-Windows")
         .send()
@@ -94,7 +114,11 @@ pub async fn check_github_updates(current_version: &str) -> Result<UpdateCheckRe
     if !resp.status().is_success() {
         return Err(format!("GitHub HTTP {}", resp.status().as_u16()));
     }
-    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    resp.json().await.map_err(|e| e.to_string())
+}
+
+pub async fn check_github_updates(current_version: &str) -> Result<UpdateCheckResult, String> {
+    let json = fetch_latest_release().await?;
     let tag = json
         .get("tag_name")
         .and_then(|v| v.as_str())
@@ -210,6 +234,9 @@ pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
     if !is_allowed_update_url(url) {
         return Err("Refusing to download update from untrusted URL.".into());
     }
+    // The checksum comes from the GitHub API, never from the caller.
+    let expected = expected_sha256(&fetch_latest_release().await?, url)
+        .ok_or("No checksum was published for this update. Download it from the release page instead.")?;
     let client = update_client()?;
     let resp = client
         .get(url)
@@ -220,7 +247,7 @@ pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
     if !resp.status().is_success() {
         return Err(format!("Download failed (HTTP {})", resp.status().as_u16()));
     }
-    if !is_allowed_update_url(resp.url().as_str()) {
+    if !is_allowed_download_host(resp.url().as_str()) {
         return Err("Update redirect pointed to an untrusted URL.".into());
     }
     if let Some(len) = resp.content_length() {
@@ -242,6 +269,7 @@ pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
 
     let mut total_bytes: usize = 0;
+    let mut hasher = Sha256::new();
     let mut stream = resp.bytes_stream();
     while let Some(chunk_res) = stream.next().await {
         let chunk = chunk_res.map_err(|e| e.to_string())?;
@@ -255,6 +283,7 @@ pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
             .await;
             return Err("Update file exceeded the maximum allowed size.".into());
         }
+        hasher.update(&chunk);
         file = tokio::task::spawn_blocking(move || -> Result<std::fs::File, String> {
             file.write_all(&chunk).map_err(|e| e.to_string())?;
             Ok(file)
@@ -262,8 +291,16 @@ pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())??;
     }
-    let _ = tokio::task::spawn_blocking(move || file.flush()).await;
+    // Closes the handle too: Windows refuses to start an installer that is still open for writing.
+    tokio::task::spawn_blocking(move || file.sync_all())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
 
+    if to_hex(&hasher.finalize()) != expected {
+        let _ = std::fs::remove_file(&target);
+        return Err("The downloaded update does not match its published checksum.".into());
+    }
     if total_bytes < 100 * 1024 {
         let _ = std::fs::remove_file(&target);
         return Err("Downloaded update file is incomplete or invalid.".into());
@@ -310,9 +347,33 @@ mod tests {
     #[test]
     fn validates_update_download_urls() {
         assert!(is_allowed_update_url("https://github.com/Esl4mali/RitalAI/releases/download/v1.1.0/RitalAI_1.1.0_x64-setup.exe"));
-        assert!(is_allowed_update_url("https://objects.githubusercontent.com/github-production-release-asset/foo/setup.msi?sig=abc"));
+        assert!(!is_allowed_update_url("https://github.com/Esl4mali/RitalAI/releases/download/../../../evil/a.exe"));
         assert!(!is_allowed_update_url("http://github.com/Esl4mali/RitalAI/releases/download/v1.1.0/a.exe"));
         assert!(!is_allowed_update_url("https://evil.example.com/setup.exe"));
         assert!(!is_allowed_update_url("https://github.com/Esl4mali/RitalAI/releases/download/v1.1.0/readme.txt"));
+    }
+
+    #[test]
+    fn accepts_github_asset_storage_only_as_a_redirect_target() {
+        let cdn = "https://release-assets.githubusercontent.com/github-production-release-asset/1/fc8f?sp=r";
+        assert!(is_allowed_download_host(cdn));
+        assert!(!is_allowed_update_url(cdn));
+        assert!(!is_allowed_download_host("https://release-assets.githubusercontent.com.evil.com/x.exe"));
+        assert!(!is_allowed_download_host("http://release-assets.githubusercontent.com/x"));
+    }
+
+    #[test]
+    fn reads_the_checksum_of_the_matching_asset() {
+        let hash = "AB".repeat(32);
+        let release = serde_json::json!({ "assets": [
+            { "browser_download_url": "u1", "digest": "sha256:zz" },
+            { "browser_download_url": "u2", "digest": format!("sha256:{hash}") },
+            { "browser_download_url": "u3", "digest": null },
+        ]});
+        assert_eq!(expected_sha256(&release, "u2"), Some(hash.to_lowercase()));
+        assert_eq!(expected_sha256(&release, "u1"), None);
+        assert_eq!(expected_sha256(&release, "u3"), None);
+        assert_eq!(expected_sha256(&release, "other"), None);
+        assert_eq!(to_hex(&Sha256::digest(b"abc"))[..8], *"ba7816bf");
     }
 }

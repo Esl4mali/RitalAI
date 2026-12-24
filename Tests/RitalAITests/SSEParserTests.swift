@@ -15,7 +15,18 @@ struct SSEParserTests {
         let line = #"data: {"candidates":[{"content":{"parts":[{"text":"internal reasoning","thought":true},{"text":"أهلاً بك"}]}}]}"#
         #expect(SSEParser.parseLine(line, style: .gemini) == .delta("أهلاً بك"))
         let thoughtOnly = #"data: {"candidates":[{"content":{"parts":[{"text":"reasoning","thought":true}]}}]}"#
-        #expect(SSEParser.parseLine(thoughtOnly, style: .gemini) == .ignore)
+        #expect(SSEParser.parseLine(thoughtOnly, style: .gemini) == .reasoning)
+    }
+
+    @Test func reasoningTokensAreASignOfLife() {
+        let lines: [(String, SSEStyle)] = [
+            (#"data: {"choices":[{"delta":{"content":"","reasoning":"Hmm"}}]}"#, .openAICompatible),
+            (#"data: {"choices":[{"delta":{"reasoning_content":"Hmm"}}]}"#, .openAICompatible),
+            (#"data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Hmm"}}"#, .anthropic)
+        ]
+        for (line, style) in lines {
+            #expect(SSEParser.parseLine(line, style: style) == .reasoning)
+        }
     }
 
     @Test func anthropicSSEParsing() {

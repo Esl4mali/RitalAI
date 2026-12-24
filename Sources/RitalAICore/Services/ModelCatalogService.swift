@@ -32,7 +32,7 @@ public enum ModelCatalogService {
             endpoint = "\(normalizedBase)/models?pageSize=100"
         case .anthropic:
             endpoint = "\(normalizedBase)/models?limit=100"
-        case .openai, .openrouter, .deepseek, .xai, .groq, .mistral, .ollama, .custom:
+        case .auto, .openai, .openrouter, .deepseek, .xai, .groq, .mistral, .ollama, .custom:
             endpoint = "\(normalizedBase)/models"
         }
 
@@ -42,7 +42,7 @@ public enum ModelCatalogService {
 
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.timeoutInterval = 20
+        request.timeoutInterval = 15
 
         switch provider {
         case .gemini:
@@ -50,7 +50,7 @@ public enum ModelCatalogService {
         case .anthropic:
             request.setValue(trimmedKey, forHTTPHeaderField: "x-api-key")
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-        case .openai, .openrouter, .deepseek, .xai, .groq, .mistral, .ollama, .custom:
+        case .auto, .openai, .openrouter, .deepseek, .xai, .groq, .mistral, .ollama, .custom:
             if !trimmedKey.isEmpty {
                 request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
             }
@@ -136,7 +136,7 @@ public enum ModelCatalogService {
                 return $0.0.id.localizedStandardCompare($1.0.id) == .orderedDescending
             }.map(\.0)
 
-        case .openrouter, .deepseek, .xai, .groq, .mistral, .ollama, .custom:
+        case .auto, .openrouter, .deepseek, .xai, .groq, .mistral, .ollama, .custom:
             let openRouterExcluded = [
                 "embedding", "tts", "whisper", "dall-e", "lyria", "genie",
                 "nano-banana", "imagen", "sora", "transcribe", "moderation"
@@ -191,7 +191,11 @@ public enum ModelCatalogService {
                 throw AIServiceError.invalidResponse
             }
             guard (200...299).contains(http.statusCode) else {
-                throw AIServiceError.apiError(SSEParser.extractErrorMessage(from: data, statusCode: http.statusCode))
+                throw AIServiceError.http(
+                    status: http.statusCode,
+                    message: SSEParser.extractErrorMessage(from: data, statusCode: http.statusCode),
+                    retryAfter: nil
+                )
             }
             let parsed = try parseModelsResponse(data: data, provider: provider)
             if !parsed.isEmpty {
@@ -226,104 +230,26 @@ public enum ModelCatalogService {
         return []
     }
 
+    /// Newest versioned Gemini first, then the moving aliases, then other families.
     private static func geminiPriorityRank(_ id: String) -> Int {
         let lower = id.lowercased()
-        if lower == "gemini-4-neon" { return 55 }
-        if lower == "gemini-4-carbon" { return 54 }
-        if lower == "gemini-4-hydrogen" { return 53 }
-        if lower.hasPrefix("gemini-4-") { return 50 }
-        if lower.hasPrefix("gemini-3.") || lower.hasPrefix("gemini-3-") { return 40 }
-        if lower == "gemini-flash-latest" || lower == "gemini-pro-latest" || lower.hasPrefix("gemini-omni-") { return 30 }
-        if lower.hasPrefix("gemini-2.5-") { return 20 }
-        return 10
+        guard lower.hasPrefix("gemini-") else { return 0 }
+        let version = lower.dropFirst("gemini-".count).prefix { $0.isNumber || $0 == "." }.split(separator: ".")
+        guard let major = version.first.flatMap({ Int($0) }) else { return 1 }
+        let minor = version.count > 1 ? Int(version[1]) ?? 0 : 0
+        return major * 100 + minor
     }
 
-    /// Selects the strongest free-tier / fast-economical model available for `provider`.
-    public static func selectBestFreeModel(for provider: AIProvider, from models: [ModelInfo]) -> String {
-        guard !models.isEmpty else {
-            return provider.bestFreeDefaultModel
-        }
-
-        switch provider {
-        case .openrouter:
-            let freeModels = models.filter { $0.id.lowercased().hasSuffix(":free") }
-            guard !freeModels.isEmpty else {
-                return provider.bestFreeDefaultModel
-            }
-            let ranked = freeModels.sorted { a, b in
-                openRouterFreeRank(a.id) > openRouterFreeRank(b.id)
-            }
-            return ranked.first?.id ?? provider.bestFreeDefaultModel
-
-        case .gemini:
-            let flash = models.filter {
-                let l = $0.id.lowercased()
-                return l.contains("flash")
-            }
-            if !flash.isEmpty {
-                let sorted = flash.sorted { geminiPriorityRank($0.id) > geminiPriorityRank($1.id) }
-                return sorted.first!.id
-            }
-            return models.first!.id
-
-        case .groq:
-            for token in ["llama-3.3-70b", "qwen", "llama-3.1-8b", "gpt-oss"] {
-                if let hit = models.first(where: { $0.id.lowercased().contains(token) }) {
-                    return hit.id
-                }
-            }
-            return models.first!.id
-
-        case .mistral:
-            for token in ["mistral-small", "ministral", "open-mistral"] {
-                if let hit = models.first(where: { $0.id.lowercased().contains(token) }) {
-                    return hit.id
-                }
-            }
-            return models.first!.id
-
-        case .deepseek:
-            for token in ["deepseek-chat", "deepseek-flash"] {
-                if let hit = models.first(where: { $0.id.lowercased().contains(token) }) {
-                    return hit.id
-                }
-            }
-            return models.first!.id
-
-        case .openai:
-            for token in ["mini", "nano"] {
-                if let hit = models.first(where: { $0.id.lowercased().contains(token) }) {
-                    return hit.id
-                }
-            }
-            return models.first!.id
-
-        case .anthropic:
-            if let hit = models.first(where: { $0.id.lowercased().contains("haiku") }) {
-                return hit.id
-            }
-            return models.first!.id
-
-        case .xai:
-            for token in ["mini", "fast"] {
-                if let hit = models.first(where: { $0.id.lowercased().contains(token) }) {
-                    return hit.id
-                }
-            }
-            return models.first!.id
-
-        case .ollama, .custom:
-            return models.first?.id ?? provider.bestFreeDefaultModel
-        }
-    }
-
-    private static func openRouterFreeRank(_ id: String) -> Int {
-        let lower = id.lowercased()
-        if lower.contains("gemini") { return 500 }
-        if lower.contains("deepseek") { return 450 }
-        if lower.contains("llama-4") || lower.contains("llama-3.3") { return 400 }
-        if lower.contains("qwen") { return 350 }
-        if lower.contains("mistral") { return 300 }
-        return 100
+    /// The model to send. A blank or retired pick becomes the catalogue default; any other pick is respected.
+    public static func resolveModel(
+        _ picked: String,
+        for provider: AIProvider,
+        live: [ModelInfo] = [],
+        catalog: ModelCatalog = ModelCatalogStore.shared.current
+    ) -> String {
+        let id = picked.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !id.isEmpty && !catalog.isRetired(id, provider: provider) { return id }
+        if provider.hasUserServer, let first = live.first { return first.id }
+        return catalog.models(for: provider)?.default ?? provider.defaultModel
     }
 }

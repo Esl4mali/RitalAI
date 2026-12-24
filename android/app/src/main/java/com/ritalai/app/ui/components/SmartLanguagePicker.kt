@@ -8,28 +8,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,10 +37,10 @@ import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.core.model.AppLanguage
 import com.ritalai.app.core.model.TranslationLanguage
 import com.ritalai.app.ui.theme.LocalRitalColors
+import com.ritalai.app.ui.theme.RitalTokens
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SmartLanguagePickerSheet(
+fun LanguagePickerDialog(
     selected: TranslationLanguage,
     pinned: List<TranslationLanguage>,
     uiLanguage: AppLanguage,
@@ -59,7 +51,6 @@ fun SmartLanguagePickerSheet(
 ) {
     val colors = LocalRitalColors.current
     var query by remember { mutableStateOf("") }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val filtered = remember(query) {
         TranslationLanguage.entries.filter { it.matchesSearch(query) }
@@ -71,85 +62,57 @@ fun SmartLanguagePickerSheet(
         filtered.filterNot { it in pinned }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colors.surface.copy(alpha = 0.98f),
-        contentColor = colors.textPrimary,
-    ) {
-        Column(
+    RitalPopupDialog(title = l10n.pickLanguage, l10n = l10n, onDismiss = onDismiss) {
+        PopupField(
+            value = query,
+            onValueChange = { query = it },
+            hint = l10n.searchLanguages,
+            l10n = l10n,
+            leadingIcon = Icons.Outlined.Search,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .imePadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
+                .heightIn(max = 420.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(
-                text = l10n.pickLanguage,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = colors.textPrimary,
-            )
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text(l10n.searchLanguages, fontSize = 13.sp, color = colors.textSecondary) },
-                leadingIcon = { Icon(Icons.Outlined.Search, null, tint = colors.textSecondary) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.accent,
-                    unfocusedBorderColor = colors.cardBorder,
-                    focusedTextColor = colors.textPrimary,
-                    unfocusedTextColor = colors.textPrimary,
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(12.dp))
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (pinnedMatches.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = l10n.pinnedLanguages,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.accent,
-                            modifier = Modifier.padding(vertical = 4.dp),
-                        )
-                    }
-                    items(pinnedMatches, key = { "pin_${it.rawValue}" }) { lang ->
-                        LanguageRow(lang, lang == selected, true, uiLanguage, { onSelect(lang); onDismiss() }, { onTogglePin(lang) })
-                    }
+            if (pinnedMatches.isNotEmpty()) {
+                item {
+                    Text(
+                        text = l10n.pinnedLanguages,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.accent,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
                 }
-                if (otherMatches.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = l10n.allLanguages,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.textSecondary,
-                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-                        )
-                    }
-                    items(otherMatches, key = { "all_${it.rawValue}" }) { lang ->
-                        LanguageRow(lang, lang == selected, false, uiLanguage, { onSelect(lang); onDismiss() }, { onTogglePin(lang) })
-                    }
+                items(pinnedMatches, key = { "pin_${it.rawValue}" }) { lang ->
+                    LanguageRow(lang, lang == selected, true, uiLanguage, l10n, { onSelect(lang); onDismiss() }, { onTogglePin(lang) })
                 }
-                if (pinnedMatches.isEmpty() && otherMatches.isEmpty()) {
-                    item {
-                        Text(
-                            text = l10n.noResults,
-                            color = colors.textSecondary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(vertical = 20.dp),
-                        )
-                    }
+            }
+            if (otherMatches.isNotEmpty()) {
+                item {
+                    Text(
+                        text = l10n.allLanguages,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textSecondary,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                    )
+                }
+                items(otherMatches, key = { "all_${it.rawValue}" }) { lang ->
+                    LanguageRow(lang, lang == selected, false, uiLanguage, l10n, { onSelect(lang); onDismiss() }, { onTogglePin(lang) })
+                }
+            }
+            if (pinnedMatches.isEmpty() && otherMatches.isEmpty()) {
+                item {
+                    Text(
+                        text = l10n.noResults,
+                        color = colors.textSecondary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(vertical = 20.dp),
+                    )
                 }
             }
         }
@@ -162,11 +125,12 @@ private fun LanguageRow(
     isSelected: Boolean,
     isPinned: Boolean,
     uiLanguage: AppLanguage,
+    l10n: L10n,
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
 ) {
     val colors = LocalRitalColors.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RitalTokens.TileShape
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -195,10 +159,10 @@ private fun LanguageRow(
         if (isSelected) {
             Icon(Icons.Outlined.Check, null, tint = colors.accent, modifier = Modifier.size(18.dp))
         }
-        IconButton(onClick = onTogglePin, modifier = Modifier.size(34.dp)) {
+        IconButton(onClick = onTogglePin) {
             Icon(
                 imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                contentDescription = null,
+                contentDescription = if (isPinned) l10n.unpin else l10n.pin,
                 tint = if (isPinned) colors.accent else colors.textSecondary.copy(alpha = 0.6f),
                 modifier = Modifier.size(17.dp),
             )

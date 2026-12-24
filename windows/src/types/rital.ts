@@ -1,4 +1,5 @@
 export type AIProvider =
+  | "auto"
   | "gemini"
   | "openai"
   | "anthropic"
@@ -88,6 +89,8 @@ export interface SavedModelProfile {
   modelId: string;
   baseUrl?: string | null;
   isAutoFree: boolean;
+  /** The profile's own key is a copy of the OpenRouter sign-in key. */
+  keyFromSignIn?: boolean;
   createdAt: string;
 }
 
@@ -174,6 +177,12 @@ export interface SmartContextDetection {
 
 export interface AppSettings {
   selectedProvider: AIProvider;
+  /** The user agreed that "auto" may send text to the free source. */
+  freeSourceConsent: boolean;
+  /** Base URL each user-set server's key was saved for. Maintained by Rust. */
+  keyBaseUrls: Record<string, string>;
+  /** The stored OpenRouter key came from the browser sign-in. Maintained by Rust. */
+  openrouterSignedIn: boolean;
   modelByProvider: Record<string, string>;
   customBaseUrl: string;
   ollamaBaseUrl: string;
@@ -186,6 +195,7 @@ export interface AppSettings {
   quickPanelHotkey: string;
   radialHotkey: string;
   dragBubbleToSelectText: boolean;
+  translateOnDrop: boolean;
   autoPopupOnTextSelection: boolean;
   appearanceMode: AppearanceMode;
   accentTheme: AccentTheme;
@@ -222,14 +232,62 @@ export interface UpdateCheckResult {
 
 export interface OpenRadialPayload {
   text: string;
-  sourceApp?: string;
   x: number;
   y: number;
   smartContext?: SmartContextDetection | null;
+  session: number;
+  isDrop: boolean;
+  editable?: boolean | null;
+  maxWidth: number;
+  maxHeight: number;
+}
+
+export type ErrorClass =
+  | "consentRequired"
+  | "missingKey"
+  | "badKey"
+  | "rateLimited"
+  | "noCredit"
+  | "modelUnavailable"
+  | "timeout"
+  | "offline"
+  | "server"
+  | "badRequest"
+  | "blocked"
+  | "freeExhausted"
+  | "freeUnavailable"
+  | "cancelled"
+  | "signInFailed";
+
+export interface AiError {
+  class: ErrorClass;
+  /** Raw text from the provider, shown only under "details". */
+  detail: string;
+  model?: string | null;
 }
 
 export interface TestConnectionResult {
   success: boolean;
   resolvedModel: string;
-  message: string;
+  latencyMs: number;
+  usedDefault: boolean;
+  error?: AiError | null;
+}
+
+export interface PastedKeyOutcome {
+  test: TestConnectionResult;
+  saved: boolean;
+  /** False when the key could only be kept for this session. */
+  persisted: boolean;
+}
+
+export interface ProviderCatalog {
+  default: string;
+  suggested: string[];
+  retired: string[];
+}
+
+export interface Catalog {
+  updated: string;
+  providers: Partial<Record<AIProvider, ProviderCatalog>>;
 }

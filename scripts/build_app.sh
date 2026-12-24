@@ -75,6 +75,11 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <string>RitalAI</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>

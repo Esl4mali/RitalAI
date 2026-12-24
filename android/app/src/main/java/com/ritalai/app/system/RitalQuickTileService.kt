@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import com.ritalai.app.MainActivity
 
 class RitalQuickTileService : TileService() {
     override fun onStartListening() {

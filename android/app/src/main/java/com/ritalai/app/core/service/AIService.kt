@@ -1,33 +1,57 @@
 package com.ritalai.app.core.service
 
 import com.ritalai.app.core.model.AIProvider
+import com.ritalai.app.core.model.AutoEntry
 import com.ritalai.app.core.model.ChatMessage
+import com.ritalai.app.core.model.ModelCatalog
+import com.ritalai.app.core.model.ModelCatalogs
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
-import org.json.JSONObject
+import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 
-class AIServiceException(message: String) : Exception(message)
+data class ConnectionTestResult(val model: String, val elapsedMs: Long)
 
+/**
+ * Streams answers from every provider. Each request belongs to the coroutine that collects it:
+ * cancelling that coroutine closes its connection and never touches another screen's request.
+ */
 class AIService(
     private val client: OkHttpClient = defaultClient(),
+    private val fallback: AutoFallback = AutoFallback(),
+    private val catalog: () -> ModelCatalog = { ModelCatalogs.current },
 ) {
-    private val activeCall = AtomicReference<Call?>(null)
-
-    fun cancelCurrent() {
-        activeCall.getAndSet(null)?.cancel()
+    /** A local server may stay silent while it loads the model; the guard in [runStream] limits the rest. */
+    private val patientClient by lazy {
+        client.newBuilder().readTimeout(LOCAL_FIRST_TOKEN_MS, TimeUnit.MILLISECONDS).build()
     }
+
+    private class StreamSpec(
+        val provider: AIProvider,
+        val model: String,
+        val apiKey: String,
+        val baseURL: String,
+        val systemPrompt: String,
+        val messages: List<ChatMessage>,
+        val isFastTask: Boolean,
+        val reasoningEffort: String? = null,
+    )
 
     fun stream(
         provider: AIProvider,
@@ -37,147 +61,295 @@ class AIService(
         systemPrompt: String,
         messages: List<ChatMessage>,
         isFastTask: Boolean = false,
+        freeSourceConsent: Boolean = false,
+        onModelResolved: (String) -> Unit = {},
     ): Flow<String> = flow {
-        var emittedAny = false
-        try {
-            streamOnce(provider, model, apiKey, baseURL, systemPrompt, messages, isFastTask, omitThinkingConfig = false) {
-                emittedAny = true
-                emit(it)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: AIServiceException) {
-            val msg = e.message.orEmpty().lowercase()
-            val retryGeminiWithoutThinking = provider == AIProvider.GEMINI &&
-                isFastTask &&
-                !emittedAny &&
-                (msg.contains("thinking") || msg.contains("invalid argument"))
-            if (retryGeminiWithoutThinking) {
-                streamOnce(provider, model, apiKey, baseURL, systemPrompt, messages, isFastTask, omitThinkingConfig = true) {
-                    emittedAny = true
-                    emit(it)
+        if (provider == AIProvider.AUTO) {
+            streamAuto(systemPrompt, messages, isFastTask, freeSourceConsent, onModelResolved) { emit(it) }
+        } else {
+            onModelResolved(model)
+            var shown = false
+            val spec = StreamSpec(provider, model, apiKey, baseURL, systemPrompt, messages, isFastTask)
+            openStream(spec, { firstTokenLimitMs(provider, baseURL) }) { text ->
+                if (text != null) {
+                    shown = true
+                    emit(text)
                 }
-            } else {
-                throw e
+                true
             }
+            if (!shown) throw AIServiceException("The model returned an empty response.")
         }
     }.flowOn(Dispatchers.IO)
 
-    private suspend fun streamOnce(
-        provider: AIProvider,
-        model: String,
-        apiKey: String,
-        baseURL: String,
+    private suspend fun streamAuto(
         systemPrompt: String,
         messages: List<ChatMessage>,
         isFastTask: Boolean,
-        omitThinkingConfig: Boolean,
+        freeSourceConsent: Boolean,
+        onModelResolved: (String) -> Unit,
         onDelta: suspend (String) -> Unit,
     ) {
-        val request = AIRequestBuilder.makeStreamingRequest(
-            provider = provider,
-            model = model,
-            apiKey = apiKey,
-            baseURL = baseURL,
-            systemPrompt = systemPrompt,
-            messages = messages,
-            stream = true,
-            isFastTask = isFastTask,
-            omitThinkingConfig = omitThinkingConfig,
-        )
-
-        val call = client.newCall(request)
-        activeCall.set(call)
-        val completionHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
-            if (cause != null) call.cancel()
+        requireConsent(freeSourceConsent)
+        if (messages.any { !it.imageBase64.isNullOrEmpty() }) {
+            throw AIServiceException("The free source accepts text only.", AIErrorKind.IMAGE_UNSUPPORTED)
         }
-        try {
-            call.execute().use { response ->
-                val body = response.body ?: throw AIServiceException("Empty response body.")
-                if (!response.isSuccessful) {
-                    val errBody = body.string()
-                    throw AIServiceException(SSEParser.extractErrorMessage(errBody, response.code))
-                }
-
-                body.source().use { source ->
-                    while (!source.exhausted()) {
-                        currentCoroutineContext().ensureActive()
-                        val line = source.readUtf8Line() ?: break
-                        when (val parsed = SSEParser.parseLine(line, provider.sseStyle)) {
-                            is SSEParseResult.Delta -> onDelta(parsed.text)
-                            is SSEParseResult.Done -> return
-                            is SSEParseResult.Error -> throw AIServiceException(parsed.message)
-                            is SSEParseResult.Ignore -> Unit
+        val failures = mutableListOf<AIServiceException>()
+        val rejected = mutableListOf<AutoEntry>()
+        for (entry in fallback.candidates(catalog().auto)) {
+            var shown = false
+            try {
+                openStream(entry.toSpec(systemPrompt, messages, isFastTask), { AUTO_FIRST_TOKEN_MS }) { text ->
+                    if (text != null) {
+                        if (!shown) {
+                            shown = true
+                            fallback.recordRejectedByEntry(rejected)
+                            onModelResolved(entry.model)
                         }
+                        onDelta(text)
                     }
+                    true
                 }
+                if (shown) return
+                failures += AIServiceException("The model returned an empty response.")
+            } catch (e: AIServiceException) {
+                if (shown) throw e
+                failures += e
+                if (e.statusCode == 400) rejected += entry
+                if (!registerAutoFailure(entry, e)) break
             }
-        } catch (e: IOException) {
-            if (call.isCanceled()) throw CancellationException("Request cancelled")
-            throw e
-        } finally {
-            completionHandle.dispose()
-            activeCall.compareAndSet(call, null)
-            call.cancel()
         }
+        throw autoFailure(failures)
     }
 
+    /** Returns true when the next entry should be tried. */
+    private fun registerAutoFailure(entry: AutoEntry, error: AIServiceException): Boolean {
+        fallback.recordFailure(entry, error.statusCode, error.retryAfterSeconds)
+        return AutoFallback.shouldTryNext(error.statusCode)
+    }
+
+    private fun autoFailure(failures: List<AIServiceException>): AIServiceException = AIServiceException(
+        message = failures.lastOrNull()?.message ?: "No free source can be tried right now.",
+        kind = if (failures.isEmpty() && fallback.allSkippedForSession(catalog().auto)) {
+            AIErrorKind.FREE_UNAVAILABLE
+        } else {
+            AutoFallback.summarize(failures.map { it.kind })
+        },
+    )
+
+    private fun requireConsent(granted: Boolean) {
+        if (!granted) throw AIServiceException("Free source not approved yet.", AIErrorKind.CONSENT_REQUIRED)
+    }
+
+    private fun AutoEntry.toSpec(systemPrompt: String, messages: List<ChatMessage>, isFastTask: Boolean) = StreamSpec(
+        provider = AIProvider.AUTO,
+        model = model,
+        apiKey = "",
+        baseURL = source.baseURL,
+        systemPrompt = systemPrompt,
+        messages = messages,
+        isFastTask = isFastTask,
+        reasoningEffort = reasoningEffort,
+    )
+
     /**
-     * Tests connectivity & latency for a provider/model pair (mirrors macOS AIService.testConnection).
+     * Sends one tiny streaming request and stops at the first sign of life. The whole test, including the
+     * retry with the provider's default model, is limited to [TEST_LIMIT_MS].
      */
     suspend fun testConnection(
         provider: AIProvider,
         model: String,
         apiKey: String,
         baseURL: String,
-    ): String = withContext(Dispatchers.IO) {
-        val request = try {
-            AIRequestBuilder.makeStreamingRequest(
-                provider = provider,
-                model = model,
-                apiKey = apiKey,
-                baseURL = baseURL,
-                systemPrompt = "Reply with OK.",
-                messages = listOf(ChatMessage(role = ChatMessage.Role.USER, text = "Ping")),
-                stream = false,
-                isFastTask = false,
-            )
-        } catch (e: IllegalArgumentException) {
-            throw AIServiceException(e.message ?: "Invalid server URL.")
+        freeSourceConsent: Boolean = false,
+    ): ConnectionTestResult = withContext(Dispatchers.IO) {
+        val startedAt = System.nanoTime()
+        val elapsed = { (System.nanoTime() - startedAt) / 1_000_000L }
+        val remaining = { (TEST_LIMIT_MS - elapsed()).coerceAtLeast(1L) }
+        val messages = listOf(ChatMessage(role = ChatMessage.Role.USER, text = "Reply with OK."))
+
+        if (provider == AIProvider.AUTO) {
+            requireConsent(freeSourceConsent)
+            val failures = mutableListOf<AIServiceException>()
+            val rejected = mutableListOf<AutoEntry>()
+            for (entry in fallback.candidates(catalog().auto)) {
+                if (elapsed() >= TEST_LIMIT_MS) break
+                try {
+                    probe(entry.toSpec("", messages, isFastTask = true), remaining)
+                    fallback.recordRejectedByEntry(rejected)
+                    return@withContext ConnectionTestResult(entry.model, elapsed().coerceAtLeast(1L))
+                } catch (e: AIServiceException) {
+                    failures += e
+                    if (e.statusCode == 400) rejected += entry
+                    if (!registerAutoFailure(entry, e)) break
+                }
+            }
+            throw autoFailure(failures)
         }
 
-        val startNanos = System.nanoTime()
-        val call = client.newCall(request)
-        activeCall.set(call)
-        val completionHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
-            if (cause != null) call.cancel()
+        val spec = StreamSpec(provider, model, apiKey, baseURL, "", messages, isFastTask = true)
+        try {
+            probe(spec, remaining)
+            ConnectionTestResult(model, elapsed().coerceAtLeast(1L))
+        } catch (e: AIServiceException) {
+            val replacement = catalog().defaultModel(provider)
+            if (e.kind != AIErrorKind.MODEL_UNAVAILABLE || replacement.isEmpty() || replacement == model) throw e
+            probe(StreamSpec(provider, replacement, apiKey, baseURL, "", messages, isFastTask = true), remaining)
+            ConnectionTestResult(replacement, elapsed().coerceAtLeast(1L))
+        }
+    }
+
+    private suspend fun probe(spec: StreamSpec, limitMs: () -> Long) {
+        var alive = false
+        openStream(spec, limitMs) {
+            alive = true
+            false
+        }
+        if (!alive) throw AIServiceException("The model returned an empty response.")
+    }
+
+    /**
+     * [onToken] gets the text, or null for a reasoning token, and returns false to stop early.
+     * If the provider rejects an optional speed parameter, the request is repeated once without them.
+     */
+    private suspend fun openStream(
+        spec: StreamSpec,
+        firstTokenMs: () -> Long,
+        onToken: suspend (String?) -> Boolean,
+    ) {
+        var sawToken = false
+        val tracking: suspend (String?) -> Boolean = { text ->
+            sawToken = true
+            onToken(text)
+        }
+        try {
+            runStream(spec, buildRequest(spec, omitTuning = false), firstTokenMs(), tracking)
+        } catch (e: AIServiceException) {
+            val sentTuning = spec.isFastTask || spec.reasoningEffort != null
+            val message = e.message.orEmpty()
+            val rejectedTuning = e.statusCode == 400 && (
+                AIErrorClassifier.namesTuningParameter(message) ||
+                    (spec.provider == AIProvider.GEMINI && "invalid argument" in message.lowercase())
+                )
+            if (sawToken || !sentTuning || !rejectedTuning) throw e
+            runStream(spec, buildRequest(spec, omitTuning = true), firstTokenMs(), tracking)
+        }
+    }
+
+    private fun buildRequest(spec: StreamSpec, omitTuning: Boolean): Request = try {
+        AIRequestBuilder.makeStreamingRequest(
+            provider = spec.provider,
+            model = spec.model,
+            apiKey = spec.apiKey,
+            baseURL = spec.baseURL,
+            systemPrompt = spec.systemPrompt,
+            messages = spec.messages,
+            stream = true,
+            isFastTask = spec.isFastTask,
+            reasoningEffort = spec.reasoningEffort,
+            omitTuning = omitTuning,
+        )
+    } catch (e: AIRequestException.MissingAPIKey) {
+        throw AIServiceException(e.message.orEmpty(), AIErrorKind.MISSING_KEY)
+    } catch (e: AIRequestException) {
+        throw AIServiceException(e.message.orEmpty())
+    } catch (_: IllegalArgumentException) {
+        // OkHttp puts the header value (the key) into this message, so it must not be passed on.
+        throw AIServiceException("The key contains characters that are not allowed.", AIErrorKind.BAD_KEY)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun runStream(
+        spec: StreamSpec,
+        request: Request,
+        firstTokenMs: Long,
+        onToken: suspend (String?) -> Boolean,
+    ): Unit = coroutineScope {
+        val call = (if (firstTokenMs > IDLE_MS) patientClient else client).newCall(request)
+        val now = { System.nanoTime() / 1_000_000L }
+        val startedAt = now()
+        val lastLineAt = AtomicLong(startedAt)
+        val gotToken = AtomicBoolean(false)
+        val timedOut = AtomicBoolean(false)
+        // OkHttp blocks its thread, so a sibling coroutine enforces the time limits and closes the
+        // connection as soon as the caller is cancelled. UNDISPATCHED guarantees the finally block is armed.
+        val guard = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                while (true) {
+                    val deadline = if (gotToken.get()) lastLineAt.get() + IDLE_MS else startedAt + firstTokenMs
+                    val left = deadline - now()
+                    if (left <= 0) {
+                        timedOut.set(true)
+                        break
+                    }
+                    delay(minOf(left, IDLE_MS))
+                }
+            } finally {
+                call.cancel()
+            }
         }
         try {
             call.execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                val elapsedMs = maxOf(1L, (System.nanoTime() - startNanos) / 1_000_000L)
                 if (!response.isSuccessful) {
-                    throw AIServiceException(SSEParser.extractErrorMessage(raw, response.code))
+                    val raw = response.body?.string().orEmpty()
+                    throw AIServiceException(
+                        message = SSEParser.extractErrorMessage(raw, response.code),
+                        kind = AIErrorClassifier.classifyHttp(response.code, raw, spec.model),
+                        statusCode = response.code,
+                        retryAfterSeconds = response.header("Retry-After")?.trim()?.toLongOrNull(),
+                    )
                 }
-                val obj = try {
-                    JSONObject(raw.trim())
-                } catch (_: Exception) {
-                    throw AIServiceException("Unexpected non-JSON response from server.")
+                val source = response.body?.source() ?: throw AIServiceException("Empty response body.")
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val line = source.readUtf8Line() ?: break
+                    lastLineAt.set(now())
+                    val keepGoing = when (val parsed = SSEParser.parseLine(line, spec.provider.sseStyle)) {
+                        is SSEParseResult.Delta -> {
+                            gotToken.set(true)
+                            onToken(parsed.text)
+                        }
+                        SSEParseResult.Reasoning -> {
+                            gotToken.set(true)
+                            onToken(null)
+                        }
+                        SSEParseResult.Done -> false
+                        SSEParseResult.Ignore -> true
+                        is SSEParseResult.Error -> throw AIServiceException(parsed.message)
+                    }
+                    if (!keepGoing) break
                 }
-                val errMsg = obj.optJSONObject("error")?.optStringOrEmpty("message").orEmpty()
-                if (errMsg.isNotBlank()) throw AIServiceException(errMsg)
-                "$model • ${elapsedMs} ms"
             }
+        } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
+            if (timedOut.get()) {
+                throw AIServiceException("No answer in time.", AIErrorKind.TIMEOUT)
+            }
+            if (call.isCanceled()) throw CancellationException("Request cancelled")
+            throw AIServiceException(e.message ?: "Network error", AIErrorClassifier.classifyNetwork(e))
         } finally {
-            completionHandle.dispose()
-            activeCall.compareAndSet(call, null)
+            guard.cancel()
         }
     }
 
     companion object {
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
+        const val FIRST_TOKEN_MS = 25_000L
+        const val LOCAL_FIRST_TOKEN_MS = 120_000L
+        const val AUTO_FIRST_TOKEN_MS = 8_000L
+        const val TEST_LIMIT_MS = 8_000L
+        private const val IDLE_MS = 30_000L
+
+        /** Loading a model on the user's own machine is slow. */
+        fun firstTokenLimitMs(provider: AIProvider, baseURL: String): Long {
+            val host = baseURL.trim().toHttpUrlOrNull()?.host.orEmpty()
+            val isLocal = provider == AIProvider.OLLAMA ||
+                (provider == AIProvider.CUSTOM && AIRequestBuilder.isLocalDevelopmentHost(host))
+            return if (isLocal) LOCAL_FIRST_TOKEN_MS else FIRST_TOKEN_MS
+        }
+
+        /** Connect 8 s, then at most 30 s of silence; the first token has its own, shorter limit. */
+        fun defaultClient(base: OkHttpClient = OkHttpClient()): OkHttpClient = base.newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(IDLE_MS, TimeUnit.MILLISECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()

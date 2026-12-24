@@ -122,13 +122,24 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <!-- Optional Boot Receiver to restore user-enabled floating bubble -->
+        <!-- Restores the user-enabled floating bubble after a restart or an app update -->
         <receiver
             android:name=".system.BootReceiver"
             android:enabled="true"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Finishes an update download even if the app was closed meanwhile. The sender is the system
+             download provider, so it must be exported; the receiver trusts nothing in the intent. -->
+        <receiver
+            android:name=".system.UpdateDownloadReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />
             </intent-filter>
         </receiver>
 

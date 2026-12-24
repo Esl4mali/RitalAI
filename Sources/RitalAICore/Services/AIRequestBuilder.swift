@@ -22,9 +22,11 @@ public enum AIRequestBuilder {
         messages: [ChatMessage],
         stream: Bool = true,
         isFastTask: Bool = false,
-        omitThinkingConfig: Bool = false
+        omitTuning: Bool = false,
+        reasoningEffort: String? = nil
     ) throws -> URLRequest {
-        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The keyless source never gets credentials, whatever the caller passes.
+        let trimmedKey = provider == .auto ? "" : apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if provider.requiresAPIKey && trimmedKey.isEmpty {
             throw BuilderError.missingAPIKey(provider)
         }
@@ -42,7 +44,7 @@ public enum AIRequestBuilder {
                 messages: messages,
                 stream: stream,
                 isFastTask: isFastTask,
-                omitThinkingConfig: omitThinkingConfig
+                omitTuning: omitTuning
             )
         case .anthropic:
             return try buildAnthropicRequest(
@@ -53,7 +55,7 @@ public enum AIRequestBuilder {
                 messages: messages,
                 stream: stream
             )
-        case .openai, .openrouter, .deepseek, .xai, .groq, .mistral, .ollama, .custom:
+        case .auto, .openai, .openrouter, .deepseek, .xai, .groq, .mistral, .ollama, .custom:
             return try buildOpenAICompatibleRequest(
                 provider: provider,
                 baseURL: normalizedBase,
@@ -62,9 +64,17 @@ public enum AIRequestBuilder {
                 systemPrompt: systemPrompt,
                 messages: messages,
                 stream: stream,
-                isFastTask: isFastTask
+                isFastTask: isFastTask,
+                omitTuning: omitTuning,
+                reasoningEffort: reasoningEffort
             )
         }
+    }
+
+    /// Major version right after `prefix`: ("gpt-6.2-sol", "gpt-") gives 6.
+    private static func leadingVersion(of name: String, after prefix: String) -> Int? {
+        guard name.hasPrefix(prefix) else { return nil }
+        return Int(name.dropFirst(prefix.count).prefix { $0.isASCII && $0.isNumber })
     }
 
     // MARK: - Gemini
@@ -76,7 +86,7 @@ public enum AIRequestBuilder {
         messages: [ChatMessage],
         stream: Bool,
         isFastTask: Bool,
-        omitThinkingConfig: Bool
+        omitTuning: Bool
     ) throws -> URLRequest {
         let cleanModel = model.replacingOccurrences(of: "models/", with: "")
         let endpoint = stream
@@ -91,7 +101,7 @@ public enum AIRequestBuilder {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        request.timeoutInterval = 120
+        request.timeoutInterval = 30
 
         let contents: [[String: Any]] = messages.map { msg in
             var parts: [[String: Any]] = []
@@ -121,16 +131,16 @@ public enum AIRequestBuilder {
                 "parts": [["text": systemPrompt]]
             ]
         }
-        if isFastTask {
+        if isFastTask && !omitTuning {
             var genConfig: [String: Any] = ["temperature": 0.1]
             let lower = cleanModel.lowercased()
-            if !omitThinkingConfig && !lower.hasPrefix("gemma") {
+            if !lower.hasPrefix("gemma") {
                 if lower.hasPrefix("gemini-2.5-flash") {
                     genConfig["thinkingConfig"] = [
                         "thinkingBudget": 0,
                         "includeThoughts": false
                     ]
-                } else if lower.hasPrefix("gemini-3") || lower.hasPrefix("gemini-4") || lower.contains("-latest") || lower.hasPrefix("gemini-omni") {
+                } else if (leadingVersion(of: lower, after: "gemini-") ?? 0) >= 3 || lower.contains("-latest") || lower.hasPrefix("gemini-omni") {
                     genConfig["thinkingConfig"] = [
                         "thinkingLevel": "MINIMAL",
                         "includeThoughts": false
@@ -152,7 +162,9 @@ public enum AIRequestBuilder {
         systemPrompt: String,
         messages: [ChatMessage],
         stream: Bool,
-        isFastTask: Bool
+        isFastTask: Bool,
+        omitTuning: Bool,
+        reasoningEffort: String?
     ) throws -> URLRequest {
         let endpoint = "\(baseURL)/chat/completions"
         guard let url = URL(string: endpoint) else {
@@ -168,7 +180,11 @@ public enum AIRequestBuilder {
         if provider == .openrouter {
             request.setValue("RitalAI-macOS", forHTTPHeaderField: "X-Title")
         }
-        request.timeoutInterval = 120
+        if provider == .auto {
+            // No cookies either: nothing that could identify the user goes to the free source.
+            request.httpShouldHandleCookies = false
+        }
+        request.timeoutInterval = provider.isLocalServer(baseURL: baseURL) ? 120 : 30
 
         var payloadMessages: [[String: Any]] = []
         if !systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -198,9 +214,17 @@ public enum AIRequestBuilder {
             "messages": payloadMessages,
             "stream": stream
         ]
-        if isFastTask {
-            let lower = model.lowercased()
-            if !lower.hasPrefix("o1") && !lower.hasPrefix("o3") && !lower.hasPrefix("o4") {
+        if !omitTuning {
+            // Aggregators prefix the vendor: "openai/gpt-oss-20b".
+            let name = model.lowercased().split(separator: "/").last.map(String.init) ?? ""
+            let isGPT5OrNewer = (leadingVersion(of: name, after: "gpt-") ?? 0) >= 5
+            let isOSeries = (leadingVersion(of: name, after: "o") ?? 0) >= 1
+            if let reasoningEffort {
+                body["reasoning_effort"] = reasoningEffort
+            } else if isFastTask && (isGPT5OrNewer || name.hasPrefix("gpt-oss")) {
+                body["reasoning_effort"] = "low"
+            }
+            if isFastTask && !isGPT5OrNewer && !isOSeries {
                 body["temperature"] = 0.1
             }
         }
@@ -227,7 +251,7 @@ public enum AIRequestBuilder {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-        request.timeoutInterval = 120
+        request.timeoutInterval = 30
 
         let payloadMessages: [[String: Any]] = messages.map { msg in
             let role = msg.role == .assistant ? "assistant" : "user"

@@ -1,6 +1,9 @@
 package com.ritalai.app.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,7 +35,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,32 +43,28 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -76,7 +74,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -84,6 +81,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,6 +96,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -109,20 +108,26 @@ import com.ritalai.app.core.model.AppLanguage
 import com.ritalai.app.core.model.AppearanceMode
 import com.ritalai.app.core.model.BubbleEdge
 import com.ritalai.app.core.model.CustomPrompt
+import com.ritalai.app.core.model.FreeLlmApiPreset
 import com.ritalai.app.core.model.GlassStyle
 import com.ritalai.app.core.model.RGBColor
 import com.ritalai.app.core.model.SavedModelProfile
 import com.ritalai.app.core.model.TranslationEngine
 import com.ritalai.app.core.model.TranslationLanguage
 import com.ritalai.app.core.model.WritingAction
+import com.ritalai.app.core.service.KeyServer
 import com.ritalai.app.data.RitalSettings
+import com.ritalai.app.system.ApkUpdateState
 import com.ritalai.app.system.ApkUpdater
 import com.ritalai.app.system.RitalAccessibilityService
 import com.ritalai.app.system.SystemHelpers
 import com.ritalai.app.ui.MainViewModel
+import com.ritalai.app.ui.TestOrigin
 import com.ritalai.app.ui.WorkbenchUiState
+import com.ritalai.app.ui.components.LanguagePickerDialog
+import com.ritalai.app.ui.components.PopupField
 import com.ritalai.app.ui.components.RitalLogo
-import com.ritalai.app.ui.components.SmartLanguagePickerSheet
+import com.ritalai.app.ui.components.RitalPopupDialog
 import com.ritalai.app.ui.theme.LocalRitalColors
 
 @Composable
@@ -132,10 +137,11 @@ fun SettingsScreen(
     vm: MainViewModel,
     l10n: L10n,
     initialTab: Int = 0,
+    openRequest: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRitalColors.current
-    var tab by remember(initialTab) { mutableStateOf(initialTab) }
+    var tab by remember(initialTab, openRequest) { mutableStateOf(initialTab) }
     val tabs = listOf(
         l10n.settingsProviders,
         l10n.settingsEngines,
@@ -219,18 +225,59 @@ fun SettingsScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainViewModel, l10n: L10n) {
+    val colors = LocalRitalColors.current
+    var showAdvanced by rememberSaveable { mutableStateOf(false) }
+
+    AutomaticProviderCard(settings, ui, vm, l10n)
+    OpenRouterSignInCard(settings, vm, l10n)
+    PasteKeyCard(ui, vm, l10n)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.surfaceElevated)
+            .clickable { showAdvanced = !showAdvanced }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(l10n.advanced, color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Icon(if (showAdvanced) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = colors.textSecondary)
+    }
+    AnimatedVisibility(
+        visible = showAdvanced,
+        enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+        exit = shrinkVertically() + fadeOut(),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            AdvancedProviderSettings(settings, ui, vm, l10n)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiState, vm: MainViewModel, l10n: L10n) {
     val colors = LocalRitalColors.current
     val context = LocalContext.current
     val provider = settings.selectedProvider
 
-    var apiKeyText by remember(provider) { mutableStateOf(vm.getApiKey(provider)) }
+    val storedKeys by vm.providersWithKeys.collectAsState()
+    val hasStoredKey = storedKeys?.contains(provider) == true
+    val test = ui.connectionTest?.takeIf { it.origin == TestOrigin.ADVANCED && it.provider == provider }
+
     var showApiKey by remember(provider) { mutableStateOf(false) }
     var modelInput by remember(provider, settings.activeSavedModelId) { mutableStateOf(settings.modelByProvider[provider.rawValue].orEmpty()) }
     var baseInput by remember(provider, settings.activeSavedModelId) { mutableStateOf(settings.baseUrlFor(provider)) }
-    var showModelSheet by remember { mutableStateOf(false) }
+    val baseURL = baseInput.ifBlank { provider.defaultBaseURL }
+    // Re-read when the key was added or removed by the cards above, and when the address changes: a key
+    // belongs to the server it was saved for.
+    var apiKeyText by remember(provider, hasStoredKey, KeyServer.normalize(baseURL)) {
+        mutableStateOf(vm.getApiKey(provider, baseURL))
+    }
+    var showModelPicker by remember { mutableStateOf(false) }
     var profileName by remember { mutableStateOf("") }
     var saveNicknameDraft by remember { mutableStateOf("") }
     var editingProfile by remember { mutableStateOf<SavedModelProfile?>(null) }
@@ -251,19 +298,22 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
         }
     }
 
-    LaunchedEffect(ui.lastTestedSuccess, ui.lastTestedResolvedModel, ui.lastTestedProvider) {
-        if (ui.lastTestedSuccess && ui.lastTestedResolvedModel.isNotBlank()) {
-            val provName = (ui.lastTestedProvider ?: provider).displayName.substringBefore(" (")
-            saveNicknameDraft = "$provName · ${ui.lastTestedResolvedModel}"
+    // The test switched to the provider's default, so the field must not keep showing the missing model.
+    LaunchedEffect(test?.unavailableModel) {
+        if (test != null && modelInput.trim() == test.unavailableModel) modelInput = ""
+    }
+    LaunchedEffect(test?.isSuccess, test?.model) {
+        if (test?.isSuccess == true) {
+            saveNicknameDraft = "${provider.shortName} · ${test.model}"
         }
     }
 
-    SectionCard(l10n.provider) {
+    SettingsSectionCard(l10n.provider) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            AIProvider.entries.forEach { p ->
+            AIProvider.entries.filter { it != AIProvider.AUTO }.forEach { p ->
                 val selected = p == provider
                 val brand = Color(p.brandHex)
                 Row(
@@ -286,7 +336,7 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
         }
     }
 
-    SectionCard(provider.displayName) {
+    if (provider != AIProvider.AUTO) SettingsSectionCard(provider.displayName) {
         if (provider.apiKeyURL != null) {
             OutlinedButton(
                 onClick = { SystemHelpers.openUrl(context, provider.apiKeyURL) },
@@ -299,31 +349,26 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
             Spacer(Modifier.height(8.dp))
         }
 
-        OutlinedTextField(
-            value = apiKeyText,
-            onValueChange = {
-                apiKeyText = it
-                vm.setApiKey(provider, it)
-                vm.clearModelTestState()
-            },
-            label = { Text(l10n.apiKey) },
-            supportingText = { Text(l10n.encryptedHint, fontSize = 11.sp, color = colors.textSecondary) },
-            visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = {
-                IconButton(onClick = { showApiKey = !showApiKey }) {
-                    Icon(
-                        imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                        contentDescription = null,
-                        tint = colors.textSecondary,
-                    )
-                }
-            },
-            singleLine = true,
-            colors = fieldColors(),
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (provider == AIProvider.CUSTOM) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    vm.clearModelTestState()
+                    baseInput = FreeLlmApiPreset.BASE_URL
+                    modelInput = FreeLlmApiPreset.MODEL
+                    vm.updateSettings { cur ->
+                        cur.copy(
+                            activeSavedModelId = null,
+                            customBaseURL = FreeLlmApiPreset.BASE_URL,
+                            modelByProvider = cur.modelByProvider + (provider.rawValue to FreeLlmApiPreset.MODEL),
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(l10n.freeLlmPreset, fontSize = 12.sp) }
+        }
 
-        if (provider == AIProvider.CUSTOM || provider == AIProvider.OLLAMA) {
+        if (provider.usesCustomBaseURL) {
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = baseInput,
@@ -336,10 +381,36 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
                 },
                 label = { Text(l10n.baseURL) },
                 singleLine = true,
-                colors = fieldColors(),
+                colors = settingsFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+
+        // Below the address, because the key is saved for the address shown.
+        if (provider.usesCustomBaseURL) Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = apiKeyText,
+            onValueChange = {
+                apiKeyText = it
+                vm.setApiKey(provider, it, baseURL)
+                vm.clearModelTestState()
+            },
+            label = { Text(l10n.apiKey) },
+            supportingText = { Text(l10n.encryptedHint, fontSize = 11.sp, color = colors.textSecondary) },
+            visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { showApiKey = !showApiKey }) {
+                    Icon(
+                        imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        contentDescription = if (showApiKey) l10n.hideKey else l10n.showKey,
+                        tint = colors.textSecondary,
+                    )
+                }
+            },
+            singleLine = true,
+            colors = settingsFieldColors(),
+            modifier = Modifier.fillMaxWidth(),
+        )
 
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
@@ -354,10 +425,10 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
             label = { Text(l10n.model) },
             placeholder = { Text(l10n.autoBestFreeHint, fontSize = 12.sp, color = colors.textSecondary) },
             singleLine = true,
-            colors = fieldColors(),
+            colors = settingsFieldColors(),
             trailingIcon = {
-                IconButton(onClick = { showModelSheet = true }) {
-                    Icon(Icons.Outlined.ArrowDownward, null, tint = colors.accent)
+                IconButton(onClick = { showModelPicker = true }) {
+                    Icon(Icons.Outlined.ArrowDownward, l10n.searchModels, tint = colors.accent)
                 }
             },
             modifier = Modifier.fillMaxWidth(),
@@ -413,38 +484,16 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
         }
 
         Spacer(Modifier.height(10.dp))
-        // Test Connection button + status feedback (parity with macOS ProviderSettingsSection)
-        Button(
-            onClick = { vm.testModelConnection(provider, modelInput, apiKeyText, baseInput) },
-            enabled = !ui.isTestingModel && (!provider.requiresAPIKey || apiKeyText.trim().isNotEmpty() || vm.hasApiKey(provider)),
-            colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            if (ui.isTestingModel) {
-                CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = colors.onAccent)
-                Spacer(Modifier.width(8.dp))
-                Text(l10n.testingConnection, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-            } else {
-                Icon(Icons.Outlined.Bolt, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(l10n.testConnection, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        ui.testModelMessage?.let { msg ->
-            Spacer(Modifier.height(6.dp))
-            SelectionContainer {
-                Text(
-                    text = if (ui.testModelIsError) msg else "${l10n.connectionSuccess} ($msg)",
-                    color = if (ui.testModelIsError) colors.danger else colors.success,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-        }
+        ConnectionTestSection(
+            test = test,
+            enabled = !provider.requiresAPIKey || apiKeyText.isNotBlank(),
+            l10n = l10n,
+            onTest = { vm.testModelConnection(TestOrigin.ADVANCED, provider, modelInput, apiKeyText, baseURL) },
+            onCancel = vm::clearModelTestState,
+        )
 
         AnimatedVisibility(
-            visible = ui.lastTestedSuccess && ui.lastTestedProvider == provider,
+            visible = test?.isSuccess == true,
             enter = expandVertically(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium)) + fadeIn(),
             exit = shrinkVertically() + fadeOut(),
         ) {
@@ -463,20 +512,19 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
                     onValueChange = { saveNicknameDraft = it },
                     placeholder = { Text(l10n.profileName, fontSize = 12.sp) },
                     singleLine = true,
-                    colors = fieldColors(),
+                    colors = settingsFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Button(
                     onClick = {
-                        val isAuto = modelInput.trim().isEmpty()
-                        val resolved = ui.lastTestedResolvedModel.ifBlank { settings.activeModelFor(provider) }
-                        val label = saveNicknameDraft.trim().ifEmpty { "${provider.displayName.substringBefore(" (")} · $resolved" }
+                        val resolved = test?.model.orEmpty().ifBlank { settings.activeModelFor(provider) }
+                        val label = saveNicknameDraft.trim().ifEmpty { "${provider.shortName} · $resolved" }
                         val profile = SavedModelProfile(
                             name = label,
                             provider = provider,
                             modelId = resolved,
                             baseURL = if (provider == AIProvider.CUSTOM || provider == AIProvider.OLLAMA) baseInput else null,
-                            isAutoFree = isAuto,
+                            isAutoFree = resolved.endsWith(":free"),
                         )
                         vm.updateSettings { cur -> cur.copy(savedModels = cur.savedModels + profile, activeSavedModelId = profile.id) }
                         vm.clearModelTestState()
@@ -492,26 +540,26 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
         }
     }
 
-    SectionCard(l10n.savedModels) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    SettingsSectionCard(l10n.savedModels) {
+        if (provider != AIProvider.AUTO) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = profileName,
                 onValueChange = { profileName = it },
                 placeholder = { Text(l10n.profileName, fontSize = 12.sp) },
                 singleLine = true,
-                colors = fieldColors(),
+                colors = settingsFieldColors(),
                 modifier = Modifier.weight(1f),
             )
             Button(
                 onClick = {
                     val chosenModel = modelInput.trim().ifBlank { settings.activeModelFor(provider) }
-                    val label = profileName.trim().ifEmpty { "${provider.displayName.substringBefore(" (")} (${chosenModel.take(18)})" }
+                    val label = profileName.trim().ifEmpty { "${provider.shortName} (${chosenModel.take(18)})" }
                     val item = SavedModelProfile(
                         name = label,
                         provider = provider,
                         modelId = chosenModel,
                         baseURL = if (provider == AIProvider.CUSTOM || provider == AIProvider.OLLAMA) baseInput else null,
-                        isAutoFree = modelInput.trim().isEmpty(),
+                        isAutoFree = chosenModel.endsWith(":free"),
                     )
                     vm.updateSettings { cur -> cur.copy(savedModels = cur.savedModels + item, activeSavedModelId = item.id) }
                     profileName = ""
@@ -563,7 +611,6 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
                         editProfModel = profile.modelId
                         editProfBase = profile.baseURL.orEmpty()
                     },
-                    modifier = Modifier.size(30.dp),
                 ) {
                     Icon(Icons.Outlined.Edit, l10n.editModel, tint = colors.accent, modifier = Modifier.size(16.dp))
                 }
@@ -576,7 +623,6 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
                             )
                         }
                     },
-                    modifier = Modifier.size(30.dp),
                 ) {
                     Icon(Icons.Outlined.DeleteOutline, l10n.delete, tint = colors.danger, modifier = Modifier.size(17.dp))
                 }
@@ -584,8 +630,8 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
         }
     }
 
-    if (showModelSheet) {
-        ModelPickerSheet(
+    if (showModelPicker) {
+        ModelPickerDialog(
             provider = provider,
             models = settings.modelsFor(provider),
             selectedModel = modelInput,
@@ -593,7 +639,7 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
             onSelectAuto = {
                 modelInput = ""
                 vm.applyAutoFreeModel(provider)
-                showModelSheet = false
+                showModelPicker = false
             },
             onSelectModel = { id ->
                 modelInput = id
@@ -601,71 +647,61 @@ private fun ProvidersTab(settings: RitalSettings, ui: WorkbenchUiState, vm: Main
                 vm.updateSettings { cur ->
                     cur.copy(activeSavedModelId = null, modelByProvider = cur.modelByProvider + (provider.rawValue to id))
                 }
-                showModelSheet = false
+                showModelPicker = false
             },
-            onDismiss = { showModelSheet = false },
+            onDismiss = { showModelPicker = false },
         )
     }
 
     editingProfile?.let { profile ->
-        AlertDialog(
-            onDismissRequest = { editingProfile = null },
-            containerColor = colors.surface.copy(alpha = 0.98f),
-            title = { Text(l10n.editModel, color = colors.textPrimary, fontSize = 16.sp) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = editProfName,
-                        onValueChange = { editProfName = it },
-                        label = { Text(l10n.profileName) },
-                        singleLine = true,
-                        colors = fieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = editProfModel,
-                        onValueChange = { editProfModel = it },
-                        label = { Text(l10n.model) },
-                        singleLine = true,
-                        colors = fieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (profile.provider == AIProvider.CUSTOM || profile.provider == AIProvider.OLLAMA) {
-                        OutlinedTextField(
-                            value = editProfBase,
-                            onValueChange = { editProfBase = it },
-                            label = { Text(l10n.baseURL) },
-                            singleLine = true,
-                            colors = fieldColors(),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
+        RitalPopupDialog(
+            title = l10n.editModel,
+            l10n = l10n,
+            onDismiss = { editingProfile = null },
+            confirmLabel = l10n.save,
+            onConfirm = {
+                val updated = profile.copy(
+                    name = editProfName.trim().ifEmpty { profile.name },
+                    modelId = editProfModel.trim().ifEmpty { profile.modelId },
+                    baseURL = editProfBase.trim().ifEmpty { profile.baseURL },
+                    isAutoFree = if (editProfModel.trim().isNotEmpty() && editProfModel.trim() != profile.modelId) false else profile.isAutoFree,
+                )
+                vm.updateSavedProfile(updated)
+                editingProfile = null
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val updated = profile.copy(
-                            name = editProfName.trim().ifEmpty { profile.name },
-                            modelId = editProfModel.trim().ifEmpty { profile.modelId },
-                            baseURL = editProfBase.trim().ifEmpty { profile.baseURL },
-                            isAutoFree = if (editProfModel.trim().isNotEmpty() && editProfModel.trim() != profile.modelId) false else profile.isAutoFree,
-                        )
-                        vm.updateSavedProfile(updated)
-                        editingProfile = null
-                    },
-                ) { Text(l10n.save, color = colors.accent) }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingProfile = null }) { Text(l10n.cancel, color = colors.textSecondary) }
-            },
-        )
+        ) {
+            OutlinedTextField(
+                value = editProfName,
+                onValueChange = { editProfName = it },
+                label = { Text(l10n.profileName) },
+                singleLine = true,
+                colors = settingsFieldColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = editProfModel,
+                onValueChange = { editProfModel = it },
+                label = { Text(l10n.model) },
+                singleLine = true,
+                colors = settingsFieldColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (profile.provider == AIProvider.CUSTOM || profile.provider == AIProvider.OLLAMA) {
+                OutlinedTextField(
+                    value = editProfBase,
+                    onValueChange = { editProfBase = it },
+                    label = { Text(l10n.baseURL) },
+                    singleLine = true,
+                    colors = settingsFieldColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ModelPickerSheet(
+private fun ModelPickerDialog(
     provider: AIProvider,
     models: List<com.ritalai.app.core.model.ModelInfo>,
     selectedModel: String,
@@ -675,7 +711,6 @@ private fun ModelPickerSheet(
     onDismiss: () -> Unit,
 ) {
     val colors = LocalRitalColors.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
     val filtered = remember(models, query) {
         val q = query.trim().lowercase()
@@ -683,100 +718,79 @@ private fun ModelPickerSheet(
         else models.filter { it.id.lowercase().contains(q) || it.displayName.lowercase().contains(q) }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colors.surface.copy(alpha = 0.98f),
-    ) {
-        Column(
+    RitalPopupDialog(title = "${provider.displayName} • ${l10n.model}", l10n = l10n, onDismiss = onDismiss) {
+        PopupField(
+            value = query,
+            onValueChange = { query = it },
+            hint = l10n.searchModels,
+            l10n = l10n,
+            leadingIcon = Icons.Outlined.Search,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .imePadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.accent.copy(alpha = 0.14f))
+                .border(0.8.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                .clickable(onClick = onSelectAuto)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "${provider.displayName} • ${l10n.model}",
-                color = colors.textPrimary,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text(l10n.searchModels, fontSize = 13.sp, color = colors.textSecondary) },
-                leadingIcon = { Icon(Icons.Outlined.Search, null, tint = colors.textSecondary) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = fieldColors(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colors.accent.copy(alpha = 0.14f))
-                    .border(0.8.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                    .clickable(onClick = onSelectAuto)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Outlined.AutoAwesome, null, tint = colors.accent, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(l10n.autoFreeModel, color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                if (selectedModel.isBlank()) {
-                    Icon(Icons.Outlined.Check, null, tint = colors.accent, modifier = Modifier.size(18.dp))
-                }
+            Icon(Icons.Outlined.AutoAwesome, null, tint = colors.accent, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(l10n.autoFreeModel, color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (selectedModel.isBlank()) {
+                Icon(Icons.Outlined.Check, null, tint = colors.accent, modifier = Modifier.size(18.dp))
             }
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 380.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                items(filtered, key = { it.id }) { m ->
-                    val isSelected = m.id == selectedModel
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(if (isSelected) colors.accent.copy(alpha = 0.14f) else colors.surfaceElevated)
-                            .border(0.7.dp, if (isSelected) colors.accent.copy(alpha = 0.6f) else colors.cardBorder, RoundedCornerShape(11.dp))
-                            .clickable { onSelectModel(m.id) }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = m.id,
-                                color = colors.textPrimary,
-                                fontSize = 12.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (m.displayName != m.id) {
-                                Text(m.displayName, color = colors.textSecondary, fontSize = 10.5.sp, maxLines = 1)
-                            }
+        }
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 380.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            items(filtered, key = { it.id }) { m ->
+                val isSelected = m.id == selectedModel
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (isSelected) colors.accent.copy(alpha = 0.14f) else colors.surfaceElevated)
+                        .border(0.7.dp, if (isSelected) colors.accent.copy(alpha = 0.6f) else colors.cardBorder, RoundedCornerShape(11.dp))
+                        .clickable { onSelectModel(m.id) }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = m.id,
+                            color = colors.textPrimary,
+                            fontSize = 12.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (m.displayName != m.id) {
+                            Text(m.displayName, color = colors.textSecondary, fontSize = 10.5.sp, maxLines = 1)
                         }
-                        if (m.id.lowercase().endsWith(":free")) {
-                            Text(
-                                text = l10n.freeBadge,
-                                color = colors.success,
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .padding(end = 6.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(colors.success.copy(alpha = 0.16f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
-                        if (isSelected) {
-                            Icon(Icons.Outlined.Check, null, tint = colors.accent, modifier = Modifier.size(17.dp))
-                        }
+                    }
+                    if (m.id.lowercase().endsWith(":free")) {
+                        Text(
+                            text = l10n.freeBadge,
+                            color = colors.success,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.success.copy(alpha = 0.16f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                    if (isSelected) {
+                        Icon(Icons.Outlined.Check, null, tint = colors.accent, modifier = Modifier.size(17.dp))
                     }
                 }
             }
@@ -790,7 +804,7 @@ private fun EnginesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainVi
     val colors = LocalRitalColors.current
     var libreUrl by remember(settings.libreTranslateURL) { mutableStateOf(settings.libreTranslateURL) }
 
-    SectionCard(l10n.defaultEngine) {
+    SettingsSectionCard(l10n.defaultEngine) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             TranslationEngine.entries.forEach { eng ->
                 val active = settings.translationEngine == eng
@@ -809,7 +823,7 @@ private fun EnginesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainVi
         }
     }
 
-    SectionCard(l10n.offlineModels) {
+    SettingsSectionCard(l10n.offlineModels) {
         Text(l10n.onDeviceNote, color = colors.textSecondary, fontSize = 11.5.sp)
         Spacer(Modifier.height(8.dp))
         val offlineLangs = listOf(
@@ -843,8 +857,8 @@ private fun EnginesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainVi
                 if (downloaded) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(l10n.downloaded, color = colors.success, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                        IconButton(onClick = { vm.deleteMlKitModel(lang) }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Outlined.DeleteOutline, null, tint = colors.danger, modifier = Modifier.size(16.dp))
+                        IconButton(onClick = { vm.deleteMlKitModel(lang) }) {
+                            Icon(Icons.Outlined.DeleteOutline, l10n.delete, tint = colors.danger, modifier = Modifier.size(16.dp))
                         }
                     }
                 } else {
@@ -863,7 +877,7 @@ private fun EnginesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainVi
         }
     }
 
-    SectionCard(l10n.enabledEngines) {
+    SettingsSectionCard(l10n.enabledEngines) {
         TranslationEngine.entries.forEach { eng ->
             val enabled = eng in settings.enabledTranslationEngines
             Row(
@@ -887,7 +901,7 @@ private fun EnginesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainVi
         }
     }
 
-    SectionCard(l10n.libreURL) {
+    SettingsSectionCard(l10n.libreURL) {
         OutlinedTextField(
             value = libreUrl,
             onValueChange = {
@@ -895,12 +909,12 @@ private fun EnginesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainVi
                 vm.updateSettings { cur -> cur.copy(libreTranslateURL = it) }
             },
             singleLine = true,
-            colors = fieldColors(),
+            colors = settingsFieldColors(),
             modifier = Modifier.fillMaxWidth(),
         )
     }
 
-    SectionCard(l10n.defaultTargetLang) {
+    SettingsSectionCard(l10n.defaultTargetLang) {
         var showAllLangs by remember { mutableStateOf(false) }
         val previewLangs = remember(settings.pinnedTranslationLanguages, settings.defaultTranslateTarget) {
             (listOf(TranslationLanguage.AUTO, settings.defaultTranslateTarget) + settings.pinnedTranslationLanguages)
@@ -934,7 +948,7 @@ private fun EnginesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainVi
             )
         }
         if (showAllLangs) {
-            SmartLanguagePickerSheet(
+            LanguagePickerDialog(
                 selected = settings.defaultTranslateTarget,
                 pinned = settings.pinnedTranslationLanguages,
                 uiLanguage = settings.uiLanguage,
@@ -1007,7 +1021,7 @@ private fun ServicesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainV
         }
     }
 
-    SectionCard(l10n.customizeServices) {
+    SettingsSectionCard(l10n.customizeServices) {
         order.forEachIndexed { idx, action ->
             val enabled = action !in settings.disabledServices
             Row(
@@ -1033,8 +1047,7 @@ private fun ServicesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainV
                         editTitle = settings.customServiceTitles[action.rawValue].orEmpty()
                         editPrompt = settings.customServicePrompts[action.rawValue].orEmpty()
                     },
-                    modifier = Modifier.size(30.dp),
-                ) { Icon(Icons.Outlined.Edit, null, tint = colors.accent, modifier = Modifier.size(16.dp)) }
+                ) { Icon(Icons.Outlined.Edit, l10n.edit, tint = colors.accent, modifier = Modifier.size(16.dp)) }
                 IconButton(
                     enabled = idx > 0,
                     onClick = {
@@ -1042,8 +1055,7 @@ private fun ServicesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainV
                         val tmp = m[idx - 1]; m[idx - 1] = m[idx]; m[idx] = tmp
                         vm.updateSettings { it.copy(serviceOrder = m) }
                     },
-                    modifier = Modifier.size(30.dp),
-                ) { Icon(Icons.Outlined.ArrowUpward, null, tint = if (idx > 0) colors.textPrimary else colors.textSecondary.copy(0.3f), modifier = Modifier.size(16.dp)) }
+                ) { Icon(Icons.Outlined.ArrowUpward, l10n.moveUp, tint = if (idx > 0) colors.textPrimary else colors.textSecondary.copy(0.3f), modifier = Modifier.size(16.dp)) }
                 IconButton(
                     enabled = idx < order.lastIndex,
                     onClick = {
@@ -1051,8 +1063,7 @@ private fun ServicesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainV
                         val tmp = m[idx + 1]; m[idx + 1] = m[idx]; m[idx] = tmp
                         vm.updateSettings { it.copy(serviceOrder = m) }
                     },
-                    modifier = Modifier.size(30.dp),
-                ) { Icon(Icons.Outlined.ArrowDownward, null, tint = if (idx < order.lastIndex) colors.textPrimary else colors.textSecondary.copy(0.3f), modifier = Modifier.size(16.dp)) }
+                ) { Icon(Icons.Outlined.ArrowDownward, l10n.moveDown, tint = if (idx < order.lastIndex) colors.textPrimary else colors.textSecondary.copy(0.3f), modifier = Modifier.size(16.dp)) }
                 Switch(
                     checked = enabled,
                     onCheckedChange = { checked ->
@@ -1079,9 +1090,16 @@ private fun ServicesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainV
             },
             modifier = Modifier.fillMaxWidth(),
         ) { Text(l10n.reset) }
+        Spacer(Modifier.height(6.dp))
+        Text(l10n.useCountsHint, color = colors.textSecondary, fontSize = 11.5.sp)
+        OutlinedButton(
+            onClick = { vm.updateSettings { it.copy(actionUseCounts = emptyMap()) } },
+            enabled = settings.actionUseCounts.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(l10n.clearUseCounts) }
     }
 
-    SectionCard(l10n.glossariesTitle) {
+    SettingsSectionCard(l10n.glossariesTitle) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 onClick = { importGlossaryLauncher.launch(arrayOf("*/*")) },
@@ -1111,7 +1129,7 @@ private fun ServicesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainV
                 onValueChange = { newTerm = it },
                 placeholder = { Text(l10n.termLabel, fontSize = 11.5.sp) },
                 singleLine = true,
-                colors = fieldColors(),
+                colors = settingsFieldColors(),
                 modifier = Modifier.weight(0.9f),
             )
             OutlinedTextField(
@@ -1119,7 +1137,7 @@ private fun ServicesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainV
                 onValueChange = { newDef = it },
                 placeholder = { Text(l10n.definitionLabel, fontSize = 11.5.sp) },
                 singleLine = true,
-                colors = fieldColors(),
+                colors = settingsFieldColors(),
                 modifier = Modifier.weight(1.3f),
             )
             Button(
@@ -1138,8 +1156,8 @@ private fun ServicesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainV
                     Text(entry.term, color = colors.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     Text(entry.definition, color = colors.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                IconButton(onClick = { vm.deleteGlossaryEntry(entry.id) }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Outlined.DeleteOutline, null, tint = colors.danger, modifier = Modifier.size(16.dp))
+                IconButton(onClick = { vm.deleteGlossaryEntry(entry.id) }) {
+                    Icon(Icons.Outlined.DeleteOutline, l10n.delete, tint = colors.danger, modifier = Modifier.size(16.dp))
                 }
             }
         }
@@ -1153,7 +1171,7 @@ private fun ServicesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainV
         }
     }
 
-    SectionCard(l10n.extensionsTitle) {
+    SettingsSectionCard(l10n.extensionsTitle) {
         OutlinedButton(
             onClick = { importExtensionLauncher.launch(arrayOf("*/*")) },
             modifier = Modifier.fillMaxWidth(),
@@ -1168,7 +1186,7 @@ private fun ServicesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainV
             onValueChange = { newExtName = it },
             label = { Text(l10n.extName) },
             singleLine = true,
-            colors = fieldColors(),
+            colors = settingsFieldColors(),
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(6.dp))
@@ -1177,7 +1195,7 @@ private fun ServicesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainV
             onValueChange = { newExtUrl = it },
             label = { Text(l10n.extEndpoint) },
             singleLine = true,
-            colors = fieldColors(),
+            colors = settingsFieldColors(),
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(6.dp))
@@ -1204,20 +1222,20 @@ private fun ServicesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainV
                     onCheckedChange = { vm.toggleExtension(ext.id, it) },
                     colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
                 )
-                IconButton(onClick = { vm.deleteExtension(ext.id) }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Outlined.DeleteOutline, null, tint = colors.danger, modifier = Modifier.size(16.dp))
+                IconButton(onClick = { vm.deleteExtension(ext.id) }) {
+                    Icon(Icons.Outlined.DeleteOutline, l10n.delete, tint = colors.danger, modifier = Modifier.size(16.dp))
                 }
             }
         }
     }
 
-    SectionCard(l10n.customPrompts) {
+    SettingsSectionCard(l10n.customPrompts) {
         OutlinedTextField(
             value = newTitle,
             onValueChange = { newTitle = it },
             label = { Text(l10n.promptTitle) },
             singleLine = true,
-            colors = fieldColors(),
+            colors = settingsFieldColors(),
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(6.dp))
@@ -1226,7 +1244,7 @@ private fun ServicesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainV
             onValueChange = { newInstruction = it },
             label = { Text(l10n.promptInstruction) },
             minLines = 2,
-            colors = fieldColors(),
+            colors = settingsFieldColors(),
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(8.dp))
@@ -1252,55 +1270,46 @@ private fun ServicesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainV
                     Text(cp.instruction, color = colors.textSecondary, fontSize = 11.sp, maxLines = 2)
                 }
                 IconButton(onClick = { vm.updateSettings { cur -> cur.copy(customPrompts = cur.customPrompts.filterNot { it.id == cp.id }) } }) {
-                    Icon(Icons.Outlined.DeleteOutline, null, tint = colors.danger, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.DeleteOutline, l10n.delete, tint = colors.danger, modifier = Modifier.size(18.dp))
                 }
             }
         }
     }
 
     editingAction?.let { action ->
-        AlertDialog(
-            onDismissRequest = { editingAction = null },
-            containerColor = colors.surface.copy(alpha = 0.98f),
-            title = { Text("${l10n.editService}: ${l10n.actionTitle(action)}", color = colors.textPrimary, fontSize = 16.sp) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = editTitle,
-                        onValueChange = { editTitle = it },
-                        label = { Text(l10n.serviceTitle) },
-                        singleLine = true,
-                        colors = fieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = editPrompt,
-                        onValueChange = { editPrompt = it },
-                        label = { Text(l10n.servicePrompt) },
-                        minLines = 3,
-                        colors = fieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+        RitalPopupDialog(
+            title = "${l10n.editService}: ${l10n.actionTitle(action)}",
+            l10n = l10n,
+            onDismiss = { editingAction = null },
+            confirmLabel = l10n.save,
+            onConfirm = {
+                vm.updateSettings { cur ->
+                    val nextTitles = cur.customServiceTitles.toMutableMap()
+                    if (editTitle.isBlank()) nextTitles.remove(action.rawValue) else nextTitles[action.rawValue] = editTitle.trim()
+                    val nextPrompts = cur.customServicePrompts.toMutableMap()
+                    if (editPrompt.isBlank()) nextPrompts.remove(action.rawValue) else nextPrompts[action.rawValue] = editPrompt.trim()
+                    cur.copy(customServiceTitles = nextTitles, customServicePrompts = nextPrompts)
                 }
+                editingAction = null
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        vm.updateSettings { cur ->
-                            val nextTitles = cur.customServiceTitles.toMutableMap()
-                            if (editTitle.isBlank()) nextTitles.remove(action.rawValue) else nextTitles[action.rawValue] = editTitle.trim()
-                            val nextPrompts = cur.customServicePrompts.toMutableMap()
-                            if (editPrompt.isBlank()) nextPrompts.remove(action.rawValue) else nextPrompts[action.rawValue] = editPrompt.trim()
-                            cur.copy(customServiceTitles = nextTitles, customServicePrompts = nextPrompts)
-                        }
-                        editingAction = null
-                    },
-                ) { Text(l10n.save, color = colors.accent) }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingAction = null }) { Text(l10n.cancel, color = colors.textSecondary) }
-            },
-        )
+        ) {
+            OutlinedTextField(
+                value = editTitle,
+                onValueChange = { editTitle = it },
+                label = { Text(l10n.serviceTitle) },
+                singleLine = true,
+                colors = settingsFieldColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = editPrompt,
+                onValueChange = { editPrompt = it },
+                label = { Text(l10n.servicePrompt) },
+                minLines = 3,
+                colors = settingsFieldColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 
@@ -1309,7 +1318,7 @@ private fun ServicesTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainV
 private fun AppearanceTab(settings: RitalSettings, vm: MainViewModel, l10n: L10n) {
     val colors = LocalRitalColors.current
 
-    SectionCard(l10n.uiLanguage) {
+    SettingsSectionCard(l10n.uiLanguage) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AppLanguage.entries.forEach { lang ->
                 val active = settings.uiLanguage == lang
@@ -1329,7 +1338,7 @@ private fun AppearanceTab(settings: RitalSettings, vm: MainViewModel, l10n: L10n
         }
     }
 
-    SectionCard(l10n.appearanceMode) {
+    SettingsSectionCard(l10n.appearanceMode) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AppearanceMode.entries.forEach { mode ->
                 val active = settings.appearanceMode == mode
@@ -1350,7 +1359,7 @@ private fun AppearanceTab(settings: RitalSettings, vm: MainViewModel, l10n: L10n
         }
     }
 
-    SectionCard(l10n.accentTheme) {
+    SettingsSectionCard(l10n.accentTheme) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AccentTheme.entries.forEach { theme ->
                 val active = settings.accentTheme == theme
@@ -1404,7 +1413,7 @@ private fun AppearanceTab(settings: RitalSettings, vm: MainViewModel, l10n: L10n
         }
     }
 
-    SectionCard(l10n.glassStyle) {
+    SettingsSectionCard(l10n.glassStyle) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             GlassStyle.entries.forEach { g ->
                 val active = settings.glassStyle == g
@@ -1422,7 +1431,7 @@ private fun AppearanceTab(settings: RitalSettings, vm: MainViewModel, l10n: L10n
         }
     }
 
-    SectionCard(l10n.livePreview) {
+    SettingsSectionCard(l10n.livePreview) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             RitalLogo(size = 42.dp, accentColor = colors.accent)
             Column {
@@ -1441,6 +1450,10 @@ private fun SystemTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainVie
     var hasOverlay by remember { mutableStateOf(SystemHelpers.canDrawOverlays(context)) }
     var a11yEnabled by remember { mutableStateOf(RitalAccessibilityService.isEnabled(context)) }
     var updateNote by remember { mutableStateOf<String?>(null) }
+    val apkState by ApkUpdater.state.collectAsState()
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* optional: the install button below works without it */ }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -1453,7 +1466,7 @@ private fun SystemTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainVie
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    SectionCard(l10n.bubbleTitle) {
+    SettingsSectionCard(l10n.bubbleTitle) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1553,11 +1566,26 @@ private fun SystemTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainVie
                 colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
             )
         }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(l10n.translateAfterDrop, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(l10n.translateAfterDropHint, color = colors.textSecondary, fontSize = 11.sp)
+            }
+            Switch(
+                checked = settings.translateAfterDrop,
+                onCheckedChange = { checked -> vm.updateSettings { it.copy(translateAfterDrop = checked) } },
+                colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
+            )
+        }
         Spacer(Modifier.height(4.dp))
         Text(l10n.bubblePhase2Note, color = colors.textSecondary, fontSize = 11.sp)
     }
 
-    SectionCard(l10n.accessibilityTitle) {
+    SettingsSectionCard(l10n.accessibilityTitle) {
         Text(l10n.accessibilityHint, color = colors.textSecondary, fontSize = 12.sp)
         Spacer(Modifier.height(8.dp))
         Row(
@@ -1577,13 +1605,13 @@ private fun SystemTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainVie
         }
     }
 
-    SectionCard(l10n.systemIntegration) {
+    SettingsSectionCard(l10n.systemIntegration) {
         Text(l10n.processTextInfo, color = colors.textPrimary, fontSize = 13.sp)
         Spacer(Modifier.height(6.dp))
         Text(l10n.quickTileInfo, color = colors.textSecondary, fontSize = 12.5.sp)
     }
 
-    SectionCard(l10n.updatesTitle) {
+    SettingsSectionCard(l10n.updatesTitle) {
         Text("${l10n.versionLabel}: v${BuildConfig.VERSION_NAME}", color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(6.dp))
         Row(
@@ -1607,19 +1635,45 @@ private fun SystemTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainVie
         ) {
             Text(if (ui.isCheckingUpdate) l10n.checking else l10n.checkNow)
         }
+        when (apkState) {
+            ApkUpdateState.Idle -> Unit
+            ApkUpdateState.Downloading -> UpdateStatusText(l10n.downloading, colors.accent)
+            ApkUpdateState.Failed -> UpdateStatusText(l10n.updateDownloadFailed, colors.danger)
+            ApkUpdateState.Rejected -> UpdateStatusText(l10n.updateRejected, colors.danger)
+            ApkUpdateState.Ready -> {
+                UpdateStatusText(l10n.updateReady, colors.success)
+                Button(
+                    onClick = {
+                        if (!ApkUpdater.canInstallPackages(context)) {
+                            ApkUpdater.openInstallPermissionSettings(context)
+                        } else {
+                            ApkUpdater.install(context)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.success, contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                ) { Text(l10n.installNow) }
+            }
+        }
         ui.latestRelease?.let { rel ->
             Spacer(Modifier.height(8.dp))
             Text("${l10n.updateAvailable}: ${rel.tagName}", color = colors.success, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             val apkUrl = rel.apkDownloadUrl
-            if (apkUrl != null) {
+            if (apkUrl != null && apkState != ApkUpdateState.Ready && apkState != ApkUpdateState.Downloading) {
                 Button(
                     onClick = {
                         if (!ApkUpdater.canInstallPackages(context)) {
                             updateNote = l10n.installPermissionNote
                             ApkUpdater.openInstallPermissionSettings(context)
                         } else {
-                            ApkUpdater.downloadAndInstall(context, apkUrl, rel.tagName, rel.apkSha256)
-                            updateNote = l10n.downloadStarted
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                                PackageManager.PERMISSION_GRANTED
+                            ) {
+                                runCatching { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                            }
+                            val started = ApkUpdater.downloadAndInstall(context, apkUrl, rel.tagName, rel.apkSha256) >= 0L
+                            updateNote = if (started) null else l10n.updateDownloadFailed
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = colors.success, contentColor = Color.White),
@@ -1643,6 +1697,11 @@ private fun SystemTab(settings: RitalSettings, ui: WorkbenchUiState, vm: MainVie
     }
 }
 
+@Composable
+private fun UpdateStatusText(text: String, color: Color) {
+    Text(text, color = color, fontSize = 12.5.sp, modifier = Modifier.padding(top = 8.dp))
+}
+
 private fun queryFileName(context: android.content.Context, uri: Uri): String? {
     return context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
         if (c.moveToFirst()) c.getString(0) else null
@@ -1650,7 +1709,7 @@ private fun queryFileName(context: android.content.Context, uri: Uri): String? {
 }
 
 @Composable
-private fun SectionCard(title: String, content: @Composable () -> Unit) {
+internal fun SettingsSectionCard(title: String, content: @Composable () -> Unit) {
     val colors = LocalRitalColors.current
     Column(
         modifier = Modifier
@@ -1667,7 +1726,7 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun fieldColors() = OutlinedTextFieldDefaults.colors(
+internal fun settingsFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = LocalRitalColors.current.accent,
     unfocusedBorderColor = LocalRitalColors.current.cardBorder,
     focusedTextColor = LocalRitalColors.current.textPrimary,

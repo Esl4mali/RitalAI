@@ -2,11 +2,23 @@ name: CI
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "feat/**"]
   pull_request:
     branches: ["main"]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
+  catalog:
+    name: Validate model catalogue
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/check_models.mjs --offline
+
   macos:
     name: Build macOS (Swift)
     runs-on: macos-15-intel
@@ -34,6 +46,7 @@ jobs:
         working-directory: windows
         run: |
           npm ci
+          npm test
           npm run build
       - name: Run Rust unit tests & cargo check
         working-directory: windows/src-tauri
@@ -57,10 +70,17 @@ jobs:
       - name: Run Android unit tests & build Release APKs
         working-directory: android
         run: |
-          gradle testDebugUnitTest assembleRelease --no-daemon
+          gradle testDebugUnitTest assembleRelease assembleDebug --no-daemon
           ls -lh app/build/outputs/apk/release/*.apk
       - name: Upload Release APKs artifact
         uses: actions/upload-artifact@v4
         with:
           name: RitalAI-Android-Release-APK
           path: android/app/build/outputs/apk/release/*.apk
+      # Separate app id (.debug), so it installs next to the released app for hands-on testing.
+      - name: Upload side-by-side test APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: RitalAI-Android-Test-APK
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 7

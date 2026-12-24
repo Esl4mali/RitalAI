@@ -49,6 +49,12 @@ public final class SettingsStore: ObservableObject {
         static let customServicePrompts = "aura.customServicePrompts"
         static let autoCheckUpdates = "aura.autoCheckUpdates"
         static let launchAtLogin = "aura.launchAtLogin"
+        static let freeSourceConsent = "aura.freeSourceConsent"
+        static let autoProviderMigrated = "aura.autoProviderMigrated"
+        static let keyBaseURLByProvider = "aura.keyBaseURLByProvider"
+        static let actionUseCounts = "aura.actionUseCounts"
+        static let recentTranslationLanguages = "aura.recentTranslationLanguages"
+        static let translateOnDrop = "aura.translateOnDrop"
     }
 
     private let defaults: UserDefaults
@@ -226,6 +232,29 @@ public final class SettingsStore: ObservableObject {
         didSet { defaults.set(launchAtLogin, forKey: Keys.launchAtLogin) }
     }
 
+    /// The user agreed to send text to the keyless source. Nothing reaches it while this is false.
+    @Published public var freeSourceConsent: Bool {
+        didSet { defaults.set(freeSourceConsent, forKey: Keys.freeSourceConsent) }
+    }
+
+    @Published public var actionUseCounts: [String: Int] {
+        didSet { defaults.set(actionUseCounts, forKey: Keys.actionUseCounts) }
+    }
+
+    @Published public var recentTranslationLanguages: [TranslationLanguage] {
+        didSet { Self.saveCodable(recentTranslationLanguages, key: Keys.recentTranslationLanguages, defaults: defaults) }
+    }
+
+    /// Off by default: dropping the bubble only opens the popup without sending text.
+    @Published public var translateOnDrop: Bool {
+        didSet { defaults.set(translateOnDrop, forKey: Keys.translateOnDrop) }
+    }
+
+    /// The server each Custom/Ollama key was saved for. The key is never sent anywhere else.
+    private var keyBaseURLByProvider: [String: String] {
+        didSet { defaults.set(keyBaseURLByProvider, forKey: Keys.keyBaseURLByProvider) }
+    }
+
     /// Cached in-memory copy of keys so SwiftUI views update cleanly when saved.
     @Published public private(set) var keyVersion: Int = 0
 
@@ -236,8 +265,24 @@ public final class SettingsStore: ObservableObject {
         self.defaults = defaults
         Self.migrateLegacyDefaultsIfNeeded(into: defaults)
 
-        let providerRaw = defaults.string(forKey: Keys.selectedProvider) ?? AIProvider.gemini.rawValue
-        self.selectedProvider = AIProvider(rawValue: providerRaw) ?? .gemini
+        let savedProfiles = Self.loadCodable([SavedModelProfile].self, key: Keys.savedModels, defaults: defaults) ?? []
+        let activeProfile = defaults.string(forKey: Keys.activeSavedModelID)
+            .flatMap(UUID.init(uuidString:))
+            .flatMap { id in savedProfiles.first { $0.id == id } }
+        let storedProvider = defaults.string(forKey: Keys.selectedProvider).flatMap(AIProvider.init(rawValue:))
+        let initialProvider = Self.initialProvider(
+            stored: storedProvider,
+            alreadyMigrated: defaults.bool(forKey: Keys.autoProviderMigrated)
+        ) { provider in
+            if let activeProfile, activeProfile.provider == provider,
+               !KeychainStore.isProfileKeyMissing(id: activeProfile.id) {
+                return false
+            }
+            return KeychainStore.isKeyMissing(for: provider)
+        }
+        self.selectedProvider = initialProvider
+        defaults.set(initialProvider.rawValue, forKey: Keys.selectedProvider)
+        defaults.set(true, forKey: Keys.autoProviderMigrated)
 
         self.modelByProvider = defaults.dictionary(forKey: Keys.modelByProvider) as? [String: String] ?? [:]
         self.customBaseURL = defaults.string(forKey: Keys.customBaseURL) ?? AIProvider.custom.defaultBaseURL
@@ -308,7 +353,7 @@ public final class SettingsStore: ObservableObject {
         let rawScale = defaults.object(forKey: Keys.radialPopupScale) as? Double ?? 1.0
         self.radialPopupScale = min(max(rawScale, 0.75), 1.35)
 
-        self.savedModels = Self.loadCodable([SavedModelProfile].self, key: Keys.savedModels, defaults: defaults) ?? []
+        self.savedModels = savedProfiles
         if let activeIDStr = defaults.string(forKey: Keys.activeSavedModelID) {
             self.activeSavedModelID = UUID(uuidString: activeIDStr)
         } else {
@@ -332,6 +377,83 @@ public final class SettingsStore: ObservableObject {
         self.customServicePrompts = defaults.dictionary(forKey: Keys.customServicePrompts) as? [String: String] ?? [:]
         self.autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         self.launchAtLogin = defaults.object(forKey: Keys.launchAtLogin) as? Bool ?? false
+        self.freeSourceConsent = defaults.bool(forKey: Keys.freeSourceConsent)
+        self.actionUseCounts = defaults.dictionary(forKey: Keys.actionUseCounts) as? [String: Int] ?? [:]
+        self.recentTranslationLanguages = Self.loadCodable([TranslationLanguage].self, key: Keys.recentTranslationLanguages, defaults: defaults) ?? []
+        self.translateOnDrop = defaults.bool(forKey: Keys.translateOnDrop)
+        self.keyBaseURLByProvider = defaults.dictionary(forKey: Keys.keyBaseURLByProvider) as? [String: String] ?? [:]
+
+        // Keys from older versions belong to the server that was configured with them.
+        for provider in AIProvider.allCases where provider.hasUserServer
+            && keyBaseURLByProvider[provider.rawValue] == nil
+            && !KeychainStore.isKeyMissing(for: provider) {
+            keyBaseURLByProvider[provider.rawValue] = Self.normalizedServer(baseURL(for: provider))
+        }
+        // Observers do not run inside init.
+        defaults.set(keyBaseURLByProvider, forKey: Keys.keyBaseURLByProvider)
+    }
+
+    /// Two spellings of the same server compare equal; a different scheme, host, port or path does not.
+    nonisolated static func normalizedServer(_ url: String) -> String {
+        var clean = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        while clean.hasSuffix("/") { clean.removeLast() }
+        guard var parts = URLComponents(string: clean) else { return clean }
+        parts.scheme = parts.scheme?.lowercased()
+        parts.host = parts.host?.lowercased()
+        return parts.string ?? clean
+    }
+
+    private func isKeyForCurrentServer(_ provider: AIProvider) -> Bool {
+        guard provider.hasUserServer else { return true }
+        return keyBaseURLByProvider[provider.rawValue] == Self.normalizedServer(baseURL(for: provider))
+    }
+
+    private func isProfileForCurrentServer(_ profile: SavedModelProfile) -> Bool {
+        guard profile.provider.hasUserServer, let url = profile.baseURL, !url.isEmpty else { return true }
+        return Self.normalizedServer(url) == Self.normalizedServer(baseURL(for: profile.provider))
+    }
+
+    private func bindKey(for provider: AIProvider, to url: String?) {
+        guard provider.hasUserServer else { return }
+        let clean = url?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        keyBaseURLByProvider[provider.rawValue] = Self.normalizedServer(clean.isEmpty ? baseURL(for: provider) : clean)
+    }
+
+    /// Selects `replacement` everywhere the unavailable model is still picked for `provider`.
+    public func replaceUnavailableModel(_ unavailable: String, with replacement: String, for provider: AIProvider) {
+        if modelByProvider[provider.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) == unavailable {
+            modelByProvider[provider.rawValue] = replacement
+        }
+        if fastTranslationModelByProvider[provider.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) == unavailable {
+            fastTranslationModelByProvider[provider.rawValue] = replacement
+        }
+        if let idx = savedModels.firstIndex(where: { $0.id == activeSavedModelID && $0.provider == provider && $0.modelID == unavailable }) {
+            savedModels[idx].modelID = replacement
+        }
+    }
+
+    /// New installs start on `.auto`. Existing users keep their provider, except one that needs a key and has none.
+    nonisolated static func initialProvider(
+        stored: AIProvider?,
+        alreadyMigrated: Bool,
+        isKeyMissing: (AIProvider) -> Bool
+    ) -> AIProvider {
+        // Versions before `.auto` only stored the provider after a change; their implicit choice was Gemini.
+        let current = stored ?? .gemini
+        if stored != nil && alreadyMigrated { return current }
+        return current.requiresAPIKey && isKeyMissing(current) ? .auto : current
+    }
+
+    public func recordActionUse(_ id: String) {
+        actionUseCounts = ActionUsage.record(actionUseCounts, id: id)
+    }
+
+    public func clearActionUseCounts() {
+        actionUseCounts = [:]
+    }
+
+    public func recordRecentLanguage(_ language: TranslationLanguage) {
+        recentTranslationLanguages = SmartLanguageOrder.recordRecent(recentTranslationLanguages, used: language)
     }
 
     // MARK: - Pinned Languages
@@ -522,12 +644,17 @@ public final class SettingsStore: ObservableObject {
     }
 
     public var activeModel: String {
-        let m = modelByProvider[selectedProvider.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !m.isEmpty { return m }
-        return ModelCatalogService.selectBestFreeModel(
-            for: selectedProvider,
-            from: cachedModelsByProvider[selectedProvider.rawValue] ?? []
-        )
+        resolvedModel(modelByProvider[selectedProvider.rawValue] ?? "", for: selectedProvider)
+    }
+
+    /// Text for menus and badges: a model id, or a localized name for the keyless provider.
+    public var activeModelLabel: String {
+        if let saved = activeSavedModel { return saved.name }
+        return selectedProvider == .auto ? l10n.automaticFree : activeModel
+    }
+
+    private func resolvedModel(_ picked: String, for provider: AIProvider) -> String {
+        ModelCatalogService.resolveModel(picked, for: provider, live: cachedModelsByProvider[provider.rawValue] ?? [])
     }
 
     public var rawModelDraftForSelectedProvider: String {
@@ -553,6 +680,7 @@ public final class SettingsStore: ObservableObject {
         if !cleanKey.isEmpty {
             let profileSaved = KeychainStore.saveProfileKey(cleanKey, id: profile.id)
             let providerSaved = KeychainStore.saveKey(cleanKey, for: profile.provider)
+            bindKey(for: profile.provider, to: profile.baseURL)
             if !profileSaved || !providerSaved {
                 keyStorageWarning = "Keychain was unavailable; the key was saved in a private 0600 file instead."
             } else {
@@ -612,7 +740,7 @@ public final class SettingsStore: ObservableObject {
 
     public func fastTranslationModel(for provider: AIProvider) -> String {
         let override = fastTranslationModelByProvider[provider.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return override.isEmpty ? activeModel : override
+        return override.isEmpty ? activeModel : resolvedModel(override, for: provider)
     }
 
     public func setFastTranslationModel(_ model: String, for provider: AIProvider) {
@@ -636,9 +764,9 @@ public final class SettingsStore: ObservableObject {
     }
 
     public func availableModels(for provider: AIProvider) -> [ModelInfo] {
-        if let cached = cachedModelsByProvider[provider.rawValue], !cached.isEmpty {
-            return cached
-        }
+        let catalog = ModelCatalogStore.shared.current
+        let cached = (cachedModelsByProvider[provider.rawValue] ?? []).filter { !catalog.isRetired($0.id, provider: provider) }
+        if !cached.isEmpty { return cached }
         return provider.suggestedModels.map { ModelInfo(id: $0, displayName: $0) }
     }
 
@@ -661,13 +789,14 @@ public final class SettingsStore: ObservableObject {
     }
 
     public func apiKey(for provider: AIProvider) -> String {
-        KeychainStore.loadKey(for: provider)
+        isKeyForCurrentServer(provider) ? KeychainStore.loadKey(for: provider) : ""
     }
 
     public var activeAPIKey: String {
         if let id = activeSavedModelID,
            let profile = savedModels.first(where: { $0.id == id }),
-           profile.provider == selectedProvider {
+           profile.provider == selectedProvider,
+           isProfileForCurrentServer(profile) {
             let pKey = KeychainStore.loadProfileKey(id: id)
             if !pKey.isEmpty { return pKey }
         }
@@ -675,11 +804,60 @@ public final class SettingsStore: ObservableObject {
     }
 
     public var hasConfiguredActiveKey: Bool {
-        !selectedProvider.requiresAPIKey || !activeAPIKey.isEmpty
+        guard selectedProvider.requiresAPIKey else { return true }
+        if let profile = activeSavedModel, profile.provider == selectedProvider,
+           cachedKeyPresence("profile.\(profile.id.uuidString)", load: { KeychainStore.loadProfileKey(id: profile.id) }) {
+            return true
+        }
+        return hasKey(for: selectedProvider)
     }
 
-    public var hasAnyConfiguredKey: Bool {
-        AIProvider.allCases.contains { $0.requiresAPIKey && !apiKey(for: $0).isEmpty }
+    public func hasKey(for provider: AIProvider) -> Bool {
+        isKeyForCurrentServer(provider) && cachedKeyPresence(provider.rawValue) { KeychainStore.loadKey(for: provider) }
+    }
+
+    private struct KeyPresence {
+        let isPresent: Bool
+        let version: Int
+        let checkedAt: Date
+    }
+
+    /// Views ask for key presence on every render, and a Keychain read each time makes scrolling and typing lag.
+    /// "Missing" expires quickly because the Keychain can be locked right after login.
+    private var keyPresence: [String: KeyPresence] = [:]
+
+    private func cachedKeyPresence(_ account: String, load: () -> String) -> Bool {
+        if let cached = keyPresence[account], cached.version == keyVersion,
+           cached.isPresent || Date().timeIntervalSince(cached.checkedAt) < 5 {
+            return cached.isPresent
+        }
+        let isPresent = !load().isEmpty
+        keyPresence[account] = KeyPresence(isPresent: isPresent, version: keyVersion, checkedAt: Date())
+        return isPresent
+    }
+
+    /// Stores a signed-in or pasted key and makes its provider the active one.
+    /// - Parameter baseURL: the server the key was tested with, for providers with a user-chosen server.
+    public func useKey(_ key: String, for provider: AIProvider, baseURL: String? = nil) {
+        setAPIKey(key, for: provider)
+        bindKey(for: provider, to: baseURL)
+        // A saved profile has its own key, which would win over the new one.
+        activeSavedModelID = nil
+        selectedProvider = provider
+    }
+
+    /// Deletes the OpenRouter key, including copies kept by saved models.
+    public func signOutOfOpenRouter() {
+        let key = apiKey(for: .openrouter)
+        for profile in savedModels where profile.provider == .openrouter && KeychainStore.loadProfileKey(id: profile.id) == key {
+            KeychainStore.deleteProfileKey(id: profile.id)
+        }
+        setAPIKey("", for: .openrouter)
+        keyVersion += 1
+        if selectedProvider == .openrouter && !hasConfiguredActiveKey {
+            activeSavedModelID = nil
+            selectedProvider = .auto
+        }
     }
 
     public func setAPIKey(_ key: String, for provider: AIProvider) {
@@ -687,12 +865,14 @@ public final class SettingsStore: ObservableObject {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             KeychainStore.deleteKey(for: provider)
+            keyBaseURLByProvider.removeValue(forKey: provider.rawValue)
             keyStorageWarning = nil
         } else if KeychainStore.saveKey(key, for: provider) {
             keyStorageWarning = nil
         } else {
             keyStorageWarning = "Keychain was unavailable; the key was saved in a private 0600 file instead."
         }
+        if !trimmed.isEmpty { bindKey(for: provider, to: nil) }
         let hasKey = !trimmed.isEmpty
         if hadKey != hasKey {
             keyVersion += 1

@@ -2,6 +2,8 @@ import Foundation
 
 public enum SSEParseResult: Equatable, Sendable {
     case delta(String)
+    /// The model is thinking: nothing to show, but the stream is alive.
+    case reasoning
     case done
     case ignore
     case error(String)
@@ -31,15 +33,23 @@ public enum SSEParser {
            let msg = errorObj["message"] as? String {
             return .error(msg)
         }
+        if let msg = json["error"] as? String, !msg.isEmpty {
+            return .error(msg)
+        }
 
         switch style {
         case .openAICompatible:
             if let choices = json["choices"] as? [[String: Any]],
                let first = choices.first,
-               let delta = first["delta"] as? [String: Any],
-               let content = delta["content"] as? String,
-               !content.isEmpty {
-                return .delta(content)
+               let delta = first["delta"] as? [String: Any] {
+                if let content = delta["content"] as? String, !content.isEmpty {
+                    return .delta(content)
+                }
+                for field in ["reasoning", "reasoning_content"] {
+                    if let thought = delta[field] as? String, !thought.isEmpty {
+                        return .reasoning
+                    }
+                }
             }
             return .ignore
 
@@ -70,6 +80,9 @@ public enum SSEParser {
                 if !text.isEmpty {
                     return .delta(text)
                 }
+                if finishReason.isEmpty && parts.contains(where: { ($0["thought"] as? Bool) == true }) {
+                    return .reasoning
+                }
             }
             if !finishReason.isEmpty && finishReason != "STOP" {
                 return .error("Gemini stopped generating: \(finishReason)")
@@ -82,10 +95,13 @@ public enum SSEParser {
                 return .done
             }
             if eventType == "content_block_delta",
-               let delta = json["delta"] as? [String: Any],
-               let text = delta["text"] as? String,
-               !text.isEmpty {
-                return .delta(text)
+               let delta = json["delta"] as? [String: Any] {
+                if let text = delta["text"] as? String, !text.isEmpty {
+                    return .delta(text)
+                }
+                if delta["type"] as? String == "thinking_delta" {
+                    return .reasoning
+                }
             }
             return .ignore
         }

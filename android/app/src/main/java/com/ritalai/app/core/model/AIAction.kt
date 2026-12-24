@@ -1,23 +1,19 @@
 package com.ritalai.app.core.model
 
-enum class WritingAction(val rawValue: String, val isDirectTextReplacement: Boolean) {
-    FIX_GRAMMAR("fixGrammar", true),
-    REWRITE("rewrite", true),
-    TONE("tone", true),
-    SMART_REPLY("smartReply", false),
-    SUMMARIZE("summarize", false),
-    EXPLAIN("explain", false),
-    EXPAND("expand", true),
-    PARAPHRASE("paraphrase", true),
-    TRANSLATE("translate", true),
-    ASK_AI("askAI", false),
-    VISION_SEARCH("visionSearch", false);
+enum class WritingAction(val rawValue: String) {
+    FIX_GRAMMAR("fixGrammar"),
+    REWRITE("rewrite"),
+    TONE("tone"),
+    SMART_REPLY("smartReply"),
+    SUMMARIZE("summarize"),
+    EXPLAIN("explain"),
+    EXPAND("expand"),
+    PARAPHRASE("paraphrase"),
+    TRANSLATE("translate"),
+    ASK_AI("askAI"),
+    VISION_SEARCH("visionSearch");
 
     companion object {
-        val dockActions: List<WritingAction> = listOf(
-            TRANSLATE, FIX_GRAMMAR, REWRITE, SUMMARIZE, EXPLAIN
-        )
-
         val customizableServices: List<WritingAction> = listOf(
             TRANSLATE, FIX_GRAMMAR, REWRITE, TONE, SUMMARIZE, SMART_REPLY, EXPLAIN, EXPAND, PARAPHRASE
         )

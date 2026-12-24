@@ -33,6 +33,12 @@ struct L10nTests {
             for style in GlassStyle.allCases {
                 #expect(!l10n.title(for: style).isEmpty)
             }
+            for kind in AIErrorKind.allCases {
+                #expect(!l10n.message(for: kind).isEmpty)
+            }
+            for provider in AIProvider.allCases {
+                #expect(!l10n.shortName(for: provider).isEmpty)
+            }
             for theme in AccentTheme.allCases {
                 #expect(!l10n.title(for: theme).isEmpty)
             }

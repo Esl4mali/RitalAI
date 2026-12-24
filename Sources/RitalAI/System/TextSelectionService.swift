@@ -529,6 +529,46 @@ public enum TextSelectionService {
     /// Reads the currently selected text from the frontmost app via Accessibility API,
     /// falling back to a temporary Cmd+C clipboard roundtrip (restoring the user's clipboard).
     public static func captureSelectedText() async -> String? {
+        // Two overlapping Cmd+C roundtrips would each save the other's text as "the user's clipboard".
+        if let captureTask { return await captureTask.value }
+        let task = Task { @MainActor () -> String? in
+            defer { captureTask = nil }
+            return await performCapture()
+        }
+        captureTask = task
+        return await task.value
+    }
+
+    private static var captureTask: Task<String?, Never>?
+    private static var lateCopy: (changeCount: Int, snapshot: PasteboardSnapshot, watcher: Task<Void, Never>)?
+
+    /// Call before writing to the clipboard on the user's behalf.
+    static func forgetLateCopy() {
+        lateCopy?.watcher.cancel()
+        lateCopy = nil
+    }
+
+    /// Restores the clipboard now if a slow app answered the last Cmd+C after we stopped waiting.
+    private static func settleLateCopy(_ pb: NSPasteboard) {
+        if let lateCopy, pb.changeCount != lateCopy.changeCount {
+            restorePasteboard(pb, snapshot: lateCopy.snapshot)
+        }
+        forgetLateCopy()
+    }
+
+    private static func watchForLateCopy(_ pb: NSPasteboard, changeCount: Int, snapshot: PasteboardSnapshot) {
+        let watcher = Task { @MainActor in
+            for _ in 0..<16 {
+                try? await Task.sleep(nanoseconds: 50_000_000) // up to 0.8 s
+                if Task.isCancelled { return }
+                if pb.changeCount != changeCount { break }
+            }
+            settleLateCopy(pb)
+        }
+        lateCopy = (changeCount, snapshot, watcher)
+    }
+
+    private static func performCapture() async -> String? {
         if let axText = readViaAccessibility(), !axText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return axText
         }
@@ -538,6 +578,7 @@ public enum TextSelectionService {
         }
 
         let pb = NSPasteboard.general
+        settleLateCopy(pb)
         let snapshot = snapshotPasteboard(pb)
         let beforeCount = pb.changeCount
 
@@ -550,7 +591,12 @@ public enum TextSelectionService {
             }
         }
 
-        let copied = pb.changeCount != beforeCount ? pb.string(forType: .string) : nil
+        // Nothing was copied: leave the clipboard alone, rewriting it loses lazily provided data.
+        guard pb.changeCount != beforeCount else {
+            watchForLateCopy(pb, changeCount: beforeCount, snapshot: snapshot)
+            return nil
+        }
+        let copied = pb.string(forType: .string)
         restorePasteboard(pb, snapshot: snapshot)
 
         if let copied, !copied.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -774,6 +820,7 @@ public enum TextSelectionService {
     @discardableResult
     public static func replaceSelectedText(with text: String, targetApp: NSRunningApplication?) async -> Bool {
         let pb = NSPasteboard.general
+        settleLateCopy(pb)
         guard AXIsProcessTrusted() else {
             pb.clearContents()
             pb.setString(text, forType: .string)

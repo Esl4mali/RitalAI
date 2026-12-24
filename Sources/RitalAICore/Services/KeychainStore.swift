@@ -63,6 +63,29 @@ public enum KeychainStore {
         return ""
     }
 
+    /// True only when every store answers "no such key". A locked or failing Keychain is not "missing".
+    static func isKeyMissing(for provider: AIProvider) -> Bool {
+        isMissing(account: account(for: provider), fallbackKey: provider.rawValue)
+    }
+
+    static func isProfileKeyMissing(id: UUID) -> Bool {
+        let account = "profile.\(id.uuidString)"
+        return isMissing(account: account, fallbackKey: account)
+    }
+
+    private static func isMissing(account: String, fallbackKey: String) -> Bool {
+        for svc in [service] + legacyServices {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: svc,
+                kSecAttrAccount as String: account
+            ]
+            guard SecItemCopyMatching(query as CFDictionary, nil) == errSecItemNotFound else { return false }
+        }
+        let maps = [loadFallbackMap()] + legacyFallbackFileURLs.map { loadFallbackMap(from: $0) }
+        return maps.allSatisfy { ($0[fallbackKey] ?? "").isEmpty }
+    }
+
     @discardableResult
     public static func saveKey(_ key: String, for provider: AIProvider) -> Bool {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)

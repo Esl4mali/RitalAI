@@ -1,57 +1,45 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  BookmarkCheck,
   Check,
   ChevronDown,
   ChevronUp,
   Cpu,
   Edit3,
-  ExternalLink,
-  Eye,
-  EyeOff,
   Keyboard,
   Palette,
   Plus,
   Power,
   Puzzle,
-  RefreshCw,
-  Search,
   Sparkles,
   Trash2,
-  X,
 } from "lucide-react";
-import { ProviderBrandIcon } from "../components/ProviderBrandIcon";
+import { ProvidersTab } from "../components/ProvidersTab";
 import { RitalLogo } from "../components/RitalLogo";
 import { TranslationEngineIcon } from "../components/TranslationEngineIcon";
 import { ExpressiveServiceIcon } from "../components/ExpressiveServiceIcon";
 import { useStrings } from "../lib/i18n";
-import { getProviderMeta, PROVIDERS } from "../lib/providers";
+import { activeModelLabel, useCatalog } from "../lib/providers";
 import { ALL_LANGUAGES, ALL_SERVICES } from "../lib/languages";
 import { ACCENT_THEMES, applyThemeToDocument, hexToRgb, resolveAccentColors, rgbToHex } from "../lib/themes";
 import {
   checkForUpdates,
   DEFAULT_SETTINGS,
-  fetchModels,
-  getApiKey,
   getAppVersion,
+  getHotkeyErrors,
   getLaunchAtLogin,
   getSettings,
   installUpdate,
   onEvent,
   openExternalUrl,
-  saveApiKey,
   saveSettings,
   setLaunchAtLogin,
-  testProviderConnection,
 } from "../lib/tauri";
+import { clearPopupHabits } from "../lib/popup/storage";
 import {
-  AIProvider,
   AppearanceMode,
   AppSettings,
   BuiltInExtensionID,
   GlassStyle,
-  ModelInfo,
-  SavedModelProfile,
   TranslationEngine,
   TranslationLanguage,
   UpdateCheckResult,
@@ -80,24 +68,9 @@ const ALL_BUILTIN_EXTS: { id: BuiltInExtensionID; ar: string; en: string }[] = [
 
 export const SettingsWindow: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const settingsRef = useRef<AppSettings>(settings);
+  const catalog = useCatalog();
   const [tab, setTab] = useState<number>(0);
-
-  // Provider state
-  const [apiKeyDraft, setApiKeyDraft] = useState("");
-  const [showKey, setShowKey] = useState(false);
-  const [modelInput, setModelInput] = useState("");
-  const [modelSearch, setModelSearch] = useState("");
-  const [showDropdown, setShowDropdown] = useState(false);
-  const [fetchedModels, setFetchedModels] = useState<ModelInfo[]>([]);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [isTesting, setIsTesting] = useState(false);
-  const [testMsg, setTestMsg] = useState<string | null>(null);
-  const [testOk, setTestOk] = useState(false);
-  const [resolvedModel, setResolvedModel] = useState("");
-  const [profileName, setProfileName] = useState("");
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName, setEditName] = useState("");
-  const [editModelId, setEditModelId] = useState("");
 
   // Prompts & Extensions drafts
   const [newPromptTitle, setNewPromptTitle] = useState("");
@@ -112,28 +85,30 @@ export const SettingsWindow: React.FC = () => {
   const [editServicePrompt, setEditServicePrompt] = useState("");
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installing, setInstalling] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [hotkeyErrors, setHotkeyErrors] = useState<string[]>([]);
+  const [usageCleared, setUsageCleared] = useState(false);
   const [appVersion, setAppVersion] = useState("1.1.1");
 
   const t = useStrings(settings.uiLanguage);
   const colors = resolveAccentColors(settings);
   const primaryHex = rgbToHex(colors.primary);
   const secondaryHex = rgbToHex(colors.secondary);
-  const providerMeta = getProviderMeta(settings.selectedProvider);
 
   useEffect(() => {
     getAppVersion().then(setAppVersion).catch(() => {});
+    getHotkeyErrors().then(setHotkeyErrors).catch(() => {});
     getSettings().then(async (s) => {
       const startup = await getLaunchAtLogin().catch(() => s.launchAtLogin);
       const merged = { ...s, launchAtLogin: startup };
+      settingsRef.current = merged;
       setSettings(merged);
       applyThemeToDocument(merged);
-      setModelInput(s.modelByProvider[s.selectedProvider] ?? "");
-      const key = await getApiKey(s.selectedProvider).catch(() => "");
-      setApiKeyDraft(key);
     });
     const subs = [
       onEvent<AppSettings>("rital://settings-updated", (s) => {
+        settingsRef.current = s;
         setSettings(s);
         applyThemeToDocument(s);
       }),
@@ -143,6 +118,9 @@ export const SettingsWindow: React.FC = () => {
       onEvent<UpdateCheckResult>("rital://update-available", (res) => {
         setUpdateResult(res);
       }),
+      onEvent<string[]>("rital://hotkey-errors", (errs) => {
+        setHotkeyErrors(Array.isArray(errs) ? errs : []);
+      }),
     ];
     return () => {
       subs.forEach((p) => p.then((fn) => fn()));
@@ -150,116 +128,12 @@ export const SettingsWindow: React.FC = () => {
   }, []);
 
   const updateSettings = async (patch: Partial<AppSettings>) => {
-    const next = { ...settings, ...patch };
+    // From the ref, so a change made after an await never brings back older values.
+    const next = { ...settingsRef.current, ...patch };
+    settingsRef.current = next;
     setSettings(next);
     applyThemeToDocument(next);
     await saveSettings(next);
-  };
-
-  const selectProvider = async (provider: AIProvider) => {
-    await updateSettings({ selectedProvider: provider });
-    const key = await getApiKey(provider).catch(() => "");
-    setApiKeyDraft(key);
-    setModelInput(settings.modelByProvider[provider] ?? "");
-    setModelSearch("");
-    setShowDropdown(false);
-    setTestMsg(null);
-    setTestOk(false);
-    setFetchedModels([]);
-  };
-
-  const handleRefreshModels = async () => {
-    setIsRefreshing(true);
-    try {
-      const baseUrl =
-        settings.selectedProvider === "ollama"
-          ? settings.ollamaBaseUrl
-          : settings.selectedProvider === "custom"
-          ? settings.customBaseUrl
-          : undefined;
-      const list = await fetchModels(settings.selectedProvider, apiKeyDraft, baseUrl);
-      setFetchedModels(list);
-    } finally {
-      setIsRefreshing(false);
-    }
-  };
-
-  const mergedModels = useMemo(() => {
-    const seen = new Set<string>();
-    const out: ModelInfo[] = [];
-    for (const m of fetchedModels) {
-      if (!seen.has(m.id)) {
-        seen.add(m.id);
-        out.push(m);
-      }
-    }
-    for (const id of providerMeta.suggestedModels) {
-      if (!seen.has(id)) {
-        seen.add(id);
-        out.push({ id, displayName: id, isFree: id.includes(":free") || id.includes("flash") });
-      }
-    }
-    const q = modelSearch.trim().toLowerCase();
-    if (!q) return out;
-    return out.filter((m) => m.id.toLowerCase().includes(q) || m.displayName.toLowerCase().includes(q));
-  }, [fetchedModels, providerMeta, modelSearch]);
-
-  const handleTest = async () => {
-    setIsTesting(true);
-    setTestMsg(null);
-    try {
-      await saveApiKey(settings.selectedProvider, apiKeyDraft.trim());
-      const baseUrl =
-        settings.selectedProvider === "ollama"
-          ? settings.ollamaBaseUrl
-          : settings.selectedProvider === "custom"
-          ? settings.customBaseUrl
-          : undefined;
-      const res = await testProviderConnection(
-        settings.selectedProvider,
-        apiKeyDraft.trim(),
-        modelInput.trim(),
-        baseUrl
-      );
-      setTestOk(res.success);
-      setTestMsg(res.message);
-      setResolvedModel(res.resolvedModel);
-      if (res.success && !profileName) {
-        setProfileName(`${providerMeta.displayName.split(" ")[0]} (${res.resolvedModel})`);
-      }
-    } catch (err) {
-      setTestOk(false);
-      setTestMsg(String(err));
-    } finally {
-      setIsTesting(false);
-    }
-  };
-
-  const handleSaveModelProfile = async () => {
-    const modelId = resolvedModel || modelInput.trim() || providerMeta.bestFreeDefaultModel;
-    const id = crypto.randomUUID();
-    const profile: SavedModelProfile = {
-      id,
-      name: profileName.trim() || `${providerMeta.displayName} — ${modelId}`,
-      provider: settings.selectedProvider,
-      modelId,
-      baseUrl:
-        settings.selectedProvider === "ollama"
-          ? settings.ollamaBaseUrl
-          : settings.selectedProvider === "custom"
-          ? settings.customBaseUrl
-          : null,
-      isAutoFree: !modelInput.trim(),
-      createdAt: new Date().toISOString(),
-    };
-    await saveApiKey(`profile:${id}`, apiKeyDraft.trim());
-    await updateSettings({
-      savedModels: [...settings.savedModels, profile],
-      activeSavedModelId: id,
-      modelByProvider: { ...settings.modelByProvider, [settings.selectedProvider]: modelId },
-    });
-    setProfileName("");
-    setTestMsg(settings.uiLanguage === "ar" ? "تم حفظ الموديل بنجاح ✓" : "Model saved successfully ✓");
   };
 
   const navItems = [
@@ -310,7 +184,7 @@ export const SettingsWindow: React.FC = () => {
           <div className="min-w-0">
             <div className="text-[11px] font-semibold truncate">{t.engines[settings.translationEngine]}</div>
             <div className="text-[10px] text-[var(--text-muted)] truncate">
-              {settings.modelByProvider[settings.selectedProvider] || providerMeta.bestFreeDefaultModel}
+              {activeModelLabel(settings, catalog)}
             </div>
           </div>
         </div>
@@ -325,343 +199,13 @@ export const SettingsWindow: React.FC = () => {
 
         {/* TAB 0: AI Providers */}
         {tab === 0 && (
-          <div className="space-y-4">
-            <div className="obsidian-card p-4 rounded-2xl space-y-3">
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {PROVIDERS.map((p) => {
-                  const selected = settings.selectedProvider === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => selectProvider(p.id)}
-                      className={`px-3 py-2.5 rounded-xl flex items-center gap-2 text-xs font-medium cursor-pointer border transition ${
-                        selected
-                          ? "bg-white/10 border-[var(--accent-primary)] shadow-md"
-                          : "bg-white/3 border-[var(--surface-border)] hover:bg-white/7"
-                      }`}
-                    >
-                      <ProviderBrandIcon provider={p.id} size={18} />
-                      <span className="truncate">{p.displayName}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* API Key + Get API Key link */}
-              <div className="space-y-1.5 pt-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold">API Key</label>
-                  {providerMeta.apiKeyUrl && (
-                    <button
-                      type="button"
-                      onClick={() => openExternalUrl(providerMeta.apiKeyUrl!)}
-                      className="text-[11px] flex items-center gap-1 cursor-pointer bg-transparent border-0 hover:underline"
-                      style={{ color: primaryHex }}
-                    >
-                      <span>{t.common.getApiKey}</span>
-                      <ExternalLink size={11} />
-                    </button>
-                  )}
-                </div>
-                <div className="flex items-center gap-2 obsidian-card rounded-xl px-3 py-2">
-                  <input
-                    type={showKey ? "text" : "password"}
-                    dir="ltr"
-                    value={apiKeyDraft}
-                    onChange={(e) => setApiKeyDraft(e.target.value)}
-                    onBlur={() => saveApiKey(settings.selectedProvider, apiKeyDraft.trim())}
-                    placeholder={providerMeta.requiresApiKey ? "sk-..." : "Optional"}
-                    className="flex-1 bg-transparent border-0 outline-none text-xs text-[var(--text-primary)]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowKey((v) => !v)}
-                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)] bg-transparent border-0 cursor-pointer"
-                  >
-                    {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
-                  </button>
-                </div>
-              </div>
-
-              {(settings.selectedProvider === "ollama" || settings.selectedProvider === "custom") && (
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold">Base URL</label>
-                  <input
-                    dir="ltr"
-                    value={settings.selectedProvider === "ollama" ? settings.ollamaBaseUrl : settings.customBaseUrl}
-                    onChange={(e) =>
-                      updateSettings(
-                        settings.selectedProvider === "ollama"
-                          ? { ollamaBaseUrl: e.target.value }
-                          : { customBaseUrl: e.target.value }
-                      )
-                    }
-                    className="w-full obsidian-card rounded-xl px-3 py-2 text-xs bg-transparent outline-none"
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* Smart Searchable Model Dropdown */}
-            <div className="obsidian-card p-4 rounded-2xl space-y-3">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold">Model</label>
-                <span className="text-[11px] text-[var(--text-muted)]">{t.common.autoFreeHint}</span>
-              </div>
-
-              <div className="relative flex items-center gap-2">
-                <div className="flex-1 flex items-center gap-2 obsidian-card rounded-xl px-3 py-2">
-                  <Search size={14} className="text-[var(--text-muted)]" />
-                  <input
-                    dir="ltr"
-                    value={showDropdown ? modelSearch : modelInput}
-                    onFocus={() => {
-                      setShowDropdown(true);
-                      setModelSearch(modelInput);
-                    }}
-                    onChange={(e) => {
-                      setModelSearch(e.target.value);
-                      setModelInput(e.target.value);
-                    }}
-                    onBlur={() => {
-                      const trimmed = modelInput.trim();
-                      if ((settings.modelByProvider[settings.selectedProvider] ?? "") !== trimmed) {
-                        updateSettings({
-                          modelByProvider: { ...settings.modelByProvider, [settings.selectedProvider]: trimmed },
-                        });
-                      }
-                      setTimeout(() => setShowDropdown(false), 120);
-                    }}
-                    placeholder={t.common.modelSearchPlaceholder}
-                    className="flex-1 bg-transparent border-0 outline-none text-xs text-[var(--text-primary)]"
-                  />
-                  {modelInput && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setModelInput("");
-                        setModelSearch("");
-                        updateSettings({
-                          modelByProvider: { ...settings.modelByProvider, [settings.selectedProvider]: "" },
-                        });
-                      }}
-                      className="text-[var(--text-muted)] bg-transparent border-0 cursor-pointer"
-                    >
-                      <X size={13} />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setShowDropdown((v) => !v)}
-                    className="text-[var(--text-muted)] bg-transparent border-0 cursor-pointer"
-                  >
-                    <ChevronDown size={14} />
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleRefreshModels}
-                  className="w-9 h-9 rounded-xl obsidian-card flex items-center justify-center cursor-pointer"
-                  title="Refresh Models"
-                >
-                  <RefreshCw size={14} className={isRefreshing ? "animate-spin" : ""} />
-                </button>
-
-                {showDropdown && (
-                  <div className="obsidian-surface absolute top-11 start-0 end-11 max-h-56 overflow-y-auto rounded-xl p-1.5 z-30 shadow-2xl space-y-0.5">
-                    <button
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        setModelInput("");
-                        setModelSearch("");
-                        setShowDropdown(false);
-                        updateSettings({
-                          activeSavedModelId: null,
-                          modelByProvider: { ...settings.modelByProvider, [settings.selectedProvider]: "" },
-                        });
-                      }}
-                      className="w-full px-2.5 py-2 rounded-lg text-start text-xs hover:bg-white/8 flex items-center justify-between cursor-pointer"
-                    >
-                      <span>✨ {settings.uiLanguage === "ar" ? "تلقائي (أفضل موديل مجاني)" : "Auto (Best Free Model)"}</span>
-                      <span className="text-[10px] text-emerald-400">{providerMeta.bestFreeDefaultModel}</span>
-                    </button>
-                    {mergedModels.map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          setModelInput(m.id);
-                          setModelSearch("");
-                          setShowDropdown(false);
-                          updateSettings({
-                            activeSavedModelId: null,
-                            modelByProvider: { ...settings.modelByProvider, [settings.selectedProvider]: m.id },
-                          });
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-lg text-start text-xs hover:bg-white/8 flex items-center justify-between cursor-pointer"
-                      >
-                        <span className="truncate font-mono text-[11px]" dir="ltr">{m.id}</span>
-                        {m.isFree && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
-                            FREE
-                          </span>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Test + Save Model */}
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={isTesting}
-                  onClick={handleTest}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-white border-0 cursor-pointer disabled:opacity-60"
-                  style={{ background: `linear-gradient(135deg, ${primaryHex}, ${secondaryHex})` }}
-                >
-                  {isTesting ? t.common.testing : t.common.testConnection}
-                </button>
-                {testMsg && (
-                  <span className={`text-xs ${testOk ? "text-emerald-400" : "text-rose-400"}`}>{testMsg}</span>
-                )}
-              </div>
-
-              {testOk && (
-                <div className="flex items-center gap-2 pt-2 border-t border-[var(--surface-border)]">
-                  <input
-                    value={profileName}
-                    onChange={(e) => setProfileName(e.target.value)}
-                    placeholder={settings.uiLanguage === "ar" ? "اسم الموديل المحفوظ..." : "Saved profile name..."}
-                    className="flex-1 obsidian-card rounded-xl px-3 py-1.5 text-xs bg-transparent outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSaveModelProfile}
-                    className="px-3 py-1.5 rounded-xl obsidian-card text-xs font-semibold flex items-center gap-1.5 cursor-pointer text-emerald-300"
-                  >
-                    <BookmarkCheck size={14} />
-                    {t.common.saveModel}
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Saved Models Manager */}
-            <div className="obsidian-card p-4 rounded-2xl space-y-2.5">
-              <div className="text-xs font-semibold">{t.common.savedModelsTitle}</div>
-              {settings.savedModels.length === 0 ? (
-                <div className="text-xs text-[var(--text-muted)] py-2">{t.common.noSavedModels}</div>
-              ) : (
-                <div className="space-y-2">
-                  {settings.savedModels.map((p) => {
-                    const isActive = p.id === settings.activeSavedModelId;
-                    const isEditing = editingId === p.id;
-                    return (
-                      <div key={p.id} className="obsidian-card p-3 rounded-xl flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          <ProviderBrandIcon provider={p.provider} size={20} />
-                          {isEditing ? (
-                            <div className="flex gap-2 flex-1">
-                              <input
-                                value={editName}
-                                onChange={(e) => setEditName(e.target.value)}
-                                className="flex-1 obsidian-card rounded-lg px-2 py-1 text-xs bg-transparent outline-none"
-                              />
-                              <input
-                                dir="ltr"
-                                value={editModelId}
-                                onChange={(e) => setEditModelId(e.target.value)}
-                                className="flex-1 obsidian-card rounded-lg px-2 py-1 text-xs font-mono bg-transparent outline-none"
-                              />
-                            </div>
-                          ) : (
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold truncate">{p.name}</div>
-                              <div className="text-[11px] font-mono text-[var(--text-muted)] truncate" dir="ltr">
-                                {p.modelId}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {isEditing ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const next = settings.savedModels.map((m) =>
-                                    m.id === p.id ? { ...m, name: editName, modelId: editModelId } : m
-                                  );
-                                  await updateSettings({ savedModels: next });
-                                  setEditingId(null);
-                                }}
-                                className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 text-xs cursor-pointer border-0"
-                              >
-                                {t.common.save}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingId(null)}
-                                className="px-2 py-1 rounded-lg obsidian-card text-xs cursor-pointer"
-                              >
-                                {t.common.cancel}
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateSettings({ activeSavedModelId: p.id, selectedProvider: p.provider })
-                                }
-                                className={`px-2.5 py-1 rounded-lg text-[11px] cursor-pointer border ${
-                                  isActive
-                                    ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-300"
-                                    : "border-[var(--surface-border)] bg-white/5"
-                                }`}
-                              >
-                                {isActive ? t.common.active : t.common.use}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingId(p.id);
-                                  setEditName(p.name);
-                                  setEditModelId(p.modelId);
-                                }}
-                                className="w-7 h-7 rounded-lg obsidian-card flex items-center justify-center cursor-pointer"
-                              >
-                                <Edit3 size={12} />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateSettings({
-                                    savedModels: settings.savedModels.filter((m) => m.id !== p.id),
-                                    activeSavedModelId: isActive ? null : settings.activeSavedModelId,
-                                  })
-                                }
-                                className="w-7 h-7 rounded-lg obsidian-card flex items-center justify-center cursor-pointer text-rose-400"
-                              >
-                                <Trash2 size={12} />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
+          <ProvidersTab
+            settings={settings}
+            latestSettings={() => settingsRef.current}
+            updateSettings={updateSettings}
+            catalog={catalog}
+            accent={`linear-gradient(135deg, ${primaryHex}, ${secondaryHex})`}
+          />
         )}
 
         {/* TAB 1: Shortcuts & Translation Engines */}
@@ -719,6 +263,16 @@ export const SettingsWindow: React.FC = () => {
                   type="checkbox"
                   checked={settings.dragBubbleToSelectText}
                   onChange={(e) => updateSettings({ dragBubbleToSelectText: e.target.checked })}
+                  className="accent-cyan-400 w-4 h-4"
+                />
+              </label>
+
+              <label className="flex items-center justify-between text-xs cursor-pointer">
+                <span>{t.common.translateOnDropLabel}</span>
+                <input
+                  type="checkbox"
+                  checked={settings.translateOnDrop}
+                  onChange={(e) => updateSettings({ translateOnDrop: e.target.checked })}
                   className="accent-cyan-400 w-4 h-4"
                 />
               </label>
@@ -785,6 +339,14 @@ export const SettingsWindow: React.FC = () => {
                   </select>
                 </div>
               </div>
+              {hotkeyErrors.length > 0 && (
+                <div className="rounded-lg px-2.5 py-1.5 bg-amber-500/12 border border-amber-500/30 text-[11px] text-amber-300 space-y-0.5">
+                  <div>{t.common.hotkeyConflict}</div>
+                  {hotkeyErrors.map((err, i) => (
+                    <div key={i} dir="ltr" className="font-mono break-words">{err}</div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="obsidian-card p-4 rounded-2xl space-y-2.5">
@@ -929,11 +491,32 @@ export const SettingsWindow: React.FC = () => {
                         {updateResult.downloadUrl && (
                           <button
                             type="button"
-                            onClick={() => installUpdate(updateResult.downloadUrl!)}
-                            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white border-0 cursor-pointer"
+                            disabled={installing}
+                            onClick={async () => {
+                              setInstalling(true);
+                              setUpdateError(null);
+                              try {
+                                await installUpdate(updateResult.downloadUrl!);
+                              } catch (err) {
+                                setUpdateError(
+                                  settings.uiLanguage === "ar"
+                                    ? `لم يكتمل التحديث. جرّب التنزيل من صفحة الإصدار. (${String(err)})`
+                                    : `The update did not finish. Try the release page. (${String(err)})`
+                                );
+                              } finally {
+                                setInstalling(false);
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white border-0 cursor-pointer disabled:opacity-60"
                             style={{ background: `linear-gradient(135deg, ${primaryHex}, ${secondaryHex})` }}
                           >
-                            {settings.uiLanguage === "ar" ? "تنزيل وتثبيت" : "Download & Install"}
+                            {installing
+                              ? settings.uiLanguage === "ar"
+                                ? "جارٍ التنزيل..."
+                                : "Downloading..."
+                              : settings.uiLanguage === "ar"
+                              ? "تنزيل وتثبيت"
+                              : "Download & Install"}
                           </button>
                         )}
                         <button
@@ -1087,6 +670,20 @@ export const SettingsWindow: React.FC = () => {
                   </div>
                 );
               })}
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--surface-border)]">
+                <span className="text-[11px] text-[var(--text-muted)]">{t.common.useCountsHint}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearPopupHabits();
+                    setUsageCleared(true);
+                    setTimeout(() => setUsageCleared(false), 1800);
+                  }}
+                  className="px-3 py-1 rounded-lg obsidian-card text-[11px] whitespace-nowrap cursor-pointer"
+                >
+                  {usageCleared ? t.common.useCountsCleared : t.common.clearUseCounts}
+                </button>
+              </div>
             </div>
 
             <div className="obsidian-card p-4 rounded-2xl space-y-2.5">
@@ -1148,35 +745,30 @@ export const SettingsWindow: React.FC = () => {
         {/* TAB 3: Appearance Studio */}
         {tab === 3 && (
           <div className="space-y-4">
-            {/* Live Interactive Preview Stage */}
+            {/* Live Preview of the unified single-row popup */}
             <div className="obsidian-card p-5 rounded-2xl relative overflow-hidden">
               <div className="text-[11px] text-[var(--text-muted)] mb-3">{t.common.livePreview}</div>
-              <div className="flex items-center justify-around gap-4 flex-wrap">
-                <div
-                  className="obsidian-surface rounded-full flex items-center justify-center shadow-xl"
-                  style={{
-                    width: Math.round(92 * settings.radialPopupScale),
-                    height: Math.round(92 * settings.radialPopupScale),
-                  }}
-                >
-                  <div
-                    className="rounded-full flex items-center justify-center text-white shadow-lg"
-                    style={{
-                      width: Math.round(44 * settings.radialPopupScale),
-                      height: Math.round(44 * settings.radialPopupScale),
-                      background: `linear-gradient(135deg, ${primaryHex}, ${secondaryHex})`,
-                    }}
-                  >
-                    <ExpressiveServiceIcon id="translate" size={18} />
-                  </div>
-                </div>
-                <div className="obsidian-surface p-3.5 rounded-2xl w-60 space-y-2">
-                  <div className="flex items-center gap-2">
-                    <RitalLogo size={20} accentColor={primaryHex} />
-                    <span className="text-xs font-bold">RitalAI — للترجمة</span>
-                  </div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">
-                    الترجمة الفورية بتصميم OLED Obsidian فاخر وسلس.
+              <div className="flex items-center justify-center">
+                <div className="popup-surface flex items-center gap-[var(--popup-space)]">
+                  {((settings.serviceOrder?.length ? settings.serviceOrder : ALL_SERVICES)
+                    .filter((a) => !(settings.disabledServices ?? []).includes(a))
+                    .slice(0, 3)
+                  ).map((act, idx) => (
+                    <div
+                      key={act}
+                      className={`inline-flex items-center gap-1.5 h-[32px] px-2.5 rounded-[var(--tile-radius)] text-[12px] font-medium border ${
+                        idx === 0
+                          ? "bg-[rgba(var(--accent-primary-rgb),0.18)] border-[rgba(var(--accent-primary-rgb),0.45)]"
+                          : "bg-[var(--tile-bg)] border-[var(--tile-border)]"
+                      }`}
+                    >
+                      <ExpressiveServiceIcon id={act} size={13} />
+                      <span>{settings.customServiceTitles?.[act]?.trim() || t.actions[act]}</span>
+                    </div>
+                  ))}
+                  <div className="inline-flex items-center gap-1 h-[32px] px-2.5 rounded-[var(--tile-radius)] text-[12px] text-[var(--text-secondary)]">
+                    <span>⋯</span>
+                    <span>{t.actions.more}</span>
                   </div>
                 </div>
               </div>
@@ -1275,24 +867,8 @@ export const SettingsWindow: React.FC = () => {
                 </div>
               </div>
 
-              {/* Radial Scale + Bubble Controls */}
+              {/* Bubble Controls */}
               <div className="space-y-3 pt-2 border-t border-[var(--surface-border)]">
-                <div className="space-y-1">
-                  <div className="flex justify-between text-xs">
-                    <span>{t.common.radialScaleLabel}</span>
-                    <span style={{ color: primaryHex }}>{Math.round(settings.radialPopupScale * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.75}
-                    max={1.35}
-                    step={0.05}
-                    value={settings.radialPopupScale}
-                    onChange={(e) => updateSettings({ radialPopupScale: Number(e.target.value) })}
-                    className="w-full accent-cyan-400"
-                  />
-                </div>
-
                 <div className="flex items-center justify-between text-xs">
                   <span>{t.common.bubbleEdgeLabel}</span>
                   <div className="flex gap-1.5">

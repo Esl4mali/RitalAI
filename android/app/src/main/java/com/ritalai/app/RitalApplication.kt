@@ -5,12 +5,14 @@ import com.ritalai.app.core.service.AIService
 import com.ritalai.app.core.service.DictionaryAndReferenceService
 import com.ritalai.app.core.service.FreeTranslationService
 import com.ritalai.app.core.service.UpdateService
+import com.ritalai.app.data.CatalogStore
 import com.ritalai.app.data.GlossaryAndExtensionStore
 import com.ritalai.app.data.HistoryStore
 import com.ritalai.app.data.SecureKeyStore
 import com.ritalai.app.data.SettingsStore
 import com.ritalai.app.system.MlKitTranslationService
 import com.ritalai.app.system.ReadAloudManager
+import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -25,6 +27,8 @@ class RitalApplication : Application() {
         private set
     lateinit var glossaryStore: GlossaryAndExtensionStore
         private set
+    lateinit var catalogStore: CatalogStore
+        private set
     lateinit var aiService: AIService
         private set
     lateinit var freeTranslationService: FreeTranslationService
@@ -38,6 +42,9 @@ class RitalApplication : Application() {
     lateinit var readAloudManager: ReadAloudManager
         private set
 
+    /** Counts finished sign-ins, so a request waiting in another screen of the app can continue. */
+    val completedSignIns = MutableStateFlow(0)
+
     override fun onCreate() {
         super.onCreate()
         sharedHttpClient = OkHttpClient.Builder()
@@ -46,17 +53,13 @@ class RitalApplication : Application() {
             .writeTimeout(20, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
-        settingsStore = SettingsStore(this)
+        // Before the settings store: its first read may need to check for saved keys.
         secureKeyStore = SecureKeyStore(this)
+        settingsStore = SettingsStore(this)
         historyStore = HistoryStore(this)
         glossaryStore = GlossaryAndExtensionStore(this)
-        aiService = AIService(
-            sharedHttpClient.newBuilder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(120, TimeUnit.SECONDS)
-                .writeTimeout(30, TimeUnit.SECONDS)
-                .build()
-        )
+        aiService = AIService(AIService.defaultClient(sharedHttpClient))
+        catalogStore = CatalogStore(this, sharedHttpClient).also { it.loadLocal() }
         freeTranslationService = FreeTranslationService(
             sharedHttpClient.newBuilder()
                 .readTimeout(15, TimeUnit.SECONDS)

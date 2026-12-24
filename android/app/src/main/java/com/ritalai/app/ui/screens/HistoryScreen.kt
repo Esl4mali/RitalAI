@@ -126,14 +126,11 @@ fun HistoryScreen(
                         ) {
                             Text(label, color = colors.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                             Row {
-                                IconButton(
-                                    onClick = { SystemHelpers.copyToClipboard(context, item.outputText) },
-                                    modifier = Modifier.size(30.dp),
-                                ) {
-                                    Icon(Icons.Outlined.ContentCopy, null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                                IconButton(onClick = { SystemHelpers.copyToClipboard(context, item.outputText) }) {
+                                    Icon(Icons.Outlined.ContentCopy, l10n.copy, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
                                 }
-                                IconButton(onClick = { onDelete(item.id) }, modifier = Modifier.size(30.dp)) {
-                                    Icon(Icons.Outlined.DeleteOutline, null, tint = colors.danger.copy(alpha = 0.8f), modifier = Modifier.size(17.dp))
+                                IconButton(onClick = { onDelete(item.id) }) {
+                                    Icon(Icons.Outlined.DeleteOutline, l10n.delete, tint = colors.danger.copy(alpha = 0.8f), modifier = Modifier.size(17.dp))
                                 }
                             }
                         }

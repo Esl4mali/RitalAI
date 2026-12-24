@@ -13,7 +13,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -22,16 +21,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DocumentScanner
@@ -42,12 +42,8 @@ import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -63,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -75,20 +72,25 @@ import com.ritalai.app.core.model.LanguageDetector
 import com.ritalai.app.core.model.TextDirection
 import com.ritalai.app.core.model.TranslationLanguage
 import com.ritalai.app.core.model.WritingAction
-import com.ritalai.app.core.model.WritingTone
 import com.ritalai.app.data.RitalSettings
 import com.ritalai.app.system.SystemHelpers
+import com.ritalai.app.core.popup.PopupResult
 import com.ritalai.app.ui.MainViewModel
 import com.ritalai.app.ui.WorkbenchUiState
-import com.ritalai.app.ui.components.ResultCard
+import com.ritalai.app.ui.components.ActionRow
+import com.ritalai.app.ui.components.LanguagePickerDialog
+import com.ritalai.app.ui.components.PopupTile
+import com.ritalai.app.ui.components.ResultSection
 import com.ritalai.app.ui.components.RitalLogo
-import com.ritalai.app.ui.components.ServiceTileGrid
+import com.ritalai.app.ui.components.RitalPopup
+import com.ritalai.app.ui.components.RitalPopupDialog
 import com.ritalai.app.ui.components.SmartConverterCard
-import com.ritalai.app.ui.components.SmartLanguagePickerSheet
-import com.ritalai.app.ui.components.SmartLanguageStrip
+import com.ritalai.app.ui.components.StatusLine
+import com.ritalai.app.ui.components.TileStyle
 import com.ritalai.app.ui.theme.LocalRitalColors
+import com.ritalai.app.ui.theme.RitalTokens
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QuickPanelScreen(
     settings: RitalSettings,
@@ -101,10 +103,10 @@ fun QuickPanelScreen(
 ) {
     val colors = LocalRitalColors.current
     val context = LocalContext.current
+    val popup by vm.popup.collectAsState()
     val extensions by vm.extensions.collectAsState()
     var showLanguagePicker by remember { mutableStateOf(false) }
-    var showToneSheet by remember { mutableStateOf(false) }
-    var showProfileMenu by remember { mutableStateOf(false) }
+    var showSwitcher by remember { mutableStateOf(false) }
     var followUpText by remember { mutableStateOf("") }
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -119,7 +121,13 @@ fun QuickPanelScreen(
         LayoutDirection.Ltr
     }
 
-    val needsKey = !vm.hasApiKey(settings.selectedProvider)
+    val storedKeys by vm.providersWithKeys.collectAsState()
+    val needsKey = settings.selectedProvider.requiresAPIKey &&
+        storedKeys?.contains(settings.selectedProvider) == false
+    val signIn = {
+        vm.startOpenRouterSignIn()
+        onOpenSettingsProviders()
+    }
 
     Column(
         modifier = modifier
@@ -139,7 +147,10 @@ fun QuickPanelScreen(
                 Column {
                     Text("RitalAI", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "${settings.selectedProvider.displayName} • ${settings.activeModelFor(settings.selectedProvider)}",
+                        text = listOf(
+                            l10n.providerTitle(settings.selectedProvider),
+                            settings.activeModelFor(settings.selectedProvider),
+                        ).filter { it.isNotEmpty() }.joinToString(" • "),
                         color = colors.textSecondary,
                         fontSize = 11.sp,
                         maxLines = 1,
@@ -148,38 +159,13 @@ fun QuickPanelScreen(
                 }
             }
 
-            Box {
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(colors.surfaceElevated)
-                        .border(0.8.dp, colors.cardBorder, CircleShape)
-                        .clickable { showProfileMenu = true }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Outlined.Language, null, tint = colors.accent, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(text = ui.targetLanguage.flagEmoji, fontSize = 14.sp)
-                }
-                DropdownMenu(
-                    expanded = showProfileMenu,
-                    onDismissRequest = { showProfileMenu = false },
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(l10n.pickLanguage) },
-                        onClick = { showProfileMenu = false; showLanguagePicker = true },
-                    )
-                    if (settings.savedModels.isNotEmpty()) {
-                        settings.savedModels.forEach { profile ->
-                            DropdownMenuItem(
-                                text = { Text("⚡ ${profile.name}") },
-                                onClick = { showProfileMenu = false; vm.activateSavedProfile(profile) },
-                            )
-                        }
-                    }
-                }
-            }
+            PopupTile(
+                label = l10n.pickLanguage,
+                text = null,
+                icon = Icons.Outlined.Language,
+                emoji = ui.targetLanguage.flagEmoji,
+                onClick = { if (settings.savedModels.isEmpty()) showLanguagePicker = true else showSwitcher = true },
+            )
         }
 
         // Missing API key warning banner (only relevant for AI actions)
@@ -229,36 +215,15 @@ fun QuickPanelScreen(
             }
 
             if (!ui.pendingImageBase64.isNullOrEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.accent.copy(alpha = 0.14f))
-                        .border(0.8.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.ImageSearch, null, tint = colors.accent, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(l10n.attachedImage, color = colors.textPrimary, fontSize = 11.5.sp)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = l10n.visionAnalyze,
-                            color = colors.accent,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable { vm.analyzePendingImage() },
-                        )
-                        Icon(
-                            Icons.Outlined.Clear,
-                            contentDescription = l10n.clear,
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(16.dp).clickable { vm.clearPendingImage() },
-                        )
+                Row(modifier = Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PopupTile(
+                        label = l10n.visionAnalyze,
+                        icon = Icons.Outlined.ImageSearch,
+                        style = TileStyle.SUGGESTED,
+                        onClick = vm::analyzePendingImage,
+                    )
+                    IconButton(onClick = vm::clearPendingImage) {
+                        Icon(Icons.Outlined.Clear, l10n.clear, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -296,37 +261,15 @@ fun QuickPanelScreen(
             )
         }
 
-        // Smart-ordered horizontal language pill strip directly ABOVE the ServiceTileGrid
-        SmartLanguageStrip(
-            visible = ui.showLanguageStrip,
-            inputText = ui.inputText,
-            selectedLanguage = ui.targetLanguage,
-            uiLanguage = settings.uiLanguage,
-            recentLanguages = settings.recentTranslationLanguages,
-            pinnedLanguages = settings.pinnedTranslationLanguages,
-            onSelectLanguage = vm::switchTargetLanguage,
-            onOpenFullPicker = { showLanguagePicker = true },
-        )
-
-        // 5-Column Services Tile Grid
-        ServiceTileGrid(
-            actions = settings.visibleServices(),
-            activeAction = ui.activeAction,
-            customTitles = settings.customServiceTitles,
+        // The same row as the popup: three smart actions, then languages or tones in place
+        ActionRow(
+            vm = vm,
+            ui = ui,
+            popup = popup,
+            settings = settings,
             l10n = l10n,
-            onActionClick = { action ->
-                when (action) {
-                    WritingAction.TONE -> showToneSheet = true
-                    WritingAction.TRANSLATE -> {
-                        if (ui.inputText.isBlank()) {
-                            vm.setLanguageStripVisible(!ui.showLanguageStrip)
-                        } else {
-                            vm.runAction(WritingAction.TRANSLATE)
-                        }
-                    }
-                    else -> vm.runAction(action)
-                }
-            },
+            availableWidth = (LocalConfiguration.current.screenWidthDp - 32).dp,
+            isPopup = false,
         )
 
         // Reference, External Extensions & Custom Prompts Row
@@ -349,32 +292,21 @@ fun QuickPanelScreen(
             }
         }
 
-        // Dynamic Result Card (expands smoothly up to 7 lines, then scrolls)
-        if (ui.isLoading || ui.outputText.isNotEmpty() || ui.errorMessage != null) {
-            ResultCard(
-                outputText = ui.outputText,
-                isLoading = ui.isLoading,
-                errorMessage = ui.errorMessage,
-                infoMessage = ui.infoMessage,
-                activeAction = ui.activeAction,
-                activeEngine = ui.activeEngine,
-                enabledEngines = settings.enabledTranslationEngines,
-                targetLanguage = ui.targetLanguage,
-                uiLanguage = settings.uiLanguage,
-                isSpeaking = isSpeaking,
-                showReplaceButton = false,
-                externalUrl = ui.dictionaryResult?.externalURL,
-                l10n = l10n,
-                onSelectEngine = vm::switchTranslationEngine,
-                onOpenLanguagePicker = { showLanguagePicker = true },
-                onCopy = { SystemHelpers.copyToClipboard(context, ui.outputText) },
-                onReplace = null,
-                onShare = { SystemHelpers.shareText(context, ui.outputText) },
-                onToggleSpeak = { vm.toggleSpeak(ui.outputText) },
-                onRetry = vm::retryLast,
-                onStop = vm::cancelActive,
-                onOpenExternal = { SystemHelpers.openUrl(context, it) },
-            )
+        if (popup.result == PopupResult.TEXT) {
+            RitalPopup(Modifier.fillMaxWidth(), inline = true) {
+                ResultSection(
+                    vm = vm,
+                    ui = ui,
+                    popup = popup,
+                    uiLanguage = settings.uiLanguage,
+                    isSpeaking = isSpeaking,
+                    l10n = l10n,
+                    onSignIn = signIn,
+                    isPopup = false,
+                )
+            }
+        } else if (ui.isLoading || ui.errorMessage != null || !ui.infoMessage.isNullOrBlank()) {
+            StatusLine(ui, l10n)
         }
 
         // Follow-up / Ask AI bar
@@ -429,7 +361,7 @@ fun QuickPanelScreen(
     }
 
     if (showLanguagePicker) {
-        SmartLanguagePickerSheet(
+        LanguagePickerDialog(
             selected = ui.targetLanguage,
             pinned = settings.pinnedTranslationLanguages,
             uiLanguage = settings.uiLanguage,
@@ -449,41 +381,34 @@ fun QuickPanelScreen(
         )
     }
 
-    if (showToneSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showToneSheet = false },
-            containerColor = colors.surface.copy(alpha = 0.98f),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 28.dp),
+    if (showSwitcher) {
+        RitalPopupDialog(title = l10n.savedModels, l10n = l10n, onDismiss = { showSwitcher = false }) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
+                verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
             ) {
-                Text(l10n.pickTone, color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(12.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    WritingTone.entries.forEach { tone ->
-                        Text(
-                            text = l10n.toneTitle(tone),
-                            color = colors.textPrimary,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(colors.surfaceElevated)
-                                .border(0.8.dp, colors.cardBorder, RoundedCornerShape(12.dp))
-                                .clickable {
-                                    showToneSheet = false
-                                    vm.runAction(WritingAction.TONE, tone = tone)
-                                }
-                                .padding(horizontal = 14.dp, vertical = 9.dp),
-                        )
-                    }
+                settings.savedModels.forEachIndexed { index, profile ->
+                    PopupTile(
+                        label = profile.name,
+                        icon = Icons.Outlined.Bolt,
+                        style = if (profile.id == settings.activeSavedModelId) TileStyle.SELECTED else TileStyle.NORMAL,
+                        onClick = {
+                            showSwitcher = false
+                            vm.activateSavedProfile(profile)
+                        },
+                        order = index,
+                    )
                 }
+                PopupTile(
+                    label = l10n.pickLanguage,
+                    icon = Icons.Outlined.Language,
+                    style = TileStyle.QUIET,
+                    onClick = {
+                        showSwitcher = false
+                        showLanguagePicker = true
+                    },
+                    order = settings.savedModels.size,
+                )
             }
         }
     }
@@ -509,6 +434,7 @@ private fun MiniChip(
             .clip(RoundedCornerShape(10.dp))
             .background(colors.surfaceElevated)
             .border(0.7.dp, colors.cardBorder, RoundedCornerShape(10.dp))
+            .heightIn(min = RitalTokens.TouchTarget)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

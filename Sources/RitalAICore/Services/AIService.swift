@@ -1,21 +1,30 @@
 import Foundation
 
-public enum AIServiceError: Error, LocalizedError {
-    case invalidResponse
-    case apiError(String)
-
-    public var errorDescription: String? {
-        switch self {
-        case .invalidResponse: return "Invalid server response."
-        case .apiError(let msg): return msg
-        }
-    }
+public struct ConnectionTestResult: Equatable, Sendable {
+    public let model: String
+    public let latencyMs: Int
+    /// The picked model was unavailable, so the provider's default was used instead.
+    public let usedDefaultModel: Bool
 }
 
 public final class AIService: Sendable {
-    private let session: URLSession
+    static let firstTokenLimit: Duration = .seconds(25)
+    static let localFirstTokenLimit: Duration = .seconds(120)
+    static let autoFirstTokenLimit: Duration = .seconds(8)
+    static let chunkLimit: Duration = .seconds(30)
+    static let connectionTestLimit: Duration = .seconds(8)
 
-    public init(session: URLSession? = nil) {
+    private let session: URLSession
+    private let router: AutoFreeRouter
+    private let catalogStore: ModelCatalogStore
+
+    public init(
+        session: URLSession? = nil,
+        router: AutoFreeRouter = .shared,
+        catalogStore: ModelCatalogStore = .shared
+    ) {
+        self.router = router
+        self.catalogStore = catalogStore
         if let session {
             self.session = session
         } else {
@@ -28,6 +37,7 @@ public final class AIService: Sendable {
         }
     }
 
+    /// - Parameter freeSourceConsent: whether the user agreed to the keyless source. Without it `.auto` sends nothing.
     public func streamCompletion(
         provider: AIProvider,
         model: String,
@@ -35,23 +45,27 @@ public final class AIService: Sendable {
         baseURL: String,
         systemPrompt: String,
         messages: [ChatMessage],
-        isFastTask: Bool = false
+        isFastTask: Bool = false,
+        freeSourceConsent: Bool = false
     ) -> AsyncThrowingStream<String, Error> {
-        AsyncThrowingStream { continuation in
+        let call = Call(
+            provider: provider,
+            model: model,
+            apiKey: apiKey,
+            baseURL: baseURL,
+            systemPrompt: systemPrompt,
+            messages: messages,
+            isFastTask: isFastTask
+        )
+        return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    try await self.performStream(
-                        provider: provider,
-                        model: model,
-                        apiKey: apiKey,
-                        baseURL: baseURL,
-                        systemPrompt: systemPrompt,
-                        messages: messages,
-                        isFastTask: isFastTask,
-                        omitThinkingConfig: false,
-                        allowThinkingFallback: provider == .gemini && isFastTask,
-                        continuation: continuation
-                    )
+                    _ = try await self.perform(call, freeSourceConsent: freeSourceConsent) { token in
+                        if case .content(let text) = token {
+                            continuation.yield(text)
+                        }
+                        return true
+                    }
                     continuation.finish()
                 } catch is CancellationError {
                     continuation.finish()
@@ -66,105 +80,269 @@ public final class AIService: Sendable {
         }
     }
 
-    private func performStream(
-        provider: AIProvider,
-        model: String,
-        apiKey: String,
-        baseURL: String,
-        systemPrompt: String,
-        messages: [ChatMessage],
-        isFastTask: Bool,
-        omitThinkingConfig: Bool,
-        allowThinkingFallback: Bool,
-        continuation: AsyncThrowingStream<String, Error>.Continuation
-    ) async throws {
-        let request = try AIRequestBuilder.makeStreamingRequest(
-            provider: provider,
-            model: model,
-            apiKey: apiKey,
-            baseURL: baseURL,
-            systemPrompt: systemPrompt,
-            messages: messages,
-            stream: true,
-            isFastTask: isFastTask,
-            omitThinkingConfig: omitThinkingConfig
-        )
-
-        let (bytes, response) = try await session.bytes(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw AIServiceError.invalidResponse
-        }
-
-        if !(200...299).contains(httpResponse.statusCode) {
-            var errorData = Data()
-            for try await byte in bytes {
-                errorData.append(byte)
-                if errorData.count > 8192 { break }
-            }
-            let msg = SSEParser.extractErrorMessage(from: errorData, statusCode: httpResponse.statusCode)
-            if allowThinkingFallback && httpResponse.statusCode == 400 && msg.localizedCaseInsensitiveContains("thinking") {
-                try await performStream(
-                    provider: provider,
-                    model: model,
-                    apiKey: apiKey,
-                    baseURL: baseURL,
-                    systemPrompt: systemPrompt,
-                    messages: messages,
-                    isFastTask: isFastTask,
-                    omitThinkingConfig: true,
-                    allowThinkingFallback: false,
-                    continuation: continuation
-                )
-                return
-            }
-            throw AIServiceError.apiError(msg)
-        }
-
-        for try await line in bytes.lines {
-            try Task.checkCancellation()
-            switch SSEParser.parseLine(line, style: provider.sseStyle) {
-            case .delta(let chunk):
-                continuation.yield(chunk)
-            case .done:
-                return
-            case .error(let msg):
-                throw AIServiceError.apiError(msg)
-            case .ignore:
-                break
-            }
-        }
-    }
-
+    /// Sends one tiny streaming request and stops at the first sign of life. Limited to 8 s overall.
     public func testConnection(
         provider: AIProvider,
         model: String,
         apiKey: String,
-        baseURL: String
-    ) async throws -> String {
-        let request = try AIRequestBuilder.makeStreamingRequest(
+        baseURL: String,
+        freeSourceConsent: Bool = false
+    ) async throws -> ConnectionTestResult {
+        let call = Call(
             provider: provider,
             model: model,
             apiKey: apiKey,
             baseURL: baseURL,
-            systemPrompt: "Reply with OK.",
-            messages: [ChatMessage(role: .user, text: "Ping")],
-            stream: false
+            systemPrompt: "",
+            messages: [ChatMessage(role: .user, text: "Reply with OK.")],
+            isFastTask: true
         )
+        return try await Self.withDeadline({ Self.connectionTestLimit - $0 }) {
+            do {
+                return try await self.probe(call, freeSourceConsent: freeSourceConsent, usedDefaultModel: false)
+            } catch {
+                guard AIErrorClassifier.kind(of: error, model: model) == .modelUnavailable,
+                      let fallback = self.catalogStore.current.models(for: provider)?.default,
+                      fallback != model else {
+                    throw error
+                }
+                var retry = call
+                retry.model = fallback
+                return try await self.probe(retry, freeSourceConsent: freeSourceConsent, usedDefaultModel: true)
+            }
+        }
+    }
 
-        let start = Date()
-        let (data, response) = try await session.data(for: request)
-        let elapsedMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw AIServiceError.invalidResponse
+    private func probe(_ call: Call, freeSourceConsent: Bool, usedDefaultModel: Bool) async throws -> ConnectionTestResult {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let outcome = try await perform(call, freeSourceConsent: freeSourceConsent) { _ in false }
+        guard outcome.sawToken else { throw AIServiceError.emptyResponse }
+        let elapsed = start.duration(to: clock.now).components
+        let milliseconds = Int(elapsed.seconds) * 1000 + Int(elapsed.attoseconds / 1_000_000_000_000_000)
+        return ConnectionTestResult(model: outcome.model, latencyMs: max(1, milliseconds), usedDefaultModel: usedDefaultModel)
+    }
+
+    // MARK: - Requests
+
+    private struct Call: Sendable {
+        var provider: AIProvider
+        var model: String
+        var apiKey: String
+        var baseURL: String
+        var systemPrompt: String
+        var messages: [ChatMessage]
+        var isFastTask: Bool
+        var reasoningEffort: String?
+    }
+
+    enum Token: Sendable {
+        case content(String)
+        case reasoning
+    }
+
+    private struct Outcome: Sendable {
+        let model: String
+        let sawToken: Bool
+    }
+
+    /// Returns false to stop reading.
+    private typealias TokenHandler = @Sendable (Token) -> Bool
+
+    private func perform(_ call: Call, freeSourceConsent: Bool, onToken: @escaping TokenHandler) async throws -> Outcome {
+        if call.provider == .auto {
+            return try await performAuto(call, freeSourceConsent: freeSourceConsent, onToken: onToken)
         }
-        guard (200...299).contains(httpResponse.statusCode) else {
-            throw AIServiceError.apiError(SSEParser.extractErrorMessage(from: data, statusCode: httpResponse.statusCode))
+        let progress = StreamProgress()
+        try await performSingle(
+            call,
+            firstTokenLimit: call.provider.isLocalServer(baseURL: call.baseURL) ? Self.localFirstTokenLimit : Self.firstTokenLimit,
+            progress: progress,
+            onToken: onToken
+        )
+        return Outcome(model: call.model, sawToken: progress.sawToken)
+    }
+
+    /// Tries the keyless entries in order. Moves on only while nothing has been shown.
+    private func performAuto(_ call: Call, freeSourceConsent: Bool, onToken: @escaping TokenHandler) async throws -> Outcome {
+        guard freeSourceConsent else { throw AIServiceError.freeSourceConsentRequired }
+        guard !call.messages.contains(where: { !($0.imageBase64 ?? "").isEmpty }) else {
+            throw AIServiceError.freeSourceTextOnly
         }
-        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let errObj = json["error"] as? [String: Any],
-           let msg = errObj["message"] as? String, !msg.isEmpty {
-            throw AIServiceError.apiError(msg)
+
+        // A 400 can also mean "this text is too long", so an entry is only dropped once another one
+        // accepts the same request.
+        var rejected: [ModelCatalog.AutoEntry] = []
+        var failures: [Error] = []
+        let entries = catalogStore.current.usableAutoEntries
+        let limitActive = await router.hasCoolingEntry(in: entries)
+        for entry in await router.candidates(from: entries) {
+            guard let source = entry.autoSource else { continue }
+            try Task.checkCancellation()
+            var attempt = call
+            attempt.model = entry.model
+            attempt.apiKey = ""
+            attempt.baseURL = source.baseURL
+            attempt.reasoningEffort = entry.reasoningEffort
+            let progress = StreamProgress()
+            do {
+                try await performSingle(attempt, firstTokenLimit: Self.autoFirstTokenLimit, progress: progress, onToken: onToken)
+                guard progress.sawContent || progress.stoppedEarly else { throw AIServiceError.emptyResponse }
+                await router.markUnavailable(rejected)
+                return Outcome(model: entry.model, sawToken: true)
+            } catch {
+                guard !progress.sawContent, AutoFreeRouter.shouldTryNext(after: error) else { throw error }
+                if case .http(let status, _, let retryAfter)? = error as? AIServiceError {
+                    switch status {
+                    case 429: await router.markRateLimited(entry, retryAfter: retryAfter)
+                    case 401, 403, 404: await router.markUnavailable([entry])
+                    case 400: rejected.append(entry)
+                    default: break
+                    }
+                }
+                failures.append(error)
+            }
         }
-        return "\(model) • \(elapsedMs) ms"
+        throw AutoFreeRouter.exhaustedError(failures: failures, limitActive: limitActive)
+    }
+
+    /// One request, repeated once without the optional tuning parameters when the model rejects them.
+    private func performSingle(
+        _ call: Call,
+        firstTokenLimit: Duration,
+        progress: StreamProgress,
+        onToken: @escaping TokenHandler
+    ) async throws {
+        do {
+            try await read(call, omitTuning: false, firstTokenLimit: firstTokenLimit, progress: progress, onToken: onToken)
+        } catch where (call.isFastTask || call.reasoningEffort != nil) && AIErrorClassifier.namesTuningParameter(error) {
+            try await read(call, omitTuning: true, firstTokenLimit: firstTokenLimit, progress: progress, onToken: onToken)
+        }
+    }
+
+    private func read(
+        _ call: Call,
+        omitTuning: Bool,
+        firstTokenLimit: Duration,
+        progress: StreamProgress,
+        onToken: @escaping TokenHandler
+    ) async throws {
+        let request = try AIRequestBuilder.makeStreamingRequest(
+            provider: call.provider,
+            model: call.model,
+            apiKey: call.apiKey,
+            baseURL: call.baseURL,
+            systemPrompt: call.systemPrompt,
+            messages: call.messages,
+            stream: true,
+            isFastTask: call.isFastTask,
+            omitTuning: omitTuning,
+            reasoningEffort: call.reasoningEffort
+        )
+        let style = call.provider.sseStyle
+
+        try await Self.withDeadline({ elapsed in
+            guard let last = progress.lastActivity else { return firstTokenLimit - elapsed }
+            return Self.chunkLimit - last.duration(to: ContinuousClock.now)
+        }) {
+            let (bytes, response) = try await self.session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw AIServiceError.invalidResponse
+            }
+            guard (200...299).contains(http.statusCode) else {
+                var errorData = Data()
+                for try await byte in bytes {
+                    errorData.append(byte)
+                    if errorData.count > 8192 { break }
+                }
+                throw AIServiceError.http(
+                    status: http.statusCode,
+                    message: SSEParser.extractErrorMessage(from: errorData, statusCode: http.statusCode),
+                    retryAfter: AIErrorClassifier.parseRetryAfter(http.value(forHTTPHeaderField: "Retry-After"))
+                )
+            }
+
+            for try await line in bytes.lines {
+                try Task.checkCancellation()
+                let token: Token
+                switch SSEParser.parseLine(line, style: style) {
+                case .delta(let text): token = .content(text)
+                case .reasoning: token = .reasoning
+                case .done: return
+                case .error(let message): throw AIServiceError.apiError(message)
+                case .ignore: continue
+                }
+                progress.record(token)
+                if !onToken(token) {
+                    progress.stopEarly()
+                    bytes.task.cancel()
+                    return
+                }
+            }
+        }
+    }
+
+    /// Runs `operation` and throws `.timedOut` once `remaining(elapsed)` reaches zero. Re-evaluated after each wait.
+    private static func withDeadline<T: Sendable>(
+        _ remaining: @escaping @Sendable (Duration) -> Duration,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        let start = ContinuousClock.now
+        return try await withThrowingTaskGroup(of: T?.self) { group in
+            defer { group.cancelAll() }
+            group.addTask { try await operation() }
+            group.addTask {
+                while true {
+                    let left = remaining(start.duration(to: ContinuousClock.now))
+                    guard left > .zero else { throw AIServiceError.timedOut }
+                    try await Task.sleep(for: left)
+                }
+            }
+            guard let first = try await group.next(), let value = first else {
+                throw CancellationError()
+            }
+            return value
+        }
+    }
+}
+
+/// Shared between the reader and its watchdog.
+private final class StreamProgress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var activity: ContinuousClock.Instant?
+    private var content = false
+    private var stopped = false
+
+    func record(_ token: AIService.Token) {
+        lock.lock()
+        defer { lock.unlock() }
+        activity = ContinuousClock.now
+        if case .content = token { content = true }
+    }
+
+    func stopEarly() {
+        lock.lock()
+        stopped = true
+        lock.unlock()
+    }
+
+    var lastActivity: ContinuousClock.Instant? {
+        lock.lock()
+        defer { lock.unlock() }
+        return activity
+    }
+
+    var sawToken: Bool { lastActivity != nil }
+
+    var sawContent: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return content
+    }
+
+    var stoppedEarly: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopped
     }
 }

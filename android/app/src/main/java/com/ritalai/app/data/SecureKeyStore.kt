@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.ritalai.app.core.model.AIProvider
+import com.ritalai.app.core.service.KeyServer
+import com.ritalai.app.core.service.OpenRouterAuth
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -25,9 +27,8 @@ class SecureKeyStore(private val context: Context) {
         }
     }
 
-    /** True when keys are persisted in the encrypted store; false means session-only memory. */
-    val isPersistent: Boolean
-        get() = prefs != null
+    /** False during a Keystore failure, when a missing key proves nothing. */
+    fun canReadKeys(): Boolean = prefs?.let { runCatching { it.all }.isSuccess } == true
 
     private fun createEncryptedPrefs(ctx: Context): SharedPreferences? = runCatching {
         val masterKey = MasterKey.Builder(ctx)
@@ -61,30 +62,92 @@ class SecureKeyStore(private val context: Context) {
         runCatching { legacy.edit().clear().apply() }
     }
 
-    fun getApiKey(provider: AIProvider): String {
-        val key = "$KEY_PREFIX${provider.rawValue}"
+    /** The key to use with [baseURL]; blank when it was saved for another server. */
+    fun getApiKey(provider: AIProvider, baseURL: String): String {
+        val name = keyName(provider)
+        val stored = prefs?.let { p ->
+            runCatching { p.getString(name, "").orEmpty() to p.getString(serverName(provider), "").orEmpty() }.getOrNull()
+        }
+        // The key and its server always come from the same place.
+        val (key, savedFor) = stored?.takeIf { it.first.isNotEmpty() }
+            ?: (memoryFallback[name].orEmpty() to memoryFallback[serverName(provider)].orEmpty())
+        return KeyServer.usableKey(provider, key, savedFor, baseURL)
+    }
+
+    private fun keyName(provider: AIProvider) = "$KEY_PREFIX${provider.rawValue}"
+    private fun serverName(provider: AIProvider) = "$SERVER_PREFIX${provider.rawValue}"
+
+    private fun getSecret(key: String): String {
         val stored = prefs?.let { p -> runCatching { p.getString(key, "") }.getOrNull() }.orEmpty()
         return stored.ifEmpty { memoryFallback[key].orEmpty() }
     }
 
-    fun setApiKey(provider: AIProvider, key: String) {
-        val prefKey = "$KEY_PREFIX${provider.rawValue}"
-        val trimmed = key.trim()
-        val encrypted = prefs
-        if (encrypted != null) {
-            runCatching { encrypted.edit().putString(prefKey, trimmed).apply() }
-                .onFailure { memoryFallback[prefKey] = trimmed }
-        } else {
-            memoryFallback[prefKey] = trimmed
+    /** Saves the key together with the server it is meant for. */
+    fun setApiKey(provider: AIProvider, key: String, baseURL: String) {
+        val secrets = mutableMapOf(keyName(provider) to key)
+        if (provider.usesCustomBaseURL) {
+            secrets[serverName(provider)] = if (key.isBlank()) "" else KeyServer.normalize(baseURL)
         }
+        putSecrets(secrets)
     }
 
+    /**
+     * Gives a key from an older version the server that was configured with it. False when the encrypted
+     * store can't be used right now, so the caller has to try again at a later start.
+     */
+    fun bindOlderKey(provider: AIProvider, configuredURL: String): Boolean {
+        val encrypted = prefs ?: return false
+        return runCatching {
+            val server = KeyServer.serverForOlderKey(
+                key = encrypted.getString(keyName(provider), "").orEmpty(),
+                savedFor = encrypted.getString(serverName(provider), "").orEmpty(),
+                configuredURL = configuredURL,
+            )
+            server == null || encrypted.edit().putString(serverName(provider), server).commit()
+        }.getOrDefault(false)
+    }
+
+    private fun putSecret(prefKey: String, value: String) = putSecrets(mapOf(prefKey to value))
+
+    private fun putSecrets(secrets: Map<String, String>) {
+        val trimmed = secrets.mapValues { it.value.trim() }
+        val isStored = prefs?.let { encrypted ->
+            runCatching {
+                val editor = encrypted.edit()
+                trimmed.forEach { (name, value) -> editor.putString(name, value) }
+                editor.apply()
+            }.isSuccess
+        } == true
+        if (isStored) trimmed.keys.forEach { memoryFallback.remove(it) } else memoryFallback.putAll(trimmed)
+    }
+
+    /** Whether a key exists at all, whichever server it is for. */
     fun hasApiKey(provider: AIProvider): Boolean =
-        !provider.requiresAPIKey || getApiKey(provider).isNotBlank()
+        !provider.requiresAPIKey || getSecret(keyName(provider)).isNotBlank()
+
+    /** Providers with a key for their current server. Reads the encrypted store, so call it off the main thread. */
+    fun providersWithKeys(baseUrlFor: (AIProvider) -> String): Set<AIProvider> =
+        AIProvider.entries.filterTo(mutableSetOf()) { getApiKey(it, baseUrlFor(it)).isNotBlank() }
+
+    /** The one-time PKCE verifier has to survive the app being closed while the browser is in front. */
+    fun savePendingSignIn(verifier: String, nowMs: Long = System.currentTimeMillis()) {
+        putSecret(PENDING_SIGN_IN, "$nowMs:$verifier")
+    }
+
+    fun pendingSignInVerifier(nowMs: Long = System.currentTimeMillis()): String? {
+        val stored = getSecret(PENDING_SIGN_IN)
+        val startedAt = stored.substringBefore(':', "").toLongOrNull() ?: return null
+        if (nowMs - startedAt !in 0..OpenRouterAuth.VERIFIER_TTL_MS) return null
+        return stored.substringAfter(':').ifEmpty { null }
+    }
+
+    fun clearPendingSignIn() = putSecret(PENDING_SIGN_IN, "")
 
     companion object {
         private const val PREFS_NAME = "rital_secure_keys"
         private const val LEGACY_FALLBACK_PREFS_NAME = "rital_secure_keys_fallback"
         private const val KEY_PREFIX = "key_"
+        private const val SERVER_PREFIX = "server_of_key_"
+        private const val PENDING_SIGN_IN = "pending_openrouter_sign_in"
     }
 }

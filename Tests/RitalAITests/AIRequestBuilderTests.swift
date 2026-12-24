@@ -101,6 +101,67 @@ struct AIRequestBuilderTests {
         )
         let oaiData = try #require(oaiReq.httpBody)
         let oaiBody = try #require(try JSONSerialization.jsonObject(with: oaiData) as? [String: Any])
-        #expect(oaiBody["temperature"] as? Double == 0.1)
+        #expect(oaiBody["temperature"] == nil)
+        #expect(oaiBody["reasoning_effort"] as? String == "low")
+    }
+
+    private func openAIBody(
+        provider: AIProvider = .openai,
+        model: String,
+        isFastTask: Bool = true,
+        omitTuning: Bool = false,
+        reasoningEffort: String? = nil
+    ) throws -> [String: Any] {
+        let req = try AIRequestBuilder.makeStreamingRequest(
+            provider: provider,
+            model: model,
+            apiKey: "key",
+            baseURL: provider.defaultBaseURL,
+            systemPrompt: "",
+            messages: [ChatMessage(role: .user, text: "Hello")],
+            isFastTask: isFastTask,
+            omitTuning: omitTuning,
+            reasoningEffort: reasoningEffort
+        )
+        let data = try #require(req.httpBody)
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    @Test func tuningDependsOnTheModelFamily() throws {
+        let gptOSS = try openAIBody(provider: .groq, model: "openai/gpt-oss-20b")
+        #expect(gptOSS["reasoning_effort"] as? String == "low")
+
+        let old = try openAIBody(model: "gpt-4.1-mini")
+        #expect(old["temperature"] as? Double == 0.1)
+        #expect(old["reasoning_effort"] == nil)
+
+        let oSeries = try openAIBody(model: "o3")
+        #expect(oSeries["temperature"] == nil)
+
+        let normal = try openAIBody(model: "gpt-6-luna", isFastTask: false)
+        #expect(normal["reasoning_effort"] == nil)
+
+        let retried = try openAIBody(model: "gpt-6-luna", omitTuning: true, reasoningEffort: "low")
+        #expect(retried["reasoning_effort"] == nil)
+        #expect(retried["temperature"] == nil)
+    }
+
+    @Test func autoNeverSendsCredentials() throws {
+        let req = try AIRequestBuilder.makeStreamingRequest(
+            provider: .auto,
+            model: "some/model:free",
+            apiKey: "must-not-leak",
+            baseURL: AIProvider.auto.defaultBaseURL,
+            systemPrompt: "",
+            messages: [ChatMessage(role: .user, text: "Hello")],
+            reasoningEffort: "low"
+        )
+        #expect(req.value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(req.httpShouldHandleCookies == false)
+        #expect(req.url?.absoluteString == "https://ai-gateway.kilo.ai/api/v1/chat/completions")
+        #expect(req.timeoutInterval == 30)
+        let data = try #require(req.httpBody)
+        let body = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(body["reasoning_effort"] as? String == "low")
     }
 }
