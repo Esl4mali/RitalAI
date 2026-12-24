@@ -24,10 +24,35 @@ struct ProviderAPISettingsView: View {
 
     var body: some View {
         VStack(spacing: 14) {
+            SimpleAISettingsCard(settings: settings, vm: vm, onRunTest: onRunTest)
+
+            Button {
+                withAnimation(AuraMotion.snappy) { vm.showAdvanced.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: vm.showAdvanced ? "chevron.down" : "chevron.forward")
+                        .font(.system(size: 9.5, weight: .bold))
+                    Text(l10n.advancedSettings)
+                        .font(.system(size: 12, weight: .semibold))
+                    Spacer()
+                }
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if vm.showAdvanced {
+                advancedCards
+            }
+        }
+    }
+
+    private var advancedCards: some View {
+        VStack(spacing: 14) {
             // 1. Providers Grid with real vector brand logos + API key + Get API Key ↗
-            LuxurySettingsCard(title: l10n.providerSectionTitle, icon: "cpu", iconColor: themePrimary) {
+            LuxurySettingsCard(title: l10n.providerLabel, icon: "cpu", iconColor: themePrimary) {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
-                    ForEach(AIProvider.allCases) { provider in
+                    ForEach(AIProvider.allCases.filter { $0 != .auto }) { provider in
                         let isSelected = settings.selectedProvider == provider
                         Button {
                             withAnimation(AuraMotion.snappy) {
@@ -64,290 +89,265 @@ struct ProviderAPISettingsView: View {
                 } else if settings.selectedProvider == .custom {
                     TextField(l10n.customBaseURLLabel, text: $settings.customBaseURL)
                         .textFieldStyle(.roundedBorder)
+                    Button(l10n.freeLLMAPIPreset) { vm.applyFreeLLMAPIPreset(settings: settings) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                 }
 
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Text(l10n.apiKeyLabel)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        if let urlString = settings.selectedProvider.apiKeyURL, let url = URL(string: urlString) {
-                            Button {
-                                NSWorkspace.shared.open(url)
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "key.fill")
-                                        .font(.system(size: 9))
-                                    Text(l10n.getAPIKey)
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                    Image(systemName: "arrow.up.right")
-                                        .font(.system(size: 8.5, weight: .bold))
+                if settings.selectedProvider != .auto {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text(l10n.apiKeyLabel)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if let urlString = settings.selectedProvider.apiKeyURL, let url = URL(string: urlString) {
+                                Button {
+                                    NSWorkspace.shared.open(url)
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "key.fill")
+                                            .font(.system(size: 9))
+                                        Text(l10n.getAPIKey)
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                        Image(systemName: "arrow.up.right")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                    }
+                                    .foregroundStyle(themePrimary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(themePrimary.opacity(0.12)))
                                 }
-                                .foregroundStyle(themePrimary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Capsule().fill(themePrimary.opacity(0.12)))
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
-                    }
 
-                    SecureField(l10n.apiKeyPlaceholder, text: $vm.apiKeyDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .onChange(of: vm.apiKeyDraft) { _, newValue in
-                            settings.setAPIKey(newValue, for: settings.selectedProvider)
-                            vm.lastTestedSuccess = false
-                        }
-                    if let warning = settings.keyStorageWarning {
-                        Text(warning)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(.orange)
+                        SecureField(l10n.apiKeyPlaceholder, text: $vm.apiKeyDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .onChange(of: vm.apiKeyDraft) { _, newValue in
+                                keyDraftChanged(newValue)
+                            }
                     }
                 }
             }
 
-            // 2. Smart Searchable Model Dropdown (leave blank for Auto Best Free!)
-            LuxurySettingsCard(title: l10n.modelLabel, icon: "sparkle.magnifyingglass", iconColor: themeSecondary) {
-                HStack(spacing: 7) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+            // 2. Searchable model dropdown (blank means the recommended model)
+            if settings.selectedProvider != .auto {
+                LuxurySettingsCard(title: l10n.modelLabel, icon: "sparkle.magnifyingglass", iconColor: themeSecondary) {
+                    HStack(spacing: 7) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
 
-                        TextField(l10n.autoBestFreeHint, text: $vm.modelInputDraft)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12, design: vm.modelInputDraft.isEmpty ? .default : .monospaced))
-                            .onChange(of: vm.modelInputDraft) { _, newValue in
-                                guard !vm.isSyncingModelDraft else { return }
-                                settings.activeSavedModelID = nil
-                                settings.setActiveModel(newValue.trimmingCharacters(in: .whitespacesAndNewlines))
-                                vm.lastTestedSuccess = false
-                                if !vm.showModelDropdown {
-                                    vm.showModelDropdown = true
+                            TextField(l10n.autoBestFreeHint, text: $vm.modelInputDraft)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12, design: vm.modelInputDraft.isEmpty ? .default : .monospaced))
+                                .onChange(of: vm.modelInputDraft) { _, newValue in
+                                    guard !vm.isSyncingModelDraft else { return }
+                                    settings.activeSavedModelID = nil
+                                    settings.setActiveModel(newValue.trimmingCharacters(in: .whitespacesAndNewlines))
+                                    vm.lastTestedSuccess = false
+                                    if !vm.showModelDropdown {
+                                        vm.showModelDropdown = true
+                                    }
                                 }
+
+                            if !vm.modelInputDraft.isEmpty {
+                                Button {
+                                    vm.modelInputDraft = ""
+                                    settings.setActiveModel("")
+                                    vm.lastTestedSuccess = false
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
                             }
 
-                        if !vm.modelInputDraft.isEmpty {
                             Button {
-                                vm.modelInputDraft = ""
-                                settings.setActiveModel("")
-                                vm.lastTestedSuccess = false
+                                withAnimation(AuraMotion.snappy) {
+                                    vm.showModelDropdown.toggle()
+                                }
                             } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 12))
+                                Image(systemName: vm.showModelDropdown ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 10, weight: .bold))
                                     .foregroundStyle(.secondary)
+                                    .frame(width: 20, height: 20)
                             }
                             .buttonStyle(.plain)
                         }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.06)))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(vm.showModelDropdown ? themePrimary.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 0.9))
 
                         Button {
-                            withAnimation(AuraMotion.snappy) {
-                                vm.showModelDropdown.toggle()
-                            }
+                            onRefreshModels(false)
                         } label: {
-                            Image(systemName: vm.showModelDropdown ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 20, height: 20)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.06)))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(vm.showModelDropdown ? themePrimary.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 0.9))
-
-                    Button {
-                        onRefreshModels(false)
-                    } label: {
-                        if vm.isRefreshingModels {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11.5, weight: .semibold))
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(vm.isRefreshingModels || (!settings.selectedProvider.allowsUnauthenticatedModelList && vm.apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-                }
-
-                // Inline status pill when blank (Auto-Free mode!)
-                HStack(spacing: 8) {
-                    if vm.modelInputDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        HStack(spacing: 5) {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 9.5, weight: .bold))
-                            Text(l10n.autoResolvedModelBadge(settings.activeModel))
-                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        }
-                        .foregroundStyle(themePrimary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(themePrimary.opacity(0.14)))
-                    } else {
-                        let models = settings.availableModels(for: settings.selectedProvider)
-                        let isLive = settings.hasLiveModels(for: settings.selectedProvider)
-                        Text(l10n.modelsUpdatedLabel(count: models.count, isLive: isLive))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(isLive ? .green : .secondary)
-                    }
-
-                    Spacer()
-
-                    if let err = vm.modelRefreshError {
-                        Text(err)
-                            .font(.system(size: 10))
-                            .foregroundStyle(.red)
-                            .lineLimit(1)
-                    }
-                }
-
-                if vm.showModelDropdown {
-                    VStack(spacing: 3) {
-                        Button {
-                            vm.modelInputDraft = ""
-                            settings.activeSavedModelID = nil
-                            settings.setActiveModel("")
-                            vm.showModelDropdown = false
-                            vm.lastTestedSuccess = false
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(themePrimary)
-                                Text(l10n.autoBestFreeModel)
+                            if vm.isRefreshingModels {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
                                     .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(themePrimary)
-                                Spacer()
-                                if vm.modelInputDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(themePrimary)
-                                        .font(.system(size: 12))
-                                }
                             }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 6)
-                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(themePrimary.opacity(0.12)))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(vm.isRefreshingModels || (!settings.selectedProvider.allowsUnauthenticatedModelList && vm.apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                    }
 
-                        ScrollView {
-                            LazyVStack(spacing: 2) {
-                                ForEach(filteredModels) { model in
-                                    let isSelected = model.id == vm.modelInputDraft
-                                    Button {
-                                        vm.modelInputDraft = model.id
-                                        settings.activeSavedModelID = nil
-                                        settings.setActiveModel(model.id)
-                                        vm.showModelDropdown = false
-                                        vm.lastTestedSuccess = false
-                                    } label: {
-                                        HStack {
-                                            VStack(alignment: .leading, spacing: 1) {
-                                                Text(model.id)
-                                                    .font(.system(size: 11, weight: isSelected ? .semibold : .regular, design: .monospaced))
-                                                if model.displayName != model.id {
-                                                    Text(model.displayName)
-                                                        .font(.system(size: 9.5))
-                                                        .foregroundStyle(.secondary)
+                    // Inline status pill when blank
+                    HStack(spacing: 8) {
+                        if vm.modelInputDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            HStack(spacing: 5) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                Text(l10n.autoResolvedModelBadge(settings.activeModel))
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            }
+                            .foregroundStyle(themePrimary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(themePrimary.opacity(0.14)))
+                        } else {
+                            let models = settings.availableModels(for: settings.selectedProvider)
+                            let isLive = settings.hasLiveModels(for: settings.selectedProvider)
+                            Text(l10n.modelsUpdatedLabel(count: models.count, isLive: isLive))
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(isLive ? .green : .secondary)
+                        }
+
+                        Spacer()
+
+                        if let err = vm.modelRefreshError {
+                            Text(err)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.red)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    if vm.showModelDropdown {
+                        VStack(spacing: 3) {
+                            Button {
+                                vm.modelInputDraft = ""
+                                settings.activeSavedModelID = nil
+                                settings.setActiveModel("")
+                                vm.showModelDropdown = false
+                                vm.lastTestedSuccess = false
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "sparkles")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(themePrimary)
+                                    Text(l10n.autoBestFreeModel)
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(themePrimary)
+                                    Spacer()
+                                    if vm.modelInputDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(themePrimary)
+                                            .font(.system(size: 12))
+                                    }
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(themePrimary.opacity(0.12)))
+                            }
+                            .buttonStyle(.plain)
+
+                            ScrollView {
+                                LazyVStack(spacing: 2) {
+                                    ForEach(filteredModels) { model in
+                                        let isSelected = model.id == vm.modelInputDraft
+                                        Button {
+                                            vm.modelInputDraft = model.id
+                                            settings.activeSavedModelID = nil
+                                            settings.setActiveModel(model.id)
+                                            vm.showModelDropdown = false
+                                            vm.lastTestedSuccess = false
+                                        } label: {
+                                            HStack {
+                                                VStack(alignment: .leading, spacing: 1) {
+                                                    Text(model.id)
+                                                        .font(.system(size: 11, weight: isSelected ? .semibold : .regular, design: .monospaced))
+                                                    if model.displayName != model.id {
+                                                        Text(model.displayName)
+                                                            .font(.system(size: 9.5))
+                                                            .foregroundStyle(.secondary)
+                                                    }
+                                                }
+                                                Spacer()
+                                                if model.id.lowercased().hasSuffix(":free") {
+                                                    Text("FREE")
+                                                        .font(.system(size: 8.5, weight: .bold))
+                                                        .foregroundStyle(.green)
+                                                        .padding(.horizontal, 5)
+                                                        .padding(.vertical, 1.5)
+                                                        .background(Capsule().fill(Color.green.opacity(0.16)))
+                                                }
+                                                if isSelected {
+                                                    Image(systemName: "checkmark.circle.fill")
+                                                        .foregroundStyle(themePrimary)
+                                                        .font(.system(size: 11.5))
                                                 }
                                             }
-                                            Spacer()
-                                            if model.id.lowercased().hasSuffix(":free") {
-                                                Text("FREE")
-                                                    .font(.system(size: 8.5, weight: .bold))
-                                                    .foregroundStyle(.green)
-                                                    .padding(.horizontal, 5)
-                                                    .padding(.vertical, 1.5)
-                                                    .background(Capsule().fill(Color.green.opacity(0.16)))
-                                            }
-                                            if isSelected {
-                                                Image(systemName: "checkmark.circle.fill")
-                                                    .foregroundStyle(themePrimary)
-                                                    .font(.system(size: 11.5))
-                                            }
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 4.5)
+                                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(isSelected ? themePrimary.opacity(0.14) : Color.clear))
+                                            .contentShape(Rectangle())
                                         }
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 4.5)
-                                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(isSelected ? themePrimary.opacity(0.14) : Color.clear))
-                                        .contentShape(Rectangle())
+                                        .buttonStyle(.plain)
                                     }
-                                    .buttonStyle(.plain)
                                 }
                             }
+                            .frame(maxHeight: 150)
                         }
-                        .frame(maxHeight: 150)
+                        .padding(6)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8))
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
-                    .padding(6)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8))
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                }
 
-                Divider().opacity(0.35)
+                    if vm.lastTestedSuccess {
+                        HStack(spacing: 8) {
+                            TextField(l10n.modelNicknamePlaceholder, text: $vm.saveModelNicknameDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 11.5))
 
-                // Test Connection + Save Model on Success
-                HStack(spacing: 10) {
-                    Button(action: onRunTest) {
-                        if vm.isTesting {
-                            HStack(spacing: 6) {
-                                ProgressView().controlSize(.small)
-                                Text(l10n.testingConnection)
+                            Button {
+                                let label = vm.saveModelNicknameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let isAuto = vm.modelInputDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                let resolved = vm.lastTestedResolvedModel.isEmpty ? settings.activeModel : vm.lastTestedResolvedModel
+                                let customURL: String? = (settings.selectedProvider == .ollama || settings.selectedProvider == .custom)
+                                    ? settings.baseURL(for: settings.selectedProvider)
+                                    : nil
+                                let profile = SavedModelProfile(
+                                    name: label.isEmpty ? "\(settings.selectedProvider.displayName.components(separatedBy: " (").first ?? "") · \(resolved)" : label,
+                                    provider: settings.selectedProvider,
+                                    modelID: resolved,
+                                    baseURL: customURL,
+                                    isAutoFree: isAuto
+                                )
+                                settings.saveModelProfile(profile, apiKey: effectiveDraftKey)
+                                vm.lastTestedSuccess = false
+                                vm.saveModelNicknameDraft = ""
+                            } label: {
+                                Label(l10n.saveModel, systemImage: "bookmark.fill")
+                                    .font(.system(size: 11.5, weight: .semibold))
                             }
-                        } else {
-                            Label(l10n.testConnection, systemImage: "bolt.horizontal.fill")
+                            .buttonStyle(.borderedProminent)
+                            .tint(.green)
                         }
+                        .padding(9)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.green.opacity(0.10)))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.green.opacity(0.32), lineWidth: 0.9))
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(vm.isTesting || (settings.selectedProvider.requiresAPIKey && effectiveDraftKey.isEmpty))
-
-                    if let msg = vm.testStatusMessage {
-                        Text(msg)
-                            .font(.system(size: 11))
-                            .foregroundStyle(vm.testStatusIsError ? .red : .green)
-                            .textSelection(.enabled)
-                            .lineLimit(2)
-                    }
-                    Spacer()
                 }
 
-                if vm.lastTestedSuccess {
-                    HStack(spacing: 8) {
-                        TextField(l10n.modelNicknamePlaceholder, text: $vm.saveModelNicknameDraft)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11.5))
-
-                        Button {
-                            let label = vm.saveModelNicknameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                            let isAuto = vm.modelInputDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            let resolved = vm.lastTestedResolvedModel.isEmpty ? settings.activeModel : vm.lastTestedResolvedModel
-                            let customURL: String? = (settings.selectedProvider == .ollama || settings.selectedProvider == .custom)
-                                ? settings.baseURL(for: settings.selectedProvider)
-                                : nil
-                            let profile = SavedModelProfile(
-                                name: label.isEmpty ? "\(settings.selectedProvider.displayName.components(separatedBy: " (").first ?? "") · \(resolved)" : label,
-                                provider: settings.selectedProvider,
-                                modelID: resolved,
-                                baseURL: customURL,
-                                isAutoFree: isAuto
-                            )
-                            settings.saveModelProfile(profile, apiKey: effectiveDraftKey)
-                            vm.lastTestedSuccess = false
-                            vm.saveModelNicknameDraft = ""
-                        } label: {
-                            Label(l10n.saveModel, systemImage: "bookmark.fill")
-                                .font(.system(size: 11.5, weight: .semibold))
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.green)
-                    }
-                    .padding(9)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.green.opacity(0.10)))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.green.opacity(0.32), lineWidth: 0.9))
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                }
             }
 
             // 3. Saved Models Library (Add / Use / Edit / Delete)
@@ -418,7 +418,7 @@ struct ProviderAPISettingsView: View {
                             .font(.system(size: 12, weight: .semibold))
                             .lineLimit(1)
                         if profile.isAutoFree {
-                            Text("AUTO FREE")
+                            Text(l10n.recommendedBadge)
                                 .font(.system(size: 8.5, weight: .bold))
                                 .foregroundStyle(.green)
                                 .padding(.horizontal, 5)
@@ -481,6 +481,25 @@ struct ProviderAPISettingsView: View {
             .padding(.vertical, 7)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isActive ? themePrimary.opacity(0.11) : Color.primary.opacity(0.035)))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(isActive ? themePrimary.opacity(0.40) : Color.white.opacity(0.06), lineWidth: 0.8))
+        }
+    }
+
+    private func keyDraftChanged(_ newValue: String) {
+        let provider = settings.selectedProvider
+        // Loading the stored key into the field also lands here.
+        guard newValue != settings.activeAPIKey, newValue != settings.apiKey(for: provider) else { return }
+        if let detected = AIKeyDetector.provider(for: newValue), detected != provider, provider != .custom {
+            // Do not store it under the wrong provider.
+            vm.apiKeyDraft = settings.apiKey(for: provider)
+            vm.pastedKeyDraft = newValue
+            return
+        }
+        settings.setAPIKey(newValue, for: provider)
+        vm.lastTestedSuccess = false
+        if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            vm.cancelTest()
+        } else {
+            vm.scheduleKeyTest(settings: settings)
         }
     }
 

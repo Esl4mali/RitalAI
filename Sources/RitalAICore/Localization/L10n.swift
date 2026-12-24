@@ -189,6 +189,76 @@ public struct L10n {
     public var testingConnection: String { t("جارٍ الاختبار...", "Testing...") }
     public var connectionSuccess: String { t("تم الاتصال بنجاح!", "Connected successfully!") }
 
+    // MARK: - Automatic Free Provider
+    public var automaticFree: String { t("تلقائي (مجاني)", "Automatic (free)") }
+    public var automaticFreeHint: String { t("موديلات مجانية بدون مفتاح ولا تسجيل. نص فقط.", "Free models, no key and no account. Text only.") }
+    public var freeSourceConsentTitle: String { t("كيف تريد تشغيل الذكاء الاصطناعي؟", "How do you want to run AI?") }
+    public var freeSourceConsentText: String {
+        t("المصدر المجاني (Kilo) قد يحفظ مزوّدوه نصوصك ويستخدمونها لتحسين خدماتهم.", "The free source (Kilo) may use providers that store your text to improve their services.")
+    }
+    public var useFreeSource: String { t("استخدم المصدر المجاني", "Use the free source") }
+    public var freeSourceAllowed: String { t("وافقت على المصدر المجاني", "You allowed the free source") }
+    public var revokeConsent: String { t("سحب الموافقة", "Revoke") }
+
+    // MARK: - OpenRouter Sign-in
+    public var signInWithOpenRouter: String { t("تسجيل الدخول عبر OpenRouter", "Sign in with OpenRouter") }
+    public var signInHint: String { t("حساب مجاني يفتح موديلات مجانية أكثر، بدون نسخ مفاتيح.", "A free account unlocks more free models, with no keys to copy.") }
+    public var signedInWithOpenRouter: String { t("OpenRouter متصل", "OpenRouter is connected") }
+    public var signOut: String { t("تسجيل الخروج", "Sign out") }
+    public var signInWaiting: String { t("أكمل تسجيل الدخول في المتصفح...", "Finish signing in in your browser...") }
+    public var signInUseCode: String { t("لم يرجع المتصفح؟ استخدم رمزاً", "Browser did not return? Use a code") }
+    public var signInCodePlaceholder: String { t("ألصق الرمز الظاهر في المتصفح", "Paste the code shown in the browser") }
+    public var signInFinishing: String { t("جارٍ إكمال الدخول...", "Finishing sign-in...") }
+    public var signInClosePage: String { t("تم. يمكنك إغلاق هذه الصفحة والعودة إلى RitalAI.", "Done. You can close this page and return to RitalAI.") }
+    public var signInTimedOut: String { t("انتهت مهلة تسجيل الدخول. حاول مرة أخرى.", "Sign-in timed out. Try again.") }
+    public var signInInvalidCode: String { t("الرمز غير صحيح أو انتهت صلاحيته. ابدأ من جديد.", "The code is wrong or has expired. Start again.") }
+    public var signInFailed: String { t("تعذّر تسجيل الدخول. حاول مرة أخرى.", "Could not sign in. Try again.") }
+
+    // MARK: - Simple Key Entry & Test
+    public var pasteKeyTitle: String { t("لصق مفتاح", "Paste a key") }
+    public var pasteKeyPlaceholder: String { t("ألصق أي مفتاح ونتعرّف على مزوّده تلقائياً", "Paste any key, the provider is detected") }
+    public func keyDetected(_ provider: String) -> String { t("مفتاح \(provider)", "\(provider) key") }
+    public var keyNotRecognized: String {
+        t("لم نتعرّف على مزوّد هذا المفتاح. اختر المزوّد من الإعدادات المتقدمة ثم ألصقه.", "This key's provider was not recognized. Choose the provider under Advanced, then paste it.")
+    }
+    /// Provider name without the note in brackets.
+    public func shortName(for provider: AIProvider) -> String {
+        if provider == .auto { return automaticFree }
+        return provider.displayName.components(separatedBy: " (").first ?? provider.displayName
+    }
+    public var recommendedBadge: String { t("موصى به", "RECOMMENDED") }
+    public var advancedSettings: String { t("إعدادات متقدمة", "Advanced") }
+    public var freeLLMAPIPreset: String { t("إعداد FreeLLMAPI المحلي", "Use local FreeLLMAPI") }
+    public func connectionWorked(model: String, milliseconds: Int) -> String {
+        t("يعمل: \(model) خلال \(milliseconds) م.ث", "Works: \(model) in \(milliseconds) ms")
+    }
+    public func connectionWorkedWithDefault(model: String, milliseconds: Int) -> String {
+        t("الموديل المختار غير متاح، فاستخدمنا \(model) (\(milliseconds) م.ث)", "Your model is unavailable, so \(model) was used (\(milliseconds) ms)")
+    }
+
+    // MARK: - AI Errors
+    public var errorDetails: String { t("التفاصيل", "Details") }
+    public func message(for kind: AIErrorKind) -> String {
+        switch kind {
+        case .missingKey: return t("هذا المزوّد يحتاج مفتاح API.", "This provider needs an API key.")
+        case .badKey: return t("المفتاح غير صحيح أو لا يملك صلاحية.", "The key is wrong or not allowed to do this.")
+        case .limitReached: return t("وصلت إلى حد الاستخدام. انتظر قليلاً ثم حاول.", "Usage limit reached. Wait a little, then try again.")
+        case .noCredit: return t("لا يوجد رصيد كافٍ في حساب المزوّد.", "Your account with this provider has no credit.")
+        case .modelUnavailable: return t("هذا الموديل غير متاح. اختر موديلاً آخر.", "This model is not available. Choose another one.")
+        case .timeout: return t("لم يرد الخادم في الوقت المحدد. حاول مرة أخرى.", "The server took too long to answer. Try again.")
+        case .offline: return t("تعذّر الوصول إلى الخادم. تحقق من اتصالك.", "Could not reach the server. Check your connection.")
+        case .serverError: return t("الخدمة فيها مشكلة الآن. حاول بعد قليل.", "The service has a problem right now. Try again soon.")
+        case .consentRequired: return freeSourceConsentText
+        case .freeLimitReached: return t("انتهى الحد المجاني. انتظر قليلاً أو سجّل الدخول عبر OpenRouter.", "Free limit reached. Wait a little or sign in with OpenRouter.")
+        case .freeTextOnly: return t("المصدر المجاني للنص فقط. للصور سجّل الدخول أو أضف مفتاحاً.", "The free source is text only. For images, sign in or add a key.")
+        case .other: return t("تعذّر إكمال الطلب.", "The request could not be completed.")
+        }
+    }
+    public var emptyTextNotice: String { t("اكتب نصاً أو حدّده أولاً.", "Type or select some text first.") }
+    public var screenPermissionNeeded: String {
+        t("فعّل صلاحية تسجيل الشاشة لـ RitalAI من إعدادات النظام ثم أعد المحاولة.", "Allow Screen Recording for RitalAI in System Settings, then try again.")
+    }
+
     // MARK: - Shortcuts & Bubble Settings
     public var quickPanelShortcutLabel: String { t("اختصار فتح اللوحة عند الماوس", "Quick Panel at Mouse Shortcut") }
     public var captureShortcutLabel: String { t("اختصار تحديد الشاشة", "Circle to Search Shortcut") }
@@ -425,11 +495,11 @@ public struct L10n {
     public var sizeMedium: String { t("متوسط", "Medium") }
     public var sizeLarge: String { t("كبير", "Large") }
 
-    public var getAPIKey: String { "Get API Key" }
-    public var autoBestFreeModel: String { t("تلقائي — أفضل موديل مجاني", "Auto — Best Free Model") }
-    public var autoBestFreeHint: String { t("ابحث عن موديل أو اتركه فارغاً لأفضل مجاني", "Search models or leave blank for best free") }
+    public var getAPIKey: String { t("احصل على مفتاح", "Get API Key") }
+    public var autoBestFreeModel: String { t("تلقائي — الموديل الموصى به", "Auto — Recommended Model") }
+    public var autoBestFreeHint: String { t("ابحث عن موديل أو اتركه فارغاً للموصى به", "Search models or leave blank for the recommended one") }
     public func autoResolvedModelBadge(_ id: String) -> String {
-        t("مجاني تلقائي: \(id)", "Auto Free: \(id)")
+        t("الموصى به: \(id)", "Recommended: \(id)")
     }
     public var saveModel: String { t("حفظ الموديل", "Save Model") }
     public var savedModelsSection: String { t("الموديلات المحفوظة", "Saved Models") }

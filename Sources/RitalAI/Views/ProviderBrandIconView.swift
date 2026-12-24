@@ -14,6 +14,19 @@ public struct ProviderBrandIconView: View {
         let radius = size * 0.28
         ZStack {
             switch provider {
+            case .auto:
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(red: 0.10, green: 0.72, blue: 0.62), Color(red: 0.16, green: 0.50, blue: 0.95)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Image(systemName: "sparkles")
+                    .font(.system(size: size * 0.5, weight: .semibold))
+                    .foregroundStyle(.white)
+
             case .gemini:
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(

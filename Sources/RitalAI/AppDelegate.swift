@@ -52,10 +52,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 selectedText: text,
                 targetApp: app,
                 isReplaceable: true,
-                scopes: CapturedTextScopes(sentence: text, activeScope: .sentence)
+                scopes: CapturedTextScopes(sentence: text, activeScope: .sentence),
+                takesFocus: false
             )
         }
         selectionMonitor.setEnabled(settings.autoPopupOnTextSelection)
+        Task.detached(priority: .background) {
+            await ModelCatalogStore.shared.refreshIfNeeded()
+        }
         settings.launchAtLogin = LaunchAtLoginService.isEnabled()
 
         if settings.autoCheckUpdates {
@@ -80,7 +84,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             defaults.removeObject(forKey: "aura.reopenSettingsAfterRestart")
             bubbleController.setVisible(settings.showFloatingBubble)
             settingsController.show(tab: 3)
-        } else if !settings.hasAnyConfiguredKey {
+        } else if !settings.hasConfiguredActiveKey {
             settings.showFloatingBubble = true
             bubbleController.setVisible(true)
             settingsController.show(tab: 0)
@@ -97,7 +101,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         settings.showFloatingBubble = true
         bubbleController.setVisible(true)
-        if !settings.hasAnyConfiguredKey {
+        if !settings.hasConfiguredActiveKey {
             settingsController.show(tab: 0)
         } else {
             quickPanelController.showBesideBubble(
@@ -387,16 +391,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func startCircleToSearch() {
         let frontApp = NSWorkspace.shared.frontmostApplication
         let targetApp = (frontApp?.bundleIdentifier == Bundle.main.bundleIdentifier) ? nil : frontApp
+        let showError: (String) -> Void = { [weak self] message in
+            guard let self else { return }
+            // Showing the panel starts a new session, so the error goes in afterwards.
+            self.quickPanelController.showNearCursor(selectedText: nil, targetApp: targetApp)
+            self.quickPanelController.state.errorMessage = message
+        }
+        guard CGPreflightScreenCaptureAccess() else {
+            CGRequestScreenCaptureAccess()
+            showError(settings.l10n.screenPermissionNeeded)
+            return
+        }
         captureOverlay.beginCapture(
             instructionText: settings.l10n.screenOverlayInstruction,
             onCaptured: { [weak self] region in
                 self?.quickPanelController.showWithCapturedRegion(region, targetApp: targetApp)
             },
-            onError: { [weak self] errorMsg in
-                guard let self else { return }
-                self.quickPanelController.state.errorMessage = errorMsg
-                self.quickPanelController.showNearCursor(selectedText: nil, targetApp: targetApp)
-            }
+            onError: showError
         )
     }
 }

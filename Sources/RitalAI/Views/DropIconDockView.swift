@@ -145,6 +145,9 @@ public struct DropIconDockView: View {
             if !isResult && !isMoreTools && state.needsAccessibilityAction {
                 accessibilityMicroPill
                     .padding(.top, 6)
+            } else if !isResult && !isMoreTools, let notice = state.statusNotice {
+                noticeText(notice)
+                    .padding(.top, 6)
             }
         }
         .padding(10)
@@ -155,6 +158,16 @@ public struct DropIconDockView: View {
         .animation(reduceMotion ? .none : AuraMotion.snappy, value: state.showLanguagePicker)
         .animation(reduceMotion ? .none : AuraMotion.snappy, value: state.isStreaming)
         .animation(reduceMotion ? .none : AuraMotion.snappy, value: settings.radialPopupScale)
+    }
+
+    private func noticeText(_ notice: String) -> some View {
+        Text(notice)
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3.5)
+            .background(Capsule().fill(.ultraThinMaterial))
     }
 
     // MARK: - Slim Floating Micro-Tooltip
@@ -665,23 +678,15 @@ public struct DropIconDockView: View {
 
             // Body
             if let err = state.errorMessage {
-                HStack(spacing: 7) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.red)
-                    Text(err)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.red)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if !settings.hasConfiguredActiveKey && !state.lastActionWasTranslate && state.activeExtensionID == nil {
-                        Button(l10n.settings, action: onOpenSettings)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.mini)
-                    }
-                }
-                .padding(8)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.red.opacity(0.11)))
+                AIErrorCard(
+                    state: state,
+                    settings: settings,
+                    message: err,
+                    showsSettingsButton: state.errorKind == .missingKey || state.errorKind == .badKey,
+                    onOpenSettings: onOpenSettings
+                )
+            } else if state.isChoosingSource {
+                SourceChoiceCard(state: state, settings: settings)
             } else if state.isStreaming && state.outputText.isEmpty && state.dictionaryResult == nil {
                 AuraShimmerLoadingView(
                     statusText: state.lastActionWasTranslate ? l10n.translatingStatus : l10n.processingStatus,
@@ -714,6 +719,11 @@ public struct DropIconDockView: View {
                 .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.05)))
                 .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.9))
                 .transition(.opacity.combined(with: .offset(y: 4)))
+            }
+
+            if let notice = state.statusNotice {
+                noticeText(notice)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             // Footer row
@@ -1036,7 +1046,7 @@ public struct DropIconDockView: View {
                             Text(l10n.title(for: engine))
                                 .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                                 .foregroundStyle(.primary)
-                            Text(l10n.subtitle(for: engine, activeModel: settings.activeModel))
+                            Text(l10n.subtitle(for: engine, activeModel: settings.activeModelLabel))
                                 .font(.system(size: 9))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)

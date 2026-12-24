@@ -9,6 +9,12 @@ public final class SettingsViewModel: ObservableObject {
     @Published public var isTesting = false
     @Published public var testStatusMessage: String?
     @Published public var testStatusIsError = false
+    @Published public var testErrorDetails: String?
+    @Published public var showTestErrorDetails = false
+    @Published public var pastedKeyDraft: String = ""
+    @Published public var showAdvanced = false
+    /// The provider the test status belongs to.
+    public var testedProvider: AIProvider?
     @Published public var newPromptTitle = ""
     @Published public var newPromptInstruction = ""
     @Published public var editingService: WritingAction? = nil
@@ -45,6 +51,7 @@ public final class SettingsViewModel: ObservableObject {
     public var isSyncingModelDraft: Bool = false
     public var refreshModelsTask: Task<Void, Never>?
     public var testConnectionTask: Task<Void, Never>?
+    public var keyDebounceTask: Task<Void, Never>?
 
     public init() {}
 }
@@ -104,16 +111,21 @@ public struct SettingsView: View {
         }
         .onChange(of: settings.selectedProvider) { _, newProvider in
             vm.refreshModelsTask?.cancel()
-            vm.testConnectionTask?.cancel()
-            vm.isTesting = false
             vm.isRefreshingModels = false
             vm.isSyncingModelDraft = true
             vm.apiKeyDraft = settings.apiKey(for: newProvider)
             vm.modelInputDraft = settings.rawModelDraftForSelectedProvider
             vm.isSyncingModelDraft = false
             vm.showModelDropdown = false
-            vm.lastTestedSuccess = false
-            vm.testStatusMessage = nil
+            // Saving a tested key selects its provider: keep that result on screen.
+            if vm.testedProvider != newProvider {
+                vm.cancelTest()
+                vm.testedProvider = nil
+                vm.lastTestedSuccess = false
+                vm.testStatusMessage = nil
+                vm.testErrorDetails = nil
+                vm.showTestErrorDetails = false
+            }
             vm.modelRefreshError = nil
             vm.modelSearchQuery = ""
             if settings.shouldAutoRefreshModels(for: newProvider) {
@@ -206,7 +218,7 @@ public struct SettingsView: View {
                         Text(l10n.shortTitle(for: settings.translationEngine))
                             .font(.system(size: 11, weight: .semibold))
                             .lineLimit(1)
-                        Text(settings.activeModel)
+                        Text(settings.activeModelLabel)
                             .font(.system(size: 9.5, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -303,7 +315,7 @@ public struct SettingsView: View {
             settings: settings,
             vm: vm,
             onRefreshModels: { refreshModels(silent: $0) },
-            onRunTest: { runConnectionTest() }
+            onRunTest: { vm.testSelectedProvider(settings: settings) }
         )
     }
 
@@ -408,7 +420,7 @@ public struct SettingsView: View {
                         VStack(alignment: .leading, spacing: 1.5) {
                             Text(l10n.title(for: engine))
                                 .font(.system(size: 12.5, weight: .semibold))
-                            Text(l10n.subtitle(for: engine, activeModel: settings.activeModel))
+                            Text(l10n.subtitle(for: engine, activeModel: settings.activeModelLabel))
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(.secondary)
                         }
@@ -1363,88 +1375,6 @@ public struct SettingsView: View {
     }
 
     private func refreshModels(silent: Bool) {
-        let provider = settings.selectedProvider
-        let key = effectiveDraftKey
-        let baseURL = settings.baseURL(for: provider)
-
-        vm.refreshModelsTask?.cancel()
-        vm.isRefreshingModels = true
-        if !silent {
-            vm.modelRefreshError = nil
-        }
-
-        vm.refreshModelsTask = Task {
-            do {
-                let models = try await ModelCatalogService.fetchLiveModels(
-                    provider: provider,
-                    apiKey: key,
-                    baseURL: baseURL
-                )
-                guard !Task.isCancelled, settings.selectedProvider == provider else { return }
-                vm.isRefreshingModels = false
-                if !models.isEmpty {
-                    settings.updateCachedModels(models, for: provider)
-                    vm.modelRefreshError = nil
-                }
-            } catch {
-                guard !Task.isCancelled, settings.selectedProvider == provider else { return }
-                vm.isRefreshingModels = false
-                if !silent {
-                    vm.modelRefreshError = error.localizedDescription
-                }
-            }
-        }
-    }
-
-    private func runConnectionTest() {
-        vm.testConnectionTask?.cancel()
-        vm.isTesting = true
-        vm.testStatusMessage = nil
-        vm.lastTestedSuccess = false
-        let provider = settings.selectedProvider
-        let rawDraft = vm.modelInputDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let key = effectiveDraftKey
-        let baseURL = settings.baseURL(for: provider)
-
-        vm.testConnectionTask = Task {
-            var targetModel = rawDraft
-            if targetModel.isEmpty {
-                // Live scan to select the best available free model!
-                if let live = try? await ModelCatalogService.fetchLiveModels(provider: provider, apiKey: key, baseURL: baseURL),
-                   !live.isEmpty {
-                    settings.updateCachedModels(live, for: provider)
-                    targetModel = ModelCatalogService.selectBestFreeModel(for: provider, from: live)
-                } else {
-                    targetModel = ModelCatalogService.selectBestFreeModel(for: provider, from: settings.availableModels(for: provider))
-                }
-            }
-            guard !Task.isCancelled, settings.selectedProvider == provider else { return }
-
-            do {
-                let summary = try await vm.aiService.testConnection(
-                    provider: provider,
-                    model: targetModel,
-                    apiKey: key,
-                    baseURL: baseURL
-                )
-                guard !Task.isCancelled, settings.selectedProvider == provider else { return }
-                vm.isTesting = false
-                vm.testStatusIsError = false
-                vm.lastTestedSuccess = true
-                vm.lastTestedResolvedModel = targetModel
-                let shortProvider = provider.displayName.components(separatedBy: " (").first ?? provider.displayName
-                vm.saveModelNicknameDraft = "\(shortProvider) · \(targetModel)"
-                vm.testStatusMessage = "\(l10n.connectionSuccess) (\(targetModel) — \(summary))"
-                if settings.shouldAutoRefreshModels(for: provider) {
-                    refreshModels(silent: true)
-                }
-            } catch {
-                guard !Task.isCancelled, settings.selectedProvider == provider else { return }
-                vm.isTesting = false
-                vm.testStatusIsError = true
-                vm.lastTestedSuccess = false
-                vm.testStatusMessage = error.localizedDescription
-            }
-        }
+        vm.refreshModels(settings: settings, provider: settings.selectedProvider, key: effectiveDraftKey, silent: silent)
     }
 }

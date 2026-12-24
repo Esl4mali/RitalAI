@@ -35,7 +35,7 @@ public struct QuickPanelView: View {
     let onRequestAccessibility: () -> Void
     let onSwitchTranslationEngine: (TranslationEngine) -> Void
     let onSwitchTranslationLanguage: (TranslationLanguage) -> Void
-    let onCompleteAppleTranslation: (Result<String, Error>) -> Void
+    let onCompleteAppleTranslation: (UUID, Result<String, Error>) -> Void
     let onReturnToIconDock: () -> Void
     let onExpandFromDropDock: () -> Void
     let onOpenMoreTools: () -> Void
@@ -125,11 +125,12 @@ public struct QuickPanelView: View {
                     )
                 }
                 .translationTask(appleTranslationConfig as? TranslationSession.Configuration) { session in
+                    guard let requestID = state.appleTranslationRequestID else { return }
                     let input = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !input.isEmpty else {
                         await MainActor.run {
                             appleTranslationConfig = nil
-                            onCompleteAppleTranslation(.failure(NSError(
+                            onCompleteAppleTranslation(requestID, .failure(NSError(
                                 domain: "RitalAI.AppleTranslation",
                                 code: -1,
                                 userInfo: [NSLocalizedDescriptionKey: l10n.selectedTextPlaceholder]
@@ -141,12 +142,12 @@ public struct QuickPanelView: View {
                         let response = try await session.translate(input)
                         await MainActor.run {
                             appleTranslationConfig = nil
-                            onCompleteAppleTranslation(.success(response.targetText))
+                            onCompleteAppleTranslation(requestID, .success(response.targetText))
                         }
                     } catch {
                         await MainActor.run {
                             appleTranslationConfig = nil
-                            onCompleteAppleTranslation(.failure(error))
+                            onCompleteAppleTranslation(requestID, .failure(error))
                         }
                     }
                 }
@@ -160,7 +161,7 @@ public struct QuickPanelView: View {
 
     // MARK: - Minimalist Luxury Quick Panel (Bubble Click / Shortcut)
     private var compactBarBody: some View {
-        let hasResult = state.isStreaming || !state.outputText.isEmpty || state.errorMessage != nil
+        let hasResult = state.isStreaming || !state.outputText.isEmpty || state.errorMessage != nil || state.isChoosingSource
 
         return ZStack {
             AuraGlassBackground(
@@ -253,7 +254,7 @@ public struct QuickPanelView: View {
                 } label: {
                     HStack(spacing: 3.5) {
                         ProviderBrandIconView(provider: settings.selectedProvider, size: 12)
-                        Text(settings.activeSavedModel?.name ?? settings.activeModel)
+                        Text(settings.activeModelLabel)
                             .font(.system(size: 9.5, weight: .medium))
                             .lineLimit(1)
                         Image(systemName: "chevron.down")
@@ -718,7 +719,7 @@ public struct QuickPanelView: View {
             } label: {
                 HStack(spacing: 4.5) {
                     ProviderBrandIconView(provider: settings.selectedProvider, size: 13)
-                    Text(settings.activeSavedModel?.name ?? settings.activeModel)
+                    Text(settings.activeModelLabel)
                         .font(.system(size: 10.5, weight: .medium))
                         .lineLimit(1)
                     Image(systemName: "chevron.down")
@@ -969,13 +970,16 @@ public struct QuickPanelView: View {
 
         return VStack(alignment: .leading, spacing: 7) {
             if let err = state.errorMessage {
-                Text(err)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.red.opacity(0.12)))
+                AIErrorCard(
+                    state: state,
+                    settings: settings,
+                    message: err,
+                    showsSettingsButton: state.errorKind == .missingKey || state.errorKind == .badKey,
+                    onOpenSettings: onOpenSettings
+                )
+            }
+            if state.isChoosingSource {
+                SourceChoiceCard(state: state, settings: settings)
             }
 
             if let notice = state.statusNotice {
@@ -1175,7 +1179,7 @@ public struct QuickPanelView: View {
                             Text(l10n.title(for: engine))
                                 .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
                                 .foregroundStyle(.primary)
-                            Text(l10n.subtitle(for: engine, activeModel: settings.activeModel))
+                            Text(l10n.subtitle(for: engine, activeModel: settings.activeModelLabel))
                                 .font(.system(size: 9.5))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)

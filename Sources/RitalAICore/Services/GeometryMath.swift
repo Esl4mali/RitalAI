@@ -313,7 +313,8 @@ public enum GeometryMath {
         hasOriginalPreview: Bool = false,
         isDictionaryCard: Bool = false,
         isSmartCard: Bool = false,
-        hasLanguageDropdown: Bool = false
+        hasLanguageDropdown: Bool = false,
+        extraHeight: CGFloat = 0
     ) -> CGSize {
         let outerInset: CGFloat = 12
         let cardWidth: CGFloat
@@ -352,7 +353,7 @@ public enum GeometryMath {
             rawCardHeight = chromeHeight + scopeHeight + originalHeight + outputHeight + errorHeight + dropdownHeight
         }
 
-        let clampedCardHeight = min(max(148, rawCardHeight), max(148, maxVisibleHeight - 64))
+        let clampedCardHeight = min(max(148, rawCardHeight + extraHeight), max(148, maxVisibleHeight - 64))
         return CGSize(
             width: cardWidth + outerInset * 2,
             height: clampedCardHeight + outerInset * 2

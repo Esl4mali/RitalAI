@@ -18,7 +18,19 @@ public final class QuickPanelState: ObservableObject {
     @Published public var askInput: String = ""
     @Published public var followUpInput: String = ""
     @Published public var outputText: String = ""
-    @Published public var errorMessage: String?
+    @Published public var errorMessage: String? {
+        didSet {
+            errorDetails = nil
+            errorKind = nil
+            showErrorDetails = false
+        }
+    }
+    /// Raw provider text behind the localized `errorMessage`.
+    @Published public private(set) var errorDetails: String?
+    @Published public private(set) var errorKind: AIErrorKind?
+    @Published public var showErrorDetails: Bool = false
+    /// Shows the inline choice between the free source and signing in.
+    @Published public var isChoosingSource: Bool = false
     @Published public var statusNotice: String?
     @Published public var isStreaming: Bool = false
     @Published public var isPinned: Bool = false
@@ -61,8 +73,31 @@ public final class QuickPanelState: ObservableObject {
 
     public var targetApp: NSRunningApplication?
     public var streamingTask: Task<Void, Never>?
+    /// The request to continue once the user picks a source.
+    public var pendingAction: (() -> Void)?
+    public var onUseFreeSource: (() -> Void)?
+    public var onSignIn: (() -> Void)?
 
     public init() {}
+
+    /// Extra popup height needed by the error actions and details.
+    public var errorExtraHeight: CGFloat {
+        guard errorMessage != nil else { return 0 }
+        let hasActions = errorDetails != nil || errorKind?.offersSignIn == true
+        return (hasActions ? 30 : 0) + (showErrorDetails ? 64 : 0)
+    }
+
+    public func showError(_ error: Error, model: String, l10n: L10n) {
+        let kind = AIErrorClassifier.kind(of: error, model: model)
+        errorMessage = l10n.message(for: kind)
+        errorKind = kind
+        switch error {
+        case AIServiceError.timedOut, AIServiceError.freeSourceTextOnly, AIServiceError.freeSourceConsentRequired:
+            break
+        default:
+            errorDetails = error.localizedDescription
+        }
+    }
 
     public func resetForNewSession(
         selectedText: String?,
@@ -71,6 +106,8 @@ public final class QuickPanelState: ObservableObject {
     ) {
         streamingTask?.cancel()
         streamingTask = nil
+        pendingAction = nil
+        isChoosingSource = false
         isStreaming = false
         errorMessage = nil
         statusNotice = nil
@@ -132,6 +169,11 @@ public final class QuickPanelState: ObservableObject {
 public final class QuickActionPanel: NSPanel {
     public override var canBecomeKey: Bool { true }
     public override var canBecomeMain: Bool { false }
+}
+
+/// The selection popup opens without taking focus, so its first click must reach the button.
+private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 @MainActor
@@ -229,8 +271,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             onSwitchTranslationLanguage: { [weak self] lang in
                 self?.switchTranslationLanguage(lang)
             },
-            onCompleteAppleTranslation: { [weak self] result in
-                self?.completeAppleTranslation(result)
+            onCompleteAppleTranslation: { [weak self] requestID, result in
+                self?.completeAppleTranslation(result, requestID: requestID)
             },
             onReturnToIconDock: { [weak self] in
                 self?.returnToIconDock()
@@ -264,7 +306,15 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             }
         )
 
-        let hosting = NSHostingView(rootView: rootView)
+        state.onUseFreeSource = { [weak self] in
+            self?.settings.freeSourceConsent = true
+            self?.continuePendingAction()
+        }
+        state.onSignIn = { [weak self] in
+            self?.signInAndContinue()
+        }
+
+        let hosting = FirstMouseHostingView(rootView: rootView)
         hosting.frame = NSRect(origin: .zero, size: fullPanelSize)
         hosting.autoresizingMask = [.width, .height]
         hosting.wantsLayer = true
@@ -312,6 +362,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             state.$statusNotice.map { $0 == nil }.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             state.$capturedImage.map { $0 == nil }.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             state.$needsAccessibilityAction.map { _ in () }.eraseToAnyPublisher(),
+            state.$isChoosingSource.map { _ in () }.eraseToAnyPublisher(),
+            state.$errorDetails.map { $0 == nil }.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            state.$showErrorDetails.map { _ in () }.eraseToAnyPublisher(),
             settings.$customPrompts.map { _ in () }.eraseToAnyPublisher(),
             settings.$enabledTranslationEngines.map { _ in () }.eraseToAnyPublisher(),
             settings.$translationEngine.map { _ in () }.eraseToAnyPublisher(),
@@ -353,7 +406,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         case .dropIconDock:
             return GeometryMath.radialPopupSize(
                 scale: settings.radialPopupScale,
-                hasBanner: state.needsAccessibilityAction
+                hasBanner: state.needsAccessibilityAction || state.statusNotice != nil
             )
 
         case .dropMoreTools:
@@ -386,7 +439,10 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                 hasOriginalPreview: hasOriginal,
                 isDictionaryCard: state.dictionaryResult != nil,
                 isSmartCard: state.showingSmartCard,
-                hasLanguageDropdown: state.lastActionWasTranslate && state.showLanguagePicker
+                hasLanguageDropdown: state.lastActionWasTranslate && state.showLanguagePicker,
+                extraHeight: state.errorExtraHeight
+                    + (state.isChoosingSource ? 112 : 0)
+                    + (state.statusNotice != nil ? 34 : 0)
             )
 
         case .fullPanel:
@@ -402,7 +458,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             let dropdownHeight: CGFloat = state.showEngineDropdown ? CGFloat(min(enabledCount, 5)) * 38.0 + 18.0 : 0
             let missingKey = !settings.hasConfiguredActiveKey && settings.translationEngine == .aiModel
 
-            let hasResult = state.isStreaming || !state.outputText.isEmpty || state.errorMessage != nil
+            let hasResult = state.isStreaming || !state.outputText.isEmpty || state.errorMessage != nil || state.isChoosingSource
             if hasResult {
                 let mid = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
                 let screen = NSScreen.screens.first(where: { $0.frame.contains(mid) }) ?? NSScreen.main ?? NSScreen.screens.first
@@ -416,7 +472,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                     hasPickerStrip: hasPicker,
                     serviceRows: rows,
                     maxVisibleHeight: maxH,
-                    extraDropdownHeight: dropdownHeight,
+                    extraDropdownHeight: dropdownHeight + state.errorExtraHeight
+                        + (state.isChoosingSource ? 112 : 0)
+                        + (state.statusNotice != nil ? 24 : 0),
                     showMoreActions: state.showMoreActions
                 )
             }
@@ -471,7 +529,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         isReplaceable: Bool,
         notice: String? = nil,
         needsAccessibility: Bool = false,
-        scopes: CapturedTextScopes? = nil
+        scopes: CapturedTextScopes? = nil,
+        takesFocus: Bool = true
     ) {
         speechManager.stop()
         state.resetForNewSession(selectedText: selectedText, capturedRegion: nil, targetApp: targetApp)
@@ -492,7 +551,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
         let origin = GeometryMath.anchorRadialMenuCentered(at: point, size: size, visibleFrame: visible)
-        show(at: origin, size: size)
+        show(at: origin, size: size, takesFocus: takesFocus)
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 25_000_000)
             self?.state.dockRevealed = true
@@ -584,15 +643,21 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         show(at: origin, size: size)
     }
 
-    private func show(at origin: CGPoint, size: CGSize) {
+    /// With `takesFocus: false` the app the user is typing in stays active and keeps its selection.
+    private func show(at origin: CGPoint, size: CGSize, takesFocus: Bool = true) {
         userManuallyResized = false
         lastShownAt = Date()
         let startFrame = NSRect(origin: CGPoint(x: origin.x, y: origin.y - 6), size: size)
         let targetFrame = NSRect(origin: origin, size: size)
         panel.alphaValue = 0
         panel.setFrame(startFrame, display: true)
-        panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: false)
+        panel.becomesKeyOnlyIfNeeded = !takesFocus
+        if takesFocus {
+            panel.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: false)
+        } else {
+            panel.orderFrontRegardless()
+        }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.22
             ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
@@ -609,8 +674,15 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         panel.orderOut(nil)
     }
 
+    /// Clicks and keys elsewhere close the popup, except while it is waiting for something outside it.
+    private var staysOpen: Bool {
+        state.isPinned
+            || state.appleTranslationRequestID != nil
+            || (state.pendingAction != nil && OpenRouterSignIn.shared.isBusy)
+    }
+
     public func windowDidResignKey(_ notification: Notification) {
-        if !state.isPinned && panel.isVisible && state.appleTranslationRequestID == nil {
+        if !staysOpen && panel.isVisible {
             if let keyWin = NSApp.keyWindow, keyWin != panel {
                 if keyWin.className.contains("NSPopup") || !keyWin.sheets.isEmpty || keyWin.isSheet {
                     return
@@ -641,7 +713,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                 return nil
             }
             // Dismiss easily on any key press when not actively typing inside a text field
-            if self.panel.isVisible && !self.state.isPinned && self.state.appleTranslationRequestID == nil {
+            if self.panel.isVisible && !self.staysOpen {
                 let isTypingInField = (self.panel.firstResponder is NSTextView)
                     || self.state.showLanguagePicker
                     || self.state.presentationStyle == .fullPanel
@@ -653,7 +725,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             return event
         }
         globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.panel.isVisible, !self.state.isPinned, self.state.appleTranslationRequestID == nil else { return }
+            guard let self, self.panel.isVisible, !self.staysOpen else { return }
             let elapsed = Date().timeIntervalSince(self.lastShownAt)
             guard elapsed > 0.22 else { return }
             // Allow double Cmd+C right after auto-popup appears
@@ -663,7 +735,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             self.dismiss()
         }
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
-            guard let self, self.panel.isVisible, !self.state.isPinned, self.state.appleTranslationRequestID == nil else { return }
+            guard let self, self.panel.isVisible, !self.staysOpen else { return }
             guard Date().timeIntervalSince(self.lastShownAt) > 0.15 else { return }
             let clickLoc = NSEvent.mouseLocation
             if !self.panel.frame.contains(clickLoc) {
@@ -719,6 +791,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         state.isCompactMode = false
         state.presentationStyle = .fullPanel
         panel.hasShadow = true
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.makeKey()
         updatePanelSize(animated: true)
     }
 
@@ -948,6 +1022,11 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             state.hoveredDockID = nil
             state.presentationStyle = .dropMorphResult
         }
+        guard hasTextToProcess(allowImage: action != .translate) else {
+            state.lastActionWasTranslate = false
+            state.lastActionTitle = settings.displayTitle(for: action)
+            return
+        }
         let built = PromptBuilder.build(
             action: action,
             inputText: state.inputText,
@@ -973,11 +1052,6 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             state.lastTranslateTarget = targetLang
             state.activeTranslationEngineUsed = engine
 
-            if cleanInput.isEmpty {
-                state.errorMessage = l10n.selectedTextPlaceholder
-                return
-            }
-
             let cacheModel = cacheModelFor(engine: engine, modelOverride: modelOverride)
             if !bypassCache, let cached = translationCache.get(
                 engine: engine,
@@ -989,6 +1063,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                 stopStreaming()
                 state.errorMessage = nil
                 state.statusNotice = nil
+                state.conversationHistory = []
                 state.showTonePicker = false
                 state.showLanguagePicker = false
                 state.showHistory = false
@@ -1077,6 +1152,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     ) {
         stopStreaming()
         userManuallyResized = false
+        // A follow-up must not continue an older AI conversation.
+        state.conversationHistory = []
+        state.lastSystemPrompt = ""
         state.errorMessage = nil
         state.statusNotice = nil
         state.outputText = ""
@@ -1174,7 +1252,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func completeAppleTranslation(_ result: Result<String, Error>) {
+    private func completeAppleTranslation(_ result: Result<String, Error>, requestID: UUID) {
+        // A late answer must not replace the result of a newer action.
+        guard requestID == state.appleTranslationRequestID else { return }
         state.isStreaming = false
         state.statusNotice = nil
         state.appleTranslationRequestID = nil
@@ -1205,7 +1285,37 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Shows a short hint instead of sending an empty request.
+    private func hasTextToProcess(allowImage: Bool) -> Bool {
+        if allowImage && state.capturedImageBase64 != nil { return true }
+        if !state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        stopStreaming()
+        state.outputText = ""
+        state.errorMessage = settings.l10n.emptyTextNotice
+        return false
+    }
+
+    /// Clears what the previous action left behind, so regenerate and scope changes repeat the right one.
+    private func resetActionContext() {
+        state.dictionaryResult = nil
+        state.showingSmartCard = false
+        state.activeExtensionID = nil
+        state.lastWritingAction = nil
+        state.lastActionWasTranslate = false
+        state.activeTranslationEngineUsed = nil
+    }
+
     private func runCustomPrompt(_ prompt: CustomPrompt) {
+        resetActionContext()
+        state.activeActionIcon = prompt.symbolName
+        if state.presentationStyle == .dropIconDock || state.presentationStyle == .dropMoreTools {
+            state.hoveredDockID = nil
+            state.presentationStyle = .dropMorphResult
+        }
+        guard hasTextToProcess(allowImage: true) else {
+            state.lastActionTitle = prompt.title
+            return
+        }
         let built = PromptBuilder.buildCustom(instruction: prompt.instruction, inputText: state.inputText)
         let message = ChatMessage(
             role: .user,
@@ -1224,6 +1334,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private func runAskAI() {
         let q = state.askInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty || state.capturedImageBase64 != nil else { return }
+        resetActionContext()
 
         let action: WritingAction = state.capturedImageBase64 != nil ? .visionSearch : .askAI
         let built = PromptBuilder.build(
@@ -1251,6 +1362,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private func runFollowUp() {
         let q = state.followUpInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
+        resetActionContext()
         state.followUpInput = ""
 
         var msgs = state.conversationHistory
@@ -1296,6 +1408,19 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         isFastTask: Bool = false,
         cacheTranslationTarget: TranslationLanguage? = nil
     ) {
+        // Repeats this request after the user picks a source; the provider may be another one by then.
+        let retry: () -> Void = { [weak self] in
+            guard let self else { return }
+            self.startStream(
+                systemPrompt: systemPrompt,
+                messages: messages,
+                actionTitle: actionTitle,
+                isReplacement: isReplacement,
+                modelOverride: modelOverride == nil ? nil : self.settings.fastTranslationModel(for: self.settings.selectedProvider),
+                isFastTask: isFastTask,
+                cacheTranslationTarget: cacheTranslationTarget
+            )
+        }
         stopStreaming()
         userManuallyResized = false
         state.errorMessage = nil
@@ -1305,18 +1430,31 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         state.showLanguagePicker = false
         state.showEngineDropdown = false
         state.showHistory = false
-        state.isStreaming = true
         state.lastSystemPrompt = systemPrompt
         state.lastActionTitle = actionTitle
         state.lastActionWasReplacement = isReplacement
         state.conversationHistory = messages
 
         let provider = settings.selectedProvider
+        let hasImage = messages.contains { !($0.imageBase64 ?? "").isEmpty }
+        if provider == .auto && (hasImage || !settings.freeSourceConsent) {
+            if hasImage {
+                state.showError(AIServiceError.freeSourceTextOnly, model: "", l10n: settings.l10n)
+            } else {
+                state.isChoosingSource = true
+            }
+            state.pendingAction = retry
+            updatePanelSize(animated: true)
+            return
+        }
+
+        state.isStreaming = true
         let model = modelOverride ?? settings.activeModel
         let apiKey = settings.activeAPIKey
         let baseURL = settings.activeBaseURL
         let inputPreview = state.inputText.isEmpty ? (messages.last?.text ?? "") : state.inputText
         let hadImage = state.capturedImageBase64 != nil
+        let freeSourceConsent = settings.freeSourceConsent
 
         state.streamingTask = Task { [weak self] in
             guard let self else { return }
@@ -1328,7 +1466,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                     baseURL: baseURL,
                     systemPrompt: systemPrompt,
                     messages: messages,
-                    isFastTask: isFastTask
+                    isFastTask: isFastTask,
+                    freeSourceConsent: freeSourceConsent
                 )
                 for try await delta in stream {
                     if Task.isCancelled { return }
@@ -1354,16 +1493,45 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                         outputText: self.state.outputText,
                         hadImage: hadImage
                     )
+                } else {
+                    self.state.showError(AIServiceError.emptyResponse, model: model, l10n: self.settings.l10n)
                 }
             } catch {
                 guard !Task.isCancelled else { return }
                 self.state.isStreaming = false
-                self.state.errorMessage = error.localizedDescription
+                self.state.showError(error, model: model, l10n: self.settings.l10n)
+                if self.state.errorKind?.offersSignIn == true {
+                    self.state.pendingAction = retry
+                }
             }
         }
     }
 
+    // MARK: - Choosing a source
+    private func continuePendingAction() {
+        let action = state.pendingAction
+        state.pendingAction = nil
+        state.isChoosingSource = false
+        action?()
+    }
+
+    private func signInAndContinue() {
+        if settings.hasKey(for: .openrouter) {
+            settings.activeSavedModelID = nil
+            settings.selectedProvider = .openrouter
+            continuePendingAction()
+            return
+        }
+        state.errorMessage = nil
+        state.isChoosingSource = true
+        OpenRouterSignIn.shared.start(settings: settings) { [weak self] in
+            self?.continuePendingAction()
+        }
+    }
+
     private func stopStreaming() {
+        state.pendingAction = nil
+        state.isChoosingSource = false
         state.streamingTask?.cancel()
         state.streamingTask = nil
         state.appleTranslationRequestID = nil
@@ -1391,6 +1559,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private func copyOutput() {
         let text = state.outputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        TextSelectionService.forgetLateCopy()
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         state.didCopyOutput = true
@@ -1405,6 +1574,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private func copyOCRText() {
         let text = state.capturedOCRText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        TextSelectionService.forgetLateCopy()
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         state.didCopyOCR = true

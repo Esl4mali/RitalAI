@@ -31,21 +31,21 @@ enum ScreenshotExporter {
         let geminiProfile = SavedModelProfile(
             name: "Gemini Flash المجاني",
             provider: .gemini,
-            modelID: "gemini-2.5-flash",
+            modelID: "gemini-3.6-flash",
             isAutoFree: true
         )
         let openaiProfile = SavedModelProfile(
-            name: "OpenAI GPT-4.1 Mini",
+            name: "OpenAI GPT-6 Luna",
             provider: .openai,
-            modelID: "gpt-4.1-mini",
+            modelID: "gpt-6-luna",
             isAutoFree: false
         )
         settings.savedModels = [geminiProfile, openaiProfile]
         settings.activeSavedModelID = geminiProfile.id
         settings.selectedProvider = .gemini
         settings.modelByProvider = [
-            AIProvider.gemini.rawValue: "gemini-2.5-flash",
-            AIProvider.openai.rawValue: "gpt-4.1-mini"
+            AIProvider.gemini.rawValue: "gemini-3.6-flash",
+            AIProvider.openai.rawValue: "gpt-6-luna"
         ]
 
         let tempHistoryURL = FileManager.default.temporaryDirectory.appendingPathComponent("ritalai-demo-history-\(UUID().uuidString).json")
@@ -226,7 +226,7 @@ enum ScreenshotExporter {
             onRequestAccessibility: {},
             onSwitchTranslationEngine: { _ in },
             onSwitchTranslationLanguage: { _ in },
-            onCompleteAppleTranslation: { _ in },
+            onCompleteAppleTranslation: { _, _ in },
             onReturnToIconDock: {},
             onExpandFromDropDock: {},
             onOpenMoreTools: {},
@@ -254,10 +254,10 @@ enum ScreenshotExporter {
         let providersVM = SettingsViewModel()
         providersVM.selectedTab = 0
         providersVM.apiKeyDraft = "AIzaSyDemoKeyForShowcaseScreenshot0000"
-        providersVM.modelInputDraft = "gemini-2.5-flash"
+        providersVM.modelInputDraft = "gemini-3.6-flash"
         providersVM.lastTestedSuccess = true
-        providersVM.lastTestedResolvedModel = "gemini-2.5-flash"
-        providersVM.testStatusMessage = "تم الاتصال بنجاح ✓ (gemini-2.5-flash)"
+        providersVM.lastTestedResolvedModel = "gemini-3.6-flash"
+        providersVM.testStatusMessage = "تم الاتصال بنجاح ✓ (gemini-3.6-flash)"
         providersVM.testStatusIsError = false
         providersVM.showModelDropdown = false
 
