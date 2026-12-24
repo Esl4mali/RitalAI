@@ -162,7 +162,7 @@ struct AIServiceTests {
 
     @Test func parsesRetryAfter() {
         #expect(AIErrorClassifier.parseRetryAfter("30") == 30)
-        #expect(AIErrorClassifier.parseRetryAfter("9999999") == 24 * 3600)
+        #expect(AIErrorClassifier.parseRetryAfter("9999999") == 86_400)
         #expect(AIErrorClassifier.parseRetryAfter(nil) == nil)
         #expect(AIErrorClassifier.parseRetryAfter("soon") == nil)
         let now = Date(timeIntervalSince1970: 0)
