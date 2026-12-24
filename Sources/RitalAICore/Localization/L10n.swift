@@ -484,6 +484,16 @@ public struct L10n {
 
     public var moreActions: String { t("المزيد", "More") }
     public var lessActions: String { t("أقل", "Less") }
+    public var back: String { t("رجوع", "Back") }
+    public var paste: String { t("لصق", "Paste") }
+    public var askQuestion: String { t("اكتب سؤالك...", "Write your question...") }
+    public var askAboutText: String { t("اسأل عن هذا النص...", "Ask about this text...") }
+    public var noLanguageMatch: String { t("لا توجد لغة مطابقة", "No matching language") }
+    public var translateOnDropLabel: String { t("ترجمة فورية بعد سحب الأيقونة وإفلاتها", "Translate immediately after a drop") }
+    public var useCountsHint: String {
+        t("ترتيب الأدوات يتعلّم من استخدامك محلياً فقط ولا يغادر جهازك.", "Action ranking learns from your usage locally only and never leaves your device.")
+    }
+    public var clearUseCounts: String { t("مسح سجل ترتيب الأدوات", "Clear action usage") }
     public var quickActionsHeader: String { t("إجراءات سريعة", "Quick Actions") }
     public var interactionSectionTitle: String { t("التفاعل الذكي والاختصارات", "Smart Interaction & Shortcuts") }
     public var bubbleSectionTitle: String { t("الأيقونة العائمة", "Floating Bubble") }

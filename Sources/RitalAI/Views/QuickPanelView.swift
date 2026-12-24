@@ -20,6 +20,7 @@ public struct QuickPanelView: View {
     @ObservedObject var state: QuickPanelState
     @ObservedObject var settings: SettingsStore
     @ObservedObject var history: HistoryStore
+    var popupActions: PopupActions = PopupActions()
 
     let onRunAction: (WritingAction, WritingTone?, TranslationLanguage?) -> Void
     let onRunCustomPrompt: (CustomPrompt) -> Void
@@ -36,9 +37,6 @@ public struct QuickPanelView: View {
     let onSwitchTranslationEngine: (TranslationEngine) -> Void
     let onSwitchTranslationLanguage: (TranslationLanguage) -> Void
     let onCompleteAppleTranslation: (UUID, Result<String, Error>) -> Void
-    let onReturnToIconDock: () -> Void
-    let onExpandFromDropDock: () -> Void
-    let onOpenMoreTools: () -> Void
     let onRunDictionary: () -> Void
     let onRunWikipedia: () -> Void
     let onShowSmartCard: () -> Void
@@ -54,10 +52,6 @@ public struct QuickPanelView: View {
     @State private var appleTranslationConfig: Any? = nil
     #endif
 
-    private var isCompactActive: Bool {
-        state.isCompactMode && !state.showHistory && state.capturedImage == nil
-    }
-
     private func layoutDirection(for text: String) -> LayoutDirection {
         LanguageDetector.writingDirection(for: text, fallback: settings.uiLanguage) == .rtl ? .rightToLeft : .leftToRight
     }
@@ -65,34 +59,8 @@ public struct QuickPanelView: View {
     public var body: some View {
         appleTranslationHost(
             Group {
-                if state.presentationStyle == .dropIconDock || state.presentationStyle == .dropMoreTools || state.presentationStyle == .dropMorphResult {
-                    DropIconDockView(
-                        state: state,
-                        settings: settings,
-                        onRunAction: onRunAction,
-                        onExpandFullPanel: onExpandFromDropDock,
-                        onOpenMoreTools: onOpenMoreTools,
-                        onReturnToIconDock: onReturnToIconDock,
-                        onStopStreaming: onStopStreaming,
-                        onReplaceInApp: onReplaceInApp,
-                        onCopyOutput: onCopyOutput,
-                        onRegenerate: onRegenerate,
-                        onSwitchTranslationEngine: onSwitchTranslationEngine,
-                        onSwitchTranslationLanguage: onSwitchTranslationLanguage,
-                        onRunDictionary: onRunDictionary,
-                        onRunWikipedia: onRunWikipedia,
-                        onShowSmartCard: onShowSmartCard,
-                        onRunExternalExtension: onRunExternalExtension,
-                        onRunCustomPrompt: onRunCustomPrompt,
-                        onCircleToSearch: onCircleToSearch,
-                        onSwitchScope: onSwitchScope,
-                        onToggleSpeak: onToggleSpeak,
-                        onRequestAccessibility: onRequestAccessibility,
-                        onOpenSettings: onOpenSettings,
-                        onClose: onClose
-                    )
-                } else if isCompactActive {
-                    compactBarBody
+                if state.presentationStyle == .popup {
+                    PopupView(state: state, settings: settings, actions: popupActions)
                 } else {
                     fullPanelBody
                 }
@@ -101,7 +69,6 @@ public struct QuickPanelView: View {
             .preferredColorScheme(settings.appearanceMode.colorScheme)
             .animation(AuraMotion.fluid, value: state.showTonePicker)
             .animation(AuraMotion.fluid, value: state.showLanguagePicker)
-            .animation(AuraMotion.fluid, value: state.showMoreActions)
             .animation(AuraMotion.fluid, value: state.isStreaming)
             .animation(AuraMotion.fluid, value: state.outputText.isEmpty)
         )
@@ -157,325 +124,6 @@ public struct QuickPanelView: View {
         #else
         content
         #endif
-    }
-
-    // MARK: - Minimalist Luxury Quick Panel (Bubble Click / Shortcut)
-    private var compactBarBody: some View {
-        let hasResult = state.isStreaming || !state.outputText.isEmpty || state.errorMessage != nil || state.isChoosingSource
-
-        return ZStack {
-            AuraGlassBackground(
-                style: settings.glassStyle,
-                cornerRadius: 20,
-                themePrimary: themePrimary,
-                themeSecondary: themeSecondary
-            )
-
-            VStack(spacing: 10) {
-                compactHeaderBar
-
-                if !settings.hasConfiguredActiveKey && settings.translationEngine == .aiModel {
-                    missingKeyBanner
-                }
-                if state.needsAccessibilityAction {
-                    accessibilityBanner
-                }
-
-                compactAskBar
-
-                minimalPrimaryActionRow
-
-                if state.showMoreActions {
-                    moreActionsDrawer
-                        .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
-                }
-
-                if state.showTonePicker {
-                    tonePickerStrip
-                }
-                if state.showLanguagePicker {
-                    languagePickerStrip
-                }
-
-                if let notice = state.statusNotice, !hasResult {
-                    Text(notice)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                if hasResult {
-                    outputSection
-                }
-            }
-            .padding(14)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(settings.glassStyle == .liquidGlass ? 0.45 : 0.30),
-                            themePrimary.opacity(0.28),
-                            themeSecondary.opacity(0.14)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.9
-                )
-        )
-    }
-
-    private var compactHeaderBar: some View {
-        HStack(spacing: 7) {
-            HStack(spacing: 6) {
-                AuraOrbLogo(size: 18, accentTheme: settings.accentTheme, primaryColorOverride: themePrimary)
-                Text("RitalAI")
-                    .font(.system(size: 12.5, weight: .bold))
-            }
-
-            if !settings.savedModels.isEmpty {
-                Menu {
-                    ForEach(settings.savedModels) { profile in
-                        Button {
-                            settings.activateSavedModel(profile)
-                        } label: {
-                            HStack {
-                                Text(profile.name)
-                                if settings.activeSavedModelID == profile.id {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 3.5) {
-                        ProviderBrandIconView(provider: settings.selectedProvider, size: 12)
-                        Text(settings.activeModelLabel)
-                            .font(.system(size: 9.5, weight: .medium))
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 7, weight: .bold))
-                    }
-                    .padding(.horizontal, 6.5)
-                    .padding(.vertical, 2.5)
-                    .background(Capsule().fill(Color.primary.opacity(0.08)))
-                }
-                .menuStyle(.borderlessButton)
-            }
-
-            if !state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let snippet = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-                Button {
-                    state.isCompactMode = false
-                    state.presentationStyle = .fullPanel
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "text.quote")
-                            .font(.system(size: 9))
-                            .foregroundStyle(themePrimary)
-                        Text(String(snippet.prefix(20)))
-                            .font(.system(size: 10, weight: .medium))
-                            .lineLimit(1)
-                            .environment(\.layoutDirection, layoutDirection(for: snippet))
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(themePrimary.opacity(0.12)))
-                }
-                .buttonStyle(AuraTileButtonStyle())
-                .help(l10n.selectedTextBadge)
-            }
-
-            Spacer()
-
-            iconButton(
-                systemName: state.isPinned ? "pin.fill" : "pin",
-                help: state.isPinned ? l10n.unpinPanel : l10n.pinPanel,
-                isActive: state.isPinned
-            ) {
-                state.isPinned.toggle()
-            }
-
-            iconButton(systemName: "gearshape", help: l10n.settings) {
-                onOpenSettings()
-            }
-
-            iconButton(systemName: "xmark", help: l10n.close) {
-                onClose()
-            }
-        }
-        .frame(height: 26)
-    }
-
-    private var compactAskBar: some View {
-        HStack(spacing: 8) {
-            TextField(l10n.askAIPlaceholder, text: $state.askInput)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
-                .environment(\.layoutDirection, layoutDirection(for: state.askInput))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.primary.opacity(0.06))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
-                )
-                .onSubmit { onSendAsk() }
-
-            Button(action: onSendAsk) {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 12.5, weight: .bold))
-                    .frame(width: 32, height: 32)
-                    .background(Circle().fill(settings.accentTheme.gradient))
-                    .foregroundStyle(.white)
-                    .shadow(color: themePrimary.opacity(0.32), radius: 5, y: 1.5)
-            }
-            .buttonStyle(AuraTileButtonStyle())
-            .disabled(state.askInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-    }
-
-    private var minimalPrimaryActionRow: some View {
-        HStack(spacing: 6) {
-            Button {
-                onRunAction(.translate, nil, settings.defaultTranslateTarget)
-            } label: {
-                HStack(spacing: 5) {
-                    TranslateGlyphIcon(size: 11.5, color: themePrimary)
-                    Text(l10n.title(for: .translate))
-                        .font(.system(size: 11, weight: .semibold))
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(Capsule().fill(themePrimary.opacity(0.16)))
-                .overlay(Capsule().strokeBorder(themePrimary.opacity(0.36), lineWidth: 0.8))
-            }
-            .buttonStyle(AuraTileButtonStyle())
-
-            minimalActionPill(title: l10n.title(for: .fixGrammar), symbol: WritingAction.fixGrammar.symbolName) {
-                onRunAction(.fixGrammar, nil, nil)
-            }
-
-            minimalActionPill(title: l10n.title(for: .rewrite), symbol: WritingAction.rewrite.symbolName) {
-                onRunAction(.rewrite, nil, nil)
-            }
-
-            minimalActionPill(title: l10n.title(for: .summarize), symbol: WritingAction.summarize.symbolName) {
-                onRunAction(.summarize, nil, nil)
-            }
-
-            Spacer(minLength: 0)
-
-            Button {
-                withAnimation(AuraMotion.fluid) {
-                    state.showMoreActions.toggle()
-                }
-            } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: state.showMoreActions ? "chevron.up" : "ellipsis")
-                        .font(.system(size: 10.5, weight: .semibold))
-                    Text(state.showMoreActions ? l10n.lessActions : l10n.moreActions)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(state.showMoreActions ? themePrimary : Color.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(Capsule().fill(state.showMoreActions ? themePrimary.opacity(0.14) : Color.primary.opacity(0.055)))
-            }
-            .buttonStyle(AuraTileButtonStyle())
-        }
-    }
-
-    private func minimalActionPill(title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Text(title)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(Capsule().fill(Color.primary.opacity(0.06)))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7))
-        }
-        .buttonStyle(AuraTileButtonStyle())
-    }
-
-    private var moreActionsDrawer: some View {
-        let enabledExt = settings.externalExtensions.filter { $0.isEnabled }
-        return VStack(spacing: 6) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
-                    minimalActionPill(title: l10n.title(for: .explain), symbol: WritingAction.explain.symbolName) {
-                        onRunAction(.explain, nil, nil)
-                    }
-                    minimalActionPill(title: l10n.title(for: .tone), symbol: WritingAction.tone.symbolName) {
-                        state.showLanguagePicker = false
-                        state.showTonePicker.toggle()
-                    }
-                    minimalActionPill(title: l10n.title(for: .smartReply), symbol: WritingAction.smartReply.symbolName) {
-                        onRunAction(.smartReply, nil, nil)
-                    }
-                    if settings.isBuiltInExtensionEnabled(.dictionary) {
-                        minimalActionPill(title: l10n.title(for: .dictionary), symbol: BuiltInExtensionID.dictionary.symbolName) {
-                            onRunDictionary()
-                        }
-                    }
-                    if settings.isBuiltInExtensionEnabled(.wikipedia) {
-                        minimalActionPill(title: l10n.title(for: .wikipedia), symbol: BuiltInExtensionID.wikipedia.symbolName) {
-                            onRunWikipedia()
-                        }
-                    }
-                }
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
-                    minimalActionPill(title: l10n.title(for: .visionSearch), symbol: WritingAction.visionSearch.symbolName) {
-                        onCircleToSearch()
-                    }
-                    minimalActionPill(title: l10n.expandPanel, symbol: "arrow.up.left.and.arrow.down.right") {
-                        state.isCompactMode = false
-                        state.presentationStyle = .fullPanel
-                    }
-                    minimalActionPill(title: l10n.chooseTranslationService, symbol: "globe") {
-                        state.showTonePicker = false
-                        state.showLanguagePicker.toggle()
-                    }
-                    ForEach(settings.customPrompts) { prompt in
-                        minimalActionPill(title: prompt.title, symbol: prompt.symbolName) {
-                            onRunCustomPrompt(prompt)
-                        }
-                    }
-                    ForEach(enabledExt) { ext in
-                        minimalActionPill(title: ext.name, symbol: ext.symbolName) {
-                            onRunExternalExtension(ext)
-                        }
-                    }
-                }
-            }
-        }
-        .padding(8)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(0.04))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.7)
-        )
     }
 
     // MARK: - Rounded Dark Tile Services Grid (5-column, honors custom order & names)
@@ -644,7 +292,6 @@ public struct QuickPanelView: View {
                                 systemImage: BuiltInExtensionID.dictionary.symbolName,
                                 iconAccent: themePrimary
                             ) {
-                                state.presentationStyle = .dropMorphResult
                                 onRunDictionary()
                             }
                         }
@@ -654,7 +301,6 @@ public struct QuickPanelView: View {
                                 systemImage: BuiltInExtensionID.wikipedia.symbolName,
                                 iconAccent: themeSecondary
                             ) {
-                                state.presentationStyle = .dropMorphResult
                                 onRunWikipedia()
                             }
                         }
@@ -732,13 +378,6 @@ public struct QuickPanelView: View {
             .menuStyle(.borderlessButton)
 
             Spacer()
-
-            if settings.compactFloatingBarMode && state.capturedImage == nil && !state.showHistory {
-                iconButton(systemName: "arrow.down.right.and.arrow.up.left", help: l10n.collapsePanel) {
-                    state.isCompactMode = true
-                    state.presentationStyle = .compactBar
-                }
-            }
 
             iconButton(
                 systemName: "globe",

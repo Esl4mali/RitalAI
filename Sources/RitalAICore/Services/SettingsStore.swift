@@ -52,6 +52,9 @@ public final class SettingsStore: ObservableObject {
         static let freeSourceConsent = "aura.freeSourceConsent"
         static let autoProviderMigrated = "aura.autoProviderMigrated"
         static let keyBaseURLByProvider = "aura.keyBaseURLByProvider"
+        static let actionUseCounts = "aura.actionUseCounts"
+        static let recentTranslationLanguages = "aura.recentTranslationLanguages"
+        static let translateOnDrop = "aura.translateOnDrop"
     }
 
     private let defaults: UserDefaults
@@ -234,6 +237,19 @@ public final class SettingsStore: ObservableObject {
         didSet { defaults.set(freeSourceConsent, forKey: Keys.freeSourceConsent) }
     }
 
+    @Published public var actionUseCounts: [String: Int] {
+        didSet { defaults.set(actionUseCounts, forKey: Keys.actionUseCounts) }
+    }
+
+    @Published public var recentTranslationLanguages: [TranslationLanguage] {
+        didSet { Self.saveCodable(recentTranslationLanguages, key: Keys.recentTranslationLanguages, defaults: defaults) }
+    }
+
+    /// Off by default: dropping the bubble only opens the popup without sending text.
+    @Published public var translateOnDrop: Bool {
+        didSet { defaults.set(translateOnDrop, forKey: Keys.translateOnDrop) }
+    }
+
     /// The server each Custom/Ollama key was saved for. The key is never sent anywhere else.
     private var keyBaseURLByProvider: [String: String] {
         didSet { defaults.set(keyBaseURLByProvider, forKey: Keys.keyBaseURLByProvider) }
@@ -362,6 +378,9 @@ public final class SettingsStore: ObservableObject {
         self.autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         self.launchAtLogin = defaults.object(forKey: Keys.launchAtLogin) as? Bool ?? false
         self.freeSourceConsent = defaults.bool(forKey: Keys.freeSourceConsent)
+        self.actionUseCounts = defaults.dictionary(forKey: Keys.actionUseCounts) as? [String: Int] ?? [:]
+        self.recentTranslationLanguages = Self.loadCodable([TranslationLanguage].self, key: Keys.recentTranslationLanguages, defaults: defaults) ?? []
+        self.translateOnDrop = defaults.bool(forKey: Keys.translateOnDrop)
         self.keyBaseURLByProvider = defaults.dictionary(forKey: Keys.keyBaseURLByProvider) as? [String: String] ?? [:]
 
         // Keys from older versions belong to the server that was configured with them.
@@ -423,6 +442,18 @@ public final class SettingsStore: ObservableObject {
         let current = stored ?? .gemini
         if stored != nil && alreadyMigrated { return current }
         return current.requiresAPIKey && isKeyMissing(current) ? .auto : current
+    }
+
+    public func recordActionUse(_ id: String) {
+        actionUseCounts = ActionUsage.record(actionUseCounts, id: id)
+    }
+
+    public func clearActionUseCounts() {
+        actionUseCounts = [:]
+    }
+
+    public func recordRecentLanguage(_ language: TranslationLanguage) {
+        recentTranslationLanguages = SmartLanguageOrder.recordRecent(recentTranslationLanguages, used: language)
     }
 
     // MARK: - Pinned Languages

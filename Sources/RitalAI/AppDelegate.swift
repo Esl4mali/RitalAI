@@ -47,7 +47,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         selectionMonitor.onTextSelected = { [weak self] point, text, app in
             guard let self else { return }
-            self.quickPanelController.showDropIconDock(
+            self.quickPanelController.showPopupNearPoint(
                 at: point,
                 selectedText: text,
                 targetApp: app,
@@ -90,10 +90,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             settingsController.show(tab: 0)
         } else {
             bubbleController.setVisible(settings.showFloatingBubble)
-            quickPanelController.showBesideBubble(
+            quickPanelController.showPopupBesideBubble(
                 bubbleFrame: bubbleController.frame,
                 selectedText: nil,
-                targetApp: nil
+                targetApp: nil,
+                isBubbleClick: false
             )
         }
     }
@@ -104,10 +105,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if !settings.hasConfiguredActiveKey {
             settingsController.show(tab: 0)
         } else {
-            quickPanelController.showBesideBubble(
+            quickPanelController.showPopupBesideBubble(
                 bubbleFrame: bubbleController.frame,
                 selectedText: nil,
-                targetApp: nil
+                targetApp: nil,
+                isBubbleClick: false
             )
         }
         return true
@@ -203,6 +205,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
         }
 
+        quickPanelController.isPointInBubble = { [weak self] pt in
+            self?.bubbleController.frame.contains(pt) ?? false
+        }
         quickPanelController.onRequestCircleToSearch = { [weak self] in
             self?.startCircleToSearch()
         }
@@ -270,11 +275,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let targetApp = (frontApp?.bundleIdentifier == Bundle.main.bundleIdentifier) ? nil : frontApp
         let cursor = NSEvent.mouseLocation
         Task { @MainActor [weak self] in
-            self?.quickPanelController.showDropIconDockAndTranslate(
+            guard let self else { return }
+            self.quickPanelController.showPopupNearPoint(
                 at: cursor,
                 selectedText: trimmed,
-                targetApp: targetApp
+                targetApp: targetApp,
+                isReplaceable: true,
+                takesFocus: false
             )
+            self.quickPanelController.runImmediateTranslation()
         }
     }
 
@@ -292,11 +301,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             let selected = await TextSelectionService.captureSelectedText()
             let hasText = !(selected ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            self.quickPanelController.showFloatingAt(
-                point: cursor,
+            self.quickPanelController.showPopupNearPoint(
+                at: cursor,
                 selectedText: selected,
                 targetApp: targetApp,
-                isReplaceable: hasText
+                isReplaceable: hasText,
+                takesFocus: false
             )
         }
     }
@@ -316,14 +326,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     : false
                 if matchesHover {
                     self.bubbleController.restoreAfterDrop()
-                    self.quickPanelController.showDropIconDock(
+                    self.quickPanelController.showPopupNearPoint(
                         at: dropPoint,
                         selectedText: cleanPreDrag,
                         targetApp: preDragApp ?? hoveredTarget?.app,
                         isReplaceable: hoveredTarget?.isEditable ?? true,
+                        isDrop: true,
                         notice: nil,
-                        scopes: CapturedTextScopes(sentence: cleanPreDrag, activeScope: .sentence)
+                        scopes: CapturedTextScopes(sentence: cleanPreDrag, activeScope: .sentence),
+                        takesFocus: false
                     )
+                    if self.settings.translateOnDrop {
+                        self.quickPanelController.runImmediateTranslation()
+                    }
                     return
                 }
             }
@@ -334,14 +349,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     TextSelectionService.applySelection(for: hovered)
                 }
                 self.bubbleController.restoreAfterDrop()
-                self.quickPanelController.showDropIconDock(
+                self.quickPanelController.showPopupNearPoint(
                     at: dropPoint,
                     selectedText: hovered.text,
                     targetApp: hovered.app ?? preDragApp,
                     isReplaceable: hovered.isEditable,
+                    isDrop: true,
                     notice: nil,
-                    scopes: hovered.scopes
+                    scopes: hovered.scopes,
+                    takesFocus: false
                 )
+                if self.settings.translateOnDrop {
+                    self.quickPanelController.runImmediateTranslation()
+                }
                 return
             }
 
@@ -364,14 +384,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 notice = self.settings.l10n.noTextAtDropNotice
             }
 
-            self.quickPanelController.showDropIconDock(
+            self.quickPanelController.showPopupNearPoint(
                 at: dropPoint,
                 selectedText: result.text,
                 targetApp: result.targetApp,
                 isReplaceable: result.isReplaceable,
+                isDrop: true,
                 notice: notice,
-                needsAccessibility: result.status == .accessibilityNotGranted
+                needsAccessibility: result.status == .accessibilityNotGranted,
+                takesFocus: false
             )
+            if self.settings.translateOnDrop,
+               !(result.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                self.quickPanelController.runImmediateTranslation()
+            }
         }
     }
 
@@ -380,10 +406,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let targetApp = (frontApp?.bundleIdentifier == Bundle.main.bundleIdentifier) ? nil : frontApp
         Task { @MainActor in
             let selected = await TextSelectionService.captureSelectedText()
-            self.quickPanelController.showBesideBubble(
+            self.quickPanelController.showPopupBesideBubble(
                 bubbleFrame: bubbleFrame,
                 selectedText: selected,
-                targetApp: targetApp
+                targetApp: targetApp,
+                isBubbleClick: true
             )
         }
     }
@@ -394,7 +421,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let showError: (String) -> Void = { [weak self] message in
             guard let self else { return }
             // Showing the panel starts a new session, so the error goes in afterwards.
-            self.quickPanelController.showNearCursor(selectedText: nil, targetApp: targetApp)
+            self.quickPanelController.showPopupNearPoint(
+                at: NSEvent.mouseLocation,
+                selectedText: nil,
+                targetApp: targetApp,
+                isReplaceable: false,
+                takesFocus: false
+            )
             self.quickPanelController.state.errorMessage = message
         }
         guard CGPreflightScreenCaptureAccess() else {

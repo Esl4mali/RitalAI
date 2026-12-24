@@ -5,10 +5,7 @@ import Foundation
 import SwiftUI
 
 public enum QuickPanelPresentationStyle: Equatable, Sendable {
-    case dropIconDock
-    case dropMoreTools
-    case dropMorphResult
-    case compactBar
+    case popup
     case fullPanel
 }
 
@@ -34,10 +31,8 @@ public final class QuickPanelState: ObservableObject {
     @Published public var statusNotice: String?
     @Published public var isStreaming: Bool = false
     @Published public var isPinned: Bool = false
-    @Published public var isCompactMode: Bool = true
-    @Published public var presentationStyle: QuickPanelPresentationStyle = .compactBar
-    @Published public var hoveredDockID: String? = nil
-    @Published public var smartSuggestedAction: WritingAction? = nil
+    @Published public var popup: PopupState = PopupState()
+    @Published public var presentationStyle: QuickPanelPresentationStyle = .popup
     @Published public var activeActionIcon: String = "sparkles"
     @Published public var capturedScopes: CapturedTextScopes = CapturedTextScopes()
     @Published public var smartContextDetection: SmartContextDetection? = nil
@@ -46,7 +41,7 @@ public final class QuickPanelState: ObservableObject {
     @Published public var isSpeaking: Bool = false
     @Published public var activeExtensionID: String? = nil
     @Published public var lastWritingAction: WritingAction? = nil
-    @Published public var dockRevealed: Bool = false
+    @Published public var lastTone: WritingTone? = nil
     @Published public var needsAccessibilityAction: Bool = false
     @Published public var didCopyOutput: Bool = false
     @Published public var didCopyOCR: Bool = false
@@ -54,7 +49,6 @@ public final class QuickPanelState: ObservableObject {
     @Published public var showLanguagePicker: Bool = false
     @Published public var languageSearchQuery: String = ""
     @Published public var showEngineDropdown: Bool = false
-    @Published public var showMoreActions: Bool = false
     @Published public var showHistory: Bool = false
     @Published public var hasSelectionContext: Bool = false
     @Published public var capturedImage: NSImage?
@@ -121,10 +115,8 @@ public final class QuickPanelState: ObservableObject {
         showLanguagePicker = false
         languageSearchQuery = ""
         showEngineDropdown = false
-        showMoreActions = false
         showHistory = false
-        hoveredDockID = nil
-        smartSuggestedAction = nil
+        popup = PopupState(hasInput: capturedRegion == nil && (selectedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         activeActionIcon = "sparkles"
         capturedScopes = CapturedTextScopes()
         smartContextDetection = nil
@@ -133,7 +125,7 @@ public final class QuickPanelState: ObservableObject {
         isSpeaking = false
         activeExtensionID = nil
         lastWritingAction = nil
-        dockRevealed = false
+        lastTone = nil
         needsAccessibilityAction = false
         didCopyOutput = false
         didCopyOCR = false
@@ -199,7 +191,10 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private var userManuallyResized = false
     private var copyResetTask: Task<Void, Never>?
     private var ocrCopyResetTask: Task<Void, Never>?
+    private var popupPin = PopupPin()
+    private var lastMeasuredPopupSize = CGSize(width: 280, height: 76)
 
+    public var isPointInBubble: ((CGPoint) -> Bool)?
     public var onRequestCircleToSearch: (() -> Void)?
     public var onRequestOpenSettings: (() -> Void)?
     public var onRequestAccessibility: (() -> Void)?
@@ -226,10 +221,84 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         panel.appearance = settings.appearanceMode.nsAppearance
         panel.delegate = self
 
+        let popupActions = PopupActions(
+            run: { [weak self] action, tone, language in
+                self?.runWritingAction(action, tone: tone, language: language)
+            },
+            runCustom: { [weak self] prompt in
+                self?.runCustomPrompt(prompt)
+            },
+            ask: { [weak self] in
+                self?.runAskAI()
+            },
+            followUp: { [weak self] in
+                self?.runFollowUp()
+            },
+            stop: { [weak self] in
+                self?.stopStreaming()
+            },
+            replace: { [weak self] in
+                self?.replaceInApp()
+            },
+            copy: { [weak self] in
+                self?.copyOutput()
+            },
+            regenerate: { [weak self] in
+                self?.regenerateLast()
+            },
+            switchEngine: { [weak self] engine in
+                self?.switchTranslationEngine(engine)
+            },
+            convert: { [weak self] in
+                self?.showSmartConverterCard()
+            },
+            dictionary: { [weak self] in
+                self?.runDictionaryLookup()
+            },
+            wikipedia: { [weak self] in
+                self?.runWikipediaLookup()
+            },
+            external: { [weak self] ext in
+                self?.runExternalExtension(ext)
+            },
+            circleToSearch: { [weak self] in
+                self?.dismiss()
+                self?.onRequestCircleToSearch?()
+            },
+            switchScope: { [weak self] scope in
+                self?.switchCapturedScope(scope)
+            },
+            speak: { [weak self] text in
+                self?.toggleSpeak(text)
+            },
+            back: { [weak self] in
+                self?.popupBack()
+            },
+            expand: { [weak self] in
+                self?.expandToFullPanel()
+            },
+            close: { [weak self] in
+                self?.dismiss()
+            },
+            requestKeyboard: { [weak self] in
+                self?.activateForTyping()
+            },
+            requestAccessibility: { [weak self] in
+                self?.onRequestAccessibility?()
+            },
+            openSettings: { [weak self] in
+                self?.onRequestOpenSettings?()
+            },
+            sizeChanged: { [weak self] size in
+                self?.handlePopupSizeChanged(size)
+            }
+        )
+
         let rootView = QuickPanelView(
             state: state,
             settings: settings,
             history: history,
+            popupActions: popupActions,
             onRunAction: { [weak self] action, tone, language in
                 self?.runWritingAction(action, tone: tone, language: language)
             },
@@ -275,15 +344,6 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             },
             onCompleteAppleTranslation: { [weak self] requestID, result in
                 self?.completeAppleTranslation(result, requestID: requestID)
-            },
-            onReturnToIconDock: { [weak self] in
-                self?.returnToIconDock()
-            },
-            onExpandFromDropDock: { [weak self] in
-                self?.expandFromDropDock()
-            },
-            onOpenMoreTools: { [weak self] in
-                self?.openRadialMoreTools()
             },
             onRunDictionary: { [weak self] in
                 self?.runDictionaryLookup()
@@ -340,163 +400,57 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                 self?.panel.appearance = mode.nsAppearance
             }
             .store(in: &cancellables)
-
-        state.$presentationStyle
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] style in
-                self?.panel.hasShadow = !(style == .dropIconDock || style == .dropMoreTools || style == .dropMorphResult)
-            }
-            .store(in: &cancellables)
-
-        let resizeSignals: [AnyPublisher<Void, Never>] = [
-            state.$presentationStyle.map { _ in () }.eraseToAnyPublisher(),
-            state.$isCompactMode.map { _ in () }.eraseToAnyPublisher(),
-            state.$showTonePicker.map { _ in () }.eraseToAnyPublisher(),
-            state.$showLanguagePicker.map { _ in () }.eraseToAnyPublisher(),
-            state.$showEngineDropdown.map { _ in () }.eraseToAnyPublisher(),
-            state.$showMoreActions.map { _ in () }.eraseToAnyPublisher(),
-            state.$showHistory.map { _ in () }.eraseToAnyPublisher(),
-            state.$dictionaryResult.map { $0 == nil }.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            state.$showingSmartCard.map { _ in () }.eraseToAnyPublisher(),
-            state.$capturedScopes.map { $0.availableScopes.count }.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            state.$isStreaming.map { _ in () }.eraseToAnyPublisher(),
-            state.$outputText.map { $0.isEmpty }.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            state.$errorMessage.map { $0 == nil }.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            state.$statusNotice.map { $0 == nil }.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            state.$capturedImage.map { $0 == nil }.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            state.$needsAccessibilityAction.map { _ in () }.eraseToAnyPublisher(),
-            state.$isChoosingSource.map { _ in () }.eraseToAnyPublisher(),
-            state.$errorDetails.map { $0 == nil }.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            state.$showErrorDetails.map { _ in () }.eraseToAnyPublisher(),
-            settings.$customPrompts.map { _ in () }.eraseToAnyPublisher(),
-            settings.$enabledTranslationEngines.map { _ in () }.eraseToAnyPublisher(),
-            settings.$translationEngine.map { _ in () }.eraseToAnyPublisher(),
-            settings.$enabledBuiltInExtensions.map { _ in () }.eraseToAnyPublisher(),
-            settings.$externalExtensions.map { _ in () }.eraseToAnyPublisher(),
-            settings.$dockPinnedActions.map { _ in () }.eraseToAnyPublisher(),
-            settings.$radialPopupScale.map { _ in () }.eraseToAnyPublisher(),
-            settings.$customAccentRGB.map { _ in () }.eraseToAnyPublisher(),
-            settings.$savedModels.map { _ in () }.eraseToAnyPublisher(),
-            settings.$activeSavedModelID.map { _ in () }.eraseToAnyPublisher(),
-            settings.$serviceOrder.map { _ in () }.eraseToAnyPublisher(),
-            settings.$disabledServices.map { _ in () }.eraseToAnyPublisher(),
-            settings.$customServiceTitles.map { _ in () }.eraseToAnyPublisher(),
-            state.$outputText
-                .throttle(for: .milliseconds(90), scheduler: DispatchQueue.main, latest: true)
-                .map { _ in () }
-                .eraseToAnyPublisher()
-        ]
-
-        Publishers.MergeMany(resizeSignals)
-        .receive(on: DispatchQueue.main)
-        .sink { [weak self] in
-            guard let self, self.panel.isVisible else { return }
-            self.updatePanelSize(animated: true)
-        }
-        .store(in: &cancellables)
     }
 
     public func windowDidEndLiveResize(_ notification: Notification) {
-        userManuallyResized = true
+        if state.presentationStyle == .fullPanel {
+            userManuallyResized = true
+        }
     }
 
-    private func desiredPanelSize() -> CGSize {
-        if state.showHistory || state.capturedImage != nil {
-            return fullPanelSize
+    private func handlePopupSizeChanged(_ size: CGSize) {
+        guard state.presentationStyle == .popup, size.width >= 20, size.height >= 20 else { return }
+        lastMeasuredPopupSize = size
+        guard panel.isVisible else { return }
+        let current = panel.frame
+        let mid = CGPoint(x: current.midX, y: current.midY)
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(mid) }) ?? NSScreen.main ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let target = PopupPlacement.resized(current, to: size, pin: popupPin, visibleFrame: visible)
+        if abs(target.origin.x - current.origin.x) < 1
+            && abs(target.origin.y - current.origin.y) < 1
+            && abs(target.size.width - current.size.width) < 1
+            && abs(target.size.height - current.size.height) < 1 {
+            return
         }
-
-        switch state.presentationStyle {
-        case .dropIconDock:
-            return GeometryMath.radialPopupSize(
-                scale: settings.radialPopupScale,
-                hasBanner: state.needsAccessibilityAction || state.statusNotice != nil
-            )
-
-        case .dropMoreTools:
-            return GeometryMath.radialMoreToolsCardSize(
-                hasCustomPrompts: !settings.customPrompts.isEmpty,
-                hasExternalExtensions: !settings.externalExtensions.filter { $0.isEnabled }.isEmpty
-            )
-
-        case .dropMorphResult:
-            let mid = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
-            let screen = NSScreen.screens.first(where: { $0.frame.contains(mid) }) ?? NSScreen.main ?? NSScreen.screens.first
-            let maxH = screen?.visibleFrame.height ?? 800
-            let previewSourceText: String = {
-                if let dict = state.dictionaryResult {
-                    let defs = dict.entries.flatMap { $0.definitions }.joined(separator: " ")
-                    return (dict.summaryText ?? "") + defs
-                }
-                return state.outputText
-            }()
-            let hasScopeBar = state.capturedScopes.availableScopes.count > 1
-            let hasOriginal = (state.lastActionWasTranslate || state.dictionaryResult != nil) && !state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !state.showingSmartCard
-            return GeometryMath.morphResultCardSize(
-                text: previewSourceText,
-                isStreaming: state.isStreaming,
-                hasError: state.errorMessage != nil,
-                hasEngineDropdown: state.lastActionWasTranslate && state.showEngineDropdown,
-                enabledEngineCount: settings.activeEnabledTranslationEngines.count,
-                maxVisibleHeight: maxH,
-                hasScopeBar: hasScopeBar,
-                hasOriginalPreview: hasOriginal,
-                isDictionaryCard: state.dictionaryResult != nil,
-                isSmartCard: state.showingSmartCard,
-                hasLanguageDropdown: state.lastActionWasTranslate && state.showLanguagePicker,
-                extraHeight: state.errorExtraHeight
-                    + (state.isChoosingSource ? 112 : 0)
-                    + (state.statusNotice != nil ? 34 : 0)
-            )
-
-        case .fullPanel:
-            return fullPanelSize
-
-        case .compactBar:
-            if !state.isCompactMode {
-                return fullPanelSize
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.setFrame(target, display: true)
+        } else {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.2
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+                panel.animator().setFrame(target, display: true)
             }
-            let rows = 2
-            let hasPicker = state.showTonePicker || state.showLanguagePicker
-            let enabledCount = settings.activeEnabledTranslationEngines.count
-            let dropdownHeight: CGFloat = state.showEngineDropdown ? CGFloat(min(enabledCount, 5)) * 38.0 + 18.0 : 0
-            let missingKey = !settings.hasConfiguredActiveKey && settings.translationEngine == .aiModel
-
-            let hasResult = state.isStreaming || !state.outputText.isEmpty || state.errorMessage != nil || state.isChoosingSource
-            if hasResult {
-                let mid = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
-                let screen = NSScreen.screens.first(where: { $0.frame.contains(mid) }) ?? NSScreen.main ?? NSScreen.screens.first
-                let maxH = screen?.visibleFrame.height ?? 800
-                return GeometryMath.dynamicResultPanelSize(
-                    text: state.outputText,
-                    hasError: state.errorMessage != nil,
-                    showFollowUp: !state.isStreaming && !state.outputText.isEmpty,
-                    hasMissingKeyBanner: missingKey,
-                    hasAccessibilityBanner: state.needsAccessibilityAction,
-                    hasPickerStrip: hasPicker,
-                    serviceRows: rows,
-                    maxVisibleHeight: maxH,
-                    extraDropdownHeight: dropdownHeight + state.errorExtraHeight
-                        + (state.isChoosingSource ? 112 : 0)
-                        + (state.statusNotice != nil ? 24 : 0),
-                    showMoreActions: state.showMoreActions
-                )
-            }
-
-            return GeometryMath.compactIdlePanelSize(
-                serviceRows: rows,
-                hasPickerStrip: hasPicker,
-                hasMissingKeyBanner: missingKey,
-                hasAccessibilityBanner: state.needsAccessibilityAction,
-                hasNotice: state.statusNotice != nil,
-                extraDropdownHeight: dropdownHeight,
-                showMoreActions: state.showMoreActions
-            )
         }
+    }
+
+    private func measuredInitialPopupSize() -> CGSize {
+        panel.contentView?.layoutSubtreeIfNeeded()
+        if let fitting = panel.contentView?.fittingSize, fitting.width >= 80, fitting.height >= 40 {
+            return fitting
+        }
+        return lastMeasuredPopupSize
+    }
+
+    private func activateForTyping() {
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: false)
     }
 
     private func updatePanelSize(animated: Bool) {
-        if userManuallyResized { return }
-        let targetSize = desiredPanelSize()
+        guard state.presentationStyle == .fullPanel, !userManuallyResized else { return }
+        let targetSize = fullPanelSize
         let currentFrame = panel.frame
         if abs(currentFrame.width - targetSize.width) < 1 && abs(currentFrame.height - targetSize.height) < 1 {
             return
@@ -505,18 +459,16 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         let mid = CGPoint(x: currentFrame.midX, y: currentFrame.midY)
         let screen = NSScreen.screens.first(where: { $0.frame.contains(mid) }) ?? NSScreen.main ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
-
-        let isMorphMode = (state.presentationStyle == .dropIconDock || state.presentationStyle == .dropMoreTools || state.presentationStyle == .dropMorphResult)
         let targetFrame = GeometryMath.anchorMorphFrame(
             from: currentFrame,
             targetSize: targetSize,
             visibleFrame: visible,
-            keepCenteredHorizontally: isMorphMode
+            keepCenteredHorizontally: false
         )
 
-        if animated {
+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.26
+                ctx.duration = 0.22
                 ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
                 panel.animator().setFrame(targetFrame, display: true)
             }
@@ -525,147 +477,139 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    public func showDropIconDock(
+    public func showPopupBesideBubble(
+        bubbleFrame: NSRect,
+        selectedText: String?,
+        targetApp: NSRunningApplication?,
+        isBubbleClick: Bool = true
+    ) {
+        let cleanText = (selectedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        switch PopupRelaunch.decide(
+            wasVisible: panel.isVisible,
+            isDrop: false,
+            isBubbleClick: isBubbleClick,
+            hasText: !cleanText.isEmpty
+        ) {
+        case .close:
+            dismiss()
+            return
+        case .keep:
+            return
+        case .restart:
+            break
+        }
+
+        speechManager.stop()
+        state.resetForNewSession(selectedText: selectedText, capturedRegion: nil, targetApp: targetApp)
+        state.capturedScopes = CapturedTextScopes(sentence: cleanText, activeScope: .sentence)
+        state.smartContextDetection = settings.isBuiltInExtensionEnabled(.smartConverter)
+            ? SmartContextDetector.detect(in: cleanText, uiLanguage: settings.uiLanguage)
+            : nil
+        state.presentationStyle = .popup
+        panel.hasShadow = true
+
+        let size = measuredInitialPopupSize()
+        let mid = CGPoint(x: bubbleFrame.midX, y: bubbleFrame.midY)
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(mid) }) ?? NSScreen.main ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let placed = PopupPlacement.besideBubble(
+            bubbleFrame,
+            edge: settings.bubbleEdge,
+            size: size,
+            visibleFrame: visible
+        )
+        popupPin = placed.pin
+        show(at: placed.frame.origin, size: placed.frame.size, takesFocus: false)
+    }
+
+    public func showPopupNearPoint(
         at point: CGPoint,
         selectedText: String?,
         targetApp: NSRunningApplication?,
         isReplaceable: Bool,
+        isDrop: Bool = false,
         notice: String? = nil,
         needsAccessibility: Bool = false,
         scopes: CapturedTextScopes? = nil,
-        takesFocus: Bool = true
+        takesFocus: Bool = false
     ) {
+        let cleanText = (selectedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if PopupRelaunch.decide(
+            wasVisible: panel.isVisible,
+            isDrop: isDrop,
+            isBubbleClick: false,
+            hasText: !cleanText.isEmpty
+        ) == .keep {
+            return
+        }
+
         speechManager.stop()
         state.resetForNewSession(selectedText: selectedText, capturedRegion: nil, targetApp: targetApp)
-        let cleanText = (selectedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         state.hasSelectionContext = isReplaceable && !cleanText.isEmpty
         state.statusNotice = notice
         state.needsAccessibilityAction = needsAccessibility
         state.capturedScopes = scopes ?? CapturedTextScopes(sentence: cleanText, activeScope: .sentence)
-        state.smartSuggestedAction = SmartActionSuggester.suggestedAction(for: cleanText, uiLanguage: settings.uiLanguage)
         state.smartContextDetection = settings.isBuiltInExtensionEnabled(.smartConverter)
             ? SmartContextDetector.detect(in: cleanText, uiLanguage: settings.uiLanguage)
             : nil
-        state.isCompactMode = true
-        state.presentationStyle = .dropIconDock
-        panel.hasShadow = false
-
-        let size = desiredPanelSize()
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main ?? NSScreen.screens.first
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
-        let origin = GeometryMath.anchorRadialMenuCentered(at: point, size: size, visibleFrame: visible)
-        show(at: origin, size: size, takesFocus: takesFocus)
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 25_000_000)
-            self?.state.dockRevealed = true
-        }
-    }
-
-    public func showDropIconDockAndTranslate(
-        at point: CGPoint,
-        selectedText: String,
-        targetApp: NSRunningApplication?
-    ) {
-        showDropIconDock(
-            at: point,
-            selectedText: selectedText,
-            targetApp: targetApp,
-            isReplaceable: true
-        )
-        runWritingAction(.translate, tone: nil, language: settings.defaultTranslateTarget)
-    }
-
-    public func showFloatingAt(
-        point: CGPoint,
-        selectedText: String?,
-        targetApp: NSRunningApplication?,
-        isReplaceable: Bool,
-        notice: String? = nil,
-        needsAccessibility: Bool = false
-    ) {
-        state.resetForNewSession(selectedText: selectedText, capturedRegion: nil, targetApp: targetApp)
-        let cleanText = (selectedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        state.hasSelectionContext = isReplaceable && !cleanText.isEmpty
-        state.statusNotice = notice
-        state.needsAccessibilityAction = needsAccessibility
-        state.isCompactMode = settings.compactFloatingBarMode
-        state.presentationStyle = state.isCompactMode ? .compactBar : .fullPanel
+        state.presentationStyle = .popup
         panel.hasShadow = true
 
-        let size = desiredPanelSize()
+        let size = measuredInitialPopupSize()
         let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
-
-        let origin: CGPoint
-        if state.isCompactMode {
-            origin = GeometryMath.anchorCompactBarAboveOrBelow(point: point, barSize: size, visibleFrame: visible)
-        } else {
-            origin = GeometryMath.anchorPanelNearCursor(cursor: point, panelSize: size, visibleFrame: visible)
-        }
-        show(at: origin, size: size)
+        let placed = PopupPlacement.nearPoint(point, size: size, visibleFrame: visible)
+        popupPin = placed.pin
+        show(at: placed.frame.origin, size: placed.frame.size, takesFocus: takesFocus)
     }
 
-    public func showNearCursor(selectedText: String?, targetApp: NSRunningApplication?) {
-        let isReplaceable = !(selectedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        showFloatingAt(
-            point: NSEvent.mouseLocation,
-            selectedText: selectedText,
-            targetApp: targetApp,
-            isReplaceable: isReplaceable
-        )
-    }
-
-    public func showBesideBubble(bubbleFrame: NSRect, selectedText: String?, targetApp: NSRunningApplication?) {
-        state.resetForNewSession(selectedText: selectedText, capturedRegion: nil, targetApp: targetApp)
-        state.isCompactMode = settings.compactFloatingBarMode
-        state.presentationStyle = state.isCompactMode ? .compactBar : .fullPanel
-        panel.hasShadow = true
-        let size = desiredPanelSize()
-        let mid = CGPoint(x: bubbleFrame.midX, y: bubbleFrame.midY)
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(mid) }) ?? NSScreen.main ?? NSScreen.screens.first
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
-        let origin = GeometryMath.anchorPanelBesideBubble(
-            bubbleFrame: bubbleFrame,
-            edge: settings.bubbleEdge,
-            panelSize: size,
-            visibleFrame: visible
-        )
-        show(at: origin, size: size)
+    public func runImmediateTranslation(language: TranslationLanguage? = nil) {
+        state.popup = state.popup.opening(.languages)
+        runWritingAction(.translate, tone: nil, language: language ?? settings.defaultTranslateTarget)
     }
 
     public func showWithCapturedRegion(_ region: CapturedRegion, targetApp: NSRunningApplication?) {
         state.resetForNewSession(selectedText: nil, capturedRegion: region, targetApp: targetApp)
-        state.isCompactMode = false
         state.presentationStyle = .fullPanel
         panel.hasShadow = true
-        let size = desiredPanelSize()
         let cursor = CGPoint(x: region.cocoaRect.midX, y: region.cocoaRect.midY)
         let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) ?? NSScreen.main ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
-        let origin = GeometryMath.anchorPanelNearCursor(cursor: cursor, panelSize: size, visibleFrame: visible)
-        show(at: origin, size: size)
+        let origin = GeometryMath.anchorPanelNearCursor(cursor: cursor, panelSize: fullPanelSize, visibleFrame: visible)
+        show(at: origin, size: fullPanelSize, takesFocus: true)
     }
 
     /// With `takesFocus: false` the app the user is typing in stays active and keeps its selection.
     private func show(at origin: CGPoint, size: CGSize, takesFocus: Bool = true) {
         userManuallyResized = false
         lastShownAt = Date()
-        let startFrame = NSRect(origin: CGPoint(x: origin.x, y: origin.y - 6), size: size)
         let targetFrame = NSRect(origin: origin, size: size)
-        panel.alphaValue = 0
-        panel.setFrame(startFrame, display: true)
         panel.becomesKeyOnlyIfNeeded = !takesFocus
-        if takesFocus {
-            panel.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: false)
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.alphaValue = 1.0
+            panel.setFrame(targetFrame, display: true)
+            if takesFocus {
+                panel.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: false)
+            } else {
+                panel.orderFrontRegardless()
+            }
         } else {
-            panel.orderFrontRegardless()
-        }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.22
-            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-            panel.animator().alphaValue = 1.0
-            panel.animator().setFrame(targetFrame, display: true)
+            let startFrame = NSRect(origin: CGPoint(x: origin.x, y: origin.y - 6), size: size)
+            panel.alphaValue = 0
+            panel.setFrame(startFrame, display: true)
+            if takesFocus {
+                panel.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: false)
+            } else {
+                panel.orderFrontRegardless()
+            }
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+                panel.animator().alphaValue = 1.0
+                panel.animator().setFrame(targetFrame, display: true)
+            }
         }
         installMonitors()
     }
@@ -700,25 +644,24 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             if event.keyCode == 53 { // Esc
-                if self.state.showLanguagePicker {
-                    self.state.showLanguagePicker = false
-                    return nil
+                if self.state.presentationStyle == .fullPanel {
+                    if self.state.showLanguagePicker {
+                        self.state.showLanguagePicker = false
+                        return nil
+                    }
+                    if self.state.showEngineDropdown {
+                        self.state.showEngineDropdown = false
+                        return nil
+                    }
+                    self.dismiss()
+                } else {
+                    self.popupBack()
                 }
-                if self.state.showEngineDropdown {
-                    self.state.showEngineDropdown = false
-                    return nil
-                }
-                if self.state.presentationStyle == .dropMoreTools || self.state.presentationStyle == .dropMorphResult {
-                    self.returnToIconDock()
-                    return nil
-                }
-                self.dismiss()
                 return nil
             }
             // Dismiss easily on any key press when not actively typing inside a text field
             if self.panel.isVisible && !self.staysOpen {
                 let isTypingInField = (self.panel.firstResponder is NSTextView)
-                    || self.state.showLanguagePicker
                     || self.state.presentationStyle == .fullPanel
                 let isCopyShortcut = event.modifierFlags.contains(.command) && event.keyCode == 8
                 if !isTypingInField && !isCopyShortcut && Date().timeIntervalSince(self.lastShownAt) > 0.22 {
@@ -729,6 +672,10 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         }
         globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.panel.isVisible, !self.staysOpen else { return }
+            if event.keyCode == 53 {
+                self.popupBack()
+                return
+            }
             let elapsed = Date().timeIntervalSince(self.lastShownAt)
             guard elapsed > 0.22 else { return }
             // Allow double Cmd+C right after auto-popup appears
@@ -741,9 +688,10 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             guard let self, self.panel.isVisible, !self.staysOpen else { return }
             guard Date().timeIntervalSince(self.lastShownAt) > 0.15 else { return }
             let clickLoc = NSEvent.mouseLocation
-            if !self.panel.frame.contains(clickLoc) {
-                self.dismiss()
+            if self.panel.frame.contains(clickLoc) || self.isPointInBubble?(clickLoc) == true {
+                return
             }
+            self.dismiss()
         }
     }
 
@@ -762,40 +710,34 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func returnToIconDock() {
-        stopStreaming()
-        speechManager.stop()
-        userManuallyResized = false
-        state.outputText = ""
-        state.errorMessage = nil
-        state.dictionaryResult = nil
-        state.showingSmartCard = false
-        state.activeExtensionID = nil
-        state.showEngineDropdown = false
-        state.hoveredDockID = nil
-        state.lastActionWasTranslate = false
-        state.activeTranslationEngineUsed = nil
-        state.presentationStyle = .dropIconDock
-        updatePanelSize(animated: true)
+    private func popupBack() {
+        guard state.presentationStyle == .popup else {
+            dismiss()
+            return
+        }
+        if let next = state.popup.back() {
+            if state.popup.result != .none && next.result == .none {
+                stopStreaming()
+                speechManager.stop()
+                state.outputText = ""
+                state.errorMessage = nil
+                state.dictionaryResult = nil
+                state.showingSmartCard = false
+                state.activeExtensionID = nil
+                state.isChoosingSource = false
+            }
+            state.popup = next
+        } else {
+            dismiss()
+        }
     }
 
-    private func openRadialMoreTools() {
+    private func expandToFullPanel() {
         userManuallyResized = false
-        state.hoveredDockID = nil
-        state.presentationStyle = .dropMoreTools
-        updatePanelSize(animated: true)
-    }
-
-    private func expandFromDropDock() {
-        userManuallyResized = false
-        state.hoveredDockID = nil
-        state.dictionaryResult = nil
-        state.showingSmartCard = false
-        state.isCompactMode = false
         state.presentationStyle = .fullPanel
         panel.hasShadow = true
         panel.becomesKeyOnlyIfNeeded = false
-        panel.makeKey()
+        panel.makeKeyAndOrderFront(nil)
         updatePanelSize(animated: true)
     }
 
@@ -829,19 +771,11 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         stopStreaming()
         speechManager.stop()
         userManuallyResized = false
-        state.hoveredDockID = nil
-        state.errorMessage = nil
-        state.outputText = ""
-        state.dictionaryResult = nil
-        state.showingSmartCard = false
-        state.showEngineDropdown = false
-        state.lastActionWasTranslate = false
-        state.activeTranslationEngineUsed = nil
-        state.lastWritingAction = nil
-        state.activeExtensionID = "dictionary"
         state.activeActionIcon = BuiltInExtensionID.dictionary.symbolName
         state.lastActionTitle = settings.l10n.title(for: .dictionary)
-        state.presentationStyle = .dropMorphResult
+        if state.presentationStyle == .popup {
+            state.popup = state.popup.showingResult(.text)
+        }
         state.isStreaming = true
 
         let glossaries = settings.customGlossaries
@@ -880,19 +814,11 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         stopStreaming()
         speechManager.stop()
         userManuallyResized = false
-        state.hoveredDockID = nil
-        state.errorMessage = nil
-        state.outputText = ""
-        state.dictionaryResult = nil
-        state.showingSmartCard = false
-        state.showEngineDropdown = false
-        state.lastActionWasTranslate = false
-        state.activeTranslationEngineUsed = nil
-        state.lastWritingAction = nil
-        state.activeExtensionID = "wikipedia"
         state.activeActionIcon = BuiltInExtensionID.wikipedia.symbolName
         state.lastActionTitle = settings.l10n.title(for: .wikipedia)
-        state.presentationStyle = .dropMorphResult
+        if state.presentationStyle == .popup {
+            state.popup = state.popup.showingResult(.text)
+        }
         state.isStreaming = true
 
         let uiLang = settings.uiLanguage
@@ -918,7 +844,6 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         stopStreaming()
         speechManager.stop()
         userManuallyResized = false
-        state.hoveredDockID = nil
         state.errorMessage = nil
         state.dictionaryResult = nil
         state.showingSmartCard = true
@@ -930,7 +855,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         state.lastActionTitle = detection.title
         state.outputText = detection.formattedResult
         state.isStreaming = false
-        state.presentationStyle = .dropMorphResult
+        if state.presentationStyle == .popup {
+            state.popup = state.popup.showingResult(.conversion)
+        }
         updatePanelSize(animated: true)
     }
 
@@ -951,7 +878,6 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
 
         case .jsonAPI:
             stopStreaming()
-            state.hoveredDockID = nil
             state.errorMessage = nil
             state.dictionaryResult = nil
             state.showingSmartCard = false
@@ -961,7 +887,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             state.activeActionIcon = ext.symbolName
             state.lastActionTitle = ext.name
             state.outputText = ""
-            state.presentationStyle = .dropMorphResult
+            if state.presentationStyle == .popup {
+                state.popup = state.popup.showingResult(.text)
+            }
             state.isStreaming = true
             state.streamingTask = Task { [weak self] in
                 guard let self else { return }
@@ -979,7 +907,6 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
 
         case .appleShortcut:
             stopStreaming()
-            state.hoveredDockID = nil
             state.errorMessage = nil
             state.dictionaryResult = nil
             state.showingSmartCard = false
@@ -989,7 +916,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             state.activeActionIcon = ext.symbolName
             state.lastActionTitle = ext.name
             state.outputText = ""
-            state.presentationStyle = .dropMorphResult
+            if state.presentationStyle == .popup {
+                state.popup = state.popup.showingResult(.text)
+            }
             state.isStreaming = true
             state.streamingTask = Task { [weak self] in
                 guard let self else { return }
@@ -1020,10 +949,10 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         state.showingSmartCard = false
         state.activeExtensionID = nil
         state.lastWritingAction = action
+        state.lastTone = tone
         state.activeActionIcon = action.symbolName
-        if state.presentationStyle == .dropIconDock || state.presentationStyle == .dropMoreTools {
-            state.hoveredDockID = nil
-            state.presentationStyle = .dropMorphResult
+        if state.presentationStyle == .popup {
+            state.popup = state.popup.showingResult(.text)
         }
         guard hasTextToProcess(allowImage: action != .translate) else {
             state.lastActionWasTranslate = false
@@ -1311,9 +1240,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private func runCustomPrompt(_ prompt: CustomPrompt) {
         resetActionContext()
         state.activeActionIcon = prompt.symbolName
-        if state.presentationStyle == .dropIconDock || state.presentationStyle == .dropMoreTools {
-            state.hoveredDockID = nil
-            state.presentationStyle = .dropMorphResult
+        if state.presentationStyle == .popup {
+            state.popup = state.popup.showingResult(.text)
         }
         guard hasTextToProcess(allowImage: true) else {
             state.lastActionTitle = prompt.title
@@ -1347,7 +1275,11 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             userQuestion: q,
             hasImage: state.capturedImageBase64 != nil
         )
-        state.askInput = ""
+        if state.presentationStyle == .popup {
+            state.popup = state.popup.showingResult(.text)
+        } else {
+            state.askInput = ""
+        }
         let message = ChatMessage(
             role: .user,
             text: built.userPrompt,
@@ -1367,6 +1299,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         guard !q.isEmpty else { return }
         resetActionContext()
         state.followUpInput = ""
+        if state.presentationStyle == .popup {
+            state.popup = state.popup.showingResult(.text)
+        }
 
         var msgs = state.conversationHistory
         let cleanOutput = state.outputText.trimmingCharacters(in: .whitespacesAndNewlines)

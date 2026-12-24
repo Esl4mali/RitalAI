@@ -329,16 +329,14 @@ public struct SettingsView: View {
                     subtitle: l10n.autoPopupOnSelectionDesc,
                     isOn: $settings.autoPopupOnTextSelection
                 )
-                Divider().opacity(0.4)
-                radialSizeControl
             }
 
             LuxurySettingsCard(title: l10n.bubbleSectionTitle, icon: "sparkles", iconColor: themeSecondary) {
                 LuxuryToggleRow(title: l10n.showFloatingBubble, isOn: $settings.showFloatingBubble)
                 Divider().opacity(0.4)
-                LuxuryToggleRow(title: l10n.compactBarModeLabel, isOn: $settings.compactFloatingBarMode)
-                Divider().opacity(0.4)
                 LuxuryToggleRow(title: l10n.dragToSelectLabel, isOn: $settings.dragBubbleToSelectText)
+                Divider().opacity(0.4)
+                LuxuryToggleRow(title: l10n.translateOnDropLabel, isOn: $settings.translateOnDrop)
                 Divider().opacity(0.4)
                 HStack {
                     Text(l10n.bubbleOpacityLabel)
@@ -554,6 +552,21 @@ public struct SettingsView: View {
 
             ForEach(Array(ordered.enumerated()), id: \.element.id) { idx, action in
                 serviceCustomizationRow(action, index: idx, totalCount: ordered.count)
+            }
+
+            Divider().opacity(0.4)
+
+            HStack(spacing: 10) {
+                Text(l10n.useCountsHint)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(l10n.clearUseCounts) {
+                    settings.clearActionUseCounts()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(settings.actionUseCounts.isEmpty)
             }
         }
     }
@@ -984,56 +997,52 @@ public struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-
-                Divider().opacity(0.4)
-
-                radialSizeControl
             }
 
-            // Interactive Live Preview Stage (5×2 Tile Grid matching actual popup)
+            // Live preview of the unified single-row popup
             LuxurySettingsCard(title: l10n.themePreviewTitle, icon: "eye.fill", iconColor: themeSecondary) {
                 VStack(spacing: 12) {
-                    let previewS = CGFloat(min(max(settings.radialPopupScale, 0.75), 1.35))
-                    let previewActions: [WritingAction] = Array(settings.orderedEnabledServices.prefix(5))
+                    let previewActions: [WritingAction] = Array(settings.orderedEnabledServices.prefix(SmartActionRanker.visibleCount))
 
-                    VStack(spacing: 8) {
-                        HStack(spacing: 10) {
-                            AuraOrbLogo(size: 32, accentTheme: settings.accentTheme, primaryColorOverride: themePrimary)
-                            Text("RitalAI • \(Int((settings.radialPopupScale * 100).rounded()))%")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(.primary)
-                            Spacer()
-                        }
-
-                        HStack(spacing: 6 * previewS) {
-                            ForEach(Array(previewActions.enumerated()), id: \.element.id) { idx, act in
-                                ServiceActionTileView(
-                                    title: settings.displayTitle(for: act),
-                                    writingAction: act,
-                                    isMulticolor: act == .tone,
-                                    compact: true,
-                                    scale: min(previewS, 1.15),
-                                    index: idx,
-                                    accentColor: themePrimary,
-                                    action: {}
-                                )
+                    HStack(spacing: PopupTokens.space) {
+                        ForEach(Array(previewActions.enumerated()), id: \.element.id) { idx, act in
+                            HStack(spacing: 5) {
+                                ExpressiveServiceIconView(action: act, size: 12.5, color: .primary)
+                                Text(settings.displayTitle(for: act))
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .lineLimit(1)
                             }
-                        }
-                        .padding(8)
-                        .background(
-                            AuraGlassBackground(
-                                style: settings.glassStyle,
-                                cornerRadius: 14,
-                                themePrimary: themePrimary,
-                                themeSecondary: themeSecondary
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 30)
+                            .background(
+                                RoundedRectangle(cornerRadius: PopupTokens.tileRadius, style: .continuous)
+                                    .fill(idx == 0 ? themePrimary.opacity(0.18) : Color.primary.opacity(0.06))
                             )
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(themePrimary.opacity(0.32), lineWidth: 0.9)
-                        )
-                        .animation(AuraMotion.snappy, value: settings.radialPopupScale)
+                        }
+                        HStack(spacing: 4) {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(l10n.moreActions)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 30)
                     }
+                    .padding(PopupTokens.padding)
+                    .background(
+                        AuraGlassBackground(
+                            style: settings.glassStyle,
+                            cornerRadius: PopupTokens.popupRadius,
+                            themePrimary: themePrimary,
+                            themeSecondary: themeSecondary
+                        )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: PopupTokens.popupRadius, style: .continuous)
+                            .strokeBorder(themePrimary.opacity(0.32), lineWidth: 0.9)
+                    )
 
                     // Mini floating result card preview
                     HStack(spacing: 10) {
@@ -1327,46 +1336,6 @@ public struct SettingsView: View {
                 vm.extensionNotice = error.localizedDescription
             }
         }
-    }
-
-    private var radialSizeControl: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text(l10n.radialPopupSizeLabel)
-                    .font(.system(size: 12, weight: .medium))
-                Spacer()
-                Text("\(Int((settings.radialPopupScale * 100).rounded()))%")
-                    .font(.system(size: 11, weight: .bold).monospacedDigit())
-                    .foregroundStyle(themePrimary)
-            }
-
-            HStack(spacing: 8) {
-                Slider(value: $settings.radialPopupScale, in: 0.75...1.35, step: 0.05)
-
-                HStack(spacing: 4) {
-                    radialPresetButton(title: l10n.sizeSmall, value: 0.85)
-                    radialPresetButton(title: l10n.sizeMedium, value: 1.0)
-                    radialPresetButton(title: l10n.sizeLarge, value: 1.20)
-                }
-            }
-        }
-    }
-
-    private func radialPresetButton(title: String, value: Double) -> some View {
-        let isActive = abs(settings.radialPopupScale - value) < 0.03
-        return Button(title) {
-            withAnimation(AuraMotion.snappy) {
-                settings.radialPopupScale = value
-            }
-        }
-        .font(.system(size: 10, weight: isActive ? .semibold : .medium))
-        .foregroundStyle(isActive ? settings.accentForegroundOnFill : .secondary)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3.5)
-        .background(
-            Capsule().fill(isActive ? AnyShapeStyle(settings.resolvedAccentGradient) : AnyShapeStyle(Color.primary.opacity(0.06)))
-        )
-        .buttonStyle(.plain)
     }
 
     private var effectiveDraftKey: String {
