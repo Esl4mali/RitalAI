@@ -9,6 +9,16 @@ VERSION="1.0.0"
 if [[ -f "$ROOT_DIR/VERSION" ]]; then
   VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION")"
 fi
+VERSION_CORE="${VERSION%%-*}"
+VERSION_CORE="${VERSION_CORE%%+*}"
+IFS='.' read -r V_MAJOR V_MINOR V_PATCH _ <<< "$VERSION_CORE"
+V_MAJOR="${V_MAJOR:-0}"
+V_MINOR="${V_MINOR:-0}"
+V_PATCH="${V_PATCH:-0}"
+V_MAJOR=$((10#${V_MAJOR//[^0-9]/0}))
+V_MINOR=$((10#${V_MINOR//[^0-9]/0}))
+V_PATCH=$((10#${V_PATCH//[^0-9]/0}))
+BUNDLE_VERSION="$((V_MAJOR * 10000 + V_MINOR * 100 + V_PATCH))"
 NO_INSTALL=false
 if [[ "${1:-}" == "--no-install" ]]; then
   NO_INSTALL=true
@@ -83,7 +93,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>${BUNDLE_VERSION}</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>

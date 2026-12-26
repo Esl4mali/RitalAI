@@ -36,15 +36,17 @@ RitalAI for macOS — v${VERSION}
 
 [العربية]
 1. اسحب RitalAI.app إلى مجلد Applications للتثبيت.
-2. عند الفتح لأول مرة على جهاز آخر: اضغط بزر الفأرة الأيمن (Right-Click) على التطبيق ثم اختر "فتح" (Open)
-   — أو من إعدادات النظام ← الخصوصية والأمان ← اضغط "الفتح على أي حال" (Open Anyway).
+2. عند الفتح لأول مرة على macOS 15 Sequoia والأحدث (حيث أزالت Apple خيار Right-Click ← Open):
+   افتح RitalAI.app أولاً، ثم من إعدادات النظام ← الخصوصية والأمان ← اضغط "الفتح على أي حال" (Open Anyway)،
+   أو نفّذ في Terminal: xattr -cr /Applications/RitalAI.app
 3. لتفعيل التحديد التلقائي واستبدال النصوص والبحث البصري:
    فعّل صلاحية «إمكانية الوصول» و«تسجيل الشاشة» لـ RitalAI من إعدادات النظام.
 
 [English]
 1. Drag RitalAI.app into the Applications folder.
-2. First launch on another Mac (ad-hoc signed): Right-click RitalAI.app -> Open,
-   or open System Settings -> Privacy & Security -> click "Open Anyway".
+2. First launch on macOS 15 Sequoia+ (Apple removed Right-Click -> Open for ad-hoc apps):
+   Try opening RitalAI.app once, then go to System Settings -> Privacy & Security -> click "Open Anyway",
+   or run in Terminal: xattr -cr /Applications/RitalAI.app
 3. Grant Accessibility and Screen Recording permissions in System Settings
    to enable drag-to-select, text replacement, and Circle to Search.
 TXT

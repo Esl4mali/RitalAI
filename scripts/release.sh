@@ -6,12 +6,12 @@ cd "$ROOT_DIR"
 
 if [[ $# -lt 1 ]]; then
   echo "Usage: ./scripts/release.sh <new-version> [\"Release notes\"]" >&2
-  echo "Example: ./scripts/release.sh 1.1.0 \"تحسينات في السرعة والمظهر\"" >&2
+  echo "Example: ./scripts/release.sh 1.3.0 \"تحديثات الأمان والأداء\"" >&2
   exit 1
 fi
 
 NEW_VERSION="${1#v}"
-NOTES="${2:-RitalAI v${NEW_VERSION} — macOS Universal (.dmg) & Windows Tauri v2 (.exe/.msi)}"
+NOTES="${2:-RitalAI v${NEW_VERSION} — macOS Universal (.dmg), Windows Tauri v2 (.exe/.msi) & Android (.apk)}"
 TAG="v${NEW_VERSION}"
 
 if ! [[ "$NEW_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
@@ -19,7 +19,12 @@ if ! [[ "$NEW_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
   exit 1
 fi
 
-echo "1. Updating version files to ${NEW_VERSION}..."
+if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+  echo "Error: Tag ${TAG} already exists locally." >&2
+  exit 1
+fi
+
+echo "1. Updating version files and README links to ${NEW_VERSION}..."
 printf "%s\n" "$NEW_VERSION" > "$ROOT_DIR/VERSION"
 
 python3 - "$ROOT_DIR" "$NEW_VERSION" <<'PY'
@@ -34,6 +39,14 @@ if pkg.exists():
     data["version"] = ver
     pkg.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
+pkg_lock = root / "windows" / "package-lock.json"
+if pkg_lock.exists():
+    data = json.loads(pkg_lock.read_text(encoding="utf-8"))
+    data["version"] = ver
+    if isinstance(data.get("packages"), dict) and isinstance(data["packages"].get(""), dict):
+        data["packages"][""]["version"] = ver
+    pkg_lock.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
 tauri_conf = root / "windows" / "src-tauri" / "tauri.conf.json"
 if tauri_conf.exists():
     data = json.loads(tauri_conf.read_text(encoding="utf-8"))
@@ -45,32 +58,52 @@ if cargo_toml.exists():
     text = cargo_toml.read_text(encoding="utf-8")
     text = re.sub(r'(?m)^version = "[^"]+"', f'version = "{ver}"', text, count=1)
     cargo_toml.write_text(text, encoding="utf-8")
+
+cargo_lock = root / "windows" / "src-tauri" / "Cargo.lock"
+if cargo_lock.exists():
+    lock_text = cargo_lock.read_text(encoding="utf-8")
+    lock_text = re.sub(
+        r'(?m)(^\[\[package\]\]\nname = "ritalai"\nversion = )"[^"]+"',
+        rf'\g<1>"{ver}"',
+        lock_text,
+        count=1,
+    )
+    cargo_lock.write_text(lock_text, encoding="utf-8")
+
+readme = root / "README.md"
+if readme.exists():
+    rd = readme.read_text(encoding="utf-8")
+    rd = re.sub(r"/releases/download/v[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?/", f"/releases/download/v{ver}/", rd)
+    rd = re.sub(r"RitalAI-[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?\.dmg", f"RitalAI-{ver}.dmg", rd)
+    rd = re.sub(r"RitalAI_[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?_x64-setup\.exe", f"RitalAI_{ver}_x64-setup.exe", rd)
+    rd = re.sub(r"RitalAI_[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?_x64_en-US\.msi", f"RitalAI_{ver}_x64_en-US.msi", rd)
+    rd = re.sub(r"RitalAI-[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?-arm64-v8a\.apk", f"RitalAI-{ver}-arm64-v8a.apk", rd)
+    rd = re.sub(r"RitalAI-[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?-armeabi-v7a\.apk", f"RitalAI-{ver}-armeabi-v7a.apk", rd)
+    readme.write_text(rd, encoding="utf-8")
 PY
 
-echo "2. Building macOS Universal app and DMG..."
-"$ROOT_DIR/scripts/build_dmg.sh"
+echo "2. Staging versioned release files and creating tag ${TAG}..."
+STAGE_FILES=(
+  "VERSION"
+  "windows/package.json"
+  "windows/package-lock.json"
+  "windows/src-tauri/tauri.conf.json"
+  "windows/src-tauri/Cargo.toml"
+  "README.md"
+)
+if [[ -f "$ROOT_DIR/windows/src-tauri/Cargo.lock" ]]; then
+  STAGE_FILES+=("windows/src-tauri/Cargo.lock")
+fi
 
-echo "3. Regenerating screenshots..."
-"$ROOT_DIR/build/RitalAI.app/Contents/MacOS/RitalAI" --export-screenshots "$ROOT_DIR/docs/screenshots"
-
-echo "4. Committing version bump and tagging ${TAG}..."
-git add -A
+git add -- "${STAGE_FILES[@]}"
 git commit -m "chore(release): ${TAG} — ${NOTES}"
 git tag -a "$TAG" -m "RitalAI ${TAG}"
 
 if git remote get-url origin >/dev/null 2>&1; then
-  git push origin main
+  echo "3. Pushing tag ${TAG} to origin (CI release workflow will build and publish assets)..."
   git push origin "$TAG"
-  if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-    DMG_PATH="$ROOT_DIR/build/RitalAI-${NEW_VERSION}.dmg"
-    echo "5. Creating GitHub Release ${TAG}..."
-    gh release create "$TAG" "$DMG_PATH" \
-      --title "RitalAI ${TAG} — للترجمة" \
-      --notes "$NOTES"
-    echo "Release ${TAG} published! GitHub Actions will attach the Windows installer automatically."
-  else
-    echo "Warning: gh CLI not authenticated. Tag pushed; authenticate with 'gh auth login' to attach assets."
-  fi
+  echo "Tag ${TAG} pushed. GitHub Actions will build, sign, and attach release assets."
+  echo "Run 'git push origin HEAD' when ready to sync the release commit to your branch."
 else
-  echo "No 'origin' remote configured yet. Run './scripts/publish_github.sh' after 'gh auth login'."
+  echo "No 'origin' remote configured yet. Tag ${TAG} created locally."
 fi
