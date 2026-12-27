@@ -78,7 +78,11 @@ fn score_stopwords(words: &[&str], stopwords: &[&str]) -> i32 {
     words.iter().filter(|w| stopwords.contains(*w)).count() as i32
 }
 
-fn detect_latin_language(text: &str) -> &'static str {
+fn is_ar(ui_language: &str) -> bool {
+    ui_language.trim().eq_ignore_ascii_case("ar")
+}
+
+fn detect_latin_language_opt(text: &str) -> Option<&'static str> {
     const FR: &[&str] = &[
         "le", "la", "les", "des", "est", "et", "un", "une", "pour", "dans", "que", "qui",
         "sur", "avec", "pas", "plus", "vous", "nous", "sont", "mais", "comme", "tout", "cette",
@@ -188,52 +192,59 @@ fn detect_latin_language(text: &str) -> &'static str {
         .max_by_key(|(_, score)| *score)
         .filter(|(_, score)| *score > 0)
         .map(|(lang, _)| lang)
-        .unwrap_or("en")
 }
 
 /// Best-effort offline source-language detection shared by all free translation engines.
-pub fn detect_source_language(text: &str) -> &'static str {
+/// Returns `(code, confident)` where `confident` is `false` for short/unknown Latin words.
+fn detect_source_language_with_confidence(text: &str) -> (&'static str, bool) {
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        return "en";
+        return ("en", false);
     }
     if has_codepoint_in_ranges(trimmed, &[(0x3040, 0x309F), (0x30A0, 0x30FF), (0x31F0, 0x31FF)]) {
-        return "ja";
+        return ("ja", true);
     }
     if has_codepoint_in_ranges(trimmed, &[(0xAC00, 0xD7AF)]) {
-        return "ko";
+        return ("ko", true);
     }
     if has_codepoint_in_ranges(trimmed, &[(0x4E00, 0x9FFF), (0x3400, 0x4DBF)]) {
-        return "zh-CN";
+        return ("zh-CN", true);
     }
     if has_codepoint_in_ranges(trimmed, &[(0x0590, 0x05FF)]) {
-        return "he";
+        return ("he", true);
     }
     if has_codepoint_in_ranges(trimmed, &[(0x0E00, 0x0E7F)]) {
-        return "th";
+        return ("th", true);
     }
     if has_codepoint_in_ranges(trimmed, &[(0x0900, 0x097F)]) {
-        return "hi";
+        return ("hi", true);
     }
     if has_codepoint_in_ranges(trimmed, &[(0x0370, 0x03FF)]) {
-        return "el";
+        return ("el", true);
     }
     if has_codepoint_in_ranges(trimmed, &[(0x0400, 0x04FF)]) {
-        return if has_any_char(trimmed, "іїєґІЇЄҐ") { "uk" } else { "ru" };
+        return (if has_any_char(trimmed, "іїєґІЇЄҐ") { "uk" } else { "ru" }, true);
     }
     if has_codepoint_in_ranges(
         trimmed,
         &[(0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF)],
     ) {
         if has_any_char(trimmed, "ٹڈڑںھہےۓ") {
-            return "ur";
+            return ("ur", true);
         }
         if has_any_char(trimmed, "پچژگ") {
-            return "fa";
+            return ("fa", true);
         }
-        return "ar";
+        return ("ar", true);
     }
-    detect_latin_language(trimmed)
+    match detect_latin_language_opt(trimmed) {
+        Some(lang) => (lang, true),
+        None => ("en", false),
+    }
+}
+
+pub fn detect_source_language(text: &str) -> &'static str {
+    detect_source_language_with_confidence(text).0
 }
 
 fn normalize_language_code(code: &str) -> String {
@@ -263,6 +274,14 @@ pub fn should_short_circuit_same_language(
     }
 }
 
+fn resolve_mymemory_source<'a>(source: &'a str, target: &str, confident: bool) -> &'a str {
+    if !confident && same_language(source, target) {
+        "Autodetect"
+    } else {
+        source
+    }
+}
+
 pub fn resolve_target_code(text: &str, target: TranslationLanguage) -> &'static str {
     match target {
         TranslationLanguage::Auto => {
@@ -287,7 +306,9 @@ pub async fn translate_free(
     target: TranslationLanguage,
     engine: TranslationEngine,
     libre_url: Option<&str>,
+    ui_language: &str,
 ) -> Result<String, String> {
+    let ar = is_ar(ui_language);
     let clean = text.trim();
     if clean.is_empty() {
         return Ok(String::new());
@@ -305,24 +326,37 @@ pub async fn translate_free(
     }
 
     let tl = resolve_target_code(clean, target);
-    let source = detect_source_language(clean);
-    if should_short_circuit_same_language(engine, source, tl) {
+    let (source, confident) = detect_source_language_with_confidence(clean);
+    if confident && should_short_circuit_same_language(engine, source, tl) {
         return Ok(clean.to_string());
     }
     let client = translate_client()?;
 
     let translated = match engine {
-        TranslationEngine::GoogleDirect => translate_google_direct(client, clean, tl).await?,
-        TranslationEngine::MyMemory => translate_mymemory(client, clean, source, tl).await?,
+        TranslationEngine::GoogleDirect => translate_google_direct(client, clean, tl, ar).await?,
+        TranslationEngine::MyMemory => {
+            let effective_sl = resolve_mymemory_source(source, tl, confident);
+            translate_mymemory(client, clean, effective_sl, tl, confident, ar).await?
+        }
         TranslationEngine::LibreTranslate => {
             let base = libre_url.unwrap_or("http://localhost:5000").trim_end_matches('/');
             if !is_allowed_libre_url(base) {
-                return Err("LibreTranslate server must use HTTPS (plain HTTP is only allowed for localhost).".into());
+                return Err(if ar {
+                    "يجب أن يستخدم خادم LibreTranslate بروتوكول HTTPS (يُسمح بـ HTTP للمضيف المحلي فقط)."
+                } else {
+                    "LibreTranslate server must use HTTPS (plain HTTP is only allowed for localhost)."
+                }
+                .into());
             }
-            translate_libre(client, clean, tl, base).await?
+            translate_libre(client, clean, tl, base, ar).await?
         }
         TranslationEngine::AiModel => {
-            return Err("AI model translation uses streaming endpoint.".into());
+            return Err(if ar {
+                "تستخدم ترجمة الذكاء الاصطناعي نقطة البث المباشر."
+            } else {
+                "AI model translation uses streaming endpoint."
+            }
+            .into());
         }
     };
 
@@ -372,6 +406,7 @@ async fn translate_google_direct(
     client: &reqwest::Client,
     text: &str,
     tl: &str,
+    ar: bool,
 ) -> Result<String, String> {
     let fast_url = format!(
         "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl={tl}"
@@ -415,7 +450,12 @@ async fn translate_google_direct(
         }
     }
     if out.trim().is_empty() {
-        Err("تعذر الحصول على ترجمة من Google.".into())
+        Err(if ar {
+            "تعذر الحصول على ترجمة من Google."
+        } else {
+            "Could not get a translation from Google."
+        }
+        .into())
     } else {
         Ok(out.trim().to_string())
     }
@@ -528,8 +568,10 @@ async fn translate_mymemory(
     text: &str,
     sl: &str,
     tl: &str,
+    confident: bool,
+    ar: bool,
 ) -> Result<String, String> {
-    if same_language(sl, tl) {
+    if confident && same_language(sl, tl) {
         return Ok(text.trim().to_string());
     }
 
@@ -563,7 +605,14 @@ async fn translate_mymemory(
             .and_then(|s| s.as_str())
             .map(|s| decode_basic_html_entities(s).trim().to_string())
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| "MyMemory لم يُعد نصاً مترجماً.".to_string())?;
+            .ok_or_else(|| {
+                if ar {
+                    "MyMemory لم يُعد نصاً مترجماً."
+                } else {
+                    "MyMemory did not return translated text."
+                }
+                .to_string()
+            })?;
         out.push_str(&part);
         out.push_str(&chunk.separator_after);
     }
@@ -575,6 +624,7 @@ async fn translate_libre(
     text: &str,
     tl: &str,
     base_url: &str,
+    ar: bool,
 ) -> Result<String, String> {
     let url = format!("{base_url}/translate");
     let body = serde_json::json!({
@@ -604,7 +654,14 @@ async fn translate_libre(
         .and_then(|s| s.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "LibreTranslate لم يُعد ترجمة صالحة.".into())
+        .ok_or_else(|| {
+            if ar {
+                "LibreTranslate لم يُعد ترجمة صالحة."
+            } else {
+                "LibreTranslate did not return a valid translation."
+            }
+            .into()
+        })
 }
 
 #[cfg(test)]
@@ -703,5 +760,21 @@ mod tests {
 
         let nested = serde_json::json!([["مرحبا ", "en"], ["بك", "en"]]);
         assert_eq!(parse_google_clients5_json(&nested).as_deref(), Some("مرحبا بك"));
+    }
+
+    #[test]
+    fn mymemory_does_not_short_circuit_uncertain_single_latin_word() {
+        for word in ["maison", "katze", "gato", "köpek"] {
+            let (src, confident) = detect_source_language_with_confidence(word);
+            if word == "köpek" {
+                assert!(confident && src == "tr", "diacritic identifies Turkish");
+            } else {
+                assert!(!confident, "expected uncertain for {word:?}");
+                assert_eq!(resolve_mymemory_source(src, "en", confident), "Autodetect");
+            }
+        }
+        let (en_src, en_conf) = detect_source_language_with_confidence("Hello world from Windows");
+        assert!(en_conf && en_src == "en");
+        assert_eq!(resolve_mymemory_source(en_src, "en", en_conf), "en");
     }
 }

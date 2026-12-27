@@ -4,7 +4,6 @@ import {
   readText as tauriReadClipboard,
   writeText as tauriWriteClipboard,
 } from "@tauri-apps/plugin-clipboard-manager";
-import { currentMonitor, getCurrentWindow, LogicalSize, PhysicalPosition } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
   AiError,
@@ -17,6 +16,7 @@ import type {
   DictionaryResult,
   HistoryItem,
   ModelInfo,
+  OpenQuickPayload,
   PastedKeyOutcome,
   SmartContextDetection,
   TestConnectionResult,
@@ -24,6 +24,7 @@ import type {
   TranslationLanguage,
   UpdateCheckResult,
 } from "../types/rital";
+export type { OpenQuickPayload };
 import { ALL_SERVICES, DEFAULT_PINNED_LANGUAGES } from "./languages";
 
 export function isTauriRuntime(): boolean {
@@ -374,66 +375,19 @@ export async function setLaunchAtLogin(enabled: boolean): Promise<boolean> {
   return invoke<boolean>("set_launch_at_login", { enabled });
 }
 
-let bubbleResizeQueue: Promise<void> = Promise.resolve();
-let lastBubbleBoundsKey = "";
-let bubbleResizeSeq = 0;
-let bubbleDraggingActive = false;
-
-export function setBubbleDraggingState(active: boolean): void {
-  bubbleDraggingActive = active;
-  bubbleResizeSeq += 1;
-  if (active) {
-    lastBubbleBoundsKey = "";
-  }
-}
-
 /**
- * Resizes the Windows floating bubble window and keeps it anchored to the docked screen edge
- * so idle states (24x48) never block underlying browser or IDE scrollbars.
- * Never runs while a drag is active (Rust `begin_bubble_drag` owns 96x96 sizing & cursor tracking).
+ * Kept as a no-op compatibility export: Rust owns bubble 56x56 idle sizing/docking and
+ * 96x96 drag tracking so JS never races `position_bubble_at_edge` or `begin_bubble_drag`.
  */
-export function resizeBubbleWindow(
-  width: number,
-  height: number,
-  edge: BubbleEdge,
-  verticalRatio: number
-): Promise<void> {
-  if (!isTauriRuntime() || bubbleDraggingActive) return Promise.resolve();
-  const key = `${width}x${height}:${edge}:${verticalRatio.toFixed(3)}`;
-  if (key === lastBubbleBoundsKey) return bubbleResizeQueue;
-  lastBubbleBoundsKey = key;
-  const seq = ++bubbleResizeSeq;
+export function setBubbleDraggingState(_active: boolean): void {}
 
-  bubbleResizeQueue = bubbleResizeQueue
-    .then(async () => {
-      if (seq !== bubbleResizeSeq || bubbleDraggingActive) return;
-      const win = getCurrentWindow();
-      const mon = await currentMonitor().catch(() => null);
-      if (seq !== bubbleResizeSeq || bubbleDraggingActive) return;
-      const scale = mon?.scaleFactor || (await win.scaleFactor().catch(() => 1)) || 1;
-      if (seq !== bubbleResizeSeq || bubbleDraggingActive) return;
-      await win.setSize(new LogicalSize(width, height));
-      if (seq !== bubbleResizeSeq || bubbleDraggingActive) return;
-      if (mon) {
-        const wa = mon.workArea;
-        const pw = Math.round(width * scale);
-        const ph = Math.round(height * scale);
-        const ratio = Math.max(0.08, Math.min(0.9, verticalRatio));
-        const x =
-          edge === "left"
-            ? wa.position.x
-            : Math.max(wa.position.x, wa.position.x + wa.size.width - pw);
-        const maxY = Math.max(wa.position.y, wa.position.y + wa.size.height - ph);
-        const y = Math.max(
-          wa.position.y,
-          Math.min(maxY, wa.position.y + Math.round(Math.max(0, wa.size.height - ph) * ratio))
-        );
-        if (seq !== bubbleResizeSeq || bubbleDraggingActive) return;
-        await win.setPosition(new PhysicalPosition(x, y));
-      }
-    })
-    .catch(() => {});
-  return bubbleResizeQueue;
+export function resizeBubbleWindow(
+  _width: number,
+  _height: number,
+  _edge: BubbleEdge,
+  _verticalRatio: number
+): Promise<void> {
+  return Promise.resolve();
 }
 
 export async function beginBubbleDrag(): Promise<void> {
@@ -454,6 +408,31 @@ export async function setRadialTyping(typing: boolean): Promise<void> {
 export async function popupLayout(session: number, width: number, height: number): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("popup_layout", { session, width, height });
+}
+
+export async function popupPainted(generation: number): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("popup_painted", { generation });
+}
+
+export async function popupClosed(generation: number): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("popup_closed", { generation });
+}
+
+export async function quickPainted(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("quick_painted");
+}
+
+export async function collapseQuickToPopup(text: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("collapse_quick_to_popup", { text });
+}
+
+export async function getSystemReduceMotion(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("get_system_reduce_motion").catch(() => false);
 }
 
 export interface ExpandPopupPayload {

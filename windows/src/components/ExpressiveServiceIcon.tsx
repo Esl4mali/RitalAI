@@ -25,6 +25,7 @@ export const ExpressiveServiceIcon: React.FC<ExpressiveServiceIconProps> = ({
   if (id === "translate") {
     return (
       <div
+        dir="ltr"
         className={`relative inline-flex items-center justify-center ${className}`}
         style={{ width: size + 4, height: size + 2 }}
       >

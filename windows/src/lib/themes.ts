@@ -82,20 +82,37 @@ function mixRgb(a: RGBColor, b: RGBColor, t: number): RGBColor {
 }
 
 /**
- * Ensures an accent color used as foreground text or icon reaches WCAG AA (>= 4.5:1)
- * against the active surface background in both Light and Dark modes.
+ * Ensures an accent color used as foreground text, icon, or active control border
+ * reaches WCAG AA (>= 4.5:1) against both outer and elevated card surfaces
+ * in Light and Dark modes (including pureWhite on Light and pureBlack on Dark).
  */
 export function readableAccent(rgb: RGBColor, isLight: boolean): string {
-  const surface: RGBColor = isLight ? { r: 248, g: 250, b: 252 } : { r: 11, g: 15, b: 25 };
-  if (contrastRatio(rgb, surface) >= 4.5) return rgbToHex(rgb);
+  const outerSurface: RGBColor = isLight ? { r: 248, g: 250, b: 252 } : { r: 11, g: 15, b: 25 };
+  const cardSurface: RGBColor = isLight ? { r: 228, g: 233, b: 242 } : { r: 36, g: 41, b: 53 };
+  const minContrast = (c: RGBColor) =>
+    Math.min(contrastRatio(c, outerSurface), contrastRatio(c, cardSurface));
+  if (minContrast(rgb) >= 4.5) return rgbToHex(rgb);
   const target = isLight ? DARK_TEXT_RGB : LIGHT_TEXT_RGB;
   for (let step = 1; step <= 100; step++) {
     const candidate = mixRgb(rgb, target, step / 100);
-    if (contrastRatio(candidate, surface) >= 4.55) {
+    if (minContrast(candidate) >= 4.55) {
       return rgbToHex(candidate);
     }
   }
   return isLight ? "#0f172a" : "#ffffff";
+}
+
+function suppressTransitionsBriefly(root: HTMLElement) {
+  if (typeof document === "undefined" || !document.head) return;
+  const style = document.createElement("style");
+  style.textContent = "*,*::before,*::after{transition-duration:0.001ms !important;}";
+  document.head.appendChild(style);
+  void window.getComputedStyle(root).color;
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
+      style.remove();
+    });
+  });
 }
 
 export function resolveAccentColors(settings: Pick<AppSettings, "accentTheme" | "customAccentRgb">) {
@@ -132,7 +149,12 @@ export function applyThemeToDocument(settings: AppSettings, titleOverride?: stri
   root.style.setProperty("--accent-on-primary", gradientForeground(primary, secondary));
   root.style.setProperty("--accent-text", readableAccent(primary, isLight));
 
+  const wasLight = root.classList.contains("theme-light");
+  if (root.dataset.themeReady === "1" && wasLight !== isLight) {
+    suppressTransitionsBriefly(root);
+  }
   root.classList.toggle("theme-light", isLight);
+  root.dataset.themeReady = "1";
   root.classList.remove("glass-liquid", "glass-glass", "glass-translucent", "glass-solid");
   if (settings.glassStyle === "liquidGlass") root.classList.add("glass-liquid");
   else if (settings.glassStyle === "glass") root.classList.add("glass-glass");

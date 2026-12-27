@@ -238,6 +238,8 @@ pub struct SmartContextDetection {
     pub title: String,
     pub subtitle: String,
     pub formatted_result: String,
+    #[serde(rename = "inlinePreview", default)]
+    pub inline_preview: String,
     pub kind: SmartContextKind,
 }
 
@@ -317,11 +319,12 @@ fn default_pinned_languages() -> Vec<TranslationLanguage> {
     ]
 }
 
-fn default_service_order() -> Vec<String> {
+pub fn default_service_order() -> Vec<String> {
     vec![
         "translate".into(),
         "fixGrammar".into(),
         "rewrite".into(),
+        "paraphrase".into(),
         "summarize".into(),
         "expand".into(),
         "explain".into(),
@@ -442,6 +445,51 @@ pub struct TestConnectionResult {
     pub error: Option<crate::ai_error::AiError>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MorphFrom {
+    pub dx: f64,
+    pub dy: f64,
+    pub size: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MorphRect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RadialClosingPayload {
+    pub generation: u64,
+    pub from_bubble: bool,
+    pub reduce_motion: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenQuickPayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_was_translate: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_lang: Option<TranslationLanguage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub editable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_rect: Option<MorphRect>,
+    pub reduce_motion: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenRadialPayload {
@@ -451,10 +499,26 @@ pub struct OpenRadialPayload {
     pub smart_context: Option<SmartContextDetection>,
     /// Sent back with the measured size, so a late answer can't move a newer popup.
     pub session: u64,
+    pub generation: u64,
     pub is_drop: bool,
     pub editable: Option<bool>,
     /// Largest logical size that fits this screen.
     pub max_width: f64,
     pub max_height: f64,
     pub edge: Option<String>,
+    pub morph_from: Option<MorphFrom>,
+    pub reduce_motion: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_service_order_includes_paraphrase_after_rewrite() {
+        let order = default_service_order();
+        assert_eq!(order.len(), 9);
+        let rewrite_idx = order.iter().position(|s| s == "rewrite").expect("rewrite missing");
+        assert_eq!(order.get(rewrite_idx + 1).map(String::as_str), Some("paraphrase"));
+    }
 }

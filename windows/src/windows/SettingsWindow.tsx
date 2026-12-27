@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   Check,
   ChevronDown,
@@ -19,6 +20,7 @@ import { TranslationEngineIcon } from "../components/TranslationEngineIcon";
 import { ExpressiveServiceIcon } from "../components/ExpressiveServiceIcon";
 import { useSyncedSettings } from "../hooks/useSyncedSettings";
 import { useStrings } from "../lib/i18n";
+import { MORPH_EXIT, MORPH_SNAP, MORPH_SURFACE, morphTransition } from "../lib/motion";
 import { activeModelLabel, useCatalog } from "../lib/providers";
 import { ALL_LANGUAGES, ALL_SERVICES } from "../lib/languages";
 import { ACCENT_THEMES, contrastForeground, hexToRgb, resolveAccentColors, rgbToHex } from "../lib/themes";
@@ -27,6 +29,7 @@ import {
   getAppVersion,
   getHotkeyErrors,
   getLaunchAtLogin,
+  getSystemReduceMotion,
   installUpdate,
   onEvent,
   openExternalUrl,
@@ -103,7 +106,22 @@ export const SettingsWindow: React.FC = () => {
   });
 
   const catalog = useCatalog();
+  const prefersReduced = useReducedMotion();
+  const [systemReduceMotion, setSystemReduceMotion] = useState(false);
+  const reduced = Boolean(prefersReduced || systemReduceMotion);
   const [tab, setTab] = useState<number>(0);
+  const [tabDirection, setTabDirection] = useState<1 | -1>(1);
+  const tabButtonRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  const selectTab = (next: number, moveFocus = false) => {
+    setTab((cur) => {
+      if (next !== cur) setTabDirection(next > cur ? 1 : -1);
+      return next;
+    });
+    if (moveFocus) {
+      window.requestAnimationFrame(() => tabButtonRefs.current[next]?.focus());
+    }
+  };
 
   // Debounced local drafts for URL, slider & color picker so rapid changes never drop keystrokes
   const [libreDraft, setLibreDraft] = useState(settings.libreTranslateUrl);
@@ -171,9 +189,12 @@ export const SettingsWindow: React.FC = () => {
   useEffect(() => {
     getAppVersion().then(setAppVersion).catch(() => {});
     getHotkeyErrors().then(setHotkeyErrors).catch(() => {});
+    getSystemReduceMotion()
+      .then((val) => setSystemReduceMotion(Boolean(val)))
+      .catch(() => {});
     const subs = [
       onEvent<void>("rital://open-updates-tab", () => {
-        setTab(1);
+        selectTab(1);
       }),
       onEvent<UpdateCheckResult>("rital://update-available", (res) => {
         setUpdateResult(res);
@@ -208,7 +229,7 @@ export const SettingsWindow: React.FC = () => {
   return (
     <div className="obsidian-surface w-screen h-screen flex overflow-hidden">
       {/* Sidebar */}
-      <aside className="w-[225px] shrink-0 border-e border-[var(--surface-border)] p-4 flex flex-col gap-5 bg-black/20">
+      <aside className="w-[225px] shrink-0 border-e border-[var(--surface-border)] p-4 flex flex-col gap-5 bg-[var(--input-bg)]">
         <div className="flex items-center gap-3 px-1">
           <RitalLogo size={38} accentColor={primaryHex} />
           <div>
@@ -224,28 +245,55 @@ export const SettingsWindow: React.FC = () => {
           aria-orientation="vertical"
           aria-label={t.common.settings}
           className="flex flex-col gap-1.5 flex-1"
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              selectTab((tab + 1) % navItems.length, true);
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              selectTab((tab - 1 + navItems.length) % navItems.length, true);
+            } else if (e.key === "Home") {
+              e.preventDefault();
+              selectTab(0, true);
+            } else if (e.key === "End") {
+              e.preventDefault();
+              selectTab(navItems.length - 1, true);
+            }
+          }}
         >
           {navItems.map(({ idx, label, Icon, bg }) => {
             const active = tab === idx;
             return (
               <button
                 key={idx}
+                ref={(el) => {
+                  tabButtonRefs.current[idx] = el;
+                }}
                 id={`settings-tab-${idx}`}
                 role="tab"
+                tabIndex={active ? 0 : -1}
                 aria-selected={active}
                 aria-controls="settings-tabpanel"
                 type="button"
-                onClick={() => setTab(idx)}
-                className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-xs font-medium cursor-pointer border transition ${focusRing} ${
+                onClick={() => selectTab(idx)}
+                className={`relative w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-xs font-medium cursor-pointer border border-transparent transition-colors duration-150 ${focusRing} ${
                   active
-                    ? "bg-white/10 border-[var(--accent-primary)]/45 text-[var(--text-primary)]"
-                    : "bg-transparent border-transparent text-[var(--text-secondary)] hover:bg-white/5"
+                    ? "bg-transparent text-[var(--text-primary)]"
+                    : "bg-transparent text-[var(--text-secondary)] hover:bg-[var(--control-bg-hover)]"
                 }`}
               >
-                <span className={`w-7 h-7 rounded-lg bg-gradient-to-br ${bg} flex items-center justify-center text-white shrink-0`}>
+                {active && (
+                  <motion.span
+                    layoutId="settings-active-tab"
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 rounded-xl bg-[var(--control-bg-active)] border border-[var(--control-border-active)]"
+                    transition={morphTransition(MORPH_SNAP, reduced)}
+                  />
+                )}
+                <span className={`relative z-10 w-7 h-7 rounded-lg bg-gradient-to-br ${bg} flex items-center justify-center text-white shrink-0`}>
                   <Icon size={14} />
                 </span>
-                <span className="truncate">{label}</span>
+                <span className="relative z-10 truncate">{label}</span>
               </button>
             );
           })}
@@ -255,7 +303,7 @@ export const SettingsWindow: React.FC = () => {
           <TranslationEngineIcon engine={settings.translationEngine} size={22} />
           <div className="min-w-0">
             <div className="text-[11px] font-semibold truncate">{t.engines[settings.translationEngine]}</div>
-            <div className="text-[10px] text-[var(--text-muted)] truncate">
+            <div className="text-[11px] text-[var(--text-muted)] truncate">
               {activeModelLabel(settings, catalog)}
             </div>
           </div>
@@ -274,6 +322,19 @@ export const SettingsWindow: React.FC = () => {
           <p className="text-xs text-[var(--text-muted)] mt-0.5">{t.subtitle}</p>
         </header>
 
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={tab}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, y: tabDirection * 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={
+              reduced
+                ? { opacity: 0, transition: morphTransition(MORPH_EXIT, true) }
+                : { opacity: 0, y: tabDirection * -6, transition: morphTransition(MORPH_EXIT, false) }
+            }
+            transition={morphTransition(MORPH_SURFACE, reduced)}
+            className="space-y-4"
+          >
         {/* TAB 0: AI Providers */}
         {tab === 0 && (
           <ProvidersTab
@@ -282,6 +343,7 @@ export const SettingsWindow: React.FC = () => {
             updateSettings={updateSettings}
             catalog={catalog}
             accent={accentGrad}
+            reducedMotion={reduced}
           />
         )}
 
@@ -298,10 +360,10 @@ export const SettingsWindow: React.FC = () => {
                       type="button"
                       aria-pressed={settings.uiLanguage === lang}
                       onClick={() => void updateSettings({ uiLanguage: lang })}
-                      className={`px-3 py-1.5 rounded-lg text-xs cursor-pointer border ${focusRing} ${
+                      className={`px-3 py-1.5 rounded-lg text-xs cursor-pointer border transition-colors duration-150 ${focusRing} ${
                         settings.uiLanguage === lang
-                          ? "border-[var(--accent-primary)] bg-white/10 font-semibold"
-                          : "border-[var(--surface-border)]"
+                          ? "border-[var(--accent-text)] bg-[var(--control-bg-active)] font-semibold"
+                          : "border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)]"
                       }`}
                     >
                       {lang === "ar" ? "العربية" : "English"}
@@ -468,10 +530,10 @@ export const SettingsWindow: React.FC = () => {
                         type="button"
                         disabled={!enabled}
                         onClick={() => void updateSettings({ translationEngine: eng })}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] cursor-pointer border disabled:opacity-40 ${focusRing} ${
+                        className={`px-2.5 py-1 rounded-lg text-[11px] cursor-pointer border disabled:opacity-40 transition-colors duration-150 ${focusRing} ${
                           isDef
-                            ? "border-[var(--accent-primary)] bg-white/10 font-semibold"
-                            : "border-[var(--surface-border)]"
+                            ? "border-[var(--accent-text)] bg-[var(--control-bg-active)] font-semibold"
+                            : "border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)]"
                         }`}
                       >
                         {isDef ? t.common.active : ar ? "افتراضي" : "Default"}
@@ -635,7 +697,7 @@ export const SettingsWindow: React.FC = () => {
                                 setInstalling(false);
                               }
                             }}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border-0 cursor-pointer disabled:opacity-60 ${focusRing}`}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--control-border)] cursor-pointer disabled:opacity-60 ${focusRing}`}
                             style={{ background: accentGrad, color: "var(--accent-on-primary)" }}
                           >
                             {installing
@@ -747,57 +809,70 @@ export const SettingsWindow: React.FC = () => {
                       </div>
                     </div>
 
-                    {isEditing && (
-                      <div className="space-y-1.5 pt-1 border-t border-[var(--surface-border)]">
-                        <input
-                          value={editServiceTitle}
-                          onChange={(e) => setEditServiceTitle(e.target.value)}
-                          placeholder={ar ? "اسم مخصص للخدمة..." : "Custom title..."}
-                          aria-label={ar ? "اسم مخصص للخدمة" : "Custom title"}
-                          className={`w-full obsidian-card rounded-lg px-2.5 py-1.5 text-xs bg-transparent ${focusRing}`}
-                        />
-                        <input
-                          value={editServicePrompt}
-                          onChange={(e) => setEditServicePrompt(e.target.value)}
-                          placeholder={ar ? "تعليمات مخصصة..." : "Custom instruction..."}
-                          aria-label={ar ? "تعليمات مخصصة" : "Custom instruction"}
-                          className={`w-full obsidian-card rounded-lg px-2.5 py-1.5 text-xs bg-transparent ${focusRing}`}
-                        />
-                        <div className="flex gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const titles = { ...(settings.customServiceTitles ?? {}) };
-                              const prompts = { ...(settings.customServicePrompts ?? {}) };
-                              if (editServiceTitle.trim()) titles[action] = editServiceTitle.trim();
-                              else delete titles[action];
-                              if (editServicePrompt.trim()) prompts[action] = editServicePrompt.trim();
-                              else delete prompts[action];
-                              void updateSettings({ customServiceTitles: titles, customServicePrompts: prompts });
-                              setEditingService(null);
-                            }}
-                            className={`px-3 py-1 rounded-lg bg-emerald-500/20 text-xs font-semibold cursor-pointer border-0 ${focusRing}`}
-                            style={{ color: "var(--status-success)" }}
-                          >
-                            {t.common.save}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const titles = { ...(settings.customServiceTitles ?? {}) };
-                              const prompts = { ...(settings.customServicePrompts ?? {}) };
-                              delete titles[action];
-                              delete prompts[action];
-                              void updateSettings({ customServiceTitles: titles, customServicePrompts: prompts });
-                              setEditingService(null);
-                            }}
-                            className={`px-3 py-1 rounded-lg obsidian-card text-xs cursor-pointer ${focusRing}`}
-                          >
-                            {ar ? "الافتراضي" : "Reset"}
-                          </button>
-                        </div>
-                      </div>
-                    )}
+                    <AnimatePresence initial={false}>
+                      {isEditing && (
+                        <motion.div
+                          key={`service-edit-${action}`}
+                          initial={reduced ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={
+                            reduced
+                              ? { opacity: 0, transition: morphTransition(MORPH_EXIT, true) }
+                              : { opacity: 0, y: -6, transition: morphTransition(MORPH_EXIT, false) }
+                          }
+                          transition={morphTransition(MORPH_SNAP, reduced)}
+                          className="space-y-1.5 pt-1 border-t border-[var(--surface-border)]"
+                        >
+                          <input
+                            value={editServiceTitle}
+                            onChange={(e) => setEditServiceTitle(e.target.value)}
+                            placeholder={ar ? "اسم مخصص للخدمة..." : "Custom title..."}
+                            aria-label={ar ? "اسم مخصص للخدمة" : "Custom title"}
+                            className={`w-full rounded-lg px-2.5 py-1.5 text-xs border border-[var(--control-border)] bg-[var(--input-bg)] ${focusRing}`}
+                          />
+                          <input
+                            value={editServicePrompt}
+                            onChange={(e) => setEditServicePrompt(e.target.value)}
+                            placeholder={ar ? "تعليمات مخصصة..." : "Custom instruction..."}
+                            aria-label={ar ? "تعليمات مخصصة" : "Custom instruction"}
+                            className={`w-full rounded-lg px-2.5 py-1.5 text-xs border border-[var(--control-border)] bg-[var(--input-bg)] ${focusRing}`}
+                          />
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const titles = { ...(settings.customServiceTitles ?? {}) };
+                                const prompts = { ...(settings.customServicePrompts ?? {}) };
+                                if (editServiceTitle.trim()) titles[action] = editServiceTitle.trim();
+                                else delete titles[action];
+                                if (editServicePrompt.trim()) prompts[action] = editServicePrompt.trim();
+                                else delete prompts[action];
+                                void updateSettings({ customServiceTitles: titles, customServicePrompts: prompts });
+                                setEditingService(null);
+                              }}
+                              className={`px-3 py-1 rounded-lg bg-emerald-500/20 text-xs font-semibold cursor-pointer border-0 ${focusRing}`}
+                              style={{ color: "var(--status-success)" }}
+                            >
+                              {t.common.save}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const titles = { ...(settings.customServiceTitles ?? {}) };
+                                const prompts = { ...(settings.customServicePrompts ?? {}) };
+                                delete titles[action];
+                                delete prompts[action];
+                                void updateSettings({ customServiceTitles: titles, customServicePrompts: prompts });
+                                setEditingService(null);
+                              }}
+                              className={`px-3 py-1 rounded-lg obsidian-card text-xs cursor-pointer ${focusRing}`}
+                            >
+                              {ar ? "الافتراضي" : "Reset"}
+                            </button>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                 );
               })}
@@ -845,7 +920,7 @@ export const SettingsWindow: React.FC = () => {
                   setNewPromptTitle("");
                   setNewPromptBody("");
                 }}
-                className={`px-4 py-2 rounded-xl text-xs font-semibold border-0 cursor-pointer flex items-center gap-1.5 ${focusRing}`}
+                className={`px-4 py-2 rounded-xl text-xs font-semibold border border-[var(--control-border)] cursor-pointer flex items-center gap-1.5 ${focusRing}`}
                 style={{ background: accentGrad, color: "var(--accent-on-primary)" }}
               >
                 <Plus size={14} />
@@ -926,10 +1001,10 @@ export const SettingsWindow: React.FC = () => {
                       type="button"
                       aria-pressed={settings.appearanceMode === m.id}
                       onClick={() => void updateSettings({ appearanceMode: m.id })}
-                      className={`py-2 rounded-xl text-xs cursor-pointer border ${focusRing} ${
+                      className={`py-2 rounded-xl text-xs cursor-pointer border transition-colors duration-150 ${focusRing} ${
                         settings.appearanceMode === m.id
-                          ? "border-[var(--accent-primary)] bg-white/10 font-semibold"
-                          : "border-[var(--surface-border)]"
+                          ? "border-[var(--accent-text)] bg-[var(--control-bg-active)] font-semibold"
+                          : "border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)]"
                       }`}
                     >
                       {m.label}
@@ -941,7 +1016,7 @@ export const SettingsWindow: React.FC = () => {
               {/* Accent Colors + Pure White + Pure Black + Custom Color Picker */}
               <div className="space-y-2">
                 <div className="text-xs font-semibold">{t.common.accentColor}</div>
-                <div className="flex flex-wrap gap-2.5">
+                <div className="grid grid-cols-3 gap-2.5">
                   {ACCENT_THEMES.map((th) => {
                     const active = settings.accentTheme === th.id;
                     const rgb = th.id === "custom" ? hexToRgb(colorDraft) : th.primary;
@@ -955,23 +1030,34 @@ export const SettingsWindow: React.FC = () => {
                         aria-label={label}
                         aria-pressed={active}
                         onClick={() => void updateSettings({ accentTheme: th.id })}
-                        className={`flex flex-col items-center gap-1 bg-transparent border-0 cursor-pointer rounded-xl p-1 ${focusRing}`}
+                        className={`flex flex-col items-center gap-1.5 bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] border border-[var(--control-border)] cursor-pointer rounded-xl py-2.5 px-2 transition-colors duration-150 ${focusRing}`}
                       >
-                        <span
-                          className={`w-9 h-9 rounded-full flex items-center justify-center border-2 transition ${
-                            active ? "scale-110 border-[var(--text-primary)] shadow-lg" : "border-white/15"
-                          }`}
-                          style={{
-                            background:
-                              th.id === "custom"
-                                ? "conic-gradient(#f43f5e, #f59e0b, #10b981, #22d3ee, #6366f1, #f43f5e)"
-                                : hex,
-                            color: th.id === "custom" ? "#ffffff" : checkFg,
-                          }}
-                        >
-                          {active && <Check size={14} />}
+                        <span className="relative w-9 h-9 inline-flex items-center justify-center">
+                          {active && (
+                            <motion.span
+                              layoutId="accent-active-ring"
+                              aria-hidden="true"
+                              className="pointer-events-none absolute -inset-1 rounded-full border-2"
+                              style={{ borderColor: "var(--accent-text)" }}
+                              transition={morphTransition(MORPH_SNAP, reduced)}
+                            />
+                          )}
+                          <span
+                            className={`w-9 h-9 rounded-full flex items-center justify-center border border-[var(--control-border)] transition-transform duration-150 motion-reduce:transition-none ${
+                              active ? "scale-105 motion-reduce:scale-100 shadow-md" : ""
+                            }`}
+                            style={{
+                              background:
+                                th.id === "custom"
+                                  ? "conic-gradient(#f43f5e, #f59e0b, #10b981, #22d3ee, #6366f1, #f43f5e)"
+                                  : hex,
+                              color: th.id === "custom" ? "#ffffff" : checkFg,
+                            }}
+                          >
+                            {active && <Check size={14} />}
+                          </span>
                         </span>
-                        <span className="text-[10px] text-[var(--text-secondary)]">{label}</span>
+                        <span className="text-[11px] text-[var(--text-secondary)]">{label}</span>
                       </button>
                     );
                   })}
@@ -1025,10 +1111,10 @@ export const SettingsWindow: React.FC = () => {
                       type="button"
                       aria-pressed={settings.glassStyle === g.id}
                       onClick={() => void updateSettings({ glassStyle: g.id })}
-                      className={`py-2 rounded-xl text-[11px] cursor-pointer border ${focusRing} ${
+                      className={`py-2 rounded-xl text-[11px] cursor-pointer border transition-colors duration-150 ${focusRing} ${
                         settings.glassStyle === g.id
-                          ? "border-[var(--accent-primary)] bg-white/10 font-semibold"
-                          : "border-[var(--surface-border)]"
+                          ? "border-[var(--accent-text)] bg-[var(--control-bg-active)] font-semibold"
+                          : "border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)]"
                       }`}
                     >
                       {g.label}
@@ -1048,10 +1134,10 @@ export const SettingsWindow: React.FC = () => {
                         type="button"
                         aria-pressed={settings.bubbleEdge === edge}
                         onClick={() => void updateSettings({ bubbleEdge: edge })}
-                        className={`px-3 py-1 rounded-lg text-xs cursor-pointer border ${focusRing} ${
+                        className={`px-3 py-1 rounded-lg text-xs cursor-pointer border transition-colors duration-150 ${focusRing} ${
                           settings.bubbleEdge === edge
-                            ? "border-[var(--accent-primary)] bg-white/10 font-semibold"
-                            : "border-[var(--surface-border)]"
+                            ? "border-[var(--accent-text)] bg-[var(--control-bg-active)] font-semibold"
+                            : "border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)]"
                         }`}
                       >
                         {edge === "right" ? t.common.right : t.common.left}
@@ -1099,12 +1185,12 @@ export const SettingsWindow: React.FC = () => {
                   {ar ? "الإضافات الخارجية (.auraext)" : "External Extensions (.auraext)"}
                 </div>
                 <div className="flex items-center gap-2">
-                  <label className={`px-2.5 py-1 rounded-lg obsidian-card text-[11px] cursor-pointer ${focusRing}`}>
+                  <label className="px-2.5 py-1 rounded-lg obsidian-card text-[11px] cursor-pointer focus-within:ring-2 focus-within:ring-[var(--accent-primary)]">
                     {t.common.importExtensions}
                     <input
                       type="file"
                       accept=".auraext,.json"
-                      className="hidden"
+                      className="sr-only"
                       onChange={async (e) => {
                         const file = e.target.files?.[0];
                         e.target.value = "";
@@ -1148,61 +1234,74 @@ export const SettingsWindow: React.FC = () => {
                 </div>
               </div>
 
-              {importPreview && (
-                <div className="obsidian-card p-3 rounded-xl space-y-2 border border-[var(--accent-primary)]/40">
-                  <div className="text-xs font-semibold">{t.common.importPreviewTitle}</div>
-                  {importPreview.valid.length > 0 ? (
-                    <div className="space-y-1">
-                      {importPreview.valid.map((item) => (
-                        <div key={item.id} className="text-[11px] flex items-center justify-between gap-2">
-                          <span className="font-medium">{item.name}</span>
-                          <span className="font-mono text-[var(--text-muted)] truncate" dir="ltr">
-                            {item.endpoint}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="text-[11px]" style={{ color: "var(--status-warning)" }}>
-                      {t.common.noValidExtensionsFound}
-                    </div>
-                  )}
-                  {importPreview.rejected.length > 0 && (
-                    <div className="text-[11px] space-y-0.5" style={{ color: "var(--status-danger)" }}>
-                      <div>{t.common.rejectedEntries}</div>
-                      {importPreview.rejected.map((name, idx) => (
-                        <div key={idx} dir="ltr" className="font-mono truncate">
-                          • {name}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  <div className="flex items-center gap-2 pt-1">
-                    {importPreview.valid.length > 0 && (
+              <AnimatePresence initial={false}>
+                {importPreview && (
+                  <motion.div
+                    key="ext-import-preview"
+                    initial={reduced ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={
+                      reduced
+                        ? { opacity: 0, transition: morphTransition(MORPH_EXIT, true) }
+                        : { opacity: 0, y: -6, transition: morphTransition(MORPH_EXIT, false) }
+                    }
+                    transition={morphTransition(MORPH_SNAP, reduced)}
+                    className="obsidian-card p-3 rounded-xl space-y-2 border border-[var(--accent-text)]"
+                  >
+                    <div className="text-xs font-semibold">{t.common.importPreviewTitle}</div>
+                    {importPreview.valid.length > 0 ? (
+                      <div className="space-y-1">
+                        {importPreview.valid.map((item) => (
+                          <div key={item.id} className="text-[11px] flex items-center justify-between gap-2">
+                            <span className="font-medium">{item.name}</span>
+                            <span className="font-mono text-[var(--text-muted)] truncate" dir="ltr">
+                              {item.endpoint}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-[11px]" style={{ color: "var(--status-warning)" }}>
+                        {t.common.noValidExtensionsFound}
+                      </div>
+                    )}
+                    {importPreview.rejected.length > 0 && (
+                      <div className="text-[11px] space-y-0.5" style={{ color: "var(--status-danger)" }}>
+                        <div>{t.common.rejectedEntries}</div>
+                        {importPreview.rejected.map((name, idx) => (
+                          <div key={idx} dir="ltr" className="font-mono truncate">
+                            • {name}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2 pt-1">
+                      {importPreview.valid.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void updateSettings({
+                              externalExtensions: [...latestSettings().externalExtensions, ...importPreview.valid],
+                            });
+                            setImportPreview(null);
+                          }}
+                          className={`px-3 py-1 rounded-lg text-xs font-semibold border border-[var(--control-border)] cursor-pointer ${focusRing}`}
+                          style={{ background: accentGrad, color: "var(--accent-on-primary)" }}
+                        >
+                          {t.common.confirmImport} ({importPreview.valid.length})
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => {
-                          void updateSettings({
-                            externalExtensions: [...latestSettings().externalExtensions, ...importPreview.valid],
-                          });
-                          setImportPreview(null);
-                        }}
-                        className={`px-3 py-1 rounded-lg text-xs font-semibold border-0 cursor-pointer ${focusRing}`}
-                        style={{ background: accentGrad, color: "var(--accent-on-primary)" }}
+                        onClick={() => setImportPreview(null)}
+                        className={`px-3 py-1 rounded-lg obsidian-card text-xs cursor-pointer ${focusRing}`}
                       >
-                        {t.common.confirmImport} ({importPreview.valid.length})
+                        {t.common.cancel}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setImportPreview(null)}
-                      className={`px-3 py-1 rounded-lg obsidian-card text-xs cursor-pointer ${focusRing}`}
-                    >
-                      {t.common.cancel}
-                    </button>
-                  </div>
-                </div>
-              )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               {settings.externalExtensions.map((ext) => (
                 <div key={ext.id} className="obsidian-card p-3 rounded-xl flex items-center justify-between gap-2">
@@ -1301,7 +1400,7 @@ export const SettingsWindow: React.FC = () => {
                       setNewExtName("");
                       setNewExtEndpoint("");
                     }}
-                    className={`px-3 rounded-xl text-xs font-semibold border-0 cursor-pointer ${focusRing}`}
+                    className={`px-3 rounded-xl text-xs font-semibold border border-[var(--control-border)] cursor-pointer ${focusRing}`}
                     style={{ background: accentGrad, color: "var(--accent-on-primary)" }}
                   >
                     {t.common.add}
@@ -1321,12 +1420,12 @@ export const SettingsWindow: React.FC = () => {
                   {ar ? "القاموس المخصّص" : "Custom Glossary"}
                 </div>
                 <div className="flex items-center gap-2">
-                  <label className={`px-2.5 py-1 rounded-lg obsidian-card text-[11px] cursor-pointer ${focusRing}`}>
+                  <label className="px-2.5 py-1 rounded-lg obsidian-card text-[11px] cursor-pointer focus-within:ring-2 focus-within:ring-[var(--accent-primary)]">
                     {t.common.importGlossary}
                     <input
                       type="file"
                       accept=".csv,.json"
-                      className="hidden"
+                      className="sr-only"
                       onChange={async (e) => {
                         const file = e.target.files?.[0];
                         e.target.value = "";
@@ -1383,7 +1482,7 @@ export const SettingsWindow: React.FC = () => {
                     setNewTerm("");
                     setNewDef("");
                   }}
-                  className={`px-3 rounded-xl text-xs font-semibold border-0 cursor-pointer ${focusRing}`}
+                  className={`px-3 rounded-xl text-xs font-semibold border border-[var(--control-border)] cursor-pointer ${focusRing}`}
                   style={{ background: accentGrad, color: "var(--accent-on-primary)" }}
                 >
                   {t.common.add}
@@ -1414,6 +1513,8 @@ export const SettingsWindow: React.FC = () => {
             </div>
           </div>
         )}
+          </motion.div>
+        </AnimatePresence>
       </main>
     </div>
   );

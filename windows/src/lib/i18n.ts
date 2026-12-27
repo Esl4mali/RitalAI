@@ -174,6 +174,12 @@ export function useStrings(lang: AppLanguage) {
       noValidExtensionsFound: ar ? "لم يتم العثور على إضافات HTTPS صالحة في الملف." : "No valid HTTPS extensions found in file.",
       importGlossary: ar ? "استيراد CSV/JSON" : "Import CSV/JSON",
       exportGlossary: ar ? "تصدير JSON" : "Export JSON",
+      collapseToCompact: ar ? "تصغير للشريط" : "Compact view",
+      writingGroup: ar ? "أدوات الكتابة" : "Writing",
+      referenceGroup: ar ? "المراجع" : "Reference",
+      extensionsGroup: ar ? "الإضافات" : "Extensions",
+      engineLabel: ar ? "المحرك" : "Engine",
+      moreDetails: ar ? "التفاصيل" : "Details",
     },
     ai: {
       errors: {

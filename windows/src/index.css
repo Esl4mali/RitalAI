@@ -7,10 +7,17 @@
   --accent-secondary-rgb: 99, 102, 241;
   --accent-on-primary: #0f172a;
   --accent-text: #22d3ee;
-  --surface-bg: rgba(11, 15, 25, 0.90);
+  --surface-bg: rgba(11, 15, 25, 0.86);
   --surface-card: rgba(255, 255, 255, 0.055);
   --surface-card-hover: rgba(255, 255, 255, 0.095);
   --surface-border: rgba(255, 255, 255, 0.11);
+  --control-bg: rgba(255, 255, 255, 0.06);
+  --control-bg-hover: rgba(255, 255, 255, 0.11);
+  --control-bg-active: rgba(var(--accent-primary-rgb), 0.18);
+  --control-border: rgba(255, 255, 255, 0.12);
+  --control-border-active: rgba(var(--accent-primary-rgb), 0.55);
+  --input-bg: rgba(255, 255, 255, 0.055);
+  --overlay-scrim: rgba(6, 10, 18, 0.48);
   --text-primary: #f5f7fb;
   --text-secondary: rgba(226, 232, 240, 0.80);
   --text-muted: rgba(186, 198, 214, 0.82);
@@ -35,10 +42,17 @@
 }
 
 .theme-light {
-  --surface-bg: rgba(248, 250, 253, 0.96);
+  --surface-bg: rgba(248, 250, 253, 0.90);
   --surface-card: rgba(15, 23, 42, 0.045);
   --surface-card-hover: rgba(15, 23, 42, 0.085);
   --surface-border: rgba(15, 23, 42, 0.14);
+  --control-bg: rgba(15, 23, 42, 0.055);
+  --control-bg-hover: rgba(15, 23, 42, 0.105);
+  --control-bg-active: rgba(var(--accent-primary-rgb), 0.16);
+  --control-border: rgba(15, 23, 42, 0.13);
+  --control-border-active: rgba(var(--accent-primary-rgb), 0.62);
+  --input-bg: rgba(15, 23, 42, 0.045);
+  --overlay-scrim: rgba(15, 23, 42, 0.22);
   --text-primary: #0f172a;
   --text-secondary: rgba(30, 41, 59, 0.86);
   --text-muted: #475569;
@@ -57,12 +71,24 @@
 
 .glass-liquid {
   --glass-blur: 28px;
+  --surface-bg: rgba(11, 15, 25, 0.84);
+}
+.theme-light.glass-liquid {
+  --surface-bg: rgba(248, 250, 253, 0.88);
 }
 .glass-glass {
   --glass-blur: 18px;
+  --surface-bg: rgba(11, 15, 25, 0.89);
+}
+.theme-light.glass-glass {
+  --surface-bg: rgba(248, 250, 253, 0.92);
 }
 .glass-translucent {
   --glass-blur: 10px;
+  --surface-bg: rgba(11, 15, 25, 0.93);
+}
+.theme-light.glass-translucent {
+  --surface-bg: rgba(248, 250, 253, 0.95);
 }
 .glass-solid {
   --glass-blur: 0px;
@@ -82,8 +108,14 @@ body,
   background: transparent;
   overflow: hidden;
   color: var(--text-primary);
+  caret-color: var(--accent-primary);
   font-family: "Segoe UI Variable", "IBM Plex Sans Arabic", "Cairo", "Noto Sans Arabic", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: rgba(var(--accent-primary-rgb), 0.28);
+  color: var(--text-primary);
 }
 
 .obsidian-surface {
@@ -143,18 +175,6 @@ body,
   animation-play-state: paused;
 }
 
-@keyframes popup-tile-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px) scale(0.97);
-  }
-}
-
-.popup-tile-in {
-  animation: popup-tile-in 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
-  animation-delay: calc(var(--i, 0) * 28ms);
-}
-
 .popup-surface {
   border-radius: var(--popup-radius);
   padding: var(--popup-pad);
@@ -162,126 +182,62 @@ body,
   backdrop-filter: blur(var(--glass-blur)) saturate(160%);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
   border: 1px solid var(--surface-border);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.30);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.30);
 }
 
 .theme-light .popup-surface {
-  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.14);
-}
-
-@keyframes popup-morph-in-right {
-  from {
-    opacity: 0;
-    transform: translateX(12px) scaleX(0.28) scaleY(0.62);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0) scaleX(1) scaleY(1);
-  }
-}
-
-@keyframes popup-morph-in-left {
-  from {
-    opacity: 0;
-    transform: translateX(-12px) scaleX(0.28) scaleY(0.62);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0) scaleX(1) scaleY(1);
-  }
-}
-
-@keyframes popup-morph-in-center {
-  from {
-    opacity: 0;
-    transform: translateY(5px) scale(0.94);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes popup-morph-out-right {
-  from {
-    opacity: 1;
-    transform: translateX(0) scaleX(1) scaleY(1);
-  }
-  to {
-    opacity: 0;
-    transform: translateX(12px) scaleX(0.28) scaleY(0.62);
-  }
-}
-
-@keyframes popup-morph-out-left {
-  from {
-    opacity: 1;
-    transform: translateX(0) scaleX(1) scaleY(1);
-  }
-  to {
-    opacity: 0;
-    transform: translateX(-12px) scaleX(0.28) scaleY(0.62);
-  }
-}
-
-@keyframes popup-morph-out-center {
-  from {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translateY(5px) scale(0.94);
-  }
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.14);
 }
 
 .popup-morph-pending {
   opacity: 0;
-  animation: none !important;
+  pointer-events: none;
 }
 
-.popup-morph-in-right {
-  transform-origin: 100% 28%;
-  animation: popup-morph-in-right 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
+@keyframes morph-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
-.popup-morph-in-left {
-  transform-origin: 0% 28%;
-  animation: popup-morph-in-left 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
+@keyframes morph-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
 }
 
-.popup-morph-in-center {
-  transform-origin: 50% 0%;
-  animation: popup-morph-in-center 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
+.morph-fade-in {
+  animation: morph-fade-in 0.11s ease-out both;
 }
 
-.popup-morph-out-right {
-  transform-origin: 100% 28%;
-  animation: popup-morph-out-right 0.12s ease-in forwards;
-}
-
-.popup-morph-out-left {
-  transform-origin: 0% 28%;
-  animation: popup-morph-out-left 0.12s ease-in forwards;
-}
-
-.popup-morph-out-center {
-  transform-origin: 50% 0%;
-  animation: popup-morph-out-center 0.12s ease-in forwards;
+.morph-fade-out {
+  animation: morph-fade-out 0.11s ease-out forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .aura-border-glow::before,
   .aura-shimmer,
-  .edge-pulse,
-  .popup-tile-in,
-  .popup-morph-in-right,
-  .popup-morph-in-left,
-  .popup-morph-in-center,
-  .popup-morph-out-right,
-  .popup-morph-out-left,
-  .popup-morph-out-center {
+  .edge-pulse {
     animation: none !important;
+  }
+
+  .aura-border-glow::before {
+    background: none;
+    box-shadow: inset 0 0 0 1.5px var(--control-border-active);
+  }
+
+  .morph-fade-in {
+    animation: morph-fade-in 0.11s ease-out both;
+  }
+
+  .morph-fade-out {
+    animation: morph-fade-out 0.11s ease-out forwards;
   }
 }
 

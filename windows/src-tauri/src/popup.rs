@@ -2,6 +2,8 @@
 
 /// Logical size limit of the popup window, shadow padding included.
 pub const MAX_WIDTH: f64 = 458.0;
+/// Logical diameter of the floating bubble orb rendered inside the 56x56 bubble window.
+pub const BUBBLE_ORB_SIZE: f64 = 42.0;
 /// Gap kept to the edges of the work area, logical pixels.
 const MARGIN: f64 = 8.0;
 /// Half the height of the single row, padding included: the row is centred on the bubble.
@@ -125,6 +127,21 @@ pub fn place(anchor: &Anchor, width: f64, height: f64) -> Rect {
     }
 }
 
+/// Computes the bubble orb's top-left offset relative to `radial`'s top-left in logical pixels.
+pub fn morph_from_bubble(bubble: Rect, radial: Rect, scale: f64) -> crate::models::MorphFrom {
+    let safe_scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    let bubble_cx = bubble.x as f64 + bubble.w as f64 / 2.0;
+    let bubble_cy = bubble.y as f64 + bubble.h as f64 / 2.0;
+    let orb_phys = BUBBLE_ORB_SIZE * safe_scale;
+    let orb_left = bubble_cx - orb_phys / 2.0;
+    let orb_top = bubble_cy - orb_phys / 2.0;
+    crate::models::MorphFrom {
+        dx: ((orb_left - radial.x as f64) / safe_scale * 100.0).round() / 100.0,
+        dy: ((orb_top - radial.y as f64) / safe_scale * 100.0).round() / 100.0,
+        size: BUBBLE_ORB_SIZE,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,5 +204,32 @@ mod tests {
         let anchor = beside_cursor(2200, 200, WORK, 2.0, false);
         assert_eq!(place(&anchor, 300.0, 100.0).w, 600);
         assert_eq!(max_size(&anchor), (MAX_WIDTH, 504.0));
+    }
+
+    #[test]
+    fn morph_from_bubble_computes_logical_orb_offset() {
+        // 1.0x right-docked 56x56 bubble at right edge of 1920px screen.
+        let b_right = Rect { x: 1864, y: 500, w: 56, h: 56 };
+        let r_right = Rect { x: 1552, y: 492, w: 360, h: 72 };
+        assert_eq!(
+            morph_from_bubble(b_right, r_right, 1.0),
+            crate::models::MorphFrom { dx: 319.0, dy: 15.0, size: BUBBLE_ORB_SIZE }
+        );
+
+        // 1.0x left-docked 56x56 bubble at left edge.
+        let b_left = Rect { x: 0, y: 500, w: 56, h: 56 };
+        let r_left = Rect { x: 8, y: 492, w: 360, h: 72 };
+        assert_eq!(
+            morph_from_bubble(b_left, r_left, 1.0),
+            crate::models::MorphFrom { dx: -1.0, dy: 15.0, size: BUBBLE_ORB_SIZE }
+        );
+
+        // 2.0x HiDPI scaling yields identical logical offset.
+        let b_2x = Rect { x: 3728, y: 1000, w: 112, h: 112 };
+        let r_2x = Rect { x: 3104, y: 984, w: 720, h: 144 };
+        assert_eq!(
+            morph_from_bubble(b_2x, r_2x, 2.0),
+            crate::models::MorphFrom { dx: 319.0, dy: 15.0, size: BUBBLE_ORB_SIZE }
+        );
     }
 }

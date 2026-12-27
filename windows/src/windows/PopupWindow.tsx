@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from "framer-motion";
 import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
   Calculator,
   Check,
+  ChevronDown,
   ChevronUp,
   ClipboardPaste,
   Copy,
@@ -24,9 +26,23 @@ import {
 } from "lucide-react";
 import { AiNotice } from "../components/AiNotice";
 import { ExpressiveServiceIcon } from "../components/ExpressiveServiceIcon";
+import { TranslationEngineIcon } from "../components/TranslationEngineIcon";
 import { useSpeech } from "../hooks/useSpeech";
+import { useSyncedSettings } from "../hooks/useSyncedSettings";
 import { useStrings } from "../lib/i18n";
 import { ALL_LANGUAGES, ALL_SERVICES, DEFAULT_PINNED_LANGUAGES, getLanguageMeta } from "../lib/languages";
+import {
+  clampPopupScale,
+  computeBubbleMorphFrames,
+  formatClipboardPreview,
+  MORPH_EXIT,
+  MORPH_PRESS,
+  MORPH_REDUCED,
+  MORPH_SNAP,
+  MORPH_SURFACE,
+  morphTransition,
+  resolveSmartInlinePreview,
+} from "../lib/motion";
 import {
   back,
   createResumeGate,
@@ -43,27 +59,27 @@ import {
   type SmartAction,
 } from "../lib/popup/core";
 import { countUse, loadRecentLanguages, loadUseCounts, rememberLanguage } from "../lib/popup/storage";
-import { applyThemeToDocument, resolveAccentColors, rgbToHex, subscribeSystemTheme } from "../lib/themes";
+import { resolveAccentColors, rgbToHex } from "../lib/themes";
 import {
   addHistory,
   buildSystemPrompt,
   cancelAiStream,
   copyToClipboard,
-  DEFAULT_SETTINGS,
   detectSmartContext,
   expandPopup,
-  getSettings,
+  getSystemReduceMotion,
   hideCurrentWindow,
   lookupDictionary,
   lookupWikipedia,
   onEvent,
   openExternalUrl,
+  popupClosed,
   popupLayout,
+  popupPainted,
   readFromClipboard,
   replaceSelectedText,
   runAiStream,
   runJsonExtension,
-  saveSettings,
   setRadialPinned,
   setRadialTyping,
   toAiError,
@@ -71,11 +87,12 @@ import {
 } from "../lib/tauri";
 import type {
   AiError,
-  AppSettings,
   CustomPrompt,
   DictionaryResult,
   ExternalExtension,
+  MorphFrom,
   OpenRadialPayload,
+  RadialClosingPayload,
   SmartContextDetection,
   TranslationEngine,
   TranslationLanguage,
@@ -106,11 +123,24 @@ type LastRun =
   | { kind: "dictionary" | "wikipedia" | "convert" }
   | { kind: "extension"; ext: ExternalExtension };
 
+type PopupShownEvent =
+  | number
+  | {
+      generation: number;
+      morphFrom?: MorphFrom | null;
+      reduceMotion?: boolean;
+    };
+
 interface RowOption {
   id: string;
   label: string;
   icon?: React.ReactNode;
   selected?: boolean;
+  suggested?: boolean;
+  iconOnly?: boolean;
+  title?: string;
+  ariaLabel?: string;
+  shortcutEligible?: boolean;
   onClick: () => void;
 }
 
@@ -142,31 +172,72 @@ const NAVIGATION_KEYS = new Set([
 
 function tileClass(style: "normal" | "suggested" | "selected" | "quiet" | "danger", iconOnly = false): string {
   const base =
-    "popup-tile-in inline-flex items-center justify-center gap-1.5 h-[32px] text-[12px] font-medium whitespace-nowrap rounded-[var(--tile-radius)] border transition cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
+    "relative inline-flex items-center justify-center gap-1.5 h-[32px] text-[12px] font-medium whitespace-nowrap rounded-[var(--tile-radius)] border transition-[background-color,border-color,color,opacity] duration-150 motion-reduce:transition-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
   const pad = iconOnly ? "px-2 min-w-[32px]" : "px-2.5";
   const tone =
     style === "selected"
-      ? "bg-[rgba(var(--accent-primary-rgb),0.24)] border-[rgba(var(--accent-primary-rgb),0.65)] text-[var(--text-primary)]"
+      ? "bg-transparent border-transparent text-[var(--text-primary)]"
       : style === "suggested"
-      ? "bg-[rgba(var(--accent-primary-rgb),0.15)] border-[rgba(var(--accent-primary-rgb),0.32)] text-[var(--text-primary)] hover:bg-[rgba(var(--accent-primary-rgb),0.23)]"
+      ? "bg-[var(--control-bg-active)] border-[var(--control-border-active)] text-[var(--text-primary)] hover:opacity-95"
       : style === "danger"
       ? "bg-rose-500/15 border-rose-500/30 hover:bg-rose-500/25"
       : style === "quiet"
-      ? "bg-transparent border-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-card-hover)] hover:text-[var(--text-primary)]"
+      ? "bg-transparent border-transparent text-[var(--text-secondary)] hover:bg-[var(--control-bg-hover)] hover:text-[var(--text-primary)]"
       : "bg-[var(--tile-bg)] border-[var(--tile-border)] text-[var(--text-primary)] hover:bg-[var(--tile-bg-hover)] hover:border-[var(--tile-border-hover)]";
   return `${base} ${pad} ${tone}`;
 }
 
+interface CopyIconSwapProps {
+  copied: boolean;
+  reducedMotion: boolean;
+  size?: number;
+  idleIcon?: React.ReactNode;
+}
+
+const CopyIconSwap: React.FC<CopyIconSwapProps> = ({ copied, reducedMotion, size = 13, idleIcon }) => (
+  <AnimatePresence mode="popLayout" initial={false}>
+    {copied ? (
+      <motion.span
+        key="ok"
+        initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.25, filter: "blur(4px)" }}
+        animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1, filter: "blur(0px)" }}
+        exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.25, filter: "blur(4px)" }}
+        transition={morphTransition(MORPH_SNAP, reducedMotion)}
+        className="inline-flex items-center justify-center"
+      >
+        <Check size={size} style={{ color: "var(--status-success)" }} />
+      </motion.span>
+    ) : (
+      <motion.span
+        key="idle"
+        initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.25, filter: "blur(4px)" }}
+        animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1, filter: "blur(0px)" }}
+        exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.25, filter: "blur(4px)" }}
+        transition={morphTransition(MORPH_SNAP, reducedMotion)}
+        className="inline-flex items-center justify-center"
+      >
+        {idleIcon ?? <Copy size={size} />}
+      </motion.span>
+    )}
+  </AnimatePresence>
+);
+
 export const PopupWindow: React.FC = () => {
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const { settings, settingsRef, updateSettings } = useSyncedSettings();
+  const cssReducedMotion = Boolean(useReducedMotion());
+  const [sysReduceMotion, setSysReduceMotion] = useState(false);
+  const [payloadReduceMotion, setPayloadReduceMotion] = useState(false);
+  const effectiveReduce = cssReducedMotion || sysReduceMotion || payloadReduceMotion;
+
   const [visible, setVisible] = useState(false);
   const [morphEdge, setMorphEdge] = useState<"left" | "right" | null>(null);
-  // True once Rust has actually shown the window; morph-in animations wait for it.
+  // True once Rust has actually shown the window; morph-in waits for it and calls popupPainted().
   const [revealed, setRevealed] = useState(false);
   const [closing, setClosing] = useState(false);
   const [openKey, setOpenKey] = useState(0);
   const [popup, setPopup] = useState<PopupState>(() => initialState(false));
   const [sourceText, setSourceText] = useState("");
+  const [clipboardPreview, setClipboardPreview] = useState("");
   const [askInput, setAskInput] = useState("");
   const [followUpInput, setFollowUpInput] = useState("");
   const [langQuery, setLangQuery] = useState("");
@@ -182,6 +253,7 @@ export const PopupWindow: React.FC = () => {
   const [error, setError] = useState<AiError | null>(null);
   const [copyState, setCopyState] = useState<"idle" | "ok" | "failed">("idle");
   const [inputCopyState, setInputCopyState] = useState<"idle" | "ok">("idle");
+  const [smartCopiedKey, setSmartCopiedKey] = useState<string | null>(null);
   const [isPinned, setIsPinned] = useState(false);
   const [isDrop, setIsDrop] = useState(false);
   const [editable, setEditable] = useState<boolean | null>(null);
@@ -193,9 +265,20 @@ export const PopupWindow: React.FC = () => {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const surfaceControls = useAnimationControls();
   const sessionRef = useRef(0);
   const lastSizeRef = useRef({ w: 0, h: 0 });
-  const hideTimerRef = useRef<number | null>(null);
+  const measuredCardRef = useRef({ w: 340, h: 64 });
+  const morphFromRef = useRef<MorphFrom | null>(null);
+  const paintedSentRef = useRef(false);
+  const closeSentRef = useRef(false);
+  const closingRef = useRef(false);
+  const closingGenRef = useRef(0);
+  const closeFallbackTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const inputCopyTimerRef = useRef<number | null>(null);
+  const smartCopyTimerRef = useRef<number | null>(null);
+  const hadTypedRef = useRef(false);
   const activeReqId = useRef<string | null>(null);
   const streamOutputRef = useRef("");
   const runSeq = useRef(0);
@@ -203,17 +286,28 @@ export const PopupWindow: React.FC = () => {
   const lastRunRef = useRef<LastRun | null>(null);
   const rerunRef = useRef<() => unknown>(() => {});
   const popupRef = useRef(popup);
-  const settingsRef = useRef(settings);
   const isPinnedRef = useRef(false);
   const sourceTextRef = useRef("");
   const runInputRef = useRef("");
   const resultTitleRef = useRef("");
+  const effectiveReduceRef = useRef(effectiveReduce);
+  const popupScaleRef = useRef(1);
+  const quickOptionsRef = useRef<RowOption[]>([]);
+  const handleCopyRef = useRef<() => Promise<void>>(async () => {});
+  const handleExpandRef = useRef<() => Promise<void>>(async () => {});
+  const handleReplaceRef = useRef<() => Promise<void>>(async () => {});
+  const canReplaceRef = useRef(false);
+  const copyableTextRef = useRef("");
+
+  const popupScale = clampPopupScale(settings.radialPopupScale);
 
   useEffect(() => { popupRef.current = popup; }, [popup]);
-  useEffect(() => { settingsRef.current = settings; }, [settings]);
   useEffect(() => { isPinnedRef.current = isPinned; }, [isPinned]);
   useEffect(() => { sourceTextRef.current = sourceText; }, [sourceText]);
   useEffect(() => { resultTitleRef.current = resultTitle; }, [resultTitle]);
+  useEffect(() => { closingRef.current = closing; }, [closing]);
+  useEffect(() => { effectiveReduceRef.current = effectiveReduce; }, [effectiveReduce]);
+  useEffect(() => { popupScaleRef.current = popupScale; }, [popupScale]);
 
   const readAloudEnabled = settings.enabledBuiltInExtensions.includes("readAloud");
   const smartConverterEnabled = settings.enabledBuiltInExtensions.includes("smartConverter");
@@ -231,6 +325,59 @@ export const PopupWindow: React.FC = () => {
   const primaryHex = rgbToHex(colors.primary);
   const secondaryHex = rgbToHex(colors.secondary);
   const accentGrad = `linear-gradient(135deg, ${primaryHex}, ${secondaryHex})`;
+
+  const clearFeedbackTimers = () => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    if (inputCopyTimerRef.current !== null) {
+      window.clearTimeout(inputCopyTimerRef.current);
+      inputCopyTimerRef.current = null;
+    }
+    if (smartCopyTimerRef.current !== null) {
+      window.clearTimeout(smartCopyTimerRef.current);
+      smartCopyTimerRef.current = null;
+    }
+  };
+
+  const clearHiddenState = () => {
+    clearFeedbackTimers();
+    sessionRef.current = 0;
+    closingRef.current = false;
+    closingGenRef.current = 0;
+    lastSizeRef.current = { w: 0, h: 0 };
+    paintedSentRef.current = false;
+    hadTypedRef.current = false;
+    setVisible(false);
+    setRevealed(false);
+    setClosing(false);
+    morphFromRef.current = null;
+    setError(null);
+    setOutputText("");
+    setDictResult(null);
+    setSmartCtx(null);
+    setClipboardPreview("");
+    setCopyState("idle");
+    setInputCopyState("idle");
+    setSmartCopiedKey(null);
+  };
+
+  const finishClose = (gen: number) => {
+    if (closeSentRef.current || closingGenRef.current !== gen) return;
+    closeSentRef.current = true;
+    if (closeFallbackTimerRef.current !== null) {
+      window.clearTimeout(closeFallbackTimerRef.current);
+      closeFallbackTimerRef.current = null;
+    }
+    void popupClosed(gen);
+    if (closingGenRef.current === gen || sessionRef.current === gen || sessionRef.current === 0) {
+      clearHiddenState();
+    }
+  };
+
+  const finishCloseRef = useRef(finishClose);
+  finishCloseRef.current = finishClose;
 
   const bindAiError = (aiErr: AiError) => {
     resumeGate.current.bindError();
@@ -268,7 +415,9 @@ export const PopupWindow: React.FC = () => {
     const next = back(popupRef.current);
     if (!next) {
       stopSpeechRef.current();
-      void setRadialTyping(false);
+      if (!hadTypedRef.current) {
+        void setRadialTyping(false);
+      }
       void hideCurrentWindow("radial");
       return;
     }
@@ -281,13 +430,32 @@ export const PopupWindow: React.FC = () => {
   const stepBackRef = useRef(stepBack);
   stepBackRef.current = stepBack;
 
+  const handleInputFocus = () => {
+    hadTypedRef.current = true;
+    void setRadialTyping(true);
+  };
+
+  const handleInputBlur = () => {
+    // Keep `radial_typing` active when moving focus from an input to a button inside the popup
+    // so `hide_radial_internal` reliably restores focus to the previous foreground application.
+    requestAnimationFrame(() => {
+      if (!boxRef.current?.contains(document.activeElement) && !hadTypedRef.current) {
+        void setRadialTyping(false);
+      }
+    });
+  };
+
   const measureAndResize = () => {
     const session = sessionRef.current;
     const node = boxRef.current;
-    if (!session || !node) return;
-    const w = Math.ceil(node.offsetWidth) + SHADOW_PAD;
-    const h = Math.ceil(node.offsetHeight) + SHADOW_PAD;
+    if (!session || !node || closingRef.current) return;
+    const scale = popupScaleRef.current;
+    const cardW = Math.ceil(node.offsetWidth * scale);
+    const cardH = Math.ceil(node.offsetHeight * scale);
+    const w = cardW + SHADOW_PAD;
+    const h = cardH + SHADOW_PAD;
     if (w < 60 || h < 40) return;
+    measuredCardRef.current = { w: cardW, h: cardH };
     if (Math.abs(w - lastSizeRef.current.w) < 1 && Math.abs(h - lastSizeRef.current.h) < 1) return;
     lastSizeRef.current = { w, h };
     void popupLayout(session, w, h);
@@ -307,7 +475,7 @@ export const PopupWindow: React.FC = () => {
       cancelAnimationFrame(raf);
       observer.disconnect();
     };
-  }, [visible, openKey, maxBounds.width, maxBounds.height]);
+  }, [visible, openKey, popupScale, maxBounds.width, maxBounds.height]);
 
   useEffect(() => {
     if (showsInput(popup) || popup.panel === "ask") {
@@ -317,7 +485,6 @@ export const PopupWindow: React.FC = () => {
     }
   }, [popup.editing, popup.asking, popup.panel, popup.expanded]);
 
-  // Reset radialTyping if no text input is mounted (e.g. unmounted while focused)
   const hasMountedInput =
     visible &&
     (showsInput(popup) ||
@@ -327,10 +494,10 @@ export const PopupWindow: React.FC = () => {
       Boolean(error));
 
   useEffect(() => {
-    if (!hasMountedInput) {
+    if (!visible || (!hasMountedInput && !hadTypedRef.current)) {
       void setRadialTyping(false);
     }
-  }, [hasMountedInput]);
+  }, [visible, hasMountedInput]);
 
   const runTranslate = async (
     targetLang: TranslationLanguage,
@@ -496,11 +663,12 @@ export const PopupWindow: React.FC = () => {
     setCopyState("idle");
     setPopup((cur) => showResult(cur, "text"));
 
-    const userPrompt = isFollowUp && prevOutput
-      ? `${baseText ? `Original:\n${baseText}\n\n` : ""}Previous answer:\n${prevOutput}\n\nFollow-up:\n${question}`
-      : baseText
-      ? `Text:\n${baseText}\n\nQuestion:\n${question}`
-      : question;
+    const userPrompt =
+      isFollowUp && prevOutput
+        ? `${baseText ? `Original:\n${baseText}\n\n` : ""}Previous answer:\n${prevOutput}\n\nFollow-up:\n${question}`
+        : baseText
+        ? `Text:\n${baseText}\n\nQuestion:\n${question}`
+        : question;
 
     const reqId = crypto.randomUUID();
     activeReqId.current = reqId;
@@ -636,34 +804,32 @@ export const PopupWindow: React.FC = () => {
   rerunRef.current = rerun;
 
   useEffect(() => {
-    getSettings().then((s) => {
-      settingsRef.current = s;
-      setSettings(s);
-      applyThemeToDocument(s);
-    }).catch(() => {});
-
-    const unsubSystemTheme = subscribeSystemTheme(() => settingsRef.current);
+    void getSystemReduceMotion().then(setSysReduceMotion).catch(() => {});
 
     const subs = [
-      onEvent<AppSettings>("rital://settings-updated", (s) => {
-        settingsRef.current = s;
-        setSettings(s);
-        applyThemeToDocument(s);
-      }),
       onEvent<OpenRadialPayload>("rital://open-radial", async (payload) => {
-        if (hideTimerRef.current !== null) {
-          window.clearTimeout(hideTimerRef.current);
-          hideTimerRef.current = null;
+        if (closeFallbackTimerRef.current !== null) {
+          window.clearTimeout(closeFallbackTimerRef.current);
+          closeFallbackTimerRef.current = null;
         }
+        clearFeedbackTimers();
         const seq = beginRun();
         const text = payload.text || "";
         const hasText = Boolean(text.trim());
-        sessionRef.current = payload.session;
+        const gen = payload.generation ?? payload.session;
+        sessionRef.current = gen;
+        closingRef.current = false;
+        closingGenRef.current = 0;
         lastSizeRef.current = { w: 0, h: 0 };
+        paintedSentRef.current = false;
+        closeSentRef.current = false;
+        hadTypedRef.current = false;
         setMorphEdge(payload.edge ?? null);
+        morphFromRef.current = payload.morphFrom ?? null;
+        setPayloadReduceMotion(Boolean(payload.reduceMotion));
         setRevealed(false);
         setClosing(false);
-        setOpenKey(payload.session);
+        setOpenKey(gen);
         setMaxBounds({ width: payload.maxWidth || MAX_POPUP_WIDTH + SHADOW_PAD, height: payload.maxHeight || 600 });
         setIsPinned(false);
         void setRadialPinned(false);
@@ -672,6 +838,7 @@ export const PopupWindow: React.FC = () => {
         setEditable(payload.editable ?? null);
         sourceTextRef.current = text;
         setSourceText(text);
+        setClipboardPreview("");
         setAskInput("");
         setFollowUpInput("");
         setLangQuery("");
@@ -685,53 +852,155 @@ export const PopupWindow: React.FC = () => {
         setActiveTargetLang(settingsRef.current.defaultTranslateTarget || "auto");
         setCopyState("idle");
         setInputCopyState("idle");
+        setSmartCopiedKey(null);
         setPopup(initialState(!hasText));
 
         const converterOn = settingsRef.current.enabledBuiltInExtensions.includes("smartConverter");
         setSmartCtx(converterOn ? payload.smartContext ?? null : null);
         setVisible(true);
 
+        if (!hasText) {
+          void readFromClipboard()
+            .then((clip) => {
+              if (sessionRef.current === gen) {
+                setClipboardPreview(formatClipboardPreview(clip, 28));
+              }
+            })
+            .catch(() => {});
+        }
+
         if (converterOn && !payload.smartContext && hasText) {
           const detected = await detectSmartContext(text, settingsRef.current.uiLanguage).catch(() => null);
           if (runSeq.current === seq) setSmartCtx(detected);
         }
 
-        // Only send immediately on drop if the user explicitly enabled that option.
         if (payload.isDrop && settingsRef.current.translateOnDrop && hasText && runSeq.current === seq) {
           setPopup(openPanel(initialState(false), "languages"));
           void runTranslateRef.current(settingsRef.current.defaultTranslateTarget || "auto", undefined, text);
         }
       }),
-      onEvent<number>("rital://popup-shown", (session) => {
-        if (session === sessionRef.current) setRevealed(true);
+      onEvent<PopupShownEvent>("rital://popup-shown", (ev) => {
+        const gen = typeof ev === "number" ? ev : ev?.generation;
+        if (gen !== sessionRef.current) return;
+        let activeMorph = morphFromRef.current;
+        let useReduce = effectiveReduceRef.current;
+        if (typeof ev === "object" && ev !== null) {
+          if (ev.morphFrom !== undefined) {
+            activeMorph = ev.morphFrom ?? null;
+            morphFromRef.current = activeMorph;
+          }
+          if (typeof ev.reduceMotion === "boolean") {
+            useReduce = useReduce || ev.reduceMotion;
+            setPayloadReduceMotion(ev.reduceMotion);
+          }
+        }
+        setRevealed(true);
+        requestAnimationFrame(() => {
+          if (sessionRef.current !== gen || closingRef.current) return;
+          const node = boxRef.current;
+          const scale = popupScaleRef.current;
+          const cardW = node ? Math.ceil(node.offsetWidth * scale) : measuredCardRef.current.w;
+          const cardH = node ? Math.ceil(node.offsetHeight * scale) : measuredCardRef.current.h;
+          if (cardW >= 42 && cardH >= 32) {
+            measuredCardRef.current = { w: cardW, h: cardH };
+          }
+          const frames =
+            activeMorph && !useReduce
+              ? computeBubbleMorphFrames(
+                  activeMorph,
+                  { left: 14, top: 14, width: measuredCardRef.current.w, height: measuredCardRef.current.h },
+                  18
+                )
+              : null;
+
+          if (frames) {
+            surfaceControls.set({ ...frames.collapsed, scale: 1 });
+          } else if (useReduce) {
+            surfaceControls.set({
+              opacity: 0,
+              x: 0,
+              y: 0,
+              scale: 1,
+              clipPath: "inset(0px 0px 0px 0px round 18px)",
+            });
+          } else {
+            surfaceControls.set({
+              opacity: 0,
+              x: 0,
+              y: 6,
+              scale: 0.96,
+              clipPath: "inset(0px 0px 0px 0px round 18px)",
+            });
+          }
+
+          requestAnimationFrame(() => {
+            if (sessionRef.current !== gen || closingRef.current) return;
+            if (!paintedSentRef.current) {
+              paintedSentRef.current = true;
+              void popupPainted(gen);
+            }
+            if (frames) {
+              void surfaceControls.start({ ...frames.expanded, scale: 1 }, MORPH_SURFACE);
+            } else if (useReduce) {
+              void surfaceControls.start({ opacity: 1 }, MORPH_REDUCED);
+            } else {
+              void surfaceControls.start({ opacity: 1, y: 0, scale: 1 }, MORPH_SURFACE);
+            }
+          });
+        });
+      }),
+      onEvent<RadialClosingPayload>("rital://radial-closing", (ev) => {
+        const gen = ev?.generation ?? sessionRef.current;
+        if (gen < sessionRef.current) return;
+        beginRun();
+        if (!hadTypedRef.current) {
+          void setRadialTyping(false);
+        }
+        closingRef.current = true;
+        closingGenRef.current = gen;
+        sessionRef.current = gen;
+        closeSentRef.current = false;
+        const useReduce = Boolean(ev?.reduceMotion) || effectiveReduceRef.current;
+        const fromBubble = Boolean(ev?.fromBubble);
+        setPayloadReduceMotion(useReduce);
+        setClosing(true);
+
+        if (closeFallbackTimerRef.current !== null) {
+          window.clearTimeout(closeFallbackTimerRef.current);
+        }
+        closeFallbackTimerRef.current = window.setTimeout(() => {
+          closeFallbackTimerRef.current = null;
+          finishCloseRef.current(gen);
+        }, useReduce ? 130 : 175);
+
+        const activeMorph = morphFromRef.current;
+        const frames =
+          fromBubble && activeMorph && !useReduce
+            ? computeBubbleMorphFrames(
+                activeMorph,
+                { left: 14, top: 14, width: measuredCardRef.current.w, height: measuredCardRef.current.h },
+                18
+              )
+            : null;
+
+        const exitPromise = useReduce
+          ? surfaceControls.start({ opacity: 0 }, MORPH_REDUCED)
+          : frames
+          ? surfaceControls.start({ ...frames.collapsed, opacity: 0.2 }, MORPH_EXIT)
+          : surfaceControls.start({ opacity: 0, scale: 0.97, y: 4 }, MORPH_EXIT);
+        void exitPromise.then(() => {
+          finishCloseRef.current(gen);
+        });
       }),
       onEvent("rital://radial-hidden", () => {
-        if (hideTimerRef.current !== null) {
-          window.clearTimeout(hideTimerRef.current);
-          hideTimerRef.current = null;
+        if (closingRef.current) return;
+        if (closeFallbackTimerRef.current !== null) {
+          window.clearTimeout(closeFallbackTimerRef.current);
+          closeFallbackTimerRef.current = null;
         }
         beginRun();
         void setRadialTyping(false);
-        sessionRef.current = 0;
-        lastSizeRef.current = { w: 0, h: 0 };
-        const clearHiddenState = () => {
-          setVisible(false);
-          setClosing(false);
-          setError(null);
-          setOutputText("");
-          setDictResult(null);
-          setSmartCtx(null);
-          setInputCopyState("idle");
-        };
-        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-          clearHiddenState();
-          return;
-        }
-        setClosing(true);
-        hideTimerRef.current = window.setTimeout(() => {
-          hideTimerRef.current = null;
-          if (sessionRef.current === 0) clearHiddenState();
-        }, 125);
+        clearHiddenState();
       }),
       onEvent("rital://popup-escape", () => {
         stepBackRef.current();
@@ -772,20 +1041,54 @@ export const PopupWindow: React.FC = () => {
         stepBackRef.current();
         return;
       }
-      if (NAVIGATION_KEYS.has(e.key) || /^F\d{1,2}$/.test(e.key)) return;
+
       const tag = (document.activeElement?.tagName || "").toLowerCase();
-      if (tag === "input" || tag === "textarea" || tag === "select") return;
+      const inTextField = tag === "input" || tag === "textarea" || tag === "select";
+
+      // Power shortcuts: Ctrl+E expand, Ctrl+Enter replace, Ctrl+C copy result, 1-4 quick actions.
+      if (e.ctrlKey && !e.altKey && !e.metaKey) {
+        const lower = e.key.toLowerCase();
+        if (lower === "e") {
+          e.preventDefault();
+          void handleExpandRef.current();
+          return;
+        }
+        if (e.key === "Enter" && canReplaceRef.current) {
+          e.preventDefault();
+          void handleReplaceRef.current();
+          return;
+        }
+        if (lower === "c" && !inTextField && !window.getSelection()?.toString() && copyableTextRef.current) {
+          e.preventDefault();
+          void handleCopyRef.current();
+          return;
+        }
+      }
+
+      if (!inTextField && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        if (e.key >= "1" && e.key <= "4" && !popupRef.current.asking) {
+          const opt = quickOptionsRef.current[Number(e.key) - 1];
+          if (opt) {
+            e.preventDefault();
+            opt.onClick();
+            return;
+          }
+        }
+      }
+
+      if (NAVIGATION_KEYS.has(e.key) || /^F\d{1,2}$/.test(e.key)) return;
+      if (inTextField) return;
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       stopSpeechRef.current();
       void hideCurrentWindow("radial");
     };
     window.addEventListener("keydown", onKey);
     return () => {
-      if (hideTimerRef.current !== null) {
-        window.clearTimeout(hideTimerRef.current);
-        hideTimerRef.current = null;
+      if (closeFallbackTimerRef.current !== null) {
+        window.clearTimeout(closeFallbackTimerRef.current);
+        closeFallbackTimerRef.current = null;
       }
-      unsubSystemTheme();
+      clearFeedbackTimers();
       window.removeEventListener("keydown", onKey);
       subs.forEach((p) => p.then((fn) => fn()));
     };
@@ -799,11 +1102,8 @@ export const PopupWindow: React.FC = () => {
 
   const agreeToFreeSource = async () => {
     const resume = prepareResume();
-    const updated = { ...settingsRef.current, freeSourceConsent: true };
     try {
-      await saveSettings(updated);
-      settingsRef.current = updated;
-      setSettings(updated);
+      await updateSettings({ freeSourceConsent: true });
       resume();
     } catch (err) {
       bindAiError(toAiError(err));
@@ -811,10 +1111,7 @@ export const PopupWindow: React.FC = () => {
   };
 
   const switchEngine = async (engine: TranslationEngine) => {
-    const updated = { ...settingsRef.current, translationEngine: engine };
-    settingsRef.current = updated;
-    setSettings(updated);
-    await saveSettings(updated);
+    await updateSettings({ translationEngine: engine });
     await runTranslate(activeTargetLang, engine);
   };
 
@@ -847,7 +1144,11 @@ export const PopupWindow: React.FC = () => {
     if (!copyableText) return;
     const ok = await copyToClipboard(copyableText).then(() => true, () => false);
     setCopyState(ok ? "ok" : "failed");
-    setTimeout(() => setCopyState("idle"), 1500);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopyState("idle");
+    }, 1500);
   };
 
   const handleCopyInput = async () => {
@@ -856,7 +1157,24 @@ export const PopupWindow: React.FC = () => {
     const ok = await copyToClipboard(text).then(() => true, () => false);
     if (!ok) return;
     setInputCopyState("ok");
-    setTimeout(() => setInputCopyState("idle"), 1400);
+    if (inputCopyTimerRef.current !== null) window.clearTimeout(inputCopyTimerRef.current);
+    inputCopyTimerRef.current = window.setTimeout(() => {
+      inputCopyTimerRef.current = null;
+      setInputCopyState("idle");
+    }, 1400);
+  };
+
+  const copySmartValue = async (key: string, value: string) => {
+    const clean = value.trim();
+    if (!clean) return;
+    const ok = await copyToClipboard(clean).then(() => true, () => false);
+    if (!ok) return;
+    setSmartCopiedKey(key);
+    if (smartCopyTimerRef.current !== null) window.clearTimeout(smartCopyTimerRef.current);
+    smartCopyTimerRef.current = window.setTimeout(() => {
+      smartCopyTimerRef.current = null;
+      setSmartCopiedKey(null);
+    }, 1400);
   };
 
   const handleExpand = async () => {
@@ -868,6 +1186,15 @@ export const PopupWindow: React.FC = () => {
       targetLang: activeTargetLang,
       actionTitle: resultTitle || undefined,
     });
+  };
+
+  const handleReplace = async () => {
+    if (!outputText.trim()) return;
+    try {
+      await replaceSelectedText(outputText);
+    } catch (err) {
+      bindAiError(toAiError(err));
+    }
   };
 
   const handleTranslateOutput = () => {
@@ -900,6 +1227,7 @@ export const PopupWindow: React.FC = () => {
       invalidateOnTextEdit();
       sourceTextRef.current = clip;
       setSourceText(clip);
+      setClipboardPreview("");
       if (smartConverterEnabled) {
         const seq = runSeq.current;
         const detected = await detectSmartContext(clip, settingsRef.current.uiLanguage).catch(() => null);
@@ -931,8 +1259,31 @@ export const PopupWindow: React.FC = () => {
     popup.expanded ||
     popup.panel === "ask" ||
     (isDrop && !hasText);
-  const maxCardWidth = Math.max(180, Math.min(MAX_POPUP_WIDTH, maxBounds.width - SHADOW_PAD));
+  const maxCardWidth = Math.max(180, Math.min(MAX_POPUP_WIDTH, Math.floor((maxBounds.width - SHADOW_PAD) / popupScale)));
   const focusRing = "outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
+
+  const canReplace = editable !== false && !error && !dictResult && Boolean(outputText.trim());
+  const canRegenerate =
+    lastRunRef.current !== null &&
+    lastRunRef.current.kind !== "dictionary" &&
+    lastRunRef.current.kind !== "wikipedia";
+  const safeExternalUrl =
+    dictResult?.externalUrl && /^https?:\/\//i.test(dictResult.externalUrl.trim())
+      ? dictResult.externalUrl.trim()
+      : null;
+
+  handleCopyRef.current = handleCopy;
+  handleExpandRef.current = handleExpand;
+  handleReplaceRef.current = handleReplace;
+  canReplaceRef.current = canReplace;
+  copyableTextRef.current = copyableText;
+
+  const hasExtraResultTools =
+    (canRegenerate && !error) ||
+    readAloudEnabled ||
+    (settings.enabledBuiltInExtensions.includes("wikipedia") && lastRunRef.current?.kind === "dictionary") ||
+    Boolean(safeExternalUrl) ||
+    (!dictResult && Boolean(outputText));
 
   const renderHeaderControls = () => (
     <div className="flex items-center gap-0.5 shrink-0">
@@ -940,8 +1291,8 @@ export const PopupWindow: React.FC = () => {
         type="button"
         onClick={() => void handleExpand()}
         aria-label={t.common.expandPanel}
-        title={t.common.expandPanel}
-        className={`w-[26px] h-[26px] min-w-[26px] min-h-[26px] rounded-md flex items-center justify-center border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer ${focusRing}`}
+        title={`${t.common.expandPanel} (Ctrl+E)`}
+        className={`w-[26px] h-[26px] min-w-[26px] min-h-[26px] rounded-md flex items-center justify-center border-0 bg-transparent text-[var(--text-muted)] hover:bg-[var(--control-bg-hover)] hover:text-[var(--text-primary)] transition-[background-color,color] duration-150 cursor-pointer ${focusRing}`}
       >
         <LayoutGrid size={13} />
       </button>
@@ -955,7 +1306,7 @@ export const PopupWindow: React.FC = () => {
         aria-label={isPinned ? t.common.unpin : t.common.pin}
         aria-pressed={isPinned}
         title={isPinned ? t.common.unpin : t.common.pin}
-        className={`w-[26px] h-[26px] min-w-[26px] min-h-[26px] rounded-md flex items-center justify-center border-0 bg-transparent cursor-pointer ${focusRing} ${
+        className={`w-[26px] h-[26px] min-w-[26px] min-h-[26px] rounded-md flex items-center justify-center border-0 bg-transparent hover:bg-[var(--control-bg-hover)] transition-[background-color,color] duration-150 cursor-pointer ${focusRing} ${
           isPinned ? "" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
         }`}
         style={isPinned ? { color: "var(--accent-text)" } : undefined}
@@ -970,7 +1321,7 @@ export const PopupWindow: React.FC = () => {
         }}
         aria-label={t.common.close}
         title={t.common.close}
-        className={`w-[26px] h-[26px] min-w-[26px] min-h-[26px] rounded-md flex items-center justify-center border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer ${focusRing}`}
+        className={`w-[26px] h-[26px] min-w-[26px] min-h-[26px] rounded-md flex items-center justify-center border-0 bg-transparent text-[var(--text-muted)] hover:bg-[var(--control-bg-hover)] hover:text-[var(--text-primary)] transition-[background-color,color] duration-150 cursor-pointer ${focusRing}`}
       >
         <X size={14} />
       </button>
@@ -978,42 +1329,79 @@ export const PopupWindow: React.FC = () => {
   );
 
   const renderBackTile = (onClick: () => void) => (
-    <button
+    <motion.button
       type="button"
+      whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
       className={tileClass("quiet", true)}
-      style={{ ["--i" as string]: 0 }}
       aria-label={t.common.back}
       title={t.common.back}
       onClick={onClick}
     >
       {rtl ? <ArrowRight size={14} /> : <ArrowLeft size={14} />}
-    </button>
+    </motion.button>
+  );
+
+  const renderTileButton = (
+    opt: RowOption,
+    style: "normal" | "suggested" | "selected" | "quiet",
+    shortcutNumber?: number
+  ) => (
+    <motion.button
+      key={opt.id}
+      type="button"
+      whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+      className={tileClass(style, opt.iconOnly)}
+      aria-pressed={opt.selected}
+      aria-label={opt.ariaLabel}
+      title={opt.title}
+      onClick={opt.onClick}
+    >
+      {style === "selected" && (
+        <motion.span
+          layoutId="popup-active-pill"
+          transition={morphTransition(MORPH_SNAP, effectiveReduce)}
+          className="pointer-events-none absolute inset-0 rounded-[inherit] bg-[var(--control-bg-active)] border border-[var(--control-border-active)]"
+        />
+      )}
+      <span className="relative z-10 inline-flex items-center gap-1.5">
+        {opt.icon}
+        {!opt.iconOnly && <span>{opt.label}</span>}
+        {shortcutNumber !== undefined && !opt.iconOnly && (
+          <kbd className="text-[11px] leading-none font-mono text-[var(--text-muted)] opacity-60 px-0.5">
+            {shortcutNumber}
+          </kbd>
+        )}
+      </span>
+    </motion.button>
   );
 
   const renderOptionRow = (all: RowOption[], best: RowOption[]) => {
     const shown = popup.expanded ? all : best;
     const hasSelected = shown.some((o) => o.selected);
+    const shortcutList = shown.filter((o) => o.shortcutEligible !== false).slice(0, 4);
+    quickOptionsRef.current = shortcutList;
+
     return (
-      <div className="flex flex-wrap items-center gap-[var(--popup-space)]" key={`${popup.panel}-${popup.expanded}`}>
+      <motion.div
+        layout={!effectiveReduce}
+        transition={morphTransition(MORPH_SURFACE, effectiveReduce)}
+        className="flex flex-wrap items-center gap-[var(--popup-space)]"
+      >
         {popup.panel !== "actions" && renderBackTile(() => setPopup((cur) => leavePanel(cur)))}
-        {shown.map((opt, idx) => (
-          <button
-            key={opt.id}
-            type="button"
-            className={tileClass(opt.selected ? "selected" : idx === 0 && !hasSelected ? "suggested" : "normal")}
-            style={{ ["--i" as string]: idx }}
-            aria-pressed={opt.selected}
-            onClick={opt.onClick}
-          >
-            {opt.icon}
-            <span>{opt.label}</span>
-          </button>
-        ))}
+        {shown.map((opt, idx) => {
+          const style = opt.selected
+            ? "selected"
+            : opt.suggested || (idx === 0 && !hasSelected)
+            ? "suggested"
+            : "normal";
+          const shortcutIdx = !popup.expanded ? shortcutList.indexOf(opt) : -1;
+          return renderTileButton(opt, style, shortcutIdx >= 0 ? shortcutIdx + 1 : undefined);
+        })}
         {(all.length > best.length || popup.expanded) && (
-          <button
+          <motion.button
             type="button"
+            whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
             className={tileClass("quiet", !popup.expanded && popup.panel !== "actions")}
-            style={{ ["--i" as string]: shown.length }}
             aria-label={popup.expanded ? t.actions.less : t.actions.more}
             aria-expanded={popup.expanded}
             title={popup.expanded ? t.actions.less : t.actions.more}
@@ -1023,9 +1411,9 @@ export const PopupWindow: React.FC = () => {
             {(popup.expanded || popup.panel === "actions") && (
               <span>{popup.expanded ? t.actions.less : t.actions.more}</span>
             )}
-          </button>
+          </motion.button>
         )}
-      </div>
+      </motion.div>
     );
   };
 
@@ -1038,6 +1426,7 @@ export const PopupWindow: React.FC = () => {
       hasConversion: Boolean(effectiveSmartCtx),
       useCounts,
     });
+
     const pick = (item: SmartAction) => {
       if (item === "convert") {
         trackUse("convert");
@@ -1051,8 +1440,37 @@ export const PopupWindow: React.FC = () => {
         void runAiAction(item);
       }
     };
+
+    const smartPreviewLabel = effectiveSmartCtx ? resolveSmartInlinePreview(effectiveSmartCtx) : "";
+    const makeSmartPreviewIcon = () => {
+      if (!effectiveSmartCtx) return <Calculator size={13} />;
+      const idle =
+        effectiveSmartCtx.kind.type === "hexColor" ? (
+          <span
+            className="w-3 h-3 rounded-full border border-[var(--control-border)] shrink-0"
+            style={{ backgroundColor: effectiveSmartCtx.kind.hex }}
+          />
+        ) : (
+          <Calculator size={13} />
+        );
+      return <CopyIconSwap copied={smartCopiedKey === "inline"} reducedMotion={effectiveReduce} size={13} idleIcon={idle} />;
+    };
+
     const coreOptions: RowOption[] = ranked.map((item) =>
-      item === "convert"
+      item === "convert" && effectiveSmartCtx
+        ? {
+            id: "convert",
+            label: smartCopiedKey === "inline" ? t.common.copied : smartPreviewLabel || t.actions.convert,
+            icon: makeSmartPreviewIcon(),
+            selected: false,
+            suggested: true,
+            title: `${effectiveSmartCtx.title} — ${t.common.copy}`,
+            onClick: () => {
+              trackUse("convert");
+              void copySmartValue("inline", effectiveSmartCtx.formattedResult);
+            },
+          }
+        : item === "convert"
         ? {
             id: "convert",
             label: t.actions.convert,
@@ -1068,7 +1486,19 @@ export const PopupWindow: React.FC = () => {
             onClick: () => pick(item),
           }
     );
-    const extras: RowOption[] = [
+
+    const copyOption: RowOption = {
+      id: "copyInput",
+      label: inputCopyState === "ok" ? t.common.copied : t.common.copy,
+      icon: <CopyIconSwap copied={inputCopyState === "ok"} reducedMotion={effectiveReduce} size={13} />,
+      onClick: () => void handleCopyInput(),
+    };
+
+    const writingOptions: RowOption[] = coreOptions.filter((o) => o.id !== "convert");
+    const tWriteIdx = writingOptions.findIndex((o) => o.id === "translate");
+    if (tWriteIdx >= 0) writingOptions.splice(tWriteIdx + 1, 0, copyOption);
+    else writingOptions.push(copyOption);
+    writingOptions.push(
       {
         id: "ask",
         label: t.actions.ask,
@@ -1078,12 +1508,26 @@ export const PopupWindow: React.FC = () => {
       ...(settings.customPrompts ?? []).map((cp) => ({
         id: `cp-${cp.id}`,
         label: cp.title,
-        icon: <Sparkles size={12} />,
+        icon: <Sparkles size={13} />,
         onClick: () => void runCustomPrompt(cp),
-      })),
-    ];
+      }))
+    );
+
+    const referenceOptions: RowOption[] = [];
+    if (effectiveSmartCtx) {
+      referenceOptions.push({
+        id: "convert-details",
+        label: effectiveSmartCtx.title || t.actions.convert,
+        icon: <Calculator size={13} />,
+        selected: popup.result === "conversion",
+        onClick: () => {
+          trackUse("convert");
+          runConvert();
+        },
+      });
+    }
     if (settings.enabledBuiltInExtensions.includes("dictionary")) {
-      extras.push({
+      referenceOptions.push({
         id: "dictionary",
         label: t.actions.dictionary,
         icon: <BookOpen size={13} />,
@@ -1091,7 +1535,7 @@ export const PopupWindow: React.FC = () => {
       });
     }
     if (settings.enabledBuiltInExtensions.includes("wikipedia")) {
-      extras.push({
+      referenceOptions.push({
         id: "wikipedia",
         label: t.actions.wikipedia,
         icon: <Globe size={13} />,
@@ -1099,7 +1543,7 @@ export const PopupWindow: React.FC = () => {
       });
     }
     if (settings.enabledBuiltInExtensions.includes("webSearch")) {
-      extras.push({
+      referenceOptions.push({
         id: "webSearch",
         label: t.actions.webSearch,
         icon: <Search size={13} />,
@@ -1107,30 +1551,84 @@ export const PopupWindow: React.FC = () => {
           void openExternalUrl(`https://www.google.com/search?q=${encodeURIComponent(sourceTextRef.current.trim())}`),
       });
     }
-    for (const ext of settings.externalExtensions ?? []) {
-      if (!ext.isEnabled) continue;
-      extras.push({
+
+    const extensionOptions: RowOption[] = (settings.externalExtensions ?? [])
+      .filter((ext) => ext.isEnabled)
+      .map((ext) => ({
         id: `ext-${ext.id}`,
         label: ext.name,
-        icon: <ExternalLink size={12} />,
+        icon: <ExternalLink size={13} />,
         onClick: () => void runExtension(ext),
-      });
+      }));
+
+    if (popup.expanded) {
+      const sections: { id: string; title: string; items: RowOption[] }[] = [
+        { id: "writing", title: t.common.writingGroup, items: writingOptions },
+        ...(referenceOptions.length > 0
+          ? [{ id: "reference", title: t.common.referenceGroup, items: referenceOptions }]
+          : []),
+        ...(extensionOptions.length > 0
+          ? [{ id: "extensions", title: t.common.extensionsGroup, items: extensionOptions }]
+          : []),
+      ];
+      quickOptionsRef.current = writingOptions.slice(0, 4);
+
+      return (
+        <motion.div
+          layout={!effectiveReduce}
+          transition={morphTransition(MORPH_SURFACE, effectiveReduce)}
+          className="space-y-2"
+        >
+          {sections.map((section) => (
+            <div key={section.id} className="space-y-1">
+              <div className="text-[11px] font-semibold text-[var(--text-muted)] px-1">{section.title}</div>
+              <div className="flex flex-wrap items-center gap-[var(--popup-space)]">
+                {section.items.map((opt) => renderTileButton(opt, opt.selected ? "selected" : "normal"))}
+              </div>
+            </div>
+          ))}
+          <div className="flex items-center justify-end">
+            <motion.button
+              type="button"
+              whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+              className={tileClass("quiet")}
+              aria-label={t.actions.less}
+              aria-expanded={true}
+              title={t.actions.less}
+              onClick={() => setPopup((cur) => ({ ...cur, expanded: false }))}
+            >
+              <ChevronUp size={14} />
+              <span>{t.actions.less}</span>
+            </motion.button>
+          </div>
+        </motion.div>
+      );
     }
-    const copyOption: RowOption = {
-      id: "copyInput",
-      label: inputCopyState === "ok" ? t.common.copied : t.common.copy,
-      icon: inputCopyState === "ok" ? <Check size={13} /> : <Copy size={13} />,
-      onClick: () => void handleCopyInput(),
-    };
+
     const bestOptions = coreOptions.slice(0, VISIBLE_COUNT);
-    const tBestIdx = bestOptions.findIndex((o) => o.id === "translate");
-    if (tBestIdx >= 0) bestOptions.splice(tBestIdx + 1, 0, copyOption);
-    else bestOptions.push(copyOption);
-    const allCore = [...coreOptions];
-    const tAllIdx = allCore.findIndex((o) => o.id === "translate");
-    if (tAllIdx >= 0) allCore.splice(tAllIdx + 1, 0, copyOption);
-    else allCore.push(copyOption);
-    return renderOptionRow([...allCore, ...extras], bestOptions);
+    if (effectiveSmartCtx && bestOptions[0]?.id === "convert") {
+      bestOptions.splice(1, 0, {
+        id: "convert-expand",
+        label: t.common.moreDetails,
+        icon: <ChevronDown size={13} />,
+        iconOnly: true,
+        selected: popup.result === "conversion",
+        title: t.common.moreDetails,
+        ariaLabel: t.common.moreDetails,
+        shortcutEligible: false,
+        onClick: () => {
+          trackUse("convert");
+          runConvert();
+        },
+      });
+    } else {
+      const tBestIdx = bestOptions.findIndex((o) => o.id === "translate");
+      if (tBestIdx >= 0) bestOptions.splice(tBestIdx + 1, 0, copyOption);
+      else bestOptions.push(copyOption);
+    }
+
+    const totalAll = [...writingOptions, ...referenceOptions, ...extensionOptions];
+    return renderOptionRow(totalAll, bestOptions);
   };
 
   const renderLanguagesRow = () => {
@@ -1146,17 +1644,18 @@ export const PopupWindow: React.FC = () => {
     const selected: TranslationLanguage | null =
       popup.result === "text" && lastWasTranslate && activeTargetLang !== "auto" ? activeTargetLang : null;
     const q = langQuery.trim().toLowerCase();
-    const filtered = popup.expanded && q
-      ? languages.filter((id) => {
-          const m = getLanguageMeta(id);
-          return (
-            m.ar.toLowerCase().includes(q) ||
-            m.en.toLowerCase().includes(q) ||
-            m.native.toLowerCase().includes(q) ||
-            m.iso.toLowerCase().includes(q)
-          );
-        })
-      : languages;
+    const filtered =
+      popup.expanded && q
+        ? languages.filter((id) => {
+            const m = getLanguageMeta(id);
+            return (
+              m.ar.toLowerCase().includes(q) ||
+              m.en.toLowerCase().includes(q) ||
+              m.native.toLowerCase().includes(q) ||
+              m.iso.toLowerCase().includes(q)
+            );
+          })
+        : languages;
     const toOpt = (id: TranslationLanguage): RowOption => {
       const m = getLanguageMeta(id);
       return {
@@ -1175,14 +1674,14 @@ export const PopupWindow: React.FC = () => {
     return (
       <div className="space-y-[var(--popup-space)]">
         {popup.expanded && (
-          <div className="flex items-center gap-1.5 px-2.5 h-[32px] rounded-[var(--tile-radius)] bg-[var(--tile-bg)] border border-[var(--tile-border)]">
+          <div className="flex items-center gap-1.5 px-2.5 h-[32px] rounded-[var(--tile-radius)] bg-[var(--input-bg)] border border-[var(--control-border)]">
             <Search size={13} className="text-[var(--text-muted)] shrink-0" />
             <input
               ref={searchRef}
               value={langQuery}
               onChange={(e) => setLangQuery(e.target.value)}
-              onFocus={() => void setRadialTyping(true)}
-              onBlur={() => void setRadialTyping(false)}
+              onFocus={handleInputFocus}
+              onBlur={handleInputBlur}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && filtered[0]) toOpt(filtered[0]).onClick();
               }}
@@ -1222,10 +1721,30 @@ export const PopupWindow: React.FC = () => {
     const toOpt = (engine: TranslationEngine): RowOption => ({
       id: engine,
       label: t.engines[engine],
+      icon: <TranslationEngineIcon engine={engine} size={13} />,
       selected: engine === selected,
       onClick: () => void switchEngine(engine),
     });
     return renderOptionRow(engines.map(toOpt), shortList(engines, selected).map(toOpt));
+  };
+
+  const renderSmartChipButton = (copyKey: string, value: string, content: React.ReactNode, extraClass = "") => {
+    const isCopied = smartCopiedKey === copyKey;
+    return (
+      <motion.button
+        key={copyKey}
+        type="button"
+        whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+        onClick={() => void copySmartValue(copyKey, value)}
+        title={`${t.common.copy}: ${value}`}
+        className={`group flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-[var(--tile-bg)] hover:bg-[var(--tile-bg-hover)] border border-[var(--tile-border)] hover:border-[var(--tile-border-hover)] text-start cursor-pointer transition-[background-color,border-color] duration-150 ${focusRing} ${extraClass}`}
+      >
+        <span className="min-w-0 truncate">{content}</span>
+        <span className="shrink-0 opacity-70 group-hover:opacity-100">
+          <CopyIconSwap copied={isCopied} reducedMotion={effectiveReduce} size={11} />
+        </span>
+      </motion.button>
+    );
   };
 
   const renderSmartCard = () => {
@@ -1236,39 +1755,51 @@ export const PopupWindow: React.FC = () => {
         {kind.type === "hexColor" ? (
           <div className="flex items-center gap-3">
             <div
-              className="w-11 h-11 rounded-[10px] border border-white/25 shrink-0"
+              className="w-11 h-11 rounded-[10px] border border-[var(--control-border)] shrink-0"
               style={{ backgroundColor: kind.hex }}
             />
-            <div className="space-y-0.5 text-[11px] font-mono selectable" dir="ltr">
-              <div className="font-bold text-[13px]">{kind.hex}</div>
-              <div className="text-[var(--text-secondary)]">{effectiveSmartCtx.subtitle}</div>
-              <div className="text-[var(--text-muted)]">{kind.hslText}</div>
+            <div className="flex-1 min-w-0 space-y-1 text-[11px] font-mono" dir="ltr">
+              {renderSmartChipButton("hex", kind.hex, <span className="font-bold text-[12.5px]">{kind.hex}</span>, "w-full")}
+              <div className="grid grid-cols-2 gap-1">
+                {renderSmartChipButton("rgb", effectiveSmartCtx.subtitle, <span className="text-[var(--text-secondary)]">{effectiveSmartCtx.subtitle}</span>)}
+                {renderSmartChipButton("hsl", kind.hslText, <span className="text-[var(--text-muted)]">{kind.hslText}</span>)}
+              </div>
             </div>
           </div>
         ) : kind.type === "currency" ? (
           <div className="space-y-1.5" dir="ltr">
             <div className="text-[12.5px] font-bold">{kind.sourceFormatted}</div>
             <div className="grid grid-cols-2 gap-1.5">
-              {kind.conversions.map((c) => (
-                <div
-                  key={c.code}
-                  className="px-2 py-1 rounded-lg bg-[var(--tile-bg)] text-[11.5px] font-semibold tabular-nums selectable"
-                >
-                  {c.formatted}
-                </div>
-              ))}
+              {kind.conversions.map((c) =>
+                renderSmartChipButton(
+                  `curr-${c.code}`,
+                  c.formatted,
+                  <span className="text-[11.5px] font-semibold tabular-nums">{c.formatted}</span>
+                )
+              )}
             </div>
           </div>
         ) : kind.type === "unitConversion" ? (
-          <div className="flex items-center gap-2 text-[13px]" dir="ltr">
-            <span className="text-[var(--text-secondary)]">{kind.sourceFormatted}</span>
-            <span style={{ color: "var(--accent-text)" }}>→</span>
-            <span className="font-bold selectable">{kind.targetFormatted}</span>
+          <div className="flex items-center justify-between gap-2 text-[13px]" dir="ltr">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-[var(--text-secondary)]">{kind.sourceFormatted}</span>
+              <span style={{ color: "var(--accent-text)" }}>→</span>
+            </div>
+            {renderSmartChipButton(
+              "unit",
+              kind.targetFormatted,
+              <span className="font-bold tabular-nums">{kind.targetFormatted}</span>
+            )}
           </div>
         ) : kind.type === "mathResult" ? (
-          <div dir="ltr">
+          <div className="space-y-1" dir="ltr">
             <div className="text-[11px] font-mono text-[var(--text-secondary)]">{kind.expression}</div>
-            <div className="text-[17px] font-bold tabular-nums selectable">= {kind.result}</div>
+            {renderSmartChipButton(
+              "math",
+              kind.result,
+              <span className="text-[16px] font-bold tabular-nums">= {kind.result}</span>,
+              "w-full"
+            )}
           </div>
         ) : (
           <pre
@@ -1285,413 +1816,558 @@ export const PopupWindow: React.FC = () => {
   if (!visible) return null;
 
   const previewLine = sourceText.trim().slice(0, 300).replace(/\s+/g, " ");
-  const canReplace = editable !== false && !error && !dictResult && Boolean(outputText.trim());
-  const canRegenerate =
-    lastRunRef.current !== null &&
-    lastRunRef.current.kind !== "dictionary" &&
-    lastRunRef.current.kind !== "wikipedia";
-  const safeExternalUrl =
-    dictResult?.externalUrl && /^https?:\/\//i.test(dictResult.externalUrl.trim())
-      ? dictResult.externalUrl.trim()
-      : null;
 
-  const morphClass = closing
-    ? morphEdge === "right"
-      ? "popup-morph-out-right"
+  const outerJustify =
+    morphEdge === "right"
+      ? "justify-end"
       : morphEdge === "left"
-      ? "popup-morph-out-left"
-      : "popup-morph-out-center"
-    : !revealed
-    ? "popup-morph-pending"
-    : morphEdge === "right"
-    ? "popup-morph-in-right"
-    : morphEdge === "left"
-    ? "popup-morph-in-left"
-    : "popup-morph-in-center";
+      ? "justify-start"
+      : rtl
+      ? "justify-end"
+      : "justify-start";
+
+  const transformOrigin =
+    morphEdge === "right"
+      ? "100% 24%"
+      : morphEdge === "left"
+      ? "0% 24%"
+      : rtl
+      ? "100% 0%"
+      : "0% 0%";
+
+  if (!hasText) {
+    quickOptionsRef.current = [];
+  }
 
   return (
     <div
-      dir={rtl ? "rtl" : "ltr"}
-      className="w-full h-full flex items-start justify-start p-[14px] bg-transparent overflow-hidden"
+      dir="ltr"
+      className={`w-full h-full flex items-start ${outerJustify} p-[14px] bg-transparent overflow-hidden`}
     >
       {/* Screen reader announces only finished results (never streaming deltas) */}
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {liveAnnouncement}
       </div>
 
-      <div
+      <motion.div
         key={openKey}
-        ref={boxRef}
-        className={`popup-surface ${morphClass} shrink-0 flex flex-col gap-[var(--popup-space)]`}
+        initial={{ opacity: 0 }}
+        animate={surfaceControls}
+        className={`popup-surface shrink-0 ${!revealed && !closing ? "popup-morph-pending" : ""}`}
         style={{
-          width: isEmptyCompact
-            ? `${Math.min(356, maxCardWidth)}px`
-            : wide
-            ? `${maxCardWidth}px`
-            : "max-content",
-          minWidth: "200px",
-          maxWidth: `${maxCardWidth}px`,
+          transformOrigin,
         }}
       >
-        {/* Header: 1-line clickable text preview, menu, pin & close (>=26px targets) */}
-        {!isEmptyCompact && (
-          <div className="flex items-center gap-1 min-h-[26px] w-full">
-            {hasText && !inputShown ? (
-              <button
-                type="button"
-                onClick={() => setPopup((cur) => ({ ...cur, editing: true }))}
-                title={t.common.edit}
-                aria-label={t.common.edit}
-                className={`flex-1 min-w-0 text-start text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] truncate bg-transparent border-0 px-1 py-0.5 cursor-pointer rounded ${focusRing}`}
-                dir="auto"
-              >
-                {previewLine}
-              </button>
-            ) : (
-              <div className="flex-1" />
-            )}
-            {renderHeaderControls()}
-          </div>
-        )}
-
-        {/* Empty drop hint */}
-        {isDrop && !hasText && (
-          <div className="text-[11px] text-[var(--text-secondary)] px-1">{t.common.noTextAtDrop}</div>
-        )}
-
-        {/* Input / edit field */}
-        {inputShown && (
-          <textarea
-            ref={inputRef}
-            rows={popup.editing ? 2 : 1}
-            dir="auto"
-            value={sourceText}
-            onChange={(e) => {
-              const val = e.target.value;
-              invalidateOnTextEdit();
-              sourceTextRef.current = val;
-              setSourceText(val);
-            }}
-            onFocus={() => void setRadialTyping(true)}
-            onBlur={() => void setRadialTyping(false)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && popup.asking) {
-                e.preventDefault();
-                void runAsk(sourceText, false);
-              }
-            }}
-            placeholder={popup.asking && !popup.editing ? t.common.askQuestion : t.common.inputPlaceholder}
-            aria-label={popup.asking && !popup.editing ? t.common.askQuestion : t.common.inputPlaceholder}
-            className="w-full resize-none rounded-[var(--tile-radius)] px-2.5 py-1.5 text-[12.5px] leading-snug bg-[var(--tile-bg)] border border-[var(--tile-border)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-          />
-        )}
-
-        {/* Single action row */}
-        {popup.asking ? (
-          <div className="flex items-center gap-[var(--popup-space)]">
-            {renderBackTile(stepBack)}
-            {popup.result === "none" && (
-              <button
-                type="button"
-                className={tileClass("suggested")}
-                onClick={() => void runAsk(sourceText, false)}
-              >
-                <Sparkles size={13} />
-                <span>{t.actions.ask}</span>
-              </button>
-            )}
-          </div>
-        ) : !hasText ? (
-          <div className="flex items-center gap-[var(--popup-space)]">
-            <button type="button" className={tileClass("suggested")} onClick={() => void handlePaste()}>
-              <ClipboardPaste size={13} />
-              <span>{t.common.paste}</span>
-            </button>
-            <button
-              type="button"
-              className={tileClass("normal")}
-              style={{ ["--i" as string]: 1 }}
-              onClick={() => setPopup((cur) => ({ ...cur, hasInput: true, asking: true, expanded: false }))}
-            >
-              <Sparkles size={13} />
-              <span>{t.actions.ask}</span>
-            </button>
-            {isEmptyCompact && <div className="ms-auto">{renderHeaderControls()}</div>}
-          </div>
-        ) : popup.panel === "actions" ? (
-          renderActionsRow()
-        ) : popup.panel === "languages" ? (
-          renderLanguagesRow()
-        ) : popup.panel === "tones" ? (
-          renderTonesRow()
-        ) : popup.panel === "engines" ? (
-          renderEnginesRow()
-        ) : (
-          <div className="flex items-center gap-[var(--popup-space)]">
-            {renderBackTile(() => setPopup((cur) => leavePanel(cur)))}
-            <textarea
-              ref={inputRef}
-              rows={1}
-              dir="auto"
-              value={askInput}
-              onChange={(e) => {
-                invalidateOnTextEdit();
-                setAskInput(e.target.value);
-              }}
-              onFocus={() => void setRadialTyping(true)}
-              onBlur={() => void setRadialTyping(false)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void runAsk(askInput, false);
-                }
-              }}
-              placeholder={t.common.askAboutText}
-              aria-label={t.common.askAboutText}
-              className="flex-1 resize-none rounded-[var(--tile-radius)] px-2.5 py-1.5 text-[12.5px] bg-[var(--tile-bg)] border border-[var(--tile-border)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-            />
-          </div>
-        )}
-
-        {/* Result below the row */}
-        {popup.result === "conversion" && effectiveSmartCtx && (
-          <div className="space-y-[var(--popup-space)]">
-            {renderSmartCard()}
-            <div className="flex items-center gap-[var(--popup-space)]">
-              <button type="button" className={tileClass("suggested")} onClick={() => void handleCopy()}>
-                {copyState === "ok" ? (
-                  <Check size={13} style={{ color: "var(--status-success)" }} />
-                ) : (
-                  <Copy size={13} />
-                )}
-                <span>{copyState === "ok" ? t.common.copied : copyState === "failed" ? t.ai.copyFailed : t.common.copy}</span>
-              </button>
-              <button
-                type="button"
-                className={tileClass("normal", true)}
-                aria-label={t.common.expandPanel}
-                title={t.common.expandPanel}
-                onClick={() => void handleExpand()}
-              >
-                <Maximize2 size={13} />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {popup.result === "text" && (
-          <div className="space-y-[var(--popup-space)] border-t border-[var(--surface-border)] pt-2">
-            {dictResult ? (
-              <div className="max-h-[240px] overflow-y-auto rounded-[var(--card-radius)] p-2.5 bg-[var(--surface-card)] border border-[var(--surface-border)] space-y-2 text-[12px]">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-[14px] selectable" dir="auto">{dictResult.word}</span>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--tile-bg)] text-[var(--text-secondary)]">
-                    {dictResult.sourceName}
-                  </span>
-                </div>
-                {dictResult.phonetic && (
-                  <div className="text-[11px] text-[var(--text-muted)]">{dictResult.phonetic}</div>
-                )}
-                {dictResult.summaryText && (
-                  <div dir="auto" className="leading-relaxed selectable">{dictResult.summaryText}</div>
-                )}
-                {dictResult.entries.map((entry, idx) => (
-                  <div key={idx} className="space-y-1 pt-1 border-t border-[var(--surface-border)]">
-                    {entry.partOfSpeech && (
-                      <div className="text-[10px] font-bold uppercase" style={{ color: "var(--accent-text)" }}>
-                        {entry.partOfSpeech}
-                      </div>
-                    )}
-                    {entry.definitions.map((def, di) => (
-                      <div key={di} dir="auto" className="leading-relaxed selectable">
-                        {di + 1}. {def}
-                      </div>
-                    ))}
-                    {entry.synonyms.length > 0 && (
-                      <div className="flex flex-wrap gap-1 pt-0.5">
-                        <span className="text-[10px] text-[var(--text-muted)]">{t.common.synonyms}:</span>
-                        {entry.synonyms.slice(0, 6).map((syn) => (
-                          <span key={syn} className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--tile-bg)]">
-                            {syn}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            ) : outputText ? (
-              <div
-                dir="auto"
-                className="max-h-[240px] overflow-y-auto px-1.5 py-1 text-[13.5px] leading-relaxed whitespace-pre-wrap break-words selectable"
-              >
-                {outputText}
-              </div>
-            ) : isStreaming ? (
-              <div className="flex items-center gap-2 px-1 py-1 text-[12px] text-[var(--text-secondary)]">
-                <span className="w-3.5 h-3.5 rounded-full border-2 border-[var(--accent-primary)] border-t-transparent animate-spin motion-reduce:animate-none" />
-                <span>{lastWasTranslate ? t.common.translating : t.common.processing}</span>
-              </div>
-            ) : null}
-
-            {error && (
-              <div className="max-h-[160px] overflow-y-auto">
-                <AiNotice
-                  error={error}
-                  lang={settings.uiLanguage}
-                  accent={accentGrad}
-                  onAgree={() => void agreeToFreeSource()}
-                  prepareResume={prepareResume}
-                  onWaitingChange={(waiting) => void setRadialPinned(waiting || isPinnedRef.current)}
-                  onTypingChange={(typing) => void setRadialTyping(typing)}
-                />
-              </div>
-            )}
-
-            {/* Primary result actions */}
-            <div className="flex flex-wrap items-center gap-[var(--popup-space)]">
-              {isStreaming ? (
+        {/* Inner measuring wrapper stays untouched by outer morph transforms */}
+        <div
+          ref={boxRef}
+          dir={rtl ? "rtl" : "ltr"}
+          className="flex flex-col gap-[var(--popup-space)]"
+          style={
+            {
+              width: isEmptyCompact
+                ? `${Math.min(356, maxCardWidth)}px`
+                : wide
+                ? `${maxCardWidth}px`
+                : "max-content",
+              minWidth: "200px",
+              maxWidth: `${maxCardWidth}px`,
+              ...(popupScale !== 1 ? { zoom: popupScale } : {}),
+            } as React.CSSProperties
+          }
+        >
+          {/* Header: 1-line clickable text preview, expand, pin & close (>=26px targets) */}
+          {!isEmptyCompact && (
+            <div className="flex items-center gap-1 min-h-[26px] w-full">
+              {hasText && !inputShown ? (
                 <button
                   type="button"
-                  className={tileClass("danger")}
-                  style={{ color: "var(--status-danger)" }}
-                  onClick={beginRun}
+                  onClick={() => setPopup((cur) => ({ ...cur, editing: true }))}
+                  title={t.common.edit}
+                  aria-label={t.common.edit}
+                  className={`flex-1 min-w-0 text-start text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] truncate bg-transparent border-0 px-1 py-0.5 cursor-pointer rounded ${focusRing}`}
+                  dir="auto"
                 >
-                  <Square size={11} />
-                  <span>{t.common.stop}</span>
+                  {previewLine}
                 </button>
               ) : (
-                <>
-                  {copyableText && (
-                    <button type="button" className={tileClass("suggested")} onClick={() => void handleCopy()}>
-                      {copyState === "ok" ? (
-                        <Check size={13} style={{ color: "var(--status-success)" }} />
-                      ) : (
-                        <Copy size={13} />
-                      )}
-                      <span>
-                        {copyState === "ok" ? t.common.copied : copyState === "failed" ? t.ai.copyFailed : t.common.copy}
-                      </span>
-                    </button>
-                  )}
-                  {copyableText && !lastWasTranslate && (
-                    <button type="button" className={tileClass("normal")} onClick={handleTranslateOutput}>
-                      <ExpressiveServiceIcon id="translate" size={13} />
-                      <span>{t.actions.translate}</span>
-                    </button>
-                  )}
-                  {canReplace && (
-                    <button
-                      type="button"
-                      className={tileClass("normal")}
-                      onClick={() => void replaceSelectedText(outputText).catch((err) => bindAiError(toAiError(err)))}
-                    >
-                      <Replace size={13} />
-                      <span>{t.common.replace}</span>
-                    </button>
-                  )}
-                  {copyableText && (
-                    <button
-                      type="button"
-                      className={tileClass("normal", true)}
-                      aria-label={t.common.expandPanel}
-                      title={t.common.expandPanel}
-                      onClick={() => void handleExpand()}
-                    >
-                      <Maximize2 size={13} />
-                    </button>
-                  )}
-                  {error && canRegenerate && (
-                    <button type="button" className={tileClass("normal")} onClick={() => void rerun()}>
-                      <RefreshCw size={13} />
-                      <span>{t.common.regenerate}</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={tileClass(popup.tools ? "selected" : "quiet", true)}
-                    aria-label={popup.tools ? t.actions.less : t.actions.more}
-                    aria-pressed={popup.tools}
-                    title={popup.tools ? t.actions.less : t.actions.more}
-                    onClick={() => setPopup((cur) => ({ ...cur, tools: !cur.tools }))}
-                  >
-                    <MoreHorizontal size={14} />
-                  </button>
-                </>
+                <div className="flex-1" />
               )}
+              {renderHeaderControls()}
             </div>
+          )}
 
-            {/* Extra tools behind "…" */}
-            {popup.tools && !isStreaming && (
-              <div className="space-y-[var(--popup-space)]">
-                <div className="flex flex-wrap items-center gap-[var(--popup-space)]">
-                  {lastWasTranslate && (
-                    <button
-                      type="button"
-                      className={tileClass("normal")}
-                      onClick={() => setPopup((cur) => openPanel(cur, "engines"))}
+          {/* Empty drop hint */}
+          {isDrop && !hasText && (
+            <div className="text-[11px] text-[var(--text-secondary)] px-1">{t.common.noTextAtDrop}</div>
+          )}
+
+          {/* Input / edit field */}
+          {inputShown && (
+            <textarea
+              ref={inputRef}
+              rows={popup.editing ? 2 : 1}
+              dir="auto"
+              value={sourceText}
+              onChange={(e) => {
+                const val = e.target.value;
+                invalidateOnTextEdit();
+                sourceTextRef.current = val;
+                setSourceText(val);
+              }}
+              onFocus={handleInputFocus}
+              onBlur={handleInputBlur}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && popup.asking) {
+                  e.preventDefault();
+                  void runAsk(sourceText, false);
+                }
+              }}
+              placeholder={popup.asking && !popup.editing ? t.common.askQuestion : t.common.inputPlaceholder}
+              aria-label={popup.asking && !popup.editing ? t.common.askQuestion : t.common.inputPlaceholder}
+              className="w-full resize-none rounded-[var(--tile-radius)] px-2.5 py-1.5 text-[12.5px] leading-snug bg-[var(--input-bg)] border border-[var(--control-border)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+            />
+          )}
+
+          {/* Single action row with smooth popLayout transitions */}
+          <AnimatePresence mode="popLayout" initial={false}>
+            {popup.asking ? (
+              <motion.div
+                key="asking"
+                initial={effectiveReduce ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={effectiveReduce ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                transition={morphTransition(MORPH_SNAP, effectiveReduce)}
+                className="flex items-center gap-[var(--popup-space)]"
+              >
+                {renderBackTile(stepBack)}
+                {popup.result === "none" && (
+                  <motion.button
+                    type="button"
+                    whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+                    className={tileClass("suggested")}
+                    onClick={() => void runAsk(sourceText, false)}
+                  >
+                    <Sparkles size={13} />
+                    <span>{t.actions.ask}</span>
+                  </motion.button>
+                )}
+              </motion.div>
+            ) : !hasText ? (
+              <motion.div
+                key="empty"
+                initial={effectiveReduce ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={effectiveReduce ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                transition={morphTransition(MORPH_SNAP, effectiveReduce)}
+                className="flex items-center gap-[var(--popup-space)]"
+              >
+                <motion.button
+                  type="button"
+                  whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+                  className={`${tileClass("suggested")} max-w-[220px]`}
+                  title={clipboardPreview ? `${t.common.paste}: ${clipboardPreview}` : t.common.paste}
+                  onClick={() => void handlePaste()}
+                >
+                  <ClipboardPaste size={13} className="shrink-0" />
+                  <span className="shrink-0">{t.common.paste}</span>
+                  {clipboardPreview && (
+                    <span
+                      dir="auto"
+                      className="truncate text-[11px] font-normal text-[var(--text-secondary)] max-w-[130px]"
                     >
-                      <Globe size={13} />
-                      <span>{t.engines[activeEngine ?? settings.translationEngine]}</span>
-                    </button>
+                      · {clipboardPreview}
+                    </span>
                   )}
-                  {canRegenerate && !error && (
-                    <button type="button" className={tileClass("normal")} onClick={() => void rerun()}>
-                      <RefreshCw size={13} />
-                      <span>{t.common.regenerate}</span>
-                    </button>
-                  )}
-                  {readAloudEnabled && (
-                    <button type="button" className={tileClass("normal")} onClick={() => speech.toggle(spokenText)}>
-                      <Volume2 size={13} />
-                      <span>{speech.isSpeaking ? t.common.stopSpeaking : t.common.speak}</span>
-                    </button>
-                  )}
-                  {settings.enabledBuiltInExtensions.includes("wikipedia") &&
-                    lastRunRef.current?.kind === "dictionary" && (
-                      <button type="button" className={tileClass("normal")} onClick={() => void runWikipedia()}>
-                        <Globe size={13} />
-                        <span>{t.actions.wikipedia}</span>
-                      </button>
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+                  className={tileClass("normal")}
+                  onClick={() => setPopup((cur) => ({ ...cur, hasInput: true, asking: true, expanded: false }))}
+                >
+                  <Sparkles size={13} />
+                  <span>{t.actions.ask}</span>
+                </motion.button>
+                {isEmptyCompact && <div className="ms-auto">{renderHeaderControls()}</div>}
+              </motion.div>
+            ) : (
+              <motion.div
+                key={popup.panel}
+                initial={effectiveReduce ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={effectiveReduce ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                transition={morphTransition(MORPH_SNAP, effectiveReduce)}
+              >
+                {popup.panel === "actions" ? (
+                  renderActionsRow()
+                ) : popup.panel === "languages" ? (
+                  renderLanguagesRow()
+                ) : popup.panel === "tones" ? (
+                  renderTonesRow()
+                ) : popup.panel === "engines" ? (
+                  renderEnginesRow()
+                ) : (
+                  <div className="flex items-center gap-[var(--popup-space)]">
+                    {renderBackTile(() => setPopup((cur) => leavePanel(cur)))}
+                    <textarea
+                      ref={inputRef}
+                      rows={1}
+                      dir="auto"
+                      value={askInput}
+                      onChange={(e) => {
+                        invalidateOnTextEdit();
+                        setAskInput(e.target.value);
+                      }}
+                      onFocus={handleInputFocus}
+                      onBlur={handleInputBlur}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          void runAsk(askInput, false);
+                        }
+                      }}
+                      placeholder={t.common.askAboutText}
+                      aria-label={t.common.askAboutText}
+                      className="flex-1 resize-none rounded-[var(--tile-radius)] px-2.5 py-1.5 text-[12.5px] bg-[var(--input-bg)] border border-[var(--control-border)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                    />
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Result below the row */}
+          <AnimatePresence initial={false}>
+            {popup.result === "conversion" && effectiveSmartCtx && (
+              <motion.div
+                key="result-conversion"
+                initial={effectiveReduce ? { opacity: 0 } : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={effectiveReduce ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                transition={morphTransition(MORPH_SURFACE, effectiveReduce)}
+                className="space-y-[var(--popup-space)]"
+              >
+                {renderSmartCard()}
+                <div className="flex items-center gap-[var(--popup-space)]">
+                  <motion.button
+                    type="button"
+                    whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+                    className={tileClass("suggested")}
+                    onClick={() => void handleCopy()}
+                  >
+                    <CopyIconSwap copied={copyState === "ok"} reducedMotion={effectiveReduce} size={13} />
+                    <span>
+                      {copyState === "ok"
+                        ? t.common.copied
+                        : copyState === "failed"
+                        ? t.ai.copyFailed
+                        : t.common.copy}
+                    </span>
+                  </motion.button>
+                  <motion.button
+                    type="button"
+                    whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+                    className={tileClass("normal", true)}
+                    aria-label={t.common.expandPanel}
+                    title={`${t.common.expandPanel} (Ctrl+E)`}
+                    onClick={() => void handleExpand()}
+                  >
+                    <Maximize2 size={13} />
+                  </motion.button>
+                </div>
+              </motion.div>
+            )}
+
+            {popup.result === "text" && (
+              <motion.div
+                key="result-text"
+                initial={effectiveReduce ? { opacity: 0 } : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={effectiveReduce ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                transition={morphTransition(MORPH_SURFACE, effectiveReduce)}
+                className="space-y-[var(--popup-space)] border-t border-[var(--surface-border)] pt-2"
+              >
+                {dictResult ? (
+                  <div className="max-h-[240px] overflow-y-auto rounded-[var(--card-radius)] p-2.5 bg-[var(--surface-card)] border border-[var(--surface-border)] space-y-2 text-[12px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-[14px] selectable" dir="auto">
+                        {dictResult.word}
+                      </span>
+                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--tile-bg)] text-[var(--text-secondary)]">
+                        {dictResult.sourceName}
+                      </span>
+                    </div>
+                    {dictResult.phonetic && (
+                      <div className="text-[11px] text-[var(--text-muted)]">{dictResult.phonetic}</div>
                     )}
-                  {safeExternalUrl && (
-                    <button
+                    {dictResult.summaryText && (
+                      <div dir="auto" className="leading-relaxed selectable">
+                        {dictResult.summaryText}
+                      </div>
+                    )}
+                    {dictResult.entries.map((entry, idx) => (
+                      <div key={idx} className="space-y-1 pt-1 border-t border-[var(--surface-border)]">
+                        {entry.partOfSpeech && (
+                          <div className="text-[11px] font-bold uppercase" style={{ color: "var(--accent-text)" }}>
+                            {entry.partOfSpeech}
+                          </div>
+                        )}
+                        {entry.definitions.map((def, di) => (
+                          <div key={di} dir="auto" className="leading-relaxed selectable">
+                            {di + 1}. {def}
+                          </div>
+                        ))}
+                        {entry.synonyms.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            <span className="text-[11px] text-[var(--text-muted)]">{t.common.synonyms}:</span>
+                            {entry.synonyms.slice(0, 6).map((syn) => (
+                              <span key={syn} className="text-[11px] px-1.5 py-0.5 rounded-full bg-[var(--tile-bg)]">
+                                {syn}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : outputText ? (
+                  <div
+                    dir="auto"
+                    className="max-h-[240px] overflow-y-auto px-1.5 py-1 text-[13.5px] leading-relaxed whitespace-pre-wrap break-words selectable"
+                  >
+                    {outputText}
+                  </div>
+                ) : isStreaming ? (
+                  <div className="flex items-center gap-2 px-1 py-1 text-[12px] text-[var(--text-secondary)]">
+                    <span className="w-3.5 h-3.5 rounded-full border-2 border-[var(--accent-primary)] border-t-transparent animate-spin motion-reduce:animate-none" />
+                    <span>{lastWasTranslate ? t.common.translating : t.common.processing}</span>
+                  </div>
+                ) : null}
+
+                {error && (
+                  <div className="max-h-[160px] overflow-y-auto">
+                    <AiNotice
+                      error={error}
+                      lang={settings.uiLanguage}
+                      accent={accentGrad}
+                      onAgree={() => void agreeToFreeSource()}
+                      prepareResume={prepareResume}
+                      onWaitingChange={(waiting) => void setRadialPinned(waiting || isPinnedRef.current)}
+                      onTypingChange={(typing) => {
+                        if (typing) hadTypedRef.current = true;
+                        void setRadialTyping(typing);
+                      }}
+                    />
+                  </div>
+                )}
+
+                {/* Primary result actions + 1-tap active engine pill */}
+                <div className="flex flex-wrap items-center gap-[var(--popup-space)]">
+                  {isStreaming ? (
+                    <motion.button
                       type="button"
-                      className={tileClass("normal")}
-                      onClick={() => void openExternalUrl(safeExternalUrl)}
+                      whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+                      className={tileClass("danger")}
+                      style={{ color: "var(--status-danger)" }}
+                      onClick={beginRun}
                     >
-                      <ExternalLink size={13} />
-                      <span>{t.common.openInBrowser}</span>
-                    </button>
+                      <Square size={11} />
+                      <span>{t.common.stop}</span>
+                    </motion.button>
+                  ) : (
+                    <>
+                      {copyableText && (
+                        <motion.button
+                          type="button"
+                          whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+                          className={tileClass("suggested")}
+                          title={`${t.common.copy} (Ctrl+C)`}
+                          onClick={() => void handleCopy()}
+                        >
+                          <CopyIconSwap copied={copyState === "ok"} reducedMotion={effectiveReduce} size={13} />
+                          <span>
+                            {copyState === "ok"
+                              ? t.common.copied
+                              : copyState === "failed"
+                              ? t.ai.copyFailed
+                              : t.common.copy}
+                          </span>
+                        </motion.button>
+                      )}
+                      {copyableText && !lastWasTranslate && (
+                        <motion.button
+                          type="button"
+                          whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+                          className={tileClass("normal")}
+                          onClick={handleTranslateOutput}
+                        >
+                          <ExpressiveServiceIcon id="translate" size={13} />
+                          <span>{t.actions.translate}</span>
+                        </motion.button>
+                      )}
+                      {canReplace && (
+                        <motion.button
+                          type="button"
+                          whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+                          className={tileClass("normal")}
+                          title={`${t.common.replace} (Ctrl+Enter)`}
+                          onClick={() => void handleReplace()}
+                        >
+                          <Replace size={13} />
+                          <span>{t.common.replace}</span>
+                        </motion.button>
+                      )}
+                      {lastWasTranslate && (
+                        <motion.button
+                          type="button"
+                          whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+                          className={tileClass("normal")}
+                          aria-label={`${t.common.engineLabel}: ${t.engines[activeEngine ?? settings.translationEngine]}`}
+                          title={t.common.engineLabel}
+                          onClick={() => setPopup((cur) => openPanel(cur, "engines"))}
+                        >
+                          <TranslationEngineIcon engine={activeEngine ?? settings.translationEngine} size={13} />
+                          <span>{t.engines[activeEngine ?? settings.translationEngine]}</span>
+                        </motion.button>
+                      )}
+                      {copyableText && (
+                        <motion.button
+                          type="button"
+                          whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+                          className={tileClass("normal", true)}
+                          aria-label={t.common.expandPanel}
+                          title={`${t.common.expandPanel} (Ctrl+E)`}
+                          onClick={() => void handleExpand()}
+                        >
+                          <Maximize2 size={13} />
+                        </motion.button>
+                      )}
+                      {error && canRegenerate && (
+                        <motion.button
+                          type="button"
+                          whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+                          className={tileClass("normal")}
+                          onClick={() => void rerun()}
+                        >
+                          <RefreshCw size={13} />
+                          <span>{t.common.regenerate}</span>
+                        </motion.button>
+                      )}
+                      {hasExtraResultTools && (
+                        <motion.button
+                          type="button"
+                          whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+                          className={tileClass(popup.tools ? "selected" : "quiet", true)}
+                          aria-label={popup.tools ? t.actions.less : t.actions.more}
+                          aria-pressed={popup.tools}
+                          title={popup.tools ? t.actions.less : t.actions.more}
+                          onClick={() => setPopup((cur) => ({ ...cur, tools: !cur.tools }))}
+                        >
+                          {popup.tools && (
+                            <motion.span
+                              layoutId="popup-tools-pill"
+                              transition={morphTransition(MORPH_SNAP, effectiveReduce)}
+                              className="pointer-events-none absolute inset-0 rounded-[inherit] bg-[var(--control-bg-active)] border border-[var(--control-border-active)]"
+                            />
+                          )}
+                          <span className="relative z-10 inline-flex items-center justify-center">
+                            <MoreHorizontal size={14} />
+                          </span>
+                        </motion.button>
+                      )}
+                    </>
                   )}
                 </div>
-                {!dictResult && outputText && (
-                  <textarea
-                    rows={1}
-                    dir="auto"
-                    value={followUpInput}
-                    onChange={(e) => {
-                      invalidateOnTextEdit();
-                      setFollowUpInput(e.target.value);
-                    }}
-                    onFocus={() => void setRadialTyping(true)}
-                    onBlur={() => void setRadialTyping(false)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey) {
-                        e.preventDefault();
-                        void runAsk(followUpInput, true);
-                      }
-                    }}
-                    placeholder={t.common.followUpPlaceholder}
-                    aria-label={t.common.followUpPlaceholder}
-                    className="w-full resize-none rounded-[var(--tile-radius)] px-2.5 py-1.5 text-[12px] bg-[var(--tile-bg)] border border-[var(--tile-border)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-                  />
-                )}
-              </div>
+
+                {/* Extra tools behind "…" */}
+                <AnimatePresence initial={false}>
+                  {popup.tools && !isStreaming && hasExtraResultTools && (
+                    <motion.div
+                      key="extra-tools"
+                      initial={effectiveReduce ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={effectiveReduce ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                      transition={morphTransition(MORPH_SNAP, effectiveReduce)}
+                      className="space-y-[var(--popup-space)]"
+                    >
+                      <div className="flex flex-wrap items-center gap-[var(--popup-space)]">
+                        {canRegenerate && !error && (
+                          <motion.button
+                            type="button"
+                            whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+                            className={tileClass("normal")}
+                            onClick={() => void rerun()}
+                          >
+                            <RefreshCw size={13} />
+                            <span>{t.common.regenerate}</span>
+                          </motion.button>
+                        )}
+                        {readAloudEnabled && (
+                          <motion.button
+                            type="button"
+                            whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+                            className={tileClass("normal")}
+                            onClick={() => speech.toggle(spokenText)}
+                          >
+                            <Volume2 size={13} />
+                            <span>{speech.isSpeaking ? t.common.stopSpeaking : t.common.speak}</span>
+                          </motion.button>
+                        )}
+                        {settings.enabledBuiltInExtensions.includes("wikipedia") &&
+                          lastRunRef.current?.kind === "dictionary" && (
+                            <motion.button
+                              type="button"
+                              whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+                              className={tileClass("normal")}
+                              onClick={() => void runWikipedia()}
+                            >
+                              <Globe size={13} />
+                              <span>{t.actions.wikipedia}</span>
+                            </motion.button>
+                          )}
+                        {safeExternalUrl && (
+                          <motion.button
+                            type="button"
+                            whileTap={effectiveReduce ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
+                            className={tileClass("normal")}
+                            onClick={() => void openExternalUrl(safeExternalUrl)}
+                          >
+                            <ExternalLink size={13} />
+                            <span>{t.common.openInBrowser}</span>
+                          </motion.button>
+                        )}
+                      </div>
+                      {!dictResult && outputText && (
+                        <textarea
+                          rows={1}
+                          dir="auto"
+                          value={followUpInput}
+                          onChange={(e) => {
+                            invalidateOnTextEdit();
+                            setFollowUpInput(e.target.value);
+                          }}
+                          onFocus={handleInputFocus}
+                          onBlur={handleInputBlur}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              void runAsk(followUpInput, true);
+                            }
+                          }}
+                          placeholder={t.common.followUpPlaceholder}
+                          aria-label={t.common.followUpPlaceholder}
+                          className="w-full resize-none rounded-[var(--tile-radius)] px-2.5 py-1.5 text-[12px] bg-[var(--input-bg)] border border-[var(--control-border)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                        />
+                      )}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </motion.div>
             )}
-          </div>
-        )}
-      </div>
+          </AnimatePresence>
+        </div>
+      </motion.div>
     </div>
   );
 };

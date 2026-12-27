@@ -1,5 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import { MotionConfig } from "framer-motion";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import "./index.css";
 import { FloatingBubbleWindow } from "./windows/FloatingBubbleWindow";
@@ -41,7 +42,9 @@ function renderRoot() {
   }
 
   ReactDOM.createRoot(document.getElementById("root")!).render(
-    <React.StrictMode>{element}</React.StrictMode>
+    <React.StrictMode>
+      <MotionConfig reducedMotion="user">{element}</MotionConfig>
+    </React.StrictMode>
   );
 }
 

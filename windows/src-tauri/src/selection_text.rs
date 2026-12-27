@@ -22,9 +22,19 @@ pub fn is_meaningful_selection(raw: &str) -> bool {
         >= MIN_LETTERS
 }
 
+/// Decides whether auto-popup should open for a selection.
+/// Meaningful words/sentences always qualify; Smart Converter payloads (currency, hex colors,
+/// units, temperatures, arithmetic, JSON) also qualify when `smart_converter_enabled` is true.
+pub fn should_trigger_auto_popup(raw: &str, smart_converter_enabled: bool) -> bool {
+    if is_meaningful_selection(raw) {
+        return true;
+    }
+    smart_converter_enabled && crate::extensions::detect_smart_context(raw, "en").is_some()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_meaningful_selection;
+    use super::{is_meaningful_selection, should_trigger_auto_popup};
 
     #[test]
     fn accepts_words_and_sentences() {
@@ -56,5 +66,20 @@ mod tests {
     fn enforces_length_bounds() {
         assert!(is_meaningful_selection(&"a".repeat(4000)));
         assert!(!is_meaningful_selection(&"a".repeat(4001)));
+    }
+
+    #[test]
+    fn smart_converter_gates_non_word_selections() {
+        for smart in ["$100", "#123456", "100F", "(12 + 8) * 3", "37C"] {
+            assert!(should_trigger_auto_popup(smart, true), "expected trigger when enabled: {smart:?}");
+            assert!(!should_trigger_auto_popup(smart, false), "expected skip when disabled: {smart:?}");
+        }
+        for rejected in ["", "a", "42", "2026-12-26", "-42", "24/7", "010-1234-5678"] {
+            assert!(!should_trigger_auto_popup(rejected, true), "expected reject: {rejected:?}");
+        }
+        for always_meaningful in ["hello", "#22D3EE", "10km", r#"{"ok":true}"#] {
+            assert!(should_trigger_auto_popup(always_meaningful, false));
+            assert!(should_trigger_auto_popup(always_meaningful, true));
+        }
     }
 }

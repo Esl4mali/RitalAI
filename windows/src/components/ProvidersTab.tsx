@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   BookmarkCheck,
   Check,
@@ -13,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { useStrings } from "../lib/i18n";
+import { MORPH_EXIT, MORPH_SNAP, MORPH_SURFACE, morphTransition } from "../lib/motion";
 import { getProviderMeta, providerName, PROVIDERS } from "../lib/providers";
 import {
   cancelConnectionTest,
@@ -58,6 +60,7 @@ interface ProvidersTabProps {
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   catalog: Catalog;
   accent: string;
+  reducedMotion?: boolean;
 }
 
 export const ProvidersTab: React.FC<ProvidersTabProps> = ({
@@ -66,7 +69,10 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
   updateSettings,
   catalog,
   accent,
+  reducedMotion,
 }) => {
+  const prefersReduced = useReducedMotion();
+  const reduced = Boolean(reducedMotion ?? prefersReduced);
   const lang = settings.uiLanguage;
   const ar = lang === "ar";
   const t = useStrings(lang);
@@ -399,10 +405,10 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
   };
 
   const focusRing = "outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
-  const primary = `px-3 py-1.5 rounded-lg text-xs font-semibold border-0 cursor-pointer disabled:opacity-60 ${focusRing}`;
-  const secondary = `obsidian-card px-3 py-1.5 rounded-lg text-xs cursor-pointer ${focusRing}`;
+  const primary = `px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--control-border)] cursor-pointer disabled:opacity-60 transition-transform duration-150 enabled:active:scale-[0.96] motion-reduce:transition-none ${focusRing}`;
+  const secondary = `obsidian-card px-3 py-1.5 rounded-lg text-xs cursor-pointer transition-colors duration-150 ${focusRing}`;
   const link = `text-[11px] bg-transparent border-0 cursor-pointer hover:underline text-[var(--text-secondary)] rounded ${focusRing}`;
-  const iconButton = `w-7 h-7 rounded-lg obsidian-card flex items-center justify-center cursor-pointer ${focusRing}`;
+  const iconButton = `w-7 h-7 rounded-lg obsidian-card flex items-center justify-center cursor-pointer transition-colors duration-150 ${focusRing}`;
 
   const activeBadge = (
     <span
@@ -650,7 +656,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
       {actionError && <AiErrorText error={actionError} lang={lang} />}
 
       {/* 4. Advanced */}
-      <div className="obsidian-card p-4 rounded-2xl space-y-4">
+      <div className="obsidian-card p-4 rounded-2xl">
         <button
           type="button"
           aria-expanded={showAdvanced}
@@ -658,34 +664,58 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
           className={`w-full flex items-center justify-between text-xs font-semibold bg-transparent border-0 cursor-pointer text-[var(--text-primary)] rounded ${focusRing}`}
         >
           <span>{t.ai.advanced}</span>
-          <ChevronDown size={14} className={showAdvanced ? "rotate-180 transition-transform" : "transition-transform"} />
+          <ChevronDown
+            size={14}
+            className={`transition-transform duration-200 motion-reduce:transition-none ${showAdvanced ? "rotate-180" : ""}`}
+          />
         </button>
 
-        {showAdvanced && (
-          <>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {PROVIDERS.map((p) => {
-                const activeTile = isActive(p.id);
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    aria-pressed={activeTile}
-                    onClick={() => void chooseProvider(p.id)}
-                    className={`px-3 py-2.5 rounded-xl flex items-center gap-2 text-xs font-medium cursor-pointer border transition ${focusRing} ${
-                      activeTile
-                        ? "bg-white/10 border-[var(--accent-primary)] shadow-md"
-                        : selected === p.id
-                        ? "bg-white/6 border-[var(--surface-border)]"
-                        : "bg-white/3 border-[var(--surface-border)] hover:bg-white/7"
-                    }`}
-                  >
-                    <ProviderBrandIcon provider={p.id} size={18} />
-                    <span className="truncate">{providerName(p.id, ar)}</span>
-                  </button>
-                );
-              })}
-            </div>
+        <AnimatePresence initial={false}>
+          {showAdvanced && (
+            <motion.div
+              key="providers-advanced"
+              initial={reduced ? { opacity: 0 } : { opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={
+                reduced
+                  ? { opacity: 0, transition: morphTransition(MORPH_EXIT, true) }
+                  : { opacity: 0, y: -6, transition: morphTransition(MORPH_EXIT, false) }
+              }
+              transition={morphTransition(MORPH_SURFACE, reduced)}
+              className="space-y-4 pt-4"
+            >
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {PROVIDERS.map((p) => {
+                  const activeTile = isActive(p.id);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      aria-pressed={activeTile}
+                      onClick={() => void chooseProvider(p.id)}
+                      className={`relative px-3 py-2.5 rounded-xl flex items-center gap-2 text-xs font-medium cursor-pointer border transition-colors duration-150 ${focusRing} ${
+                        activeTile
+                          ? "bg-[var(--control-bg-active)] border-transparent shadow-sm text-[var(--text-primary)]"
+                          : selected === p.id
+                          ? "bg-[var(--control-bg-hover)] border-[var(--control-border-active)] text-[var(--text-primary)]"
+                          : "bg-[var(--control-bg)] border-[var(--control-border)] hover:bg-[var(--control-bg-hover)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {activeTile && (
+                        <motion.span
+                          layoutId="provider-active-ring"
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -inset-[1px] rounded-xl border-2"
+                          style={{ borderColor: "var(--accent-text)" }}
+                          transition={morphTransition(MORPH_SNAP, reduced)}
+                        />
+                      )}
+                      <ProviderBrandIcon provider={p.id} size={18} />
+                      <span className="truncate relative z-10">{providerName(p.id, ar)}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
             {(meta.apiKeyUrl || (hasKey && selected !== "openrouter")) && (
               <div className="flex items-center gap-4">
@@ -862,55 +892,69 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                     <RefreshCw size={14} className={refreshing ? "animate-spin motion-reduce:animate-none" : ""} />
                   </button>
 
-                  {showDropdown && (
-                    <div
-                      id={listboxId}
-                      role="listbox"
-                      aria-label={t.ai.model}
-                      className="obsidian-surface absolute top-11 start-0 end-11 max-h-56 overflow-y-auto rounded-xl p-1.5 z-30 shadow-2xl space-y-0.5"
-                    >
-                      {comboboxOptions.map((m, idx) => {
-                        const isHighlighted = idx === highlightedIndex;
-                        const isSelected = (settings.modelByProvider[selected] ?? "") === m.id;
-                        return (
-                          <button
-                            key={m.id || "default"}
-                            id={`${listboxId}-opt-${idx}`}
-                            role="option"
-                            aria-selected={isSelected}
-                            type="button"
-                            onMouseEnter={() => setHighlightedIndex(idx)}
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              selectComboboxOption(m);
-                            }}
-                            className={`w-full px-2.5 py-1.5 rounded-lg text-start text-xs flex items-center justify-between gap-2 cursor-pointer border-0 bg-transparent text-[var(--text-primary)] ${
-                              isHighlighted ? "bg-white/12" : "hover:bg-white/8"
-                            }`}
-                          >
-                            {m.id ? (
-                              <span className="truncate font-mono text-[11px]" dir="ltr">
-                                {m.id}
-                              </span>
-                            ) : (
-                              <span>
-                                {t.ai.defaultModel}:{" "}
-                                <span dir={entry ? "ltr" : undefined}>{entry?.default || t.ai.firstListed}</span>
-                              </span>
-                            )}
-                            {m.isFree && (
-                              <span
-                                className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 font-semibold"
-                                style={{ color: "var(--status-success)" }}
-                              >
-                                FREE
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <AnimatePresence>
+                    {showDropdown && (
+                      <motion.div
+                        key="provider-model-listbox"
+                        id={listboxId}
+                        role="listbox"
+                        aria-label={t.ai.model}
+                        initial={reduced ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.97 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={
+                          reduced
+                            ? { opacity: 0, transition: morphTransition(MORPH_EXIT, true) }
+                            : { opacity: 0, y: -6, scale: 0.98, transition: morphTransition(MORPH_EXIT, false) }
+                        }
+                        transition={morphTransition(MORPH_SNAP, reduced)}
+                        style={{ transformOrigin: "top center" }}
+                        className="obsidian-surface absolute top-11 start-0 end-11 max-h-56 overflow-y-auto rounded-xl p-1.5 z-30 shadow-2xl space-y-0.5"
+                      >
+                        {comboboxOptions.map((m, idx) => {
+                          const isHighlighted = idx === highlightedIndex;
+                          const isSelected = (settings.modelByProvider[selected] ?? "") === m.id;
+                          return (
+                            <button
+                              key={m.id || "default"}
+                              id={`${listboxId}-opt-${idx}`}
+                              role="option"
+                              aria-selected={isSelected}
+                              type="button"
+                              onMouseEnter={() => setHighlightedIndex(idx)}
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                selectComboboxOption(m);
+                              }}
+                              className={`w-full px-2.5 py-1.5 rounded-lg text-start text-xs flex items-center justify-between gap-2 cursor-pointer border-0 transition-colors duration-150 text-[var(--text-primary)] ${
+                                isHighlighted
+                                  ? "bg-[var(--control-bg-active)]"
+                                  : "bg-transparent hover:bg-[var(--control-bg-hover)]"
+                              }`}
+                            >
+                              {m.id ? (
+                                <span className="truncate font-mono text-[11px]" dir="ltr">
+                                  {m.id}
+                                </span>
+                              ) : (
+                                <span>
+                                  {t.ai.defaultModel}:{" "}
+                                  <span dir={entry ? "ltr" : undefined}>{entry?.default || t.ai.firstListed}</span>
+                                </span>
+                              )}
+                              {m.isFree && (
+                                <span
+                                  className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-500/20 font-semibold"
+                                  style={{ color: "var(--status-success)" }}
+                                >
+                                  FREE
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -1032,8 +1076,9 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                 );
               })}
             </div>
-          </>
-        )}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

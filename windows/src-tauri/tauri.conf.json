@@ -14,15 +14,15 @@
       {
         "label": "bubble",
         "title": "RitalAI Bubble",
-        "width": 96,
-        "height": 96,
+        "width": 56,
+        "height": 56,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "resizable": false,
         "shadow": false,
-        "visible": true
+        "visible": false
       },
       {
         "label": "radial",

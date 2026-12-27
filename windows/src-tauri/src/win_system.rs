@@ -56,6 +56,7 @@ pub fn is_creative_app_exe(exe_name: &str) -> bool {
         "nukex",
         "nukestudio",
         "topaz video",
+        "affinity",
     ];
     const EXACT: &[&str] = &[
         "afterfx.exe",
@@ -74,6 +75,17 @@ pub fn is_creative_app_exe(exe_name: &str) -> bool {
         "obs32.exe",
         "unity.exe",
         "c4d.exe",
+        "figma.exe",
+        "windowsterminal.exe",
+        "wt.exe",
+        "cmd.exe",
+        "powershell.exe",
+        "pwsh.exe",
+        "wezterm-gui.exe",
+        "alacritty.exe",
+        "acad.exe",
+        "solidworks.exe",
+        "sldworks.exe",
     ];
     PREFIXES.iter().any(|prefix| exe.starts_with(prefix)) || EXACT.contains(&exe)
 }
@@ -83,13 +95,13 @@ mod platform {
     use super::*;
     use crate::clipboard_watch::{judge, Observation, Verdict};
     use std::sync::atomic::{AtomicI32, Ordering};
-    use std::sync::{mpsc, Mutex, MutexGuard, OnceLock};
+    use std::sync::{mpsc, Condvar, Mutex, MutexGuard, OnceLock};
     use std::thread;
     use std::time::Duration;
     use tauri::Emitter;
     use windows::core::{w, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{
-        CloseHandle, GlobalFree, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HANDLE, HGLOBAL, HWND,
+        CloseHandle, GlobalFree, BOOL, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HANDLE, HGLOBAL, HWND,
         LPARAM, LRESULT, POINT, RECT, WPARAM,
     };
     use windows::Win32::Graphics::Gdi::{
@@ -125,24 +137,145 @@ mod platform {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
         KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VIRTUAL_KEY, VK_C,
-        VK_CONTROL, VK_ESCAPE, VK_INSERT, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
-        VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_V, VK_X,
+        VK_CONTROL, VK_DOWN, VK_E, VK_END, VK_ESCAPE, VK_HOME, VK_INSERT, VK_LBUTTON, VK_LCONTROL,
+        VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU,
+        VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP, VK_V, VK_X,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, GetAncestor, GetCursorPos, GetForegroundWindow,
-        GetMessageW, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, SetCursorPos,
-        SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, TranslateMessage,
-        UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, HWND_TOPMOST, KBDLLHOOKSTRUCT,
-        LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN,
-        WM_LBUTTONUP, WM_RBUTTONDOWN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        GetMessageW, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
+        SetCursorPos, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW,
+        SystemParametersInfoW, TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, GA_ROOT,
+        GWL_EXSTYLE, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG,
+        MSLLHOOKSTRUCT, SPI_GETCLIENTAREAANIMATION, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST,
     };
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: *mut core::ffi::c_void,
+            dwattribute: u32,
+            pvattribute: *const core::ffi::c_void,
+            cbattribute: u32,
+        ) -> i32;
+    }
+
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+    const DWMWCP_ROUND: i32 = 2;
+    const DWMSBT_NONE: i32 = 1;
+    const DWMSBT_MAINWINDOW: i32 = 2;
+    const DWMSBT_TRANSIENTWINDOW: i32 = 3;
+
+    const PERSONALIZE_SUBKEY: PCWSTR =
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    const APPS_USE_LIGHT_THEME: PCWSTR = w!("AppsUseLightTheme");
 
     const CF_UNICODETEXT: u32 = 13;
     /// Larger clipboards are left alone instead of being copied around.
     const MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
     const RUN_SUBKEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
     const RUN_VALUE: PCWSTR = w!("RitalAI");
+
+    fn system_prefers_dark_mode() -> bool {
+        unsafe {
+            let mut hkey = HKEY::default();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, PERSONALIZE_SUBKEY, 0, KEY_READ, &mut hkey)
+                != ERROR_SUCCESS
+            {
+                return true;
+            }
+            let _guard = RegKeyGuard(hkey);
+            let mut light_val: u32 = 0;
+            let mut size = std::mem::size_of::<u32>() as u32;
+            if RegQueryValueExW(
+                hkey,
+                APPS_USE_LIGHT_THEME,
+                None,
+                None,
+                Some((&mut light_val as *mut u32).cast()),
+                Some(&mut size),
+            ) == ERROR_SUCCESS
+            {
+                light_val == 0
+            } else {
+                true
+            }
+        }
+    }
+
+    pub fn apply_window_backdrop(
+        hwnd_raw: isize,
+        window_label: &str,
+        appearance_mode: &str,
+        glass_style: &str,
+    ) {
+        if hwnd_raw == 0 || window_label == "bubble" {
+            return;
+        }
+        let is_dark = if appearance_mode.eq_ignore_ascii_case("light") {
+            false
+        } else if appearance_mode.eq_ignore_ascii_case("system") {
+            system_prefers_dark_mode()
+        } else {
+            true
+        };
+        let dark_attr: i32 = if is_dark { 1 } else { 0 };
+        let corner_attr: i32 = DWMWCP_ROUND;
+        let backdrop_attr: i32 = if glass_style.eq_ignore_ascii_case("solid") {
+            DWMSBT_NONE
+        } else if window_label == "settings" {
+            DWMSBT_MAINWINDOW
+        } else {
+            DWMSBT_TRANSIENTWINDOW
+        };
+        unsafe {
+            let hwnd = hwnd_raw as *mut core::ffi::c_void;
+            // Ignore unsupported HRESULTs gracefully on Windows 10.
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                (&dark_attr as *const i32).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+            if matches!(window_label, "radial" | "quick" | "settings") {
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_WINDOW_CORNER_PREFERENCE,
+                    (&corner_attr as *const i32).cast(),
+                    std::mem::size_of::<i32>() as u32,
+                );
+            }
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                (&backdrop_attr as *const i32).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+
+    pub fn get_system_reduce_motion() -> bool {
+        unsafe {
+            let mut animations_enabled = BOOL(1);
+            let ok = SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                Some((&mut animations_enabled as *mut BOOL).cast()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+            .is_ok();
+            if ok {
+                !animations_enabled.as_bool()
+            } else {
+                false
+            }
+        }
+    }
 
     pub fn apply_overlay_styles(hwnd_raw: isize) {
         unsafe {
@@ -686,9 +819,24 @@ mod platform {
         Some(text.trim().to_string()).filter(|t| !t.is_empty())
     }
 
-    pub fn paste_text_preserving_clipboard(text: &str, focus_target: impl FnOnce()) -> Result<(), String> {
+    fn clipboard_has_formats() -> bool {
+        let Some(_open) = ClipboardGuard::open() else {
+            // Clipboard is busy; treat as non-empty so callers do not overwrite unknown contents.
+            return true;
+        };
+        unsafe { EnumClipboardFormats(0) != 0 }
+    }
+
+    pub fn paste_text_preserving_clipboard(
+        text: &str,
+        prev_hwnd: isize,
+        focus_target: impl FnOnce(),
+    ) -> Result<(), String> {
         let _op = begin_clipboard_op();
         let before = snapshot_clipboard();
+        if before.is_none() && clipboard_has_formats() {
+            return Err("Cannot safely preserve current clipboard contents.".into());
+        }
         let bytes: Vec<u8> = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
         if !write_clipboard(&[(CF_UNICODETEXT, bytes)], None) {
             return Err("The clipboard is in use by another program.".into());
@@ -696,7 +844,9 @@ mod platform {
         let ours = clipboard_sequence();
         focus_target();
         thread::sleep(Duration::from_millis(95));
-        if foreground_is_creative_app() {
+        let fg_now = unsafe { GetForegroundWindow() }.0 as isize;
+        let same_target = prev_hwnd != 0 && fg_now == prev_hwnd;
+        if !same_target || foreground_is_creative_app() || !focused_element_is_text_control() {
             if let Some(before) = before {
                 write_clipboard(&before.0, Some(ours));
             }
@@ -740,6 +890,17 @@ mod platform {
         }
     }
 
+    fn get_visible_window_rect(hwnd_raw: isize) -> Option<(i32, i32, i32, i32)> {
+        if hwnd_raw == 0 {
+            return None;
+        }
+        let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+        if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            return None;
+        }
+        get_window_rect(hwnd_raw)
+    }
+
     fn key_input(vk: VIRTUAL_KEY, key_up: bool) -> INPUT {
         INPUT {
             r#type: INPUT_KEYBOARD,
@@ -761,7 +922,7 @@ mod platform {
 
     pub fn send_ctrl_combo(vk: VIRTUAL_KEY) {
         let mut inputs = Vec::with_capacity(12);
-        unsafe {
+        let ctrl_was_down = unsafe {
             for mod_vk in [
                 VK_SHIFT, VK_LSHIFT, VK_RSHIFT, VK_MENU, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN,
             ] {
@@ -769,11 +930,18 @@ mod platform {
                     inputs.push(key_input(mod_vk, true));
                 }
             }
+            GetAsyncKeyState(VK_CONTROL.0 as i32) < 0
+                || GetAsyncKeyState(VK_LCONTROL.0 as i32) < 0
+                || GetAsyncKeyState(VK_RCONTROL.0 as i32) < 0
+        };
+        if !ctrl_was_down {
+            inputs.push(key_input(VK_CONTROL, false));
         }
-        inputs.push(key_input(VK_CONTROL, false));
         inputs.push(key_input(vk, false));
         inputs.push(key_input(vk, true));
-        inputs.push(key_input(VK_CONTROL, true));
+        if !ctrl_was_down {
+            inputs.push(key_input(VK_CONTROL, true));
+        }
         unsafe {
             let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
         }
@@ -984,70 +1152,124 @@ mod platform {
         }
     }
 
-    pub fn capture_paragraph_at_point(x: i32, y: i32) -> Option<String> {
-        unsafe {
-            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let _com = ComGuard(hr.is_ok());
-            let automation: IUIAutomation =
-                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
-            let elem = automation.ElementFromPoint(POINT { x, y }).ok()?;
-            if is_password_element(&elem) {
-                return None;
-            }
+    unsafe fn capture_paragraph_with_automation(
+        automation: &IUIAutomation,
+        x: i32,
+        y: i32,
+    ) -> Option<String> {
+        let elem = automation.ElementFromPoint(POINT { x, y }).ok()?;
+        if is_password_element(&elem) {
+            return None;
+        }
 
-            if let Ok(pattern) =
-                elem.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
-            {
-                if let Ok(range) = pattern.RangeFromPoint(POINT { x, y }) {
-                    let _ = range.ExpandToEnclosingUnit(TextUnit_Paragraph);
-                    if let Ok(bstr) = range.GetText(2500) {
-                        let txt = bstr.to_string().trim().to_string();
-                        if txt.chars().count() >= 2 {
-                            return Some(txt);
-                        }
-                    }
-                }
-                if let Ok(range) = pattern.DocumentRange() {
-                    if let Ok(bstr) = range.GetText(1200) {
-                        let txt = bstr.to_string().trim().to_string();
-                        if txt.chars().count() >= 2 && txt.chars().count() <= 1150 {
-                            return Some(txt);
-                        }
-                    }
-                }
-            }
-
-            if let Ok(val_pattern) =
-                elem.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
-            {
-                if let Ok(bstr) = val_pattern.CurrentValue() {
+        if let Ok(pattern) =
+            elem.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+        {
+            if let Ok(range) = pattern.RangeFromPoint(POINT { x, y }) {
+                let _ = range.ExpandToEnclosingUnit(TextUnit_Paragraph);
+                if let Ok(bstr) = range.GetText(2500) {
                     let txt = bstr.to_string().trim().to_string();
                     if txt.chars().count() >= 2 {
                         return Some(txt);
                     }
                 }
             }
+            if let Ok(range) = pattern.DocumentRange() {
+                if let Ok(bstr) = range.GetText(1200) {
+                    let txt = bstr.to_string().trim().to_string();
+                    if txt.chars().count() >= 2 && txt.chars().count() <= 1150 {
+                        return Some(txt);
+                    }
+                }
+            }
+        }
 
-            if let Ok(bstr) = elem.CurrentName() {
+        if let Ok(val_pattern) =
+            elem.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+        {
+            if let Ok(bstr) = val_pattern.CurrentValue() {
                 let txt = bstr.to_string().trim().to_string();
-                if txt.chars().count() >= 3 {
+                if txt.chars().count() >= 2 {
                     return Some(txt);
                 }
             }
-            None
+        }
+
+        if let Ok(bstr) = elem.CurrentName() {
+            let txt = bstr.to_string().trim().to_string();
+            if txt.chars().count() >= 3 {
+                return Some(txt);
+            }
+        }
+        None
+    }
+
+    pub fn capture_paragraph_at_point(x: i32, y: i32) -> Option<String> {
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let _com = ComGuard(hr.is_ok());
+            let automation: IUIAutomation =
+                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+            capture_paragraph_with_automation(&automation, x, y)
         }
     }
 
-    pub fn probe_hover_target_at_point(x: i32, y: i32) -> Option<String> {
-        if is_point_password_field(x, y) {
-            return None;
-        }
-        let txt = capture_paragraph_at_point(x, y)?;
-        let clean = txt.replace('\n', " ").trim().to_string();
-        if clean.chars().count() < 2 {
-            return None;
-        }
-        Some(clean.chars().take(48).collect())
+    type HoverProbeJob = (i32, i32, Box<dyn FnOnce(Option<String>) + Send>);
+
+    struct HoverProbeWorker {
+        slot: Arc<(Mutex<Option<HoverProbeJob>>, Condvar)>,
+    }
+
+    fn hover_probe_worker() -> &'static HoverProbeWorker {
+        static WORKER: OnceLock<HoverProbeWorker> = OnceLock::new();
+        WORKER.get_or_init(|| {
+            let slot: Arc<(Mutex<Option<HoverProbeJob>>, Condvar)> =
+                Arc::new((Mutex::new(None), Condvar::new()));
+            let thread_slot = slot.clone();
+            thread::spawn(move || unsafe {
+                let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                let _com = ComGuard(hr.is_ok());
+                let mut automation: Option<IUIAutomation> =
+                    CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok();
+                loop {
+                    let job = {
+                        let (lock, cvar) = &*thread_slot;
+                        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        while guard.is_none() {
+                            guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+                        }
+                        guard.take()
+                    };
+                    let Some((x, y, on_result)) = job else {
+                        continue;
+                    };
+                    if automation.is_none() {
+                        automation =
+                            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok();
+                    }
+                    let preview = automation.as_ref().and_then(|auto| {
+                        let txt = capture_paragraph_with_automation(auto, x, y)?;
+                        let clean = txt.replace('\n', " ").trim().to_string();
+                        if clean.chars().count() < 2 {
+                            None
+                        } else {
+                            Some(clean.chars().take(48).collect())
+                        }
+                    });
+                    on_result(preview);
+                }
+            });
+            HoverProbeWorker { slot }
+        })
+    }
+
+    /// Submits a hover UIA probe to the dedicated persistent STA worker thread.
+    /// Newer requests coalesce (replace) any un-started pending probe.
+    pub fn request_hover_probe(x: i32, y: i32, on_result: impl FnOnce(Option<String>) + Send + 'static) {
+        let (lock, cvar) = &*hover_probe_worker().slot;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some((x, y, Box::new(on_result)));
+        cvar.notify_one();
     }
 
     enum HookEvent {
@@ -1072,7 +1294,7 @@ mod platform {
         ]
         .iter()
         .any(|hwnd| {
-            get_window_rect(hwnd.load(Ordering::Relaxed))
+            get_visible_window_rect(hwnd.load(Ordering::Relaxed))
                 .map(|(l, t, r, b)| px >= l && px <= r && py >= t && py <= b)
                 .unwrap_or(false)
         })
@@ -1106,7 +1328,7 @@ mod platform {
                         now_epoch_ms().saturating_sub(state.radial_shown_ms.load(Ordering::Relaxed));
                     if elapsed > 160 {
                         let inside = [&state.radial_hwnd, &state.bubble_hwnd].iter().any(|hwnd| {
-                            get_window_rect(hwnd.load(Ordering::Relaxed))
+                            get_visible_window_rect(hwnd.load(Ordering::Relaxed))
                                 .map(|(l, t, r, b)| px >= l && px <= r && py >= t && py <= b)
                                 .unwrap_or(false)
                         });
@@ -1132,12 +1354,15 @@ mod platform {
                         && !dragging_bubble
                         && !is_point_in_own_cached_windows(state, px, py)
                     {
+                        let scale = get_dpi_scale_for_point(px, py).unwrap_or(1.0);
+                        let drag_px = (14.0 * scale).round() as i32;
+                        let dbl_px = (8.0 * scale).round() as i32;
                         let dx = (px - DOWN_X.load(Ordering::Relaxed)).abs();
                         let dy = (py - DOWN_Y.load(Ordering::Relaxed)).abs();
-                        let is_drag = dx > 14 || dy > 14;
+                        let is_drag = dx > drag_px || dy > drag_px;
                         let is_dbl_click = now.saturating_sub(prev_up) < 460
-                            && (px - prev_x).abs() < 8
-                            && (py - prev_y).abs() < 8;
+                            && (px - prev_x).abs() < dbl_px
+                            && (py - prev_y).abs() < dbl_px;
                         if is_drag || is_dbl_click {
                             let _ = tx.try_send(HookEvent::Selection { x: px, y: py });
                         }
@@ -1178,22 +1403,45 @@ mod platform {
                         now_epoch_ms().saturating_sub(state.radial_shown_ms.load(Ordering::Relaxed));
                     if elapsed > 240 {
                         let vk = kb.vkCode as u16;
-                        let is_modifier = vk == VK_SHIFT.0
-                            || vk == VK_LSHIFT.0
-                            || vk == VK_RSHIFT.0
-                            || vk == VK_CONTROL.0
-                            || vk == VK_LCONTROL.0
-                            || vk == VK_RCONTROL.0
-                            || vk == VK_MENU.0
-                            || vk == VK_LMENU.0
-                            || vk == VK_RMENU.0
-                            || vk == VK_LWIN.0
-                            || vk == VK_RWIN.0;
-                        let is_recent_copy = vk == VK_C.0 && ctrl_held && elapsed < 650;
                         if vk == VK_ESCAPE.0 {
                             let _ = tx.try_send(HookEvent::EscapeRadial);
-                        } else if !is_modifier && !is_recent_copy {
-                            let _ = tx.try_send(HookEvent::DismissRadial);
+                        } else {
+                            let radial_is_foreground = {
+                                let fg = GetForegroundWindow();
+                                !fg.0.is_null()
+                                    && fg.0 as isize == state.radial_hwnd.load(Ordering::Relaxed)
+                            };
+                            let is_modifier = vk == VK_SHIFT.0
+                                || vk == VK_LSHIFT.0
+                                || vk == VK_RSHIFT.0
+                                || vk == VK_CONTROL.0
+                                || vk == VK_LCONTROL.0
+                                || vk == VK_RCONTROL.0
+                                || vk == VK_MENU.0
+                                || vk == VK_LMENU.0
+                                || vk == VK_RMENU.0
+                                || vk == VK_LWIN.0
+                                || vk == VK_RWIN.0;
+                            let is_nav_key = vk == VK_TAB.0
+                                || vk == VK_RETURN.0
+                                || vk == VK_SPACE.0
+                                || vk == VK_LEFT.0
+                                || vk == VK_UP.0
+                                || vk == VK_RIGHT.0
+                                || vk == VK_DOWN.0
+                                || vk == VK_HOME.0
+                                || vk == VK_END.0;
+                            let is_radial_shortcut =
+                                ctrl_held && (vk == VK_C.0 || vk == VK_RETURN.0 || vk == VK_E.0);
+                            let is_recent_copy = vk == VK_C.0 && ctrl_held && elapsed < 650;
+                            if !radial_is_foreground
+                                && !is_modifier
+                                && !is_nav_key
+                                && !is_radial_shortcut
+                                && !is_recent_copy
+                            {
+                                let _ = tx.try_send(HookEvent::DismissRadial);
+                            }
                         }
                     }
                 }
@@ -1308,21 +1556,33 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 pub use platform::{
-    apply_overlay_styles, capture_paragraph_at_point, copy_selection_preserving_clipboard,
-    focused_element_is_text_control, focused_is_editable, foreground_is_creative_app,
-    get_cursor_pos, get_dpi_scale_for_point, get_foreground_hwnd, get_launch_at_login,
-    get_monitor_work_area_for_point, get_window_rect, is_focus_in_embedded_terminal,
-    is_focused_password_field, is_foreground_terminal_app, is_left_mouse_down,
-    is_point_embedded_terminal, is_point_interactive_control,
-    is_point_password_field, is_point_terminal_app,
+    apply_overlay_styles, apply_window_backdrop, capture_paragraph_at_point,
+    copy_selection_preserving_clipboard, focused_element_is_text_control, focused_is_editable,
+    foreground_is_creative_app, get_cursor_pos, get_dpi_scale_for_point, get_foreground_hwnd,
+    get_launch_at_login, get_monitor_work_area_for_point, get_system_reduce_motion,
+    get_window_rect, is_focus_in_embedded_terminal, is_focused_password_field,
+    is_foreground_terminal_app, is_left_mouse_down, is_point_embedded_terminal,
+    is_point_interactive_control, is_point_password_field, is_point_terminal_app,
     paste_text_preserving_clipboard, point_is_creative_app, point_is_text_control,
-    probe_hover_target_at_point,
-    read_selected_text_via_uia, restore_foreground_hwnd, send_triple_click_at,
-    set_launch_at_login, set_window_no_activate, start_global_hooks, window_is_creative_app,
+    read_selected_text_via_uia, request_hover_probe, restore_foreground_hwnd,
+    send_triple_click_at, set_launch_at_login, set_window_no_activate, start_global_hooks,
+    window_is_creative_app,
 };
 
 #[cfg(not(target_os = "windows"))]
 pub fn apply_overlay_styles(_hwnd_raw: isize) {}
+#[cfg(not(target_os = "windows"))]
+pub fn apply_window_backdrop(
+    _hwnd_raw: isize,
+    _window_label: &str,
+    _appearance_mode: &str,
+    _glass_style: &str,
+) {
+}
+#[cfg(not(target_os = "windows"))]
+pub fn get_system_reduce_motion() -> bool {
+    false
+}
 #[cfg(not(target_os = "windows"))]
 pub fn set_window_no_activate(_hwnd_raw: isize, _no_activate: bool) {}
 #[cfg(not(target_os = "windows"))]
@@ -1368,7 +1628,11 @@ pub fn copy_selection_preserving_clipboard(_select: impl FnOnce()) -> Option<Str
     None
 }
 #[cfg(not(target_os = "windows"))]
-pub fn paste_text_preserving_clipboard(_text: &str, _focus_target: impl FnOnce()) -> Result<(), String> {
+pub fn paste_text_preserving_clipboard(
+    _text: &str,
+    _prev_hwnd: isize,
+    _focus_target: impl FnOnce(),
+) -> Result<(), String> {
     Err("Only available on Windows.".into())
 }
 #[cfg(not(target_os = "windows"))]
@@ -1380,8 +1644,11 @@ pub fn is_point_interactive_control(_x: i32, _y: i32) -> bool {
     false
 }
 #[cfg(not(target_os = "windows"))]
-pub fn probe_hover_target_at_point(_x: i32, _y: i32) -> Option<String> {
-    None
+pub fn request_hover_probe(
+    _x: i32,
+    _y: i32,
+    _on_result: impl FnOnce(Option<String>) + Send + 'static,
+) {
 }
 #[cfg(not(target_os = "windows"))]
 pub fn capture_paragraph_at_point(_x: i32, _y: i32) -> Option<String> {
@@ -1465,6 +1732,20 @@ mod tests {
             "obs64.exe",
             "Natron.exe",
             "zbrush.exe",
+            "Figma.exe",
+            "AffinityPhoto.exe",
+            "AffinityDesigner2.exe",
+            "AffinityPublisher.exe",
+            "WindowsTerminal.exe",
+            "wt.exe",
+            "cmd.exe",
+            "powershell.exe",
+            "pwsh.exe",
+            "wezterm-gui.exe",
+            "alacritty.exe",
+            "acad.exe",
+            "SOLIDWORKS.exe",
+            "SLDWORKS.exe",
         ] {
             assert!(is_creative_app_exe(exe), "expected creative app: {exe}");
         }

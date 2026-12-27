@@ -55,6 +55,7 @@ pub fn detect_smart_context(text: &str, ui_language: &str) -> Option<SmartContex
                 title: if ar { "معاينة اللون" } else { "Color Preview" }.into(),
                 subtitle: format!("rgb({r}, {g}, {b})"),
                 formatted_result: formatted,
+                inline_preview: format!("#{expanded}"),
                 kind: SmartContextKind::HexColor {
                     hex: format!("#{expanded}"),
                     r: r as f64 / 255.0,
@@ -76,6 +77,7 @@ pub fn detect_smart_context(text: &str, ui_language: &str) -> Option<SmartContex
                     title: if ar { "تنسيق JSON" } else { "Format JSON" }.into(),
                     subtitle: if ar { "JSON صالح" } else { "Valid prettified JSON" }.into(),
                     formatted_result: pretty.clone(),
+                    inline_preview: if ar { "JSON صالح" } else { "Valid JSON" }.into(),
                     kind: SmartContextKind::FormattedJSON { pretty },
                 });
             }
@@ -102,6 +104,7 @@ pub fn detect_smart_context(text: &str, ui_language: &str) -> Option<SmartContex
             title: if ar { "نتيجة حسابية" } else { "Calculator" }.into(),
             subtitle: format!("{trimmed} = {formatted}"),
             formatted_result: format!("{trimmed} = {formatted}"),
+            inline_preview: format!("= {formatted}"),
             kind: SmartContextKind::MathResult {
                 expression: trimmed.into(),
                 result: formatted,
@@ -112,20 +115,60 @@ pub fn detect_smart_context(text: &str, ui_language: &str) -> Option<SmartContex
     None
 }
 
+fn insert_thousands(int_digits: &str) -> String {
+    let mut out = String::with_capacity(int_digits.len() + int_digits.len() / 3);
+    let len = int_digits.len();
+    for (i, ch) in int_digits.chars().enumerate() {
+        if i > 0 && (len - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn format_with_thousands(value: f64, decimals: usize) -> String {
+    if !value.is_finite() {
+        return String::new();
+    }
+    let raw = format!("{:.prec$}", value.abs(), prec = decimals);
+    let (int_part, frac_part) = match raw.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (raw.as_str(), None),
+    };
+    let is_zero = int_part.chars().all(|c| c == '0')
+        && frac_part.map(|f| f.chars().all(|c| c == '0')).unwrap_or(true);
+    let mut out = String::new();
+    if value < 0.0 && !is_zero {
+        out.push('-');
+    }
+    out.push_str(&insert_thousands(int_part));
+    if let Some(frac) = frac_part {
+        if !frac.is_empty() {
+            out.push('.');
+            out.push_str(frac);
+        }
+    }
+    out
+}
+
+fn format_compact_with_thousands(value: f64, max_decimals: usize) -> String {
+    let s = format_with_thousands(value, max_decimals);
+    if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        s
+    }
+}
+
 fn format_number_clean(value: f64) -> String {
     if !value.is_finite() {
         return String::new();
     }
     if (value - value.round()).abs() < 1e-9 && value.abs() <= 9e15 {
-        let rounded = value.round();
-        // Avoid "-0"
-        if rounded == 0.0 {
-            return "0".to_string();
-        }
-        return format!("{rounded:.0}");
+        return format_with_thousands(value.round(), 0);
     }
-    let s = format!("{value:.4}");
-    s.trim_end_matches('0').trim_end_matches('.').to_string()
+    format_compact_with_thousands(value, 4)
 }
 
 fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f64, f64, f64) {
@@ -201,25 +244,33 @@ fn detect_currency(text: &str, ar: bool) -> Option<SmartContextDetection> {
     let targets = ["USD", "SAR", "AED", "EGP", "EUR"];
     let mut conversions = vec![];
     let mut lines = vec![];
+    let mut preview_target: Option<String> = None;
     for t_code in targets {
         if t_code == code {
             continue;
         }
         let t_rate = usd_rate_for(t_code)?;
         let converted = usd * t_rate;
-        let formatted = format!("{converted:.2} {t_code}");
+        let formatted = format!("{} {t_code}", format_with_thousands(converted, 2));
+        if preview_target.is_none() {
+            preview_target = Some(format!("{} {t_code}", format_compact_with_thousands(converted, 2)));
+        }
         lines.push(formatted.clone());
         conversions.push(CurrencyConversionItem {
             code: t_code.into(),
             formatted,
         });
     }
-    let source_formatted = format!("{amount:.2} {code}");
+    let source_formatted = format!("{} {code}", format_with_thousands(amount, 2));
     let approx_label = if ar { "تقريبي" } else { "approx." };
+    let inline_preview = preview_target
+        .map(|p| format!("→ {p}"))
+        .unwrap_or_else(|| source_formatted.clone());
     Some(SmartContextDetection {
         title: if ar { "تحويل العملة" } else { "Currency" }.into(),
         subtitle: format!("{source_formatted} ({approx_label})"),
         formatted_result: format!("{source_formatted} ≈\n{}", lines.join("\n")),
+        inline_preview,
         kind: SmartContextKind::Currency {
             source_formatted,
             conversions,
@@ -239,17 +290,61 @@ fn detect_unit(text: &str, ar: bool) -> Option<SmartContextDetection> {
     }
     let unit = clean[split_idx..].trim();
     let (is_temp, src, dst) = match unit {
-        "f" | "°f" => (true, format!("{num:.1}°F"), format!("{:.1}°C", (num - 32.0) * 5.0 / 9.0)),
-        "c" | "°c" => (true, format!("{num:.1}°C"), format!("{:.1}°F", num * 9.0 / 5.0 + 32.0)),
-        "km" if num >= 0.0 => (false, format!("{num:.2} km"), format!("{:.2} mi", num / 1.60934)),
-        "mi" | "mile" | "miles" if num >= 0.0 => (false, format!("{num:.2} mi"), format!("{:.2} km", num * 1.60934)),
-        "ft" | "feet" if num >= 0.0 => (false, format!("{num:.2} ft"), format!("{:.2} m", num * 0.3048)),
-        "kg" if num >= 0.0 => (false, format!("{num:.2} kg"), format!("{:.2} lb", num / 0.453592)),
-        "lb" | "lbs" if num >= 0.0 => (false, format!("{num:.2} lb"), format!("{:.2} kg", num * 0.453592)),
-        "oz" if num >= 0.0 => (false, format!("{num:.2} oz"), format!("{:.2} g", num * 28.3495)),
-        "g" if num >= 0.0 => (false, format!("{num:.2} g"), format!("{:.2} oz", num / 28.3495)),
-        "cm" if num >= 0.0 => (false, format!("{num:.2} cm"), format!("{:.2} in", num / 2.54)),
-        "in" | "inch" | "inches" if num >= 0.0 => (false, format!("{num:.2} in"), format!("{:.2} cm", num * 2.54)),
+        "f" | "°f" => (
+            true,
+            format!("{}°F", format_with_thousands(num, 1)),
+            format!("{}°C", format_with_thousands((num - 32.0) * 5.0 / 9.0, 1)),
+        ),
+        "c" | "°c" => (
+            true,
+            format!("{}°C", format_with_thousands(num, 1)),
+            format!("{}°F", format_with_thousands(num * 9.0 / 5.0 + 32.0, 1)),
+        ),
+        "km" if num >= 0.0 => (
+            false,
+            format!("{} km", format_with_thousands(num, 2)),
+            format!("{} mi", format_with_thousands(num / 1.60934, 2)),
+        ),
+        "mi" | "mile" | "miles" if num >= 0.0 => (
+            false,
+            format!("{} mi", format_with_thousands(num, 2)),
+            format!("{} km", format_with_thousands(num * 1.60934, 2)),
+        ),
+        "ft" | "feet" if num >= 0.0 => (
+            false,
+            format!("{} ft", format_with_thousands(num, 2)),
+            format!("{} m", format_with_thousands(num * 0.3048, 2)),
+        ),
+        "kg" if num >= 0.0 => (
+            false,
+            format!("{} kg", format_with_thousands(num, 2)),
+            format!("{} lb", format_with_thousands(num / 0.453592, 2)),
+        ),
+        "lb" | "lbs" if num >= 0.0 => (
+            false,
+            format!("{} lb", format_with_thousands(num, 2)),
+            format!("{} kg", format_with_thousands(num * 0.453592, 2)),
+        ),
+        "oz" if num >= 0.0 => (
+            false,
+            format!("{} oz", format_with_thousands(num, 2)),
+            format!("{} g", format_with_thousands(num * 28.3495, 2)),
+        ),
+        "g" if num >= 0.0 => (
+            false,
+            format!("{} g", format_with_thousands(num, 2)),
+            format!("{} oz", format_with_thousands(num / 28.3495, 2)),
+        ),
+        "cm" if num >= 0.0 => (
+            false,
+            format!("{} cm", format_with_thousands(num, 2)),
+            format!("{} in", format_with_thousands(num / 2.54, 2)),
+        ),
+        "in" | "inch" | "inches" if num >= 0.0 => (
+            false,
+            format!("{} in", format_with_thousands(num, 2)),
+            format!("{} cm", format_with_thousands(num * 2.54, 2)),
+        ),
         _ => return None,
     };
     let title = if is_temp {
@@ -263,6 +358,7 @@ fn detect_unit(text: &str, ar: bool) -> Option<SmartContextDetection> {
         title: title.into(),
         subtitle: format!("{src} = {dst}"),
         formatted_result: format!("{src} = {dst}"),
+        inline_preview: format!("= {dst}"),
         kind: SmartContextKind::UnitConversion {
             source_formatted: src,
             target_formatted: dst,
@@ -516,16 +612,111 @@ pub fn parse_glossary_csv_or_json(content: &str) -> Vec<CustomGlossaryEntry> {
     out
 }
 
-pub async fn lookup_dictionary(word: &str, glossaries: &[CustomGlossaryEntry]) -> Result<DictionaryResult, String> {
+async fn read_bounded_body(resp: reqwest::Response, ar: bool) -> Result<Vec<u8>, String> {
+    if let Some(len) = resp.content_length() {
+        if len as usize > MAX_EXTENSION_RESPONSE_BYTES {
+            return Err(if ar {
+                "حجم استجابة الخدمة يتجاوز الحد الأقصى (512 كيلوبايت)."
+            } else {
+                "Extension response exceeds 512 KB limit."
+            }
+            .into());
+        }
+    }
+    let mut body = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = chunk_res.map_err(|e| e.to_string())?;
+        if body.len() + chunk.len() > MAX_EXTENSION_RESPONSE_BYTES {
+            return Err(if ar {
+                "حجم استجابة الخدمة يتجاوز الحد الأقصى (512 كيلوبايت)."
+            } else {
+                "Extension response exceeds 512 KB limit."
+            }
+            .into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+fn parse_dictionary_entries(first: &serde_json::Value) -> Vec<DictionaryEntry> {
+    let mut entries = vec![];
+    if let Some(meanings) = first.get("meanings").and_then(|v| v.as_array()) {
+        for m in meanings {
+            let pos = m.get("partOfSpeech").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let mut defs = vec![];
+            let mut examples = vec![];
+            let mut synonyms = vec![];
+
+            if let Some(arr) = m.get("definitions").and_then(|v| v.as_array()) {
+                for d in arr {
+                    if defs.len() < 3 {
+                        if let Some(def) = d.get("definition").and_then(|s| s.as_str()) {
+                            defs.push(def.to_string());
+                        }
+                    }
+                    if examples.len() < 3 {
+                        if let Some(ex) = d.get("example").and_then(|s| s.as_str()).filter(|s| !s.trim().is_empty()) {
+                            examples.push(ex.trim().to_string());
+                        }
+                    }
+                    if let Some(syns) = d.get("synonyms").and_then(|s| s.as_array()) {
+                        for syn in syns.iter().filter_map(|s| s.as_str()) {
+                            let clean = syn.trim();
+                            if !clean.is_empty() && !synonyms.iter().any(|x: &String| x.eq_ignore_ascii_case(clean)) {
+                                synonyms.push(clean.to_string());
+                                if synonyms.len() >= 8 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if synonyms.len() < 8 {
+                if let Some(syns) = m.get("synonyms").and_then(|s| s.as_array()) {
+                    for syn in syns.iter().filter_map(|s| s.as_str()) {
+                        let clean = syn.trim();
+                        if !clean.is_empty() && !synonyms.iter().any(|x: &String| x.eq_ignore_ascii_case(clean)) {
+                            synonyms.push(clean.to_string());
+                            if synonyms.len() >= 8 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            entries.push(DictionaryEntry {
+                part_of_speech: pos,
+                definitions: defs,
+                synonyms,
+                examples,
+            });
+        }
+    }
+    entries
+}
+
+pub async fn lookup_dictionary(
+    word: &str,
+    glossaries: &[CustomGlossaryEntry],
+    ui_language: &str,
+) -> Result<DictionaryResult, String> {
+    let ar = is_ar(ui_language);
     let clean = word.trim();
     let lower = clean.to_lowercase();
     if let Some(local) = glossaries.iter().find(|g| g.term.trim().to_lowercase() == lower) {
         return Ok(DictionaryResult {
             word: local.term.clone(),
             phonetic: local.category.clone(),
-            source_name: "القاموس المخصّص".into(),
+            source_name: if ar { "القاموس المخصّص" } else { "Custom Glossary" }.into(),
             entries: vec![DictionaryEntry {
-                part_of_speech: local.category.clone().unwrap_or_else(|| "مصطلح".into()),
+                part_of_speech: local
+                    .category
+                    .clone()
+                    .unwrap_or_else(|| if ar { "مصطلح" } else { "term" }.into()),
                 definitions: vec![local.definition.clone()],
                 synonyms: vec![],
                 examples: local.example.clone().into_iter().collect(),
@@ -537,39 +728,35 @@ pub async fn lookup_dictionary(word: &str, glossaries: &[CustomGlossaryEntry]) -
 
     let url = format!("https://api.dictionaryapi.dev/api/v2/entries/en/{}", urlencoding::encode(clean));
     let client = ext_client()?;
-    let json: serde_json::Value = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let first = json.as_array().and_then(|a| a.first()).ok_or("لم يتم العثور على الكلمة في القاموس.")?;
-    let phonetic = first.get("phonetic").and_then(|v| v.as_str()).map(|s| s.to_string());
-    let mut entries = vec![];
-    if let Some(meanings) = first.get("meanings").and_then(|v| v.as_array()) {
-        for m in meanings {
-            let pos = m.get("partOfSpeech").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let defs = m
-                .get("definitions")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|d| d.get("definition").and_then(|s| s.as_str()).map(|s| s.to_string()))
-                        .take(3)
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-            entries.push(DictionaryEntry {
-                part_of_speech: pos,
-                definitions: defs,
-                synonyms: vec![],
-                examples: vec![],
-            });
-        }
+    let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        let code = resp.status().as_u16();
+        return Err(if code == 404 {
+            if ar {
+                "لم يتم العثور على الكلمة في القاموس."
+            } else {
+                "Word not found in dictionary."
+            }
+            .into()
+        } else if ar {
+            format!("تعذر الاتصال بالقاموس (HTTP {code}).")
+        } else {
+            format!("Dictionary request failed (HTTP {code}).")
+        });
     }
+    let body = read_bounded_body(resp, ar).await?;
+    let json: serde_json::Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
+
+    let first = json.as_array().and_then(|a| a.first()).ok_or_else(|| {
+        if ar {
+            "لم يتم العثور على الكلمة في القاموس."
+        } else {
+            "Word not found in dictionary."
+        }
+        .to_string()
+    })?;
+    let phonetic = first.get("phonetic").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let entries = parse_dictionary_entries(first);
     Ok(DictionaryResult {
         word: clean.to_string(),
         phonetic,
@@ -580,24 +767,46 @@ pub async fn lookup_dictionary(word: &str, glossaries: &[CustomGlossaryEntry]) -
     })
 }
 
-pub async fn lookup_wikipedia(query: &str) -> Result<DictionaryResult, String> {
+pub async fn lookup_wikipedia(query: &str, ui_language: &str) -> Result<DictionaryResult, String> {
+    let ar = is_ar(ui_language);
     let clean = query.trim();
     let lang = if detect_is_arabic(clean) { "ar" } else { "en" };
     let url = format!("https://{lang}.wikipedia.org/api/rest_v1/page/summary/{}", urlencoding::encode(clean));
     let client = ext_client()?;
-    let json: serde_json::Value = client
+    let resp = client
         .get(&url)
         .header("User-Agent", "RitalAI/1.0")
         .send()
         .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
         .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        let code = resp.status().as_u16();
+        return Err(if code == 404 {
+            if ar {
+                "لم يتم العثور على مقال في ويكيبيديا."
+            } else {
+                "No Wikipedia article found."
+            }
+            .into()
+        } else if ar {
+            format!("تعذر الاتصال بويكيبيديا (HTTP {code}).")
+        } else {
+            format!("Wikipedia request failed (HTTP {code}).")
+        });
+    }
+    let body = read_bounded_body(resp, ar).await?;
+    let json: serde_json::Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
     let extract = json
         .get("extract")
         .and_then(|v| v.as_str())
-        .ok_or("لم يتم العثور على مقال في ويكيبيديا.")?;
+        .ok_or_else(|| {
+            if ar {
+                "لم يتم العثور على مقال في ويكيبيديا."
+            } else {
+                "No Wikipedia article found."
+            }
+            .to_string()
+        })?;
     let title = json.get("title").and_then(|v| v.as_str()).unwrap_or(clean);
     let page_url = json
         .get("content_urls")
@@ -629,20 +838,7 @@ pub async fn run_json_api_extension(endpoint: &str, json_path: Option<&str>, tex
     if !resp.status().is_success() {
         return Err(format!("Extension HTTP {}", resp.status().as_u16()));
     }
-    if let Some(len) = resp.content_length() {
-        if len as usize > MAX_EXTENSION_RESPONSE_BYTES {
-            return Err("Extension response exceeds 512 KB limit.".into());
-        }
-    }
-    let mut body = Vec::new();
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk_res) = stream.next().await {
-        let chunk = chunk_res.map_err(|e| e.to_string())?;
-        if body.len() + chunk.len() > MAX_EXTENSION_RESPONSE_BYTES {
-            return Err("Extension response exceeds 512 KB limit.".into());
-        }
-        body.extend_from_slice(&chunk);
-    }
+    let body = read_bounded_body(resp, false).await?;
 
     let json: serde_json::Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
     if let Some(path) = json_path.filter(|s| !s.trim().is_empty()) {
@@ -728,5 +924,51 @@ mod tests {
         assert!(eval_math_expression("010-1234-5678").is_none());
         assert!(detect_smart_context("$NaN", "en").is_none());
         assert!(detect_smart_context("$-50", "en").is_none());
+    }
+
+    #[test]
+    fn formats_thousands_and_populates_inline_preview() {
+        let cur = detect_smart_context("$250", "en").unwrap();
+        assert!(cur.formatted_result.contains("12,375.00 EGP"), "{}", cur.formatted_result);
+        assert_eq!(cur.inline_preview, "→ 937.5 SAR");
+
+        let cur_100 = detect_smart_context("$100", "en").unwrap();
+        assert_eq!(cur_100.inline_preview, "→ 375 SAR");
+
+        let unit = detect_smart_context("1000km", "en").unwrap();
+        assert!(unit.formatted_result.contains("1,000.00 km"));
+        assert!(unit.inline_preview.starts_with("= "));
+
+        let math = detect_smart_context("1000 * 12", "en").unwrap();
+        assert_eq!(math.inline_preview, "= 12,000");
+        assert!(math.formatted_result.contains("12,000"));
+
+        let hex = detect_smart_context("#22d3ee", "en").unwrap();
+        assert_eq!(hex.inline_preview, "#22D3EE");
+
+        let json = detect_smart_context(r#"{"a":1}"#, "ar").unwrap();
+        assert_eq!(json.inline_preview, "JSON صالح");
+    }
+
+    #[test]
+    fn parses_dictionary_synonyms_and_examples() {
+        let sample = serde_json::json!({
+            "meanings": [{
+                "partOfSpeech": "noun",
+                "synonyms": ["home", "dwelling"],
+                "definitions": [
+                    {
+                        "definition": "A building for human habitation.",
+                        "example": "They built a house.",
+                        "synonyms": ["residence", "home"]
+                    }
+                ]
+            }]
+        });
+        let entries = parse_dictionary_entries(&sample);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].part_of_speech, "noun");
+        assert_eq!(entries[0].examples, vec!["They built a house."]);
+        assert_eq!(entries[0].synonyms, vec!["residence", "home", "dwelling"]);
     }
 }

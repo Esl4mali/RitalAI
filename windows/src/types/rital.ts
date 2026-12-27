@@ -172,6 +172,7 @@ export interface SmartContextDetection {
   title: string;
   subtitle: string;
   formattedResult: string;
+  inlinePreview?: string;
   kind:
     | { type: "hexColor"; hex: string; r: number; g: number; b: number; hslText: string }
     | { type: "currency"; sourceFormatted: string; conversions: CurrencyConversionItem[] }
@@ -179,6 +180,8 @@ export interface SmartContextDetection {
     | { type: "mathResult"; expression: string; result: string }
     | { type: "formattedJSON"; pretty: string };
 }
+
+export type SmartContextResult = SmartContextDetection;
 
 export interface AppSettings {
   selectedProvider: AIProvider;
@@ -235,17 +238,50 @@ export interface UpdateCheckResult {
   downloadUrl?: string | null;
 }
 
+export interface MorphFrom {
+  dx: number;
+  dy: number;
+  size: number;
+}
+
+export interface MorphRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface OpenRadialPayload {
   text: string;
   x: number;
   y: number;
   smartContext?: SmartContextDetection | null;
   session: number;
+  generation?: number;
   isDrop: boolean;
   editable?: boolean | null;
   maxWidth: number;
   maxHeight: number;
   edge?: "left" | "right" | null;
+  morphFrom?: MorphFrom | null;
+  reduceMotion?: boolean;
+}
+
+export interface RadialClosingPayload {
+  generation: number;
+  fromBubble: boolean;
+  reduceMotion: boolean;
+}
+
+export interface OpenQuickPayload {
+  text?: string;
+  outputText?: string;
+  lastWasTranslate?: boolean;
+  targetLang?: TranslationLanguage;
+  actionTitle?: string;
+  editable?: boolean | null;
+  fromRect?: MorphRect | null;
+  reduceMotion?: boolean;
 }
 
 export type ErrorClass =

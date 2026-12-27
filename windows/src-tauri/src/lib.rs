@@ -21,8 +21,8 @@ use ai_request::AiRequest;
 use catalog::{Catalog, CatalogStore};
 use models::{
     AIProvider, AppSettings, CustomGlossaryEntry, DictionaryResult, HistoryItem, ModelInfo,
-    OpenRadialPayload, SmartContextDetection, TestConnectionResult, TranslationEngine,
-    TranslationLanguage,
+    MorphRect, OpenQuickPayload, OpenRadialPayload, RadialClosingPayload, SmartContextDetection,
+    TestConnectionResult, TranslationEngine, TranslationLanguage,
 };
 use settings::SettingsManager;
 use std::ops::ControlFlow;
@@ -54,7 +54,7 @@ pub struct TrayControls {
 pub struct AppState {
     pub settings_mgr: SettingsManager,
     pub cache: TranslationCache,
-    pub streams: StreamRegistry,
+    pub streams: Arc<StreamRegistry>,
     /// Connection tests live apart from user requests, so testing never cancels one.
     pub tests: StreamRegistry,
     pub catalog: CatalogStore,
@@ -64,6 +64,11 @@ pub struct AppState {
     pub manual_verifier: Mutex<Option<String>>,
     pub hooks: HookSharedState,
     popup: Mutex<PopupSession>,
+    /// Pending `expand_popup` -> `quick_painted` handoff: `(handoff_id, restore_bubble)`.
+    quick_handoff_pending: Mutex<Option<(u64, bool)>>,
+    quick_handoff_seq: AtomicU64,
+    /// Monotonic drag ID so stale hover probes never emit after release.
+    bubble_drag_gen: AtomicU64,
     /// Shortcuts that could not be registered, shown in settings.
     hotkey_errors: Mutex<Vec<String>>,
     tray: Mutex<Option<TrayControls>>,
@@ -77,10 +82,12 @@ struct PopupSession {
     from_bubble: bool,
     anchor: Option<popup::Anchor>,
     /// The bubble rectangle the popup grows out of (physical pixels).
-    morph_from: Option<popup::Rect>,
-    /// Where the popup is heading while the grow animation is still running.
-    target: Option<popup::Rect>,
-    morphing: bool,
+    morph_from_bubble: Option<popup::Rect>,
+    /// Logical offset of the bubble orb relative to `radial`'s top-left.
+    morph_from: Option<models::MorphFrom>,
+    reduce_motion: bool,
+    bubble_hidden: bool,
+    closing: bool,
 }
 
 struct TrayLabels {
@@ -205,7 +212,7 @@ fn position_bubble_at_edge(
     };
     let target_scale = scale_at(app, mx + mw / 2, my + mh / 2);
     let src_scale = bubble.scale_factor().ok().filter(|s| *s > 0.2).unwrap_or(target_scale);
-    let cur_size = bubble.outer_size().unwrap_or(PhysicalSize { width: 96, height: 96 });
+    let cur_size = bubble.outer_size().unwrap_or(PhysicalSize { width: 56, height: 56 });
     let logical_w = (cur_size.width as f64 / src_scale).max(16.0);
     let logical_h = (cur_size.height as f64 / src_scale).max(16.0);
     let est_w = (logical_w * target_scale).round() as i32;
@@ -309,15 +316,22 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
     };
 
     hide_radial_internal(app, false, false);
+    let reduce_motion = win_system::get_system_reduce_motion();
+    let initial_morph_from = bubble.map(|b| {
+        let est_rect = popup::place(&anchor, 360.0, 72.0);
+        popup::morph_from_bubble(b, est_rect, scale)
+    });
     let generation = {
         let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
         session.generation += 1;
         session.shown = false;
         session.from_bubble = origin == Origin::Bubble;
         session.anchor = Some(anchor);
-        session.morph_from = bubble;
-        session.target = None;
-        session.morphing = false;
+        session.morph_from_bubble = bubble;
+        session.morph_from = initial_morph_from;
+        session.reduce_motion = reduce_motion;
+        session.bubble_hidden = false;
+        session.closing = false;
         session.generation
     };
     let edge = if origin == Origin::Bubble {
@@ -339,11 +353,14 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
             y,
             smart_context,
             session: generation,
+            generation,
             is_drop,
             editable,
             max_width,
             max_height,
             edge,
+            morph_from: initial_morph_from,
+            reduce_motion,
         },
     );
 
@@ -360,60 +377,144 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
     });
 }
 
-/// Sizes and places the popup from its measured content, then shows it if it is new.
+fn hide_bubble_after_paint(app: &AppHandle, generation: u64) {
+    let app_m = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(state) = app_m.try_state::<AppState>() else {
+            return;
+        };
+        let should_hide = {
+            let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
+            if session.generation == generation
+                && session.shown
+                && !session.closing
+                && !session.bubble_hidden
+                && state.hooks.radial_visible.load(Ordering::Relaxed)
+            {
+                session.bubble_hidden = true;
+                true
+            } else {
+                false
+            }
+        };
+        if should_hide {
+            if let Some(b) = app_m.get_webview_window("bubble") {
+                let _ = b.hide();
+            }
+        }
+    });
+}
+
+fn finalize_popup_close(app: &AppHandle, generation: u64) {
+    let app_m = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(state) = app_m.try_state::<AppState>() else {
+            return;
+        };
+        let show_bubble = {
+            let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
+            if session.generation != generation || !session.closing {
+                return;
+            }
+            let was_from_bubble = session.from_bubble;
+            session.closing = false;
+            session.from_bubble = false;
+            session.bubble_hidden = false;
+            was_from_bubble
+        };
+        if show_bubble && state.settings_mgr.get_settings().show_floating_bubble {
+            if let Some(b) = app_m.get_webview_window("bubble") {
+                let _ = b.show();
+            }
+        }
+        if let Some(radial) = app_m.get_webview_window("radial") {
+            let _ = radial.hide();
+        }
+        let _ = app_m.emit("rital://radial-hidden", ());
+    });
+}
+
+fn finish_quick_handoff(app: &AppHandle, expected_id: Option<u64>) {
+    let app_m = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(state) = app_m.try_state::<AppState>() else {
+            return;
+        };
+        let pending = {
+            let mut guard = state.quick_handoff_pending.lock().unwrap_or_else(|e| e.into_inner());
+            match (*guard, expected_id) {
+                (Some((id, _)), Some(exp)) if id != exp => None,
+                (Some(entry), _) => {
+                    *guard = None;
+                    Some(entry)
+                }
+                (None, _) => None,
+            }
+        };
+        if let Some((_, restore_bubble)) = pending {
+            if restore_bubble && state.settings_mgr.get_settings().show_floating_bubble {
+                if let Some(b) = app_m.get_webview_window("bubble") {
+                    let _ = b.show();
+                }
+            }
+            if let Some(radial) = app_m.get_webview_window("radial") {
+                let _ = radial.hide();
+            }
+            let _ = app_m.emit("rital://radial-hidden", ());
+        }
+    });
+}
+
+/// Sizes and places the popup ONCE at its final rect, then shows it if it is new.
 fn layout_popup(app: &AppHandle, generation: u64, width: f64, height: f64) {
     let (Some(state), Some(radial)) = (app.try_state::<AppState>(), app.get_webview_window("radial")) else {
         return;
     };
-    let (anchor, first, from_bubble, morph_from, rect) = {
+    let (anchor, first, from_bubble, bubble_rect, rect) = {
         let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
         let Some(anchor) = session.anchor.filter(|_| session.generation == generation) else {
             return;
         };
         let rect = popup::place(&anchor, width, height);
         if session.shown {
-            // While the window is still growing out of the bubble, only move the destination:
-            // the animation thread settles on the latest target.
-            if session.morphing {
-                session.target = Some(rect);
-                return;
-            }
             (anchor, false, false, None, rect)
         } else {
-            let morph_from = if session.from_bubble { session.morph_from } else { None };
-            if morph_from.is_some() {
-                session.morphing = true;
-                session.target = Some(rect);
-            }
             session.shown = true;
-            (anchor, true, session.from_bubble, morph_from, rect)
+            (anchor, true, session.from_bubble, session.morph_from_bubble, rect)
         }
     };
 
     let (mx, my) = (anchor.work.x, anchor.work.y);
     let (mw, mh) = (anchor.work.w, anchor.work.h);
-    let (clamped_x, clamped_y);
+    let position = PhysicalPosition::new(rect.x, rect.y);
+    let _ = radial.set_position(position);
+    let _ = radial.set_size(PhysicalSize::new(rect.w.max(1) as u32, rect.h.max(1) as u32));
+    // Re-clamp in case a mixed-DPI resize adjusted outer dimensions.
+    let actual_size = radial.outer_size().unwrap_or(PhysicalSize {
+        width: rect.w.max(1) as u32,
+        height: rect.h.max(1) as u32,
+    });
+    let margin = (8.0 * anchor.scale).round() as i32;
+    let clamped_x = rect
+        .x
+        .clamp(mx + margin, (mx + mw - actual_size.width as i32 - margin).max(mx + margin));
+    let clamped_y = rect
+        .y
+        .clamp(my + margin, (my + mh - actual_size.height as i32 - margin).max(my + margin));
+    let _ = radial.set_position(PhysicalPosition::new(clamped_x, clamped_y));
 
-    if let Some(from) = morph_from {
-        // Show the window over the bubble first so the page can play its morph from frame one.
-        let _ = radial.set_position(PhysicalPosition::new(from.x, from.y));
-        let _ = radial.set_size(PhysicalSize::new(from.w.max(1) as u32, from.h.max(1) as u32));
-        let margin = (8.0 * anchor.scale).round() as i32;
-        clamped_x = rect.x.clamp(mx + margin, (mx + mw - rect.w - margin).max(mx + margin));
-        clamped_y = rect.y.clamp(my + margin, (my + mh - rect.h - margin).max(my + margin));
-    } else {
-        let position = PhysicalPosition::new(rect.x, rect.y);
-        let _ = radial.set_position(position);
-        let _ = radial.set_size(PhysicalSize::new(rect.w as u32, rect.h as u32));
-        // Re-clamp in case a mixed-DPI resize adjusted outer dimensions.
-        let actual_size = radial.outer_size().unwrap_or(PhysicalSize {
-            width: rect.w as u32,
-            height: rect.h as u32,
-        });
-        let margin = (8.0 * anchor.scale).round() as i32;
-        clamped_x = rect.x.clamp(mx + margin, (mx + mw - actual_size.width as i32 - margin).max(mx + margin));
-        clamped_y = rect.y.clamp(my + margin, (my + mh - actual_size.height as i32 - margin).max(my + margin));
-        let _ = radial.set_position(PhysicalPosition::new(clamped_x, clamped_y));
+    if let Some(b) = bubble_rect {
+        let final_rect = popup::Rect {
+            x: clamped_x,
+            y: clamped_y,
+            w: actual_size.width as i32,
+            h: actual_size.height as i32,
+        };
+        let morph = popup::morph_from_bubble(b, final_rect, anchor.scale);
+        let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
+        if session.generation == generation {
+            session.morph_from = Some(morph);
+        }
     }
 
     if first {
@@ -425,81 +526,30 @@ fn layout_popup(app: &AppHandle, generation: u64, width: f64, height: f64) {
             .store(win_system::now_epoch_ms(), Ordering::Relaxed);
         state.hooks.radial_visible.store(true, Ordering::Relaxed);
         let _ = radial.show();
-        // Tell the page the window is really on screen now: CSS morph animations started
-        // before `show()` finish unseen and the popup then appears fully grown.
-        let _ = app.emit_to("radial", "rital://popup-shown", generation);
+        // Tell the page the window is really on screen now with the exact bubble-relative morph
+        // offset so the GPU morph starts at frame 0 with zero drift.
+        let (exact_morph_from, reduce_motion) = {
+            let session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
+            (session.morph_from, session.reduce_motion)
+        };
+        let _ = app.emit_to(
+            "radial",
+            "rital://popup-shown",
+            serde_json::json!({
+                "generation": generation,
+                "morphFrom": exact_morph_from,
+                "reduceMotion": reduce_motion,
+            }),
+        );
         if from_bubble {
-            // Keep the bubble for a few frames while the popup paints its first frame in place,
-            // then take it away so the two never show side by side.
+            // JS calls `popup_painted(generation)` on rAF; 350ms fallback ensures bubble hides
+            // even if the webview stalls.
             let app_clone = app.clone();
             std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(70));
-                let still_showing = app_clone
-                    .try_state::<AppState>()
-                    .map(|s| {
-                        let session = s.popup.lock().unwrap_or_else(|e| e.into_inner());
-                        session.generation == generation
-                            && session.shown
-                            && s.hooks.radial_visible.load(Ordering::Relaxed)
-                    })
-                    .unwrap_or(false);
-                if still_showing {
-                    if let Some(b) = app_clone.get_webview_window("bubble") {
-                        let _ = b.hide();
-                    }
-                }
+                std::thread::sleep(std::time::Duration::from_millis(350));
+                hide_bubble_after_paint(&app_clone, generation);
             });
         }
-        if let Some(from) = morph_from {
-            let target = popup::Rect { x: clamped_x, y: clamped_y, w: rect.w, h: rect.h };
-            let app_clone = app.clone();
-            std::thread::spawn(move || animate_popup_growth(&app_clone, generation, from, target));
-        }
-    }
-}
-
-/// Eases the popup window from the bubble rectangle to its final rectangle.
-fn animate_popup_growth(app: &AppHandle, generation: u64, from: popup::Rect, fallback: popup::Rect) {
-    const DURATION_MS: f64 = 280.0;
-    const STEP_MS: u64 = 14;
-    let started = std::time::Instant::now();
-    loop {
-        std::thread::sleep(std::time::Duration::from_millis(STEP_MS));
-        let Some(state) = app.try_state::<AppState>() else {
-            return;
-        };
-        let (target, done) = {
-            let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
-            if session.generation != generation || !session.morphing {
-                return;
-            }
-            let target = session.target.unwrap_or(fallback);
-            let progress = started.elapsed().as_millis() as f64 / DURATION_MS;
-            if progress >= 1.0 {
-                session.morphing = false;
-                session.target = None;
-                (target, true)
-            } else {
-                (target, false)
-            }
-        };
-        let Some(radial) = app.get_webview_window("radial") else {
-            return;
-        };
-        if done {
-            let _ = radial.set_position(PhysicalPosition::new(target.x, target.y));
-            let _ = radial.set_size(PhysicalSize::new(target.w.max(1) as u32, target.h.max(1) as u32));
-            return;
-        }
-        let progress = (started.elapsed().as_millis() as f64 / DURATION_MS).min(1.0);
-        // Ease-out cubic: quick departure from the bubble, gentle landing on the toolbar.
-        let eased = 1.0 - (1.0 - progress).powi(3);
-        let lerp = |a: i32, b: i32| (a as f64 + (b - a) as f64 * eased).round() as i32;
-        let _ = radial.set_position(PhysicalPosition::new(lerp(from.x, target.x), lerp(from.y, target.y)));
-        let _ = radial.set_size(PhysicalSize::new(
-            lerp(from.w, target.w).max(1) as u32,
-            lerp(from.h, target.h).max(1) as u32,
-        ));
     }
 }
 
@@ -511,16 +561,22 @@ fn hide_radial_internal(app: &AppHandle, animate: bool, restore_focus: bool) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
+    let reduce_motion = win_system::get_system_reduce_motion();
     let (generation, was_from_bubble) = {
         let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
         let was_from_bubble = session.from_bubble;
         session.generation += 1;
         session.shown = false;
-        session.from_bubble = false;
         session.anchor = None;
+        session.morph_from_bubble = None;
         session.morph_from = None;
-        session.target = None;
-        session.morphing = false;
+        session.bubble_hidden = false;
+        if animate {
+            session.closing = true;
+        } else {
+            session.closing = false;
+            session.from_bubble = false;
+        }
         (session.generation, was_from_bubble)
     };
     let hwnd_raw = state.hooks.radial_hwnd.load(Ordering::Relaxed);
@@ -531,46 +587,38 @@ fn hide_radial_internal(app: &AppHandle, animate: bool, restore_focus: bool) {
         let prev_hwnd = state.hooks.prev_foreground_hwnd.load(Ordering::Relaxed);
         win_system::restore_foreground_hwnd(prev_hwnd);
     }
-    if !animate && was_from_bubble && state.settings_mgr.get_settings().show_floating_bubble {
-        let app_m = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            if let Some(b) = app_m.get_webview_window("bubble") {
-                let _ = b.show();
-            }
-        });
+    if !animate {
+        if was_from_bubble && state.settings_mgr.get_settings().show_floating_bubble {
+            let app_m = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(b) = app_m.get_webview_window("bubble") {
+                    let _ = b.show();
+                }
+            });
+        }
+        if let Some(radial) = app.get_webview_window("radial") {
+            let _ = radial.hide();
+        }
+        let _ = app.emit("rital://radial-hidden", ());
+        return;
     }
-    let _ = app.emit("rital://radial-hidden", ());
-    let wait_ms = if !animate {
-        32
-    } else if was_from_bubble {
-        140
-    } else {
-        115
-    };
-    let app = app.clone();
+
+    let _ = app.emit_to(
+        "radial",
+        "rital://radial-closing",
+        RadialClosingPayload {
+            generation,
+            from_bubble: was_from_bubble,
+            reduce_motion,
+        },
+    );
+    // `rital://radial-hidden` is emitted inside `finalize_popup_close` alongside `radial.hide()`.
+    // JS invokes `popup_closed(generation)` after reverse-morph finishes; 260ms fallback guarantees
+    // bubble re-shows and radial hides even if the webview drops the animation callback.
+    let app_clone = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(wait_ms));
-        let app_m = app.clone();
-        // Serialize hide/show transitions on the main thread and verify exact generation match.
-        let _ = app.run_on_main_thread(move || {
-            let Some(state) = app_m.try_state::<AppState>() else {
-                return;
-            };
-            let same_generation = {
-                let session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
-                session.generation == generation
-            };
-            if same_generation {
-                if let Some(radial) = app_m.get_webview_window("radial") {
-                    let _ = radial.hide();
-                }
-                if animate && was_from_bubble && state.settings_mgr.get_settings().show_floating_bubble {
-                    if let Some(b) = app_m.get_webview_window("bubble") {
-                        let _ = b.show();
-                    }
-                }
-            }
-        });
+        std::thread::sleep(std::time::Duration::from_millis(260));
+        finalize_popup_close(&app_clone, generation);
     });
 }
 
@@ -586,15 +634,46 @@ fn register_global_hotkeys(app: &AppHandle, settings: &AppSettings) {
     let mut failed = Vec::new();
     let mut registered = String::new();
 
-    for key in [&settings.quick_panel_hotkey, &settings.radial_hotkey] {
-        let key = key.trim().to_string();
-        if key.is_empty() || key == registered {
-            continue;
-        }
-        let app_for_hotkey = app.clone();
-        let result = app.global_shortcut().on_shortcut(key.as_str(), move |_app, _sc, event| {
+    let quick_key = settings.quick_panel_hotkey.trim().to_string();
+    if !quick_key.is_empty() {
+        let app_for_quick = app.clone();
+        let result = app.global_shortcut().on_shortcut(quick_key.as_str(), move |_app, _sc, event| {
             if event.state == ShortcutState::Pressed {
-                let app = app_for_hotkey.clone();
+                let app = app_for_quick.clone();
+                std::thread::spawn(move || {
+                    if let Some(state) = app.try_state::<AppState>() {
+                        let fg = win_system::get_foreground_hwnd();
+                        if fg != 0 {
+                            state.hooks.prev_foreground_hwnd.store(fg, Ordering::Relaxed);
+                        }
+                    }
+                    let text = capture_selected_text_safely(true);
+                    let editable = win_system::focused_is_editable();
+                    let (x, y) = win_system::get_cursor_pos().unwrap_or((600, 380));
+                    let payload = serde_json::to_value(OpenQuickPayload {
+                        text: (!text.is_empty()).then_some(text),
+                        editable,
+                        from_rect: None,
+                        reduce_motion: win_system::get_system_reduce_motion(),
+                        ..Default::default()
+                    })
+                    .unwrap_or_else(|_| serde_json::json!({}));
+                    open_quick_near(&app, x, y, None, payload);
+                });
+            }
+        });
+        match result {
+            Ok(()) => registered = quick_key,
+            Err(err) => failed.push(format!("{quick_key}: {err}")),
+        }
+    }
+
+    let radial_key = settings.radial_hotkey.trim().to_string();
+    if !radial_key.is_empty() && radial_key != registered {
+        let app_for_radial = app.clone();
+        let result = app.global_shortcut().on_shortcut(radial_key.as_str(), move |_app, _sc, event| {
+            if event.state == ShortcutState::Pressed {
+                let app = app_for_radial.clone();
                 std::thread::spawn(move || {
                     let text = capture_selected_text_safely(true);
                     let editable = win_system::focused_is_editable();
@@ -603,9 +682,8 @@ fn register_global_hotkeys(app: &AppHandle, settings: &AppSettings) {
                 });
             }
         });
-        match result {
-            Ok(()) => registered = key,
-            Err(err) => failed.push(format!("{key}: {err}")),
+        if let Err(err) = result {
+            failed.push(format!("{radial_key}: {err}"));
         }
     }
 
@@ -658,9 +736,23 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: AppSettin
         register_global_hotkeys(&app, &updated);
     }
 
+    if prev.appearance_mode != updated.appearance_mode || prev.glass_style != updated.glass_style {
+        apply_backdrops_to_windows(&state, &updated.appearance_mode, &updated.glass_style);
+    }
+
     sync_tray_menu(&app, &updated);
 
     Ok(())
+}
+
+fn apply_backdrops_to_windows(state: &AppState, appearance_mode: &str, glass_style: &str) {
+    for (label, hwnd) in [
+        ("radial", state.hooks.radial_hwnd.load(Ordering::Relaxed)),
+        ("quick", state.hooks.quick_hwnd.load(Ordering::Relaxed)),
+        ("settings", state.hooks.settings_hwnd.load(Ordering::Relaxed)),
+    ] {
+        win_system::apply_window_backdrop(hwnd, label, appearance_mode, glass_style);
+    }
 }
 
 /// The provider's key, but only for the server it was saved for.
@@ -986,24 +1078,57 @@ async fn translate_free(
     engine: TranslationEngine,
     libre_url: Option<String>,
 ) -> Result<String, String> {
-    translate::translate_free(&state.cache, &text, target_lang, engine, libre_url.as_deref()).await
+    let ui_language = state.settings_mgr.get_settings().ui_language;
+    translate::translate_free(
+        &state.cache,
+        &text,
+        target_lang,
+        engine,
+        libre_url.as_deref(),
+        &ui_language,
+    )
+    .await
 }
 
 struct StreamCleanupGuard {
-    app: AppHandle,
+    streams: Arc<StreamRegistry>,
     req_id: String,
-    token: Arc<AtomicU64>,
+    token: u64,
 }
 
 impl Drop for StreamCleanupGuard {
     fn drop(&mut self) {
-        let tok = self.token.load(Ordering::Acquire);
-        if tok != 0 {
-            if let Some(state) = self.app.try_state::<AppState>() {
-                state.streams.remove_if_token(&self.req_id, tok);
-            }
-        }
+        self.streams.remove_if_token(&self.req_id, self.token);
     }
+}
+
+/// Inserts the task's `AbortHandle` into `streams` BEFORE the future executes, so an immediate
+/// return or error can never race ahead of registration and leak the handle.
+fn spawn_tracked_stream<F, Fut>(streams: Arc<StreamRegistry>, req_id: String, make_fut: F) -> u64
+where
+    F: FnOnce(u64) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let (tok_tx, tok_rx) = tokio::sync::oneshot::channel::<u64>();
+    let cleanup_streams = streams.clone();
+    let task_req_id = req_id.clone();
+    let task = tokio::spawn(async move {
+        let Ok(tok) = tok_rx.await else {
+            return;
+        };
+        let _cleanup = StreamCleanupGuard {
+            streams: cleanup_streams,
+            req_id: task_req_id,
+            token: tok,
+        };
+        make_fut(tok).await;
+    });
+    let handle = task.abort_handle();
+    let tok = streams.insert(req_id.clone(), handle);
+    if tok_tx.send(tok).is_err() {
+        streams.remove_if_token(&req_id, tok);
+    }
+    tok
 }
 
 /// Runs one request with the provider, model and key from the saved settings.
@@ -1011,7 +1136,7 @@ impl Drop for StreamCleanupGuard {
 async fn execute_ai(
     app: &AppHandle,
     request_id: &str,
-    token: &Arc<AtomicU64>,
+    tok: u64,
     system_prompt: String,
     user_prompt: String,
     fast: bool,
@@ -1021,8 +1146,7 @@ async fn execute_ai(
     let catalog = state.catalog.get();
     let target = ai_request::resolve_target(&settings, &catalog);
     let mut on_event = |event: StreamEvent| {
-        let tok = token.load(Ordering::Acquire);
-        if tok != 0 && state.streams.is_cancelled(request_id, tok) {
+        if state.streams.is_cancelled(request_id, tok) {
             return ControlFlow::Break(());
         }
         if let StreamEvent::Text(chunk) = event {
@@ -1070,17 +1194,9 @@ async fn run_ai_stream(
 ) -> Result<(), String> {
     let app_clone = app.clone();
     let req_id = request_id.clone();
-    let token_cell = Arc::new(AtomicU64::new(0));
-    let token_for_task = token_cell.clone();
-    let task = tokio::spawn(async move {
-        let _cleanup = StreamCleanupGuard {
-            app: app_clone.clone(),
-            req_id: req_id.clone(),
-            token: token_for_task.clone(),
-        };
-        let outcome = execute_ai(&app_clone, &req_id, &token_for_task, system_prompt, user_prompt, fast).await;
-        let tok = token_for_task.load(Ordering::Acquire);
-        let cancelled = tok != 0 && app_clone.state::<AppState>().streams.is_cancelled(&req_id, tok);
+    spawn_tracked_stream(state.streams.clone(), request_id, move |tok| async move {
+        let outcome = execute_ai(&app_clone, &req_id, tok, system_prompt, user_prompt, fast).await;
+        let cancelled = app_clone.state::<AppState>().streams.is_cancelled(&req_id, tok);
         if !cancelled {
             let _ = match outcome {
                 Ok(()) => app_clone.emit("rital://ai-done", serde_json::json!({ "requestId": req_id })),
@@ -1091,12 +1207,6 @@ async fn run_ai_stream(
             };
         }
     });
-    let handle = task.abort_handle();
-    let tok = state.streams.insert(request_id, handle.clone());
-    token_cell.store(tok, Ordering::Release);
-    if handle.is_finished() {
-        drop(handle);
-    }
     Ok(())
 }
 
@@ -1120,13 +1230,17 @@ async fn lookup_dictionary_cmd(
     state: State<'_, AppState>,
     word: String,
 ) -> Result<DictionaryResult, String> {
-    let glossaries = state.settings_mgr.get_settings().custom_glossaries;
-    extensions::lookup_dictionary(&word, &glossaries).await
+    let settings = state.settings_mgr.get_settings();
+    extensions::lookup_dictionary(&word, &settings.custom_glossaries, &settings.ui_language).await
 }
 
 #[tauri::command]
-async fn lookup_wikipedia_cmd(query: String) -> Result<DictionaryResult, String> {
-    extensions::lookup_wikipedia(&query).await
+async fn lookup_wikipedia_cmd(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<DictionaryResult, String> {
+    let ui_language = state.settings_mgr.get_settings().ui_language;
+    extensions::lookup_wikipedia(&query, &ui_language).await
 }
 
 /// Looks up a configured & enabled `jsonAPI` extension by its ID in saved settings (never trusts raw endpoints from IPC).
@@ -1182,6 +1296,10 @@ fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 fn open_window(app: AppHandle, label: String) -> Result<(), String> {
+    if label == "quick" {
+        open_quick_from_trigger(&app);
+        return Ok(());
+    }
     if let Some(win) = app.get_webview_window(&label) {
         let _ = win.show();
         let _ = win.set_focus();
@@ -1258,12 +1376,76 @@ fn popup_layout(app: AppHandle, session: u64, width: f64, height: f64) {
 }
 
 #[tauri::command]
+fn popup_painted(app: AppHandle, generation: u64) {
+    hide_bubble_after_paint(&app, generation);
+}
+
+#[tauri::command]
+fn popup_closed(app: AppHandle, generation: u64) {
+    finalize_popup_close(&app, generation);
+}
+
+#[tauri::command]
+fn quick_painted(app: AppHandle) {
+    finish_quick_handoff(&app, None);
+}
+
+#[tauri::command]
+fn collapse_quick_to_popup(app: AppHandle, text: String) {
+    let (x, y) = window_rect(&app, "quick")
+        .map(|r| (r.x + r.w / 2, r.y + r.h / 2))
+        .or_else(win_system::get_cursor_pos)
+        .unwrap_or((600, 380));
+    hide_quick(&app);
+    show_popup(&app, text, Origin::Cursor(x, y), None);
+}
+
+#[tauri::command]
+fn get_system_reduce_motion() -> bool {
+    win_system::get_system_reduce_motion()
+}
+
+#[tauri::command]
 fn get_hotkey_errors(state: State<'_, AppState>) -> Vec<String> {
     state.hotkey_errors.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// Captures `prev_foreground_hwnd` and opens Quick Panel near cursor or screen center,
+/// always emitting `rital://open-quick`.
+fn open_quick_from_trigger(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        let fg = win_system::get_foreground_hwnd();
+        if fg != 0 {
+            state.hooks.prev_foreground_hwnd.store(fg, Ordering::Relaxed);
+        }
+    }
+    let (x, y) = win_system::get_cursor_pos().unwrap_or_else(|| {
+        let (mx, my, mw, mh) = primary_monitor_bounds(app);
+        (mx + mw / 2, my + mh / 2)
+    });
+    let payload = serde_json::to_value(OpenQuickPayload {
+        from_rect: None,
+        reduce_motion: win_system::get_system_reduce_motion(),
+        ..Default::default()
+    })
+    .unwrap_or_else(|_| serde_json::json!({}));
+    open_quick_near(app, x, y, None, payload);
+}
+
 /// Puts the full panel beside the point, inside that screen (mixed-DPI safe).
-fn open_quick_near(app: &AppHandle, x: i32, y: i32, payload: serde_json::Value) {
+fn open_quick_near(
+    app: &AppHandle,
+    x: i32,
+    y: i32,
+    from_radial_rect: Option<popup::Rect>,
+    mut payload: serde_json::Value,
+) {
+    if let Some(state) = app.try_state::<AppState>() {
+        let fg = win_system::get_foreground_hwnd();
+        if fg != 0 {
+            state.hooks.prev_foreground_hwnd.store(fg, Ordering::Relaxed);
+        }
+    }
     let Some(quick) = app.get_webview_window("quick") else {
         return;
     };
@@ -1294,20 +1476,80 @@ fn open_quick_near(app: &AppHandle, x: i32, y: i32, payload: serde_json::Value) 
         (my + mh - actual.height as i32 - 12).max(my + 12),
     );
     let _ = quick.set_position(PhysicalPosition::new(px, py));
+
+    let from_rect = from_radial_rect.map(|r| MorphRect {
+        x: (r.x - px) as f64 / target_scale,
+        y: (r.y - py) as f64 / target_scale,
+        w: r.w as f64 / target_scale,
+        h: r.h as f64 / target_scale,
+    });
+    let reduce_motion = win_system::get_system_reduce_motion();
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert(
+            "fromRect".to_string(),
+            serde_json::to_value(from_rect).unwrap_or(serde_json::Value::Null),
+        );
+        obj.insert("reduceMotion".to_string(), serde_json::Value::Bool(reduce_motion));
+    } else {
+        payload = serde_json::to_value(OpenQuickPayload {
+            from_rect,
+            reduce_motion,
+            ..Default::default()
+        })
+        .unwrap_or_else(|_| serde_json::json!({}));
+    }
+
     let _ = quick.show();
     let _ = quick.set_focus();
     let _ = quick.emit("rital://open-quick", payload);
 }
 
 /// "Expand": the full panel takes over the popup's text and result.
+/// Keeps `radial` visible until `quick_painted()` fires (or 260ms fallback).
 #[tauri::command]
 fn expand_popup(app: AppHandle, payload: serde_json::Value) {
-    let (x, y) = window_rect(&app, "radial")
+    let radial_rect = window_rect(&app, "radial");
+    let (x, y) = radial_rect
         .map(|r| (r.x + r.w / 2, r.y))
         .or_else(win_system::get_cursor_pos)
         .unwrap_or((600, 380));
-    hide_radial_internal(&app, false, false);
-    open_quick_near(&app, x, y, payload);
+
+    let handoff_id = if let Some(state) = app.try_state::<AppState>() {
+        let was_from_bubble = {
+            let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
+            let was = session.from_bubble;
+            session.generation += 1;
+            session.shown = false;
+            session.closing = false;
+            session.from_bubble = false;
+            session.anchor = None;
+            session.morph_from_bubble = None;
+            session.morph_from = None;
+            session.bubble_hidden = false;
+            was
+        };
+        let hwnd_raw = state.hooks.radial_hwnd.load(Ordering::Relaxed);
+        win_system::set_window_no_activate(hwnd_raw, true);
+        state.hooks.radial_visible.store(false, Ordering::Relaxed);
+        state.hooks.radial_typing.store(false, Ordering::Relaxed);
+        let id = state.quick_handoff_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        *state.quick_handoff_pending.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((id, was_from_bubble));
+        // `rital://radial-hidden` is emitted inside `finish_quick_handoff` alongside `radial.hide()`.
+        Some(id)
+    } else {
+        None
+    };
+
+    open_quick_near(&app, x, y, radial_rect, payload);
+
+    if let Some(id) = handoff_id {
+        let app_clone = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(260));
+            finish_quick_handoff(&app_clone, Some(id));
+        });
+    }
 }
 
 struct BubbleDragGuard {
@@ -1359,7 +1601,11 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
         let mut dragged = false;
         let mut last = start;
         let mut last_probe_ms: u64 = 0;
-        let mut last_has_target = false;
+        let last_has_target = Arc::new(AtomicBool::new(false));
+        let drag_gen = app_clone
+            .try_state::<AppState>()
+            .map(|s| s.bubble_drag_gen.fetch_add(1, Ordering::Relaxed) + 1)
+            .unwrap_or(0);
 
         let drag_to_select = app_clone
             .try_state::<AppState>()
@@ -1373,7 +1619,8 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
             if let Some((cx, cy)) = win_system::get_cursor_pos() {
                 last = (cx, cy);
                 let dist = (((cx - start.0).pow(2) + (cy - start.1).pow(2)) as f64).sqrt();
-                if !dragged && dist > 8.0 {
+                let start_thresh = 8.0 * scale_at(&app_clone, start.0, start.1);
+                if !dragged && dist > start_thresh {
                     dragged = true;
                     guard.hooks.bubble_dragging.store(true, Ordering::Relaxed);
                     hide_radial(&app_clone);
@@ -1414,20 +1661,32 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
                         let now_ms = win_system::now_epoch_ms();
                         if now_ms.saturating_sub(last_probe_ms) >= 120 {
                             last_probe_ms = now_ms;
-                            let preview = win_system::probe_hover_target_at_point(cx, cy);
-                            let has_target = preview.is_some();
-                            if has_target != last_has_target {
-                                last_has_target = has_target;
-                                let _ = bubble.emit(
-                                    "rital://bubble-drag-state",
-                                    serde_json::json!({
-                                        "dragging": true,
-                                        "targeting": true,
-                                        "hasTarget": has_target,
-                                        "preview": preview.unwrap_or_default()
-                                    }),
-                                );
-                            }
+                            let app_probe = app_clone.clone();
+                            let bubble_probe = bubble.clone();
+                            let hooks_probe = guard.hooks.clone();
+                            let last_target_probe = last_has_target.clone();
+                            win_system::request_hover_probe(cx, cy, move |preview| {
+                                let still_active = app_probe
+                                    .try_state::<AppState>()
+                                    .is_some_and(|s| s.bubble_drag_gen.load(Ordering::Relaxed) == drag_gen)
+                                    && hooks_probe.bubble_dragging.load(Ordering::Relaxed);
+                                if !still_active {
+                                    return;
+                                }
+                                let has_target = preview.is_some();
+                                let prev = last_target_probe.swap(has_target, Ordering::Relaxed);
+                                if has_target != prev || has_target {
+                                    let _ = bubble_probe.emit(
+                                        "rital://bubble-drag-state",
+                                        serde_json::json!({
+                                            "dragging": true,
+                                            "targeting": true,
+                                            "hasTarget": has_target,
+                                            "preview": preview.unwrap_or_default()
+                                        }),
+                                    );
+                                }
+                            });
                         }
                     }
                 }
@@ -1435,6 +1694,9 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
             std::thread::sleep(std::time::Duration::from_millis(8));
         }
 
+        if let Some(state) = app_clone.try_state::<AppState>() {
+            state.bubble_drag_gen.fetch_add(1, Ordering::Relaxed);
+        }
         if guard.ignored_cursor {
             let _ = bubble.set_ignore_cursor_events(false);
             guard.ignored_cursor = false;
@@ -1461,8 +1723,9 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
         }
 
         // Dropped near left or right screen edge -> re-dock bubble and save position
-        let near_left = rx <= mx + 76;
-        let near_right = rx >= mx + mw - 76;
+        let edge_dock_px = (76.0 * scale_at(&app_clone, rx, ry)).round() as i32;
+        let near_left = rx <= mx + edge_dock_px;
+        let near_right = rx >= mx + mw - edge_dock_px;
         if near_left || near_right || !drag_to_select {
             let new_edge = if rx < mx + mw / 2 { "left" } else { "right" };
             let new_ratio = ((ry - my) as f64 / mh.max(1) as f64).clamp(0.08, 0.90);
@@ -1550,7 +1813,7 @@ async fn replace_selected_text(app: AppHandle, state: State<'_, AppState>, text:
         return Err("Replace is not available in this program.".into());
     }
     tokio::task::spawn_blocking(move || {
-        win_system::paste_text_preserving_clipboard(&text, || {
+        win_system::paste_text_preserving_clipboard(&text, prev_hwnd, || {
             hide_radial_internal(&app, false, false);
             hide_quick(&app);
             win_system::restore_foreground_hwnd(prev_hwnd);
@@ -1612,18 +1875,21 @@ pub fn run() {
             app.manage(AppState {
                 settings_mgr,
                 cache: TranslationCache::new(300),
-                streams: StreamRegistry::new(),
+                streams: Arc::new(StreamRegistry::new()),
                 tests: StreamRegistry::new(),
                 catalog,
                 sign_in_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
                 manual_verifier: Mutex::new(None),
                 hooks: hooks.clone(),
                 popup: Mutex::new(PopupSession::default()),
+                quick_handoff_pending: Mutex::new(None),
+                quick_handoff_seq: AtomicU64::new(0),
+                bubble_drag_gen: AtomicU64::new(0),
                 hotkey_errors: Mutex::new(Vec::new()),
                 tray: Mutex::new(None),
             });
 
-            // Apply Win32 overlay styles & record all window HWNDs for local hook hit-testing
+            // Apply Win32 overlay styles & DWM backdrops, and record all window HWNDs
             #[cfg(target_os = "windows")]
             for label in ["bubble", "radial", "quick", "settings"] {
                 if let Some(win) = app.get_webview_window(label) {
@@ -1636,10 +1902,32 @@ pub fn run() {
                             }
                             "radial" => {
                                 win_system::apply_overlay_styles(raw);
+                                win_system::apply_window_backdrop(
+                                    raw,
+                                    label,
+                                    &initial_settings.appearance_mode,
+                                    &initial_settings.glass_style,
+                                );
                                 hooks.radial_hwnd.store(raw, Ordering::Relaxed);
                             }
-                            "quick" => hooks.quick_hwnd.store(raw, Ordering::Relaxed),
-                            "settings" => hooks.settings_hwnd.store(raw, Ordering::Relaxed),
+                            "quick" => {
+                                win_system::apply_window_backdrop(
+                                    raw,
+                                    label,
+                                    &initial_settings.appearance_mode,
+                                    &initial_settings.glass_style,
+                                );
+                                hooks.quick_hwnd.store(raw, Ordering::Relaxed);
+                            }
+                            "settings" => {
+                                win_system::apply_window_backdrop(
+                                    raw,
+                                    label,
+                                    &initial_settings.appearance_mode,
+                                    &initial_settings.glass_style,
+                                );
+                                hooks.settings_hwnd.store(raw, Ordering::Relaxed);
+                            }
                             _ => {}
                         }
                     }
@@ -1678,8 +1966,18 @@ pub fn run() {
                             return;
                         }
                     }
+                    let smart_converter_enabled = app_work
+                        .try_state::<AppState>()
+                        .map(|st| {
+                            st.settings_mgr
+                                .get_settings()
+                                .enabled_built_in_extensions
+                                .iter()
+                                .any(|e| e == "smartConverter")
+                        })
+                        .unwrap_or(false);
                     let text = capture_selected_text_safely(false);
-                    if selection_text::is_meaningful_selection(&text) {
+                    if selection_text::should_trigger_auto_popup(&text, smart_converter_enabled) {
                         let editable = win_system::focused_is_editable();
                         show_popup(&app_work, text, Origin::Cursor(x, y), editable);
                     }
@@ -1754,18 +2052,12 @@ pub fn run() {
                     } = event
                     {
                         let app = tray.app_handle();
-                        if let Some(w) = app.get_webview_window("quick") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        }
+                        open_quick_from_trigger(app);
                     }
                 })
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "open_quick" => {
-                        if let Some(w) = app.get_webview_window("quick") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        }
+                        open_quick_from_trigger(app);
                     }
                     "toggle_bubble" => {
                         if let Some(state) = app.try_state::<AppState>() {
@@ -1889,6 +2181,11 @@ pub fn run() {
             set_radial_pinned,
             set_radial_typing,
             popup_layout,
+            popup_painted,
+            popup_closed,
+            quick_painted,
+            collapse_quick_to_popup,
+            get_system_reduce_motion,
             expand_popup,
             get_hotkey_errors,
             begin_bubble_drag,
@@ -1949,5 +2246,22 @@ mod tests {
         let tok2 = reg.insert("req-1".into(), task2.abort_handle());
         assert!(!reg.is_cancelled("req-1", tok2));
         assert!(reg.remove_if_token("req-1", tok2));
+    }
+
+    #[tokio::test]
+    async fn stream_registry_cleans_up_on_immediate_error() {
+        let reg = Arc::new(StreamRegistry::new());
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+        let tok = spawn_tracked_stream(reg.clone(), "instant-err".into(), |_tok| async move {
+            let _ = done_tx.send(());
+        });
+        done_rx.await.expect("stream task ran");
+        tokio::task::yield_now().await;
+        // Let StreamCleanupGuard::drop execute right after the task completes.
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert!(
+            !reg.remove_if_token("instant-err", tok),
+            "handle must already be removed after immediate completion/error"
+        );
     }
 }

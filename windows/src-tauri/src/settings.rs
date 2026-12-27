@@ -37,10 +37,27 @@ pub fn utc_rfc3339_now() -> String {
     format_utc_rfc3339(secs)
 }
 
+fn migrate_service_order(settings: &mut AppSettings) {
+    if settings.service_order.is_empty() {
+        return;
+    }
+    let has_paraphrase = settings.service_order.iter().any(|s| s == "paraphrase");
+    let is_disabled = settings.disabled_services.iter().any(|s| s == "paraphrase");
+    if has_paraphrase || is_disabled {
+        return;
+    }
+    if let Some(idx) = settings.service_order.iter().position(|s| s == "rewrite") {
+        settings.service_order.insert(idx + 1, "paraphrase".into());
+    } else {
+        settings.service_order.push("paraphrase".into());
+    }
+}
+
 /// Reads settings field by field when needed: one unknown value (for example a provider added by a
 /// newer version) must not reset everything else. The flag is false when something was dropped.
 pub fn parse_settings(raw: &str) -> (AppSettings, bool) {
-    if let Ok(settings) = serde_json::from_str::<AppSettings>(raw) {
+    if let Ok(mut settings) = serde_json::from_str::<AppSettings>(raw) {
+        migrate_service_order(&mut settings);
         return (settings, true);
     }
     let defaults = AppSettings::default();
@@ -62,7 +79,9 @@ pub fn parse_settings(raw: &str) -> (AppSettings, bool) {
             merged.insert(field, Value::Array(kept));
         }
     }
-    (serde_json::from_value(Value::Object(merged)).unwrap_or(defaults), false)
+    let mut settings = serde_json::from_value(Value::Object(merged)).unwrap_or(defaults);
+    migrate_service_order(&mut settings);
+    (settings, false)
 }
 
 pub struct SettingsManager {
@@ -349,5 +368,25 @@ mod tests {
         for p in [Auto, Gemini, Openai, Anthropic, Openrouter, Deepseek, Xai, Groq, Mistral, Ollama, Custom] {
             assert_eq!(serde_json::to_value(p).unwrap(), p.raw_id());
         }
+    }
+
+    #[test]
+    fn migrates_saved_service_order_to_include_paraphrase() {
+        let (s, lossless) = parse_settings(
+            r#"{"serviceOrder":["translate","fixGrammar","rewrite","summarize"],"disabledServices":[]}"#,
+        );
+        assert!(lossless);
+        assert_eq!(s.service_order, vec!["translate", "fixGrammar", "rewrite", "paraphrase", "summarize"]);
+
+        let (disabled, _) = parse_settings(
+            r#"{"serviceOrder":["translate","rewrite"],"disabledServices":["paraphrase"]}"#,
+        );
+        assert!(!disabled.service_order.contains(&"paraphrase".to_string()));
+
+        let (empty, _) = parse_settings(r#"{"serviceOrder":[]}"#);
+        assert!(empty.service_order.is_empty());
+
+        let (present, _) = parse_settings(r#"{"serviceOrder":["paraphrase","rewrite"]}"#);
+        assert_eq!(present.service_order, vec!["paraphrase", "rewrite"]);
     }
 }

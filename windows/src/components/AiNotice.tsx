@@ -103,12 +103,18 @@ export const AiNotice: React.FC<AiNoticeProps> = ({
   cancelIfWaiting.current = () => {
     if (auth.waiting) auth.cancel();
   };
-  // Closing the popup removes this notice, and with it the sign-in it started.
+  const onWaitingChangeRef = useRef(onWaitingChange);
+  onWaitingChangeRef.current = onWaitingChange;
+  const onTypingChangeRef = useRef(onTypingChange);
+  onTypingChangeRef.current = onTypingChange;
+  // Closing or unmounting this notice cancels any pending sign-in and clears pinned/typing flags.
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
       cancelIfWaiting.current();
+      onWaitingChangeRef.current?.(false);
+      onTypingChangeRef.current?.(false);
     };
   }, []);
 
