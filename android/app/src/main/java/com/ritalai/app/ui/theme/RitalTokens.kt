@@ -40,11 +40,13 @@ object RitalTokens {
 
     const val STAGGER_MS = 32L
 
+    fun <T> motionSpec(reduceMotion: Boolean): FiniteAnimationSpec<T> =
+        if (reduceMotion) snap() else spring(dampingRatio = 0.86f, stiffness = 420f)
+
     /** Growing, moving and entering: critically damped, instant when Reduce Motion is on. */
     @Composable
     @ReadOnlyComposable
-    fun <T> motion(): FiniteAnimationSpec<T> =
-        if (LocalReduceMotion.current) snap() else spring(dampingRatio = 0.86f, stiffness = 420f)
+    fun <T> motion(): FiniteAnimationSpec<T> = motionSpec(LocalReduceMotion.current)
 
     /** Press feedback. */
     @Composable
@@ -52,28 +54,24 @@ object RitalTokens {
     fun <T> press(): FiniteAnimationSpec<T> =
         if (LocalReduceMotion.current) snap() else spring(dampingRatio = 0.72f, stiffness = 900f)
 
-    @Composable
-    @ReadOnlyComposable
-    fun horizontalTabEnter(direction: Int): EnterTransition =
-        if (LocalReduceMotion.current) {
+    fun horizontalTabEnter(direction: Int, reduceMotion: Boolean): EnterTransition =
+        if (reduceMotion) {
             fadeIn(tween(0))
         } else {
             slideInHorizontally(
                 initialOffsetX = { it / 14 * direction },
-                animationSpec = motion<IntOffset>(),
-            ) + fadeIn(motion<Float>())
+                animationSpec = motionSpec<IntOffset>(reduceMotion),
+            ) + fadeIn(motionSpec<Float>(reduceMotion))
         }
 
-    @Composable
-    @ReadOnlyComposable
-    fun horizontalTabExit(direction: Int): ExitTransition =
-        if (LocalReduceMotion.current) {
+    fun horizontalTabExit(direction: Int, reduceMotion: Boolean): ExitTransition =
+        if (reduceMotion) {
             fadeOut(tween(0))
         } else {
             slideOutHorizontally(
                 targetOffsetX = { -it / 16 * direction },
-                animationSpec = motion<IntOffset>(),
-            ) + fadeOut(motion<Float>())
+                animationSpec = motionSpec<IntOffset>(reduceMotion),
+            ) + fadeOut(motionSpec<Float>(reduceMotion))
         }
 
     @Composable

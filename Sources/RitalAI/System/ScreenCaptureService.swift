@@ -6,7 +6,7 @@ import RitalAICore
 import ScreenCaptureKit
 import Vision
 
-public struct CapturedRegion: Sendable {
+public struct CapturedRegion: @unchecked Sendable {
     public let nsImage: NSImage
     public let jpegBase64: String
     public let ocrText: String

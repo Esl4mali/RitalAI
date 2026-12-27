@@ -408,7 +408,7 @@ public final class SettingsStore: ObservableObject {
         return keyBaseURLByProvider[provider.rawValue] == Self.normalizedServer(baseURL(for: provider))
     }
 
-    func isProfileForCurrentServer(_ profile: SavedModelProfile) -> Bool {
+    public func isProfileForCurrentServer(_ profile: SavedModelProfile) -> Bool {
         guard profile.provider.hasUserServer else { return true }
         guard let url = profile.baseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty else {
             return false

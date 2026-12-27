@@ -164,6 +164,7 @@ class MainActivity : ComponentActivity() {
             } else RitalTheme(settings = settings) {
                 val colors = LocalRitalColors.current
                 val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                val reduceMotion = LocalReduceMotion.current
                 val imeVisible = WindowInsets.isImeVisible
                 run {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -251,7 +252,7 @@ class MainActivity : ComponentActivity() {
                                     transitionSpec = {
                                         val baseDir = if (targetState > initialState) 1 else -1
                                         val dir = if (isRtl) -baseDir else baseDir
-                                        RitalTokens.horizontalTabEnter(dir) togetherWith RitalTokens.horizontalTabExit(dir)
+                                        RitalTokens.horizontalTabEnter(dir, reduceMotion) togetherWith RitalTokens.horizontalTabExit(dir, reduceMotion)
                                     },
                                     label = "mainNav",
                                 ) { tab ->
