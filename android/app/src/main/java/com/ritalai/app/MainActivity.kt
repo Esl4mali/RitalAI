@@ -16,8 +16,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -32,9 +37,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.only
@@ -42,6 +50,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -52,6 +61,10 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,11 +79,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -99,7 +115,7 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { /* optional permission */ }
 
-    @OptIn(ExperimentalLayoutApi::class)
+    @OptIn(ExperimentalLayoutApi::class, ExperimentalSharedTransitionApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -165,14 +181,31 @@ class MainActivity : ComponentActivity() {
                 val colors = LocalRitalColors.current
                 val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
                 val reduceMotion = LocalReduceMotion.current
+                val haptic = LocalHapticFeedback.current
                 val imeVisible = WindowInsets.isImeVisible
+                val snackbarHostState = remember { SnackbarHostState() }
+
+                LaunchedEffect(vm) {
+                    vm.snackbarEvents.collect { event ->
+                        val result = snackbarHostState.showSnackbar(
+                            message = event.message,
+                            actionLabel = event.actionLabel,
+                            duration = if (event.actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            event.onUndo?.invoke()
+                        }
+                    }
+                }
+
                 run {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val useRail = maxWidth >= RitalTokens.ExpandedWidthBreakpoint
 
                         Scaffold(
                             containerColor = colors.background,
-                            contentWindowInsets = WindowInsets.safeDrawing,
+                            contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime),
+                            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                             bottomBar = {
                                 if (!useRail) {
                                     AnimatedVisibility(
@@ -180,25 +213,37 @@ class MainActivity : ComponentActivity() {
                                         enter = RitalTokens.verticalBarEnter(),
                                         exit = RitalTokens.verticalBarExit(),
                                     ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .windowInsetsPadding(
-                                                    WindowInsets.safeDrawing.only(
-                                                        WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+                                        SharedTransitionLayout {
+                                            Row(
+                                                modifier = Modifier
+                                                    .windowInsetsPadding(
+                                                        WindowInsets.safeDrawing.only(
+                                                            WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+                                                        )
                                                     )
-                                                )
-                                                .padding(horizontal = 24.dp, vertical = 10.dp)
-                                                .clip(RoundedCornerShape(24.dp))
-                                                .background(colors.surface.copy(alpha = 0.94f))
-                                                .border(1.dp, colors.cardBorder, RoundedCornerShape(24.dp))
-                                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                                                .fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS, Alignment.CenterHorizontally),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            NavPill(Icons.Outlined.AutoAwesome, l10n.navQuick, navIndex == 0, Modifier.weight(1f)) { navIndex = 0 }
-                                            NavPill(Icons.Outlined.History, l10n.navHistory, navIndex == 1, Modifier.weight(1f)) { navIndex = 1 }
-                                            NavPill(Icons.Outlined.Settings, l10n.navSettings, navIndex == 2, Modifier.weight(1f)) { navIndex = 2 }
+                                                    .padding(horizontal = 24.dp, vertical = 10.dp)
+                                                    .clip(RoundedCornerShape(24.dp))
+                                                    .background(colors.surface.copy(alpha = 0.94f))
+                                                    .border(1.dp, colors.cardBorder, RoundedCornerShape(24.dp))
+                                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                                    .selectableGroup()
+                                                    .fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS, Alignment.CenterHorizontally),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                NavPill(Icons.Outlined.AutoAwesome, l10n.navQuick, navIndex == 0, Modifier.weight(1f)) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    navIndex = 0
+                                                }
+                                                NavPill(Icons.Outlined.History, l10n.navHistory, navIndex == 1, Modifier.weight(1f)) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    navIndex = 1
+                                                }
+                                                NavPill(Icons.Outlined.Settings, l10n.navSettings, navIndex == 2, Modifier.weight(1f)) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    navIndex = 2
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -208,12 +253,14 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .padding(innerPadding)
+                                    .consumeWindowInsets(innerPadding)
                                     .imePadding(),
                             ) {
                                 if (useRail) {
                                     NavigationRail(
                                         containerColor = colors.surface,
                                         contentColor = colors.textPrimary,
+                                        modifier = Modifier.selectableGroup(),
                                     ) {
                                         val railColors = NavigationRailItemDefaults.colors(
                                             selectedIconColor = colors.accent,
@@ -224,23 +271,32 @@ class MainActivity : ComponentActivity() {
                                         )
                                         NavigationRailItem(
                                             selected = navIndex == 0,
-                                            onClick = { navIndex = 0 },
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                navIndex = 0
+                                            },
                                             icon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
-                                            label = { Text(l10n.navQuick) },
+                                            label = { Text(l10n.navQuick, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             colors = railColors,
                                         )
                                         NavigationRailItem(
                                             selected = navIndex == 1,
-                                            onClick = { navIndex = 1 },
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                navIndex = 1
+                                            },
                                             icon = { Icon(Icons.Outlined.History, contentDescription = null) },
-                                            label = { Text(l10n.navHistory) },
+                                            label = { Text(l10n.navHistory, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             colors = railColors,
                                         )
                                         NavigationRailItem(
                                             selected = navIndex == 2,
-                                            onClick = { navIndex = 2 },
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                navIndex = 2
+                                            },
                                             icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
-                                            label = { Text(l10n.navSettings) },
+                                            label = { Text(l10n.navSettings, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             colors = railColors,
                                         )
                                     }
@@ -348,8 +404,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun NavPill(
+private fun SharedTransitionScope.NavPill(
     icon: ImageVector,
     label: String,
     active: Boolean,
@@ -365,46 +422,62 @@ private fun NavPill(
         animationSpec = RitalTokens.press(),
         label = "navPillScale",
     )
-    val bg by animateColorAsState(
-        targetValue = if (active) colors.accent.copy(alpha = 0.18f) else Color.Transparent,
-        animationSpec = RitalTokens.motion(),
-        label = "navPillBg",
-    )
     val tint by animateColorAsState(
         targetValue = if (active) colors.accent else colors.textSecondary,
         animationSpec = RitalTokens.motion(),
         label = "navPillTint",
     )
 
-    Row(
+    Box(
         modifier = modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .defaultMinSize(minWidth = RitalTokens.TouchTarget, minHeight = RitalTokens.TouchTarget)
             .clip(RoundedCornerShape(18.dp))
-            .background(bg)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 role = Role.Tab,
                 onClick = onClick,
             )
-            .semantics { selected = active }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            .semantics { selected = active },
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(19.dp),
-        )
-        Text(
-            text = label,
-            color = if (active) colors.textPrimary else colors.textSecondary,
-            fontSize = 12.5.sp,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-        )
+        AnimatedVisibility(
+            visible = active,
+            enter = fadeIn(RitalTokens.effectsSpec(reduceMotion)),
+            exit = fadeOut(RitalTokens.exitSpec(reduceMotion)),
+            modifier = Modifier.matchParentSize(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .sharedBounds(
+                        sharedContentState = rememberSharedContentState("navActivePill"),
+                        animatedVisibilityScope = this@AnimatedVisibility,
+                        boundsTransform = { _, _ -> RitalTokens.spatialSpec(reduceMotion) },
+                    )
+                    .background(colors.accent.copy(alpha = 0.18f), RoundedCornerShape(18.dp)),
+            )
+        }
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(19.dp),
+            )
+            Text(
+                text = label,
+                color = if (active) colors.textPrimary else colors.textSecondary,
+                fontSize = 12.5.sp,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

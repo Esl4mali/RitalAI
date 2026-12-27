@@ -1,6 +1,19 @@
 package com.ritalai.app.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Login
@@ -23,6 +37,7 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CloseFullscreen
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FindReplace
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Refresh
@@ -44,11 +59,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,6 +74,8 @@ import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.core.model.AppLanguage
 import com.ritalai.app.core.model.LanguageDetector
 import com.ritalai.app.core.model.TextDirection
+import com.ritalai.app.core.model.TranslationEngine
+import com.ritalai.app.core.model.TranslationLanguage
 import com.ritalai.app.core.model.WritingAction
 import com.ritalai.app.core.popup.PopupPanel
 import com.ritalai.app.core.popup.PopupState
@@ -64,6 +83,7 @@ import com.ritalai.app.core.service.AIErrorKind
 import com.ritalai.app.system.SystemHelpers
 import com.ritalai.app.ui.MainViewModel
 import com.ritalai.app.ui.WorkbenchUiState
+import com.ritalai.app.ui.theme.LocalReduceMotion
 import com.ritalai.app.ui.theme.LocalRitalColors
 import com.ritalai.app.ui.theme.RitalTokens
 import kotlinx.coroutines.delay
@@ -75,6 +95,25 @@ private val SIGN_IN_KINDS = setOf(
     AIErrorKind.IMAGE_UNSUPPORTED,
     AIErrorKind.MISSING_KEY,
 )
+
+private val PACK_CODE_REGEX = Regex("\\(([^)]+)\\)")
+
+private fun missingPackCodesFor(ui: WorkbenchUiState): List<String> {
+    if (ui.activeEngine != TranslationEngine.MLKIT_ON_DEVICE || ui.errorMessage == null) return emptyList()
+    val parsedCodes = PACK_CODE_REGEX.find(ui.errorMessage)
+        ?.groupValues
+        ?.getOrNull(1)
+        ?.split(",")
+        ?.map { it.trim().lowercase() }
+        ?.filter { code -> TranslationLanguage.entries.any { it.isoCode.equals(code, ignoreCase = true) } }
+        .orEmpty()
+    val candidates = if (parsedCodes.isNotEmpty()) {
+        parsedCodes
+    } else {
+        listOf(ui.targetLanguage.resolvedTarget(ui.inputText.take(512)).isoCode.lowercase())
+    }
+    return candidates.distinct().filterNot { code -> ui.downloadedMlKitCodes.any { it.equals(code, ignoreCase = true) } }
+}
 
 /**
  * Everything below the row once something was asked for: progress, the text, an error or the consent
@@ -101,10 +140,18 @@ fun ResultSection(
     }
 
     val context = LocalContext.current
+    val view = LocalView.current
+    val reduceMotion = LocalReduceMotion.current
     val hasText = ui.outputText.isNotEmpty()
     val hasError = ui.errorMessage != null
+    val missingPacks = remember(ui.activeEngine, ui.errorMessage, ui.targetLanguage, ui.inputText, ui.downloadedMlKitCodes) {
+        missingPackCodesFor(ui)
+    }
     val intoView = remember { BringIntoViewRequester() }
     LaunchedEffect(ui.isLoading, hasText, hasError) { intoView.bringIntoView() }
+    LaunchedEffect(ui.errorMessage) {
+        if (ui.errorMessage != null) RitalTokens.hapticReject(view)
+    }
 
     Column(
         modifier = modifier
@@ -114,62 +161,108 @@ fun ResultSection(
     ) {
         ResultText(vm, ui, uiLanguage, l10n)
 
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
-            verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
-        ) {
-            if (ui.isLoading) {
-                PopupTile(l10n.stop, vm::stopActive, icon = Icons.Outlined.Stop, style = TileStyle.DANGER)
-            } else {
-                if (hasError) {
-                    if (ui.shownAiError?.kind in SIGN_IN_KINDS) {
+        AnimatedContent(
+            targetState = ui.isLoading,
+            transitionSpec = {
+                val enter = if (reduceMotion) RitalTokens.reducedFadeEnter() else fadeIn(RitalTokens.effectsSpec(false))
+                val exit = if (reduceMotion) RitalTokens.reducedFadeExit() else fadeOut(RitalTokens.exitSpec(false))
+                (enter togetherWith exit).using(
+                    SizeTransform(clip = true) { _, _ -> RitalTokens.snappySpec<IntSize>(reduceMotion) }
+                )
+            },
+            label = "resultActionsMorph",
+        ) { loading ->
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
+                verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
+            ) {
+                if (loading) {
+                    PopupTile(l10n.stop, vm::stopActive, icon = Icons.Outlined.Stop, style = TileStyle.DANGER)
+                } else {
+                    if (hasError) {
+                        missingPacks.forEachIndexed { idx, iso ->
+                            val isDownloading = ui.downloadingMlKitCodes.any { it.equals(iso, ignoreCase = true) }
+                            PopupTile(
+                                label = if (isDownloading) l10n.downloading else "${l10n.downloadPackNow} (${iso.uppercase()})",
+                                onClick = { if (!isDownloading) vm.downloadMlKitPackInline(iso) },
+                                icon = Icons.Outlined.Download,
+                                style = TileStyle.SUGGESTED,
+                                order = idx,
+                            )
+                        }
+                        if (ui.shownAiError?.kind in SIGN_IN_KINDS) {
+                            PopupTile(
+                                l10n.signInOpenRouter,
+                                onSignIn,
+                                icon = Icons.AutoMirrored.Outlined.Login,
+                                style = TileStyle.SUGGESTED,
+                            )
+                        }
+                        PopupTile(l10n.regenerate, vm::retryLast, icon = Icons.Outlined.Refresh)
+                    }
+                    if (hasText) {
+                        CopyTile(l10n) { SystemHelpers.copyToClipboard(context, ui.outputText) }
+                        if (ui.activeAction != WritingAction.TRANSLATE) {
+                            PopupTile(
+                                label = l10n.actionTitle(WritingAction.TRANSLATE),
+                                onClick = vm::translateCurrentOutput,
+                                icon = Icons.Outlined.Translate,
+                            )
+                        }
+                        if (onReplace != null && !hasError) {
+                            PopupTile(
+                                label = l10n.replaceInApp,
+                                onClick = {
+                                    RitalTokens.hapticConfirm(view)
+                                    onReplace()
+                                },
+                                icon = Icons.Outlined.FindReplace,
+                            )
+                        }
+                    }
+                    if (isPopup && (hasText || popup.isFullScreen)) {
                         PopupTile(
-                            l10n.signInOpenRouter,
-                            onSignIn,
-                            icon = Icons.AutoMirrored.Outlined.Login,
-                            style = TileStyle.SUGGESTED,
+                            label = if (popup.isFullScreen) l10n.collapse else l10n.expand,
+                            text = null,
+                            icon = if (popup.isFullScreen) Icons.Outlined.CloseFullscreen else Icons.Outlined.OpenInFull,
+                            onClick = { vm.updatePopup { it.toggleFullScreen() } },
                         )
                     }
-                    PopupTile(l10n.regenerate, vm::retryLast, icon = Icons.Outlined.Refresh)
-                }
-                if (hasText) {
-                    CopyTile(l10n) { SystemHelpers.copyToClipboard(context, ui.outputText) }
-                    if (ui.activeAction != WritingAction.TRANSLATE) {
+                    if (!popup.isFullScreen) {
                         PopupTile(
-                            label = l10n.actionTitle(WritingAction.TRANSLATE),
-                            onClick = vm::translateCurrentOutput,
-                            icon = Icons.Outlined.Translate,
+                            label = if (popup.showsTools) l10n.less else l10n.more,
+                            text = "⋯",
+                            onClick = { vm.updatePopup { it.toggleTools() } },
+                            style = if (popup.showsTools) TileStyle.SELECTED else TileStyle.QUIET,
                         )
                     }
-                    if (onReplace != null && !hasError) {
-                        PopupTile(l10n.replaceInApp, onReplace, icon = Icons.Outlined.FindReplace)
-                    }
-                }
-                if (isPopup && (hasText || popup.isFullScreen)) {
-                    PopupTile(
-                        label = if (popup.isFullScreen) l10n.collapse else l10n.expand,
-                        text = null,
-                        icon = if (popup.isFullScreen) Icons.Outlined.CloseFullscreen else Icons.Outlined.OpenInFull,
-                        onClick = { vm.updatePopup { it.toggleFullScreen() } },
-                    )
-                }
-                if (!popup.isFullScreen) {
-                    PopupTile(
-                        label = if (popup.showsTools) l10n.less else l10n.more,
-                        text = "⋯",
-                        onClick = { vm.updatePopup { it.toggleTools() } },
-                        style = if (popup.showsTools) TileStyle.SELECTED else TileStyle.QUIET,
-                    )
                 }
             }
         }
 
-        if (!ui.isLoading && (popup.showsTools || popup.isFullScreen)) {
-            ResultTools(vm, ui, isSpeaking, l10n, canRegenerate = !hasError, hasFollowUp = isPopup)
+        AnimatedVisibility(
+            visible = !ui.isLoading && (popup.showsTools || popup.isFullScreen),
+            enter = if (reduceMotion) {
+                RitalTokens.reducedFadeEnter()
+            } else {
+                expandVertically(RitalTokens.spatialSpec(false)) + fadeIn(RitalTokens.effectsSpec(false))
+            },
+            exit = if (reduceMotion) {
+                RitalTokens.reducedFadeExit()
+            } else {
+                shrinkVertically(RitalTokens.exitSpec(false)) + fadeOut(RitalTokens.exitSpec(false))
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS)) {
+                ResultTools(vm, ui, isSpeaking, l10n, canRegenerate = !hasError, hasFollowUp = isPopup)
+            }
         }
     }
 }
 
+private enum class ResultBodyState { WORKING, CONTENT, EMPTY }
+
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun ResultText(
     vm: MainViewModel,
@@ -178,6 +271,7 @@ private fun ResultText(
     l10n: L10n,
 ) {
     val colors = LocalRitalColors.current
+    val reduceMotion = LocalReduceMotion.current
     val streamingText by vm.streamingOutput.collectAsStateWithLifecycle()
     val displayedText = if (ui.isLoading) streamingText else ui.outputText.ifEmpty { streamingText }
     val sample = displayedText.take(256)
@@ -188,6 +282,12 @@ private fun ResultText(
             LayoutDirection.Ltr
         }
     }
+    val bodyState = when {
+        displayedText.isEmpty() && ui.isLoading -> ResultBodyState.WORKING
+        displayedText.isNotEmpty() -> ResultBodyState.CONTENT
+        else -> ResultBodyState.EMPTY
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -198,17 +298,39 @@ private fun ResultText(
         if (!ui.infoMessage.isNullOrBlank()) {
             Text(ui.infoMessage, color = colors.textSecondary, fontSize = 12.sp)
         }
-        when {
-            displayedText.isEmpty() && ui.isLoading -> WorkingLine(l10n)
-            displayedText.isNotEmpty() -> CompositionLocalProvider(LocalLayoutDirection provides direction) {
-                SelectionContainer {
-                    Text(
-                        text = displayedText,
-                        color = colors.textPrimary,
-                        fontSize = 15.sp,
-                        lineHeight = 23.sp,
-                        modifier = Modifier.fillMaxWidth(),
+        SharedTransitionLayout {
+            AnimatedContent(
+                targetState = bodyState,
+                transitionSpec = {
+                    val enter = if (reduceMotion) RitalTokens.reducedFadeEnter() else fadeIn(RitalTokens.effectsSpec(false))
+                    val exit = if (reduceMotion) RitalTokens.reducedFadeExit() else fadeOut(RitalTokens.exitSpec(false))
+                    (enter togetherWith exit).using(
+                        SizeTransform(clip = true) { _, _ -> RitalTokens.spatialSpec<IntSize>(reduceMotion) }
                     )
+                },
+                label = "resultBodyMorph",
+            ) { state ->
+                val cardMod = Modifier
+                    .fillMaxWidth()
+                    .sharedBounds(
+                        sharedContentState = rememberSharedContentState("resultCard"),
+                        animatedVisibilityScope = this@AnimatedContent,
+                        boundsTransform = { _, _ -> RitalTokens.spatialSpec(reduceMotion) },
+                    )
+                when (state) {
+                    ResultBodyState.WORKING -> Box(modifier = cardMod) { WorkingLine(l10n) }
+                    ResultBodyState.CONTENT -> CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                        SelectionContainer(modifier = cardMod) {
+                            Text(
+                                text = displayedText,
+                                color = colors.textPrimary,
+                                fontSize = 15.sp,
+                                lineHeight = if (direction == LayoutDirection.Rtl) 24.sp else 23.sp,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    ResultBodyState.EMPTY -> Box(modifier = Modifier.fillMaxWidth())
                 }
             }
         }
@@ -230,6 +352,7 @@ private fun ResultTools(
     hasFollowUp: Boolean,
 ) {
     val context = LocalContext.current
+    val reduceMotion = LocalReduceMotion.current
     val hasText = ui.outputText.isNotEmpty()
     var followUp by rememberSaveable { mutableStateOf("") }
 
@@ -249,12 +372,28 @@ private fun ResultTools(
             PopupTile(l10n.regenerate, vm::retryLast, icon = Icons.Outlined.Refresh, order = 1)
         }
         if (hasText) {
-            PopupTile(
-                label = if (isSpeaking) l10n.stopSpeaking else l10n.readAloud,
-                icon = if (isSpeaking) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.VolumeUp,
-                onClick = { vm.toggleSpeak(ui.outputText) },
-                order = 2,
-            )
+            AnimatedContent(
+                targetState = isSpeaking,
+                transitionSpec = {
+                    if (reduceMotion) {
+                        RitalTokens.reducedFadeEnter() togetherWith RitalTokens.reducedFadeExit()
+                    } else {
+                        (scaleIn(RitalTokens.snappySpec(false), initialScale = 0.85f) +
+                            fadeIn(RitalTokens.effectsSpec(false))) togetherWith
+                            (scaleOut(RitalTokens.exitSpec(false), targetScale = 0.85f) +
+                                fadeOut(RitalTokens.exitSpec(false)))
+                    }
+                },
+                label = "speakTileMorph",
+            ) { speaking ->
+                PopupTile(
+                    label = if (speaking) l10n.stopSpeaking else l10n.readAloud,
+                    icon = if (speaking) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.VolumeUp,
+                    style = if (speaking) TileStyle.DANGER else TileStyle.NORMAL,
+                    onClick = { vm.toggleSpeak(ui.outputText) },
+                    order = 2,
+                )
+            }
             PopupTile(
                 label = l10n.share,
                 icon = Icons.Outlined.Share,
@@ -291,6 +430,8 @@ private fun ResultTools(
 
 @Composable
 private fun CopyTile(l10n: L10n, onCopy: () -> Unit) {
+    val reduceMotion = LocalReduceMotion.current
+    val view = LocalView.current
     var justCopied by remember { mutableStateOf(false) }
     LaunchedEffect(justCopied) {
         if (justCopied) {
@@ -298,26 +439,52 @@ private fun CopyTile(l10n: L10n, onCopy: () -> Unit) {
             justCopied = false
         }
     }
-    PopupTile(
-        label = if (justCopied) l10n.copied else l10n.copy,
-        icon = if (justCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-        style = TileStyle.SUGGESTED,
-        onClick = {
-            onCopy()
-            justCopied = true
+    AnimatedContent(
+        targetState = justCopied,
+        transitionSpec = {
+            if (reduceMotion) {
+                RitalTokens.reducedFadeEnter() togetherWith RitalTokens.reducedFadeExit()
+            } else {
+                (scaleIn(RitalTokens.snappySpec(false), initialScale = 0.85f) +
+                    fadeIn(RitalTokens.effectsSpec(false))) togetherWith
+                    (scaleOut(RitalTokens.exitSpec(false), targetScale = 0.85f) +
+                        fadeOut(RitalTokens.exitSpec(false)))
+            }
         },
-    )
+        label = "copyTileMorph",
+    ) { copied ->
+        PopupTile(
+            label = if (copied) l10n.copied else l10n.copy,
+            icon = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+            style = if (copied) TileStyle.SELECTED else TileStyle.SUGGESTED,
+            onClick = {
+                RitalTokens.hapticConfirm(view)
+                onCopy()
+                justCopied = true
+            },
+        )
+    }
 }
 
 @Composable
 fun WorkingLine(l10n: L10n) {
     val colors = LocalRitalColors.current
+    val reduceMotion = LocalReduceMotion.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.padding(vertical = RitalTokens.SpaceXs),
     ) {
-        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.accent)
+        if (reduceMotion) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(colors.accent),
+            )
+        } else {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.accent)
+        }
         Text(l10n.thinking, color = colors.textSecondary, fontSize = 13.5.sp)
     }
 }
@@ -339,6 +506,7 @@ fun StatusLine(ui: WorkbenchUiState, l10n: L10n, modifier: Modifier = Modifier) 
 @Composable
 fun ErrorDetails(details: String, l10n: L10n) {
     val colors = LocalRitalColors.current
+    val reduceMotion = LocalReduceMotion.current
     var expanded by remember(details) { mutableStateOf(false) }
     Column {
         Box(
@@ -356,7 +524,11 @@ fun ErrorDetails(details: String, l10n: L10n) {
                 fontWeight = FontWeight.SemiBold,
             )
         }
-        if (expanded) {
+        AnimatedVisibility(
+            visible = expanded,
+            enter = if (reduceMotion) RitalTokens.reducedFadeEnter() else expandVertically(RitalTokens.spatialSpec(false)) + fadeIn(RitalTokens.effectsSpec(false)),
+            exit = if (reduceMotion) RitalTokens.reducedFadeExit() else shrinkVertically(RitalTokens.exitSpec(false)) + fadeOut(RitalTokens.exitSpec(false)),
+        ) {
             SelectionContainer {
                 Text(text = details, color = colors.textSecondary, fontSize = 12.sp)
             }

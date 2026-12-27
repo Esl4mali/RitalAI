@@ -1,5 +1,6 @@
 package com.ritalai.app.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -37,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -84,30 +86,50 @@ fun PopupTile(
 ) {
     val colors = LocalRitalColors.current
     val reduceMotion = LocalReduceMotion.current
+    val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     var entered by remember { mutableStateOf(reduceMotion) }
-    LaunchedEffect(Unit) {
-        if (!entered) {
+    LaunchedEffect(reduceMotion) {
+        if (reduceMotion) {
+            entered = true
+        } else if (!entered) {
             delay(order.coerceAtMost(8) * RitalTokens.STAGGER_MS)
             entered = true
         }
     }
-    val enter by animateFloatAsState(if (entered) 1f else 0f, RitalTokens.motion(), label = "tileIn")
-    val press by animateFloatAsState(if (pressed) 0.94f else 1f, RitalTokens.press(), label = "tilePress")
+    val enter by animateFloatAsState(
+        targetValue = if (entered || reduceMotion) 1f else 0f,
+        animationSpec = RitalTokens.snappySpec(reduceMotion),
+        label = "tileIn",
+    )
+    val press by animateFloatAsState(
+        targetValue = if (pressed && !reduceMotion) 0.95f else 1f,
+        animationSpec = RitalTokens.press(),
+        label = "tilePress",
+    )
 
-    val foreground = when (style) {
+    val targetForeground = when (style) {
         TileStyle.QUIET -> colors.textSecondary
         TileStyle.DANGER -> colors.danger
         else -> colors.textPrimary
     }
-    val border = when (style) {
+    val targetBorder = when (style) {
         TileStyle.SUGGESTED -> colors.accent.copy(alpha = 0.6f)
         TileStyle.SELECTED -> colors.accent
         TileStyle.DANGER -> colors.danger.copy(alpha = 0.5f)
         else -> Color.Transparent
     }
-    val fill = if (style == TileStyle.SELECTED) colors.accent.copy(alpha = 0.18f) else colors.surfaceElevated
+    val targetFill = if (style == TileStyle.SELECTED) colors.accent.copy(alpha = 0.18f) else colors.surfaceElevated
+    val colorSpec = RitalTokens.effectsSpec<Color>(reduceMotion)
+    val foreground by animateColorAsState(targetForeground, colorSpec, label = "tileFg")
+    val border by animateColorAsState(targetBorder, colorSpec, label = "tileBorder")
+    val fill by animateColorAsState(targetFill, colorSpec, label = "tileFill")
+    val iconTint by animateColorAsState(
+        if (style == TileStyle.QUIET || style == TileStyle.DANGER) targetForeground else colors.accent,
+        colorSpec,
+        label = "tileIconTint",
+    )
 
     Row(
         modifier = modifier
@@ -117,7 +139,7 @@ fun PopupTile(
                     scaleY = 1f
                     alpha = 1f
                 } else {
-                    val scale = (0.92f + 0.08f * enter) * press
+                    val scale = (0.94f + 0.06f * enter) * press
                     scaleX = scale
                     scaleY = scale
                     alpha = enter.coerceIn(0f, 1f)
@@ -131,7 +153,10 @@ fun PopupTile(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 role = Role.Button,
-                onClick = onClick,
+                onClick = {
+                    RitalTokens.hapticTick(view)
+                    onClick()
+                },
             )
             .semantics {
                 contentDescription = label
@@ -145,7 +170,7 @@ fun PopupTile(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (style == TileStyle.QUIET || style == TileStyle.DANGER) foreground else colors.accent,
+                tint = iconTint,
                 modifier = Modifier.size(RitalTokens.IconSize),
             )
         }

@@ -34,6 +34,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
@@ -81,6 +82,7 @@ class FloatingBubbleService : Service() {
     private var isDragging: Boolean = false
     private var suppressedByPopup: Boolean = false
     private var suppressGeneration: Int = 0
+    private var ignoreNextSettingsDockSync: Boolean = false
 
     private var lastHoverX: Float = -1f
     private var lastHoverY: Float = -1f
@@ -202,25 +204,52 @@ class FloatingBubbleService : Service() {
         val ratio: Float,
         val opacity: Float,
         val dragToSelect: Boolean,
+        val accentRgb: Int,
     )
 
     private fun observeSettings() {
         val app = application as RitalApplication
         scope.launch {
             app.settingsStore.settings
-                .map { BubbleConfig(it.bubbleEdge, it.bubbleVerticalRatio, it.bubbleIdleOpacity, it.dragBubbleToSelectText) }
+                .map { s ->
+                    val rgb = s.effectiveAccentRGB()
+                    val color = Color.rgb(
+                        (rgb.r * 255f).toInt().coerceIn(0, 255),
+                        (rgb.g * 255f).toInt().coerceIn(0, 255),
+                        (rgb.b * 255f).toInt().coerceIn(0, 255),
+                    )
+                    BubbleConfig(s.bubbleEdge, s.bubbleVerticalRatio, s.bubbleIdleOpacity, s.dragBubbleToSelectText, color)
+                }
                 .distinctUntilChanged()
                 .collect { cfg ->
                     idleOpacity = cfg.opacity.coerceIn(0.25f, 1.0f)
+                    dragToSelectEnabled = cfg.dragToSelect
+                    bubbleView?.setAccentColor(cfg.accentRgb)
+                    highlightView?.setAccentColor(cfg.accentRgb)
+                    if (ignoreNextSettingsDockSync && cfg.edge == currentEdge && abs(cfg.ratio - currentRatio) < 0.005f) {
+                        ignoreNextSettingsDockSync = false
+                        return@collect
+                    }
                     currentEdge = cfg.edge
                     currentRatio = cfg.ratio.coerceIn(0.12f, 0.88f)
-                    dragToSelectEnabled = cfg.dragToSelect
                     bubbleView?.setEdge(currentEdge)
                     if (!isDragging && !suppressedByPopup) {
                         applyPosition(currentEdge, currentRatio, animated = true)
                         scheduleFade()
                     }
                 }
+        }
+    }
+
+    private fun screenInsets(): Rect {
+        val wm = windowManager
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wm != null) {
+            val ins = wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+            )
+            Rect(ins.left, ins.top, ins.right, ins.bottom)
+        } else {
+            Rect(0, dp(24f), 0, dp(24f))
         }
     }
 
@@ -384,7 +413,9 @@ class FloatingBubbleService : Service() {
                         val ratio = (params.y.toFloat() / curH.coerceAtLeast(1)).coerceIn(0.12f, 0.88f)
                         currentEdge = edge
                         currentRatio = ratio
+                        ignoreNextSettingsDockSync = true
                         view.setEdge(edge)
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         animateToPosition(edgeXFor(edge, curW, sizePx), params.y)
                         val app = application as RitalApplication
                         scope.launch {
@@ -432,7 +463,7 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    private suspend fun scanAt(point: PointF): CapturedTextTarget? = withContext(Dispatchers.Default) {
+    private suspend fun scanAt(point: PointF): CapturedTextTarget? = withContext(Dispatchers.IO) {
         RitalAccessibilityService.findTextTargetAtPoint(
             screenX = point.x.toInt(),
             screenY = point.y.toInt(),
@@ -512,8 +543,12 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    private fun dockedY(ratio: Float, screenH: Int, sizePx: Int): Int =
-        (screenH * ratio).toInt().coerceIn(dp(36f), screenH - sizePx - dp(36f))
+    private fun dockedY(ratio: Float, screenH: Int, sizePx: Int): Int {
+        val insets = screenInsets()
+        val minY = insets.top + dp(12f)
+        val maxY = (screenH - insets.bottom - sizePx - dp(12f)).coerceAtLeast(minY)
+        return (screenH * ratio).toInt().coerceIn(minY, maxY)
+    }
 
     private fun animateToPosition(targetX: Int, targetY: Int) {
         val view = bubbleView ?: return
@@ -524,6 +559,12 @@ class FloatingBubbleService : Service() {
         if (startX == targetX && startY == targetY) return
 
         snapAnimator?.cancel()
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            params.x = targetX
+            params.y = targetY
+            runCatching { wm.updateViewLayout(view, params) }
+            return
+        }
         snapAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 220L
             interpolator = DecelerateInterpolator(1.6f)
@@ -547,6 +588,7 @@ class FloatingBubbleService : Service() {
         val edgeShiftPx = dp(18f).toFloat() * if (currentEdge == BubbleEdge.RIGHT) 1f else -1f
 
         if (suppressed) {
+            snapAnimator?.cancel()
             handler.removeCallbacks(fadeRunnable)
             view.animate().cancel()
             view.isEnabled = false
@@ -694,6 +736,16 @@ class FloatingBubbleService : Service() {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
 
+        fun setAccentColor(color: Int) {
+            val r = Color.red(color)
+            val g = Color.green(color)
+            val b = Color.blue(color)
+            fillPaint.color = Color.argb(44, r, g, b)
+            strokePaint.color = Color.argb(220, r, g, b)
+            pillBorderPaint.color = Color.argb(175, r, g, b)
+            invalidate()
+        }
+
         fun setTarget(screenRect: Rect?, text: String?) {
             if (screenRect == null || screenRect.isEmpty) {
                 rectAnimator?.cancel()
@@ -768,9 +820,14 @@ class FloatingBubbleService : Service() {
                 canvas.drawRoundRect(pillRect, pillHeight / 2f, pillHeight / 2f, pillBgPaint)
                 canvas.drawRoundRect(pillRect, pillHeight / 2f, pillHeight / 2f, pillBorderPaint)
                 val baseline = pillRect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+                val isRtl = previewText.any { ch ->
+                    val d = Character.getDirectionality(ch)
+                    d == Character.DIRECTIONALITY_RIGHT_TO_LEFT || d == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC
+                }
                 canvas.save()
                 canvas.clipRect(pillRect.left + pillPadH, pillRect.top, pillRect.right - pillPadH, pillRect.bottom)
-                canvas.drawText(previewText, pillRect.left + pillPadH, baseline, textPaint)
+                val drawX = if (isRtl) (pillRect.right - pillPadH - tw).coerceAtLeast(pillRect.left + pillPadH) else pillRect.left + pillPadH
+                canvas.drawText(previewText, drawX, baseline, textPaint)
                 canvas.restore()
             }
         }
@@ -844,6 +901,16 @@ class FloatingBubbleService : Service() {
                 edge = newEdge
                 invalidate()
             }
+        }
+
+        fun setAccentColor(color: Int) {
+            val r = Color.red(color)
+            val g = Color.green(color)
+            val b = Color.blue(color)
+            borderPaint.color = Color.argb(145, r, g, b)
+            wavePaint.color = color
+            sparkPaint.color = color
+            if (!isTargeting) invalidate()
         }
 
         fun setCollapsed(collapsed: Boolean, animated: Boolean = true) {
@@ -996,6 +1063,16 @@ class FloatingBubbleService : Service() {
         fun setSuppressedByPopup(suppressed: Boolean) {
             val instance = activeInstance?.get() ?: return
             instance.handler.post { instance.applySuppressedByPopup(suppressed) }
+        }
+
+        /** Reveals the orb at t=0 of popup close so it morphs back without a blink delay. */
+        fun requestPrepareMorphReturn() {
+            val instance = activeInstance?.get() ?: return
+            instance.handler.post {
+                if (instance.suppressedByPopup) {
+                    instance.applySuppressedByPopup(false)
+                }
+            }
         }
 
         fun start(context: Context): Boolean {

@@ -43,14 +43,27 @@ class RitalApplication : Application() {
         private set
     lateinit var freeTranslationService: FreeTranslationService
         private set
-    lateinit var mlKitTranslationService: MlKitTranslationService
-        private set
-    lateinit var dictionaryService: DictionaryAndReferenceService
-        private set
-    lateinit var updateService: UpdateService
-        private set
-    lateinit var readAloudManager: ReadAloudManager
-        private set
+    val mlKitTranslationService: MlKitTranslationService by lazy {
+        MlKitTranslationService()
+    }
+    val dictionaryService: DictionaryAndReferenceService by lazy {
+        DictionaryAndReferenceService(
+            sharedHttpClient.newBuilder()
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
+                .build()
+        )
+    }
+    val updateService: UpdateService by lazy {
+        UpdateService(
+            client = sharedHttpClient.newBuilder()
+                .readTimeout(15, TimeUnit.SECONDS)
+                .build()
+        )
+    }
+    val readAloudManager: ReadAloudManager by lazy {
+        ReadAloudManager(this)
+    }
 
     /** Counts finished sign-ins, so a request waiting in another screen of the app can continue. */
     val completedSignIns = MutableStateFlow(0)
@@ -101,24 +114,6 @@ class RitalApplication : Application() {
                 .readTimeout(15, TimeUnit.SECONDS)
                 .build()
         )
-        mlKitTranslationService = MlKitTranslationService()
-        dictionaryService = DictionaryAndReferenceService(
-            sharedHttpClient.newBuilder()
-                .connectTimeout(8, TimeUnit.SECONDS)
-                .readTimeout(12, TimeUnit.SECONDS)
-                .build()
-        )
-        updateService = UpdateService(
-            client = sharedHttpClient.newBuilder()
-                .readTimeout(15, TimeUnit.SECONDS)
-                .build()
-        )
-        readAloudManager = ReadAloudManager(this)
-    }
-
-    override fun onTerminate() {
-        readAloudManager.shutdown()
-        super.onTerminate()
     }
 
     companion object {

@@ -2,18 +2,22 @@ package com.ritalai.app.system
 
 import android.app.Activity
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ritalai.app.core.model.GlassStyle
+import kotlin.coroutines.cancellation.CancellationException
 import com.ritalai.app.MainActivity
 import com.ritalai.app.RitalApplication
 import com.ritalai.app.core.localization.L10n
@@ -117,7 +121,13 @@ open class ProcessTextActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val savedId = savedInstanceState?.getLong(KEY_PAYLOAD_ID, 0L) ?: 0L
-        val initial = parsePayload(intent, if (savedId != 0L) savedId else System.nanoTime())
+        val savedText = savedInstanceState?.getString(KEY_PAYLOAD_TEXT)
+        val parsed = parsePayload(intent, if (savedId != 0L) savedId else System.nanoTime())
+        val initial = if (!savedText.isNullOrEmpty() && parsed.incomingText.isEmpty()) {
+            parsed.copy(incomingText = savedText)
+        } else {
+            parsed
+        }
         if (initial.incomingText.isEmpty() && !initial.fromBubble) {
             finish()
             return
@@ -132,6 +142,7 @@ open class ProcessTextActivity : ComponentActivity() {
             val popup by vm.popup.collectAsStateWithLifecycle()
             val isSpeaking by vm.isSpeaking.collectAsStateWithLifecycle()
             val l10n = remember(settings.uiLanguage) { L10n(settings.uiLanguage) }
+            var backProgress by remember { mutableFloatStateOf(0f) }
 
             LaunchedEffect(payload.id, settingsReady) {
                 if (!settingsReady || vm.handledPayloadId == payload.id) return@LaunchedEffect
@@ -141,7 +152,24 @@ open class ProcessTextActivity : ComponentActivity() {
                     translateNow = payload.dragDropMode && vm.settings.value.translateAfterDrop,
                 )
             }
-            BackHandler { if (!vm.popupBack()) requestClose() }
+            LaunchedEffect(settingsReady, settings.glassStyle) {
+                if (!settingsReady || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@LaunchedEffect
+                val blurEnabled = windowManager.isCrossWindowBlurEnabled && settings.glassStyle != GlassStyle.SOLID
+                window.setBackgroundBlurRadius(if (blurEnabled) 24 else 0)
+            }
+            PredictiveBackHandler(enabled = !isClosingState) { progress ->
+                try {
+                    progress.collect { event ->
+                        backProgress = event.progress.coerceIn(0f, 1f)
+                    }
+                    backProgress = 0f
+                    if (!vm.popupBack()) requestClose()
+                } catch (_: CancellationException) {
+                    backProgress = 0f
+                }
+            }
+
+            if (!settingsReady) return@setContent
 
             RitalTheme(settings = settings, isTranslucentPopup = true) {
                 if (vm.handledPayloadId == payload.id) {
@@ -150,6 +178,8 @@ open class ProcessTextActivity : ComponentActivity() {
                         isFullScreen = popup.isFullScreen,
                         isClosing = isClosingState,
                         payloadId = payload.id,
+                        backProgress = backProgress,
+                        onSwipeDismiss = ::requestClose,
                         onDismiss = ::finish,
                     ) { availableWidth ->
                         PopupContent(
@@ -195,6 +225,7 @@ open class ProcessTextActivity : ComponentActivity() {
     }
 
     private fun requestClose() {
+        FloatingBubbleService.requestPrepareMorphReturn()
         isClosingState = true
     }
 
@@ -279,11 +310,15 @@ open class ProcessTextActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        payloadState?.let { outState.putLong(KEY_PAYLOAD_ID, it.id) }
+        payloadState?.let {
+            outState.putLong(KEY_PAYLOAD_ID, it.id)
+            outState.putString(KEY_PAYLOAD_TEXT, it.incomingText)
+        }
     }
 
     companion object {
         private const val KEY_PAYLOAD_ID = "payload_id"
+        private const val KEY_PAYLOAD_TEXT = "payload_text"
         const val ACTION_BUBBLE_QUICK = "com.ritalai.app.action.BUBBLE_QUICK"
         const val EXTRA_FROM_BUBBLE = "extra_from_bubble"
         const val EXTRA_DRAG_DROP_MODE = "extra_drag_drop_mode"

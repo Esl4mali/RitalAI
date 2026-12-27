@@ -10,6 +10,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import kotlin.coroutines.cancellation.CancellationException
 
 /** Brings the bubble back after a restart (when the user asked for it) and after an app update. */
 class BootReceiver : BroadcastReceiver() {
@@ -20,14 +22,18 @@ class BootReceiver : BroadcastReceiver() {
         val handler = CoroutineExceptionHandler { _, _ -> }
         CoroutineScope(Dispatchers.IO + handler).launch {
             try {
-                val app = context.applicationContext as RitalApplication
-                val s = app.settingsStore.settings.first()
-                val wanted = s.showFloatingBubble && (afterUpdate || s.startBubbleOnBoot)
-                if (wanted && Settings.canDrawOverlays(context)) {
-                    if (!FloatingBubbleService.start(context)) {
-                        FloatingBubbleService.postRestoreNotification(context)
+                withTimeout(8_000L) {
+                    val app = context.applicationContext as RitalApplication
+                    val s = app.settingsStore.settings.first()
+                    val wanted = s.showFloatingBubble && (afterUpdate || s.startBubbleOnBoot)
+                    if (wanted && Settings.canDrawOverlays(context)) {
+                        if (!FloatingBubbleService.start(context)) {
+                            FloatingBubbleService.postRestoreNotification(context)
+                        }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
                 // Android 15/16 may block background specialUse FGS at boot; fail gracefully.
                 runCatching { FloatingBubbleService.postRestoreNotification(context) }

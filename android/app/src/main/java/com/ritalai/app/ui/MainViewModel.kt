@@ -57,9 +57,15 @@ import com.ritalai.app.system.OcrService
 import com.ritalai.app.system.SystemHelpers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
@@ -71,7 +77,15 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.cancellation.CancellationException
+
+@Immutable
+data class UiSnackbarEvent(
+    val message: String,
+    val actionLabel: String? = null,
+    val onUndo: (() -> Unit)? = null,
+)
 
 sealed interface LastExecutedTask {
     data class Action(
@@ -202,6 +216,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _popup = MutableStateFlow(PopupState())
     val popup: StateFlow<PopupState> = _popup.asStateFlow()
+
+    private val _snackbarEvents = MutableSharedFlow<UiSnackbarEvent>(extraBufferCapacity = 8)
+    val snackbarEvents: SharedFlow<UiSnackbarEvent> = _snackbarEvents.asSharedFlow()
+
+    private var customBaseUrlDebounceJob: Job? = null
+    private var activeModelDebounceJob: Job? = null
+    private var libreUrlDebounceJob: Job? = null
 
     private var activeJob: Job? = null
     private var fetchModelsJob: Job? = null
@@ -647,8 +668,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         activeJob = viewModelScope.launch {
             var encoded: EncodedImage? = null
             try {
-                encoded = OcrService.encodeUriToResizedBase64(app, uri)
-                val ocrResult = OcrService.recognizeTextDetailedFromUri(app, uri)
+                val (enc, ocrResult) = coroutineScope {
+                    val encDeferred = async { OcrService.encodeUriToResizedBase64(app, uri) }
+                    val ocrDeferred = async { OcrService.recognizeTextDetailedFromUri(app, uri) }
+                    encDeferred.await() to ocrDeferred.await()
+                }
+                encoded = enc
                 val hasUsableText = ocrResult.text.isNotBlank() && !ocrResult.lowConfidence
                 val hint = when {
                     ocrResult.needsVisionFallback && encoded != null -> {
@@ -922,9 +947,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ML Kit Offline Models
     fun refreshMlKitModels() {
         viewModelScope.launch {
-            runCatching { app.mlKitTranslationService.getDownloadedLanguageCodes() }
-                .onSuccess { codes -> _ui.update { it.copy(downloadedMlKitCodes = codes) } }
+            try {
+                val codes = app.mlKitTranslationService.getDownloadedLanguageCodes()
+                _ui.update { it.copy(downloadedMlKitCodes = codes) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep previous set on transient error.
+            }
         }
+    }
+
+    fun downloadMlKitPackInline(langIso: String) {
+        val lang = TranslationLanguage.entries.firstOrNull {
+            it.isoCode.equals(langIso, ignoreCase = true)
+        } ?: return
+        downloadMlKitModel(lang)
     }
 
     fun downloadMlKitModel(lang: TranslationLanguage) {
@@ -952,7 +990,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteMlKitModel(lang: TranslationLanguage) {
         viewModelScope.launch {
-            runCatching { app.mlKitTranslationService.deleteModel(lang) }
+            try {
+                app.mlKitTranslationService.deleteModel(lang)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Ignore deletion failure; refresh reflects actual state.
+            }
             refreshMlKitModels()
         }
     }
@@ -1050,7 +1094,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        var usedModel = s.activeModelFor(provider)
+        val usedModelRef = AtomicReference(s.activeModelFor(provider))
         val sb = StringBuilder()
         var lastEmitMs = 0L
         try {
@@ -1058,14 +1102,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val apiKey = withContext(Dispatchers.IO) { app.secureKeyStore.getApiKey(provider, baseURL) }
             app.aiService.stream(
                 provider = provider,
-                model = usedModel,
+                model = usedModelRef.get(),
                 apiKey = apiKey,
                 baseURL = baseURL,
                 systemPrompt = request.systemPrompt,
                 messages = request.messages,
                 isFastTask = request.isFastTask,
                 freeSourceConsent = s.freeSourceConsent,
-                onModelResolved = { usedModel = it },
+                onModelResolved = { usedModelRef.set(it) },
             ).collect { delta ->
                 sb.append(delta)
                 val nowMs = System.nanoTime() / 1_000_000L
@@ -1084,7 +1128,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         actionRaw = request.actionLabel,
                         inputText = request.inputForHistory,
                         outputText = finalOut,
-                        engineLabel = "${provider.rawValue}:$usedModel",
+                        engineLabel = "${provider.rawValue}:${usedModelRef.get()}",
                         targetLanguageRaw = request.targetRaw,
                     )
                 )
@@ -1134,6 +1178,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val request = pendingAiRequest ?: return
         pendingAiRequest = null
         awaitingSignInReturn = false
+        activeJob?.cancel()
         _streamingOutput.value = ""
         _ui.update { it.copy(awaitingFreeConsent = false, isLoading = true, errorMessage = null, outputText = "") }
         activeJob = viewModelScope.launch { runAi(request) }
@@ -1247,6 +1292,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Settings mutations
     fun updateSettings(block: (RitalSettings) -> RitalSettings) {
         viewModelScope.launch { app.settingsStore.update(block) }
+    }
+
+    fun setUseDynamicColor(enabled: Boolean) {
+        viewModelScope.launch { app.settingsStore.setUseDynamicColor(enabled) }
+    }
+
+    fun setCustomBaseUrlDebounced(url: String) {
+        customBaseUrlDebounceJob?.cancel()
+        customBaseUrlDebounceJob = viewModelScope.launch {
+            delay(350L)
+            app.settingsStore.update { it.copy(customBaseURL = url) }
+        }
+    }
+
+    fun setActiveModelDebounced(model: String) {
+        activeModelDebounceJob?.cancel()
+        activeModelDebounceJob = viewModelScope.launch {
+            delay(350L)
+            app.settingsStore.update { cur ->
+                cur.copy(
+                    activeSavedModelId = null,
+                    modelByProvider = cur.modelByProvider + (cur.selectedProvider.rawValue to model),
+                )
+            }
+        }
+    }
+
+    fun setLibreTranslateUrlDebounced(url: String) {
+        libreUrlDebounceJob?.cancel()
+        libreUrlDebounceJob = viewModelScope.launch {
+            delay(350L)
+            app.settingsStore.update { it.copy(libreTranslateURL = url) }
+        }
+    }
+
+    fun swapTranslationLanguages() {
+        val current = _ui.value
+        val nextTarget = when (current.targetLanguage) {
+            TranslationLanguage.ARABIC -> TranslationLanguage.ENGLISH
+            TranslationLanguage.ENGLISH -> TranslationLanguage.ARABIC
+            TranslationLanguage.AUTO -> {
+                val resolved = TranslationLanguage.AUTO.resolvedTarget(current.inputText)
+                if (resolved == TranslationLanguage.ARABIC) TranslationLanguage.ENGLISH else TranslationLanguage.ARABIC
+            }
+            else -> if (current.targetLanguage == settings.value.defaultTranslateTarget) {
+                TranslationLanguage.ENGLISH
+            } else {
+                settings.value.defaultTranslateTarget
+            }
+        }
+        val nextInput = current.outputText.trim().ifEmpty { current.inputText }
+        _ui.update { it.copy(inputText = nextInput, targetLanguage = nextTarget) }
+        if (nextInput.isNotBlank()) {
+            runAction(WritingAction.TRANSLATE, languageOverride = nextTarget, isFastTask = true)
+        }
+    }
+
+    fun emitSnackbar(event: UiSnackbarEvent) {
+        _snackbarEvents.tryEmit(event)
     }
 
     fun setFloatingBubbleEnabled(enabled: Boolean) {

@@ -313,7 +313,7 @@ object SmartContextDetector {
 
     private fun formatNumber(value: Double): String {
         if (abs(kotlin.math.round(value) - value) < 0.005) {
-            return String.format(Locale.US, "%.0f", kotlin.math.round(value))
+            return String.format(Locale.US, "%,.0f", kotlin.math.round(value))
         }
         return String.format(Locale.US, "%,.2f", value).trimEnd('0').trimEnd('.')
     }

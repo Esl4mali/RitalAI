@@ -27,9 +27,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
 import java.security.MessageDigest
+import kotlin.coroutines.cancellation.CancellationException
 
 sealed interface ApkUpdateState {
     data object Idle : ApkUpdateState
@@ -46,7 +48,11 @@ class UpdateDownloadReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                ApkUpdater.checkPending(context.applicationContext, notify = true)
+                withTimeout(8_000L) {
+                    ApkUpdater.checkPending(context.applicationContext, notify = true)
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Checked again when the app is opened.
             } finally {

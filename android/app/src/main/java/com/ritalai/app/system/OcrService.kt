@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -150,6 +151,8 @@ object OcrService {
             scaled.recycle()
             // The bitmap is always re-encoded as JPEG, so report that real MIME type to providers.
             EncodedImage(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP), "image/jpeg")
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }

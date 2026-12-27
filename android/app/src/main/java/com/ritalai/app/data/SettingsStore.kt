@@ -1,6 +1,7 @@
 package com.ritalai.app.data
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -94,6 +95,7 @@ private val Context.ritalDataStore: DataStore<Preferences> by preferencesDataSto
     produceMigrations = { context -> listOf(AutoProviderMigration(context), OlderKeyMigration(context)) },
 )
 
+@Immutable
 data class RitalSettings(
     val selectedProvider: AIProvider = AIProvider.AUTO,
     /** The user agreed that the free source may keep and learn from the text they send. */
@@ -123,6 +125,7 @@ data class RitalSettings(
     val customPrompts: List<CustomPrompt> = emptyList(),
     val appearanceMode: AppearanceMode = AppearanceMode.DARK,
     val accentTheme: AccentTheme = AccentTheme.AURA,
+    val useDynamicColor: Boolean = false,
     val customAccentRGB: RGBColor = RGBColor(0.13f, 0.83f, 0.93f),
     val glassStyle: GlassStyle = GlassStyle.LIQUID_GLASS,
     val autoCheckUpdates: Boolean = true,
@@ -200,6 +203,7 @@ class SettingsStore(private val context: Context) {
         val customPrompts = stringPreferencesKey("custom_prompts")
         val appearanceMode = stringPreferencesKey("appearance_mode")
         val accentTheme = stringPreferencesKey("accent_theme")
+        val useDynamicColor = booleanPreferencesKey("use_dynamic_color")
         val customAccentRGB = stringPreferencesKey("custom_accent_rgb")
         val glassStyle = stringPreferencesKey("glass_style")
         val autoCheckUpdates = booleanPreferencesKey("auto_check_updates")
@@ -257,6 +261,7 @@ class SettingsStore(private val context: Context) {
         customPrompts = decodeCustomPrompts(p[Keys.customPrompts]),
         appearanceMode = AppearanceMode.fromRaw(p[Keys.appearanceMode]),
         accentTheme = AccentTheme.fromRaw(p[Keys.accentTheme]),
+        useDynamicColor = p[Keys.useDynamicColor] ?: false,
         customAccentRGB = decodeRGB(p[Keys.customAccentRGB]) ?: RGBColor(0.13f, 0.83f, 0.93f),
         glassStyle = GlassStyle.fromRaw(p[Keys.glassStyle]),
         autoCheckUpdates = p[Keys.autoCheckUpdates] ?: true,
@@ -273,6 +278,10 @@ class SettingsStore(private val context: Context) {
     )
 
     val settings: Flow<RitalSettings> = context.ritalDataStore.data.map { readSettings(it) }
+
+    suspend fun setUseDynamicColor(enabled: Boolean) {
+        update { it.copy(useDynamicColor = enabled) }
+    }
 
     suspend fun update(block: (RitalSettings) -> RitalSettings) {
         context.ritalDataStore.edit { p ->
@@ -299,6 +308,7 @@ class SettingsStore(private val context: Context) {
             p[Keys.customPrompts] = encodeCustomPrompts(next.customPrompts)
             p[Keys.appearanceMode] = next.appearanceMode.rawValue
             p[Keys.accentTheme] = next.accentTheme.rawValue
+            p[Keys.useDynamicColor] = next.useDynamicColor
             p[Keys.customAccentRGB] = encodeRGB(next.customAccentRGB)
             p[Keys.glassStyle] = next.glassStyle.rawValue
             p[Keys.autoCheckUpdates] = next.autoCheckUpdates

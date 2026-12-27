@@ -3,7 +3,13 @@ package com.ritalai.app.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,6 +18,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -24,6 +32,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -36,15 +45,18 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -60,7 +72,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -108,6 +122,8 @@ fun QuickPanelScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRitalColors.current
+    val reduceMotion = LocalReduceMotion.current
+    val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
     val popup by vm.popup.collectAsStateWithLifecycle()
     val extensions by vm.extensions.collectAsStateWithLifecycle()
@@ -154,249 +170,351 @@ fun QuickPanelScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // Header with Logo + dedicated Target Language and optional Saved Models Switcher
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                RitalLogo(size = 38.dp, circular = true, accentColor = colors.accent)
-                Column {
-                    Text(
-                        text = "RitalAI",
-                        color = colors.textPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        text = listOf(
-                            l10n.providerTitle(settings.selectedProvider),
-                            settings.activeModelFor(settings.selectedProvider),
-                        ).filter { it.isNotEmpty() }.joinToString(" • "),
-                        color = colors.textSecondary,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+    val modelLabel = settings.activeModelFor(settings.selectedProvider)
+    val subtitleText = listOf(
+        l10n.providerTitle(settings.selectedProvider),
+        if (modelLabel.isNotEmpty()) "\u2066$modelLabel\u2069" else "",
+    ).filter { it.isNotEmpty() }.joinToString(" • ")
 
-            Row(horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS), verticalAlignment = Alignment.CenterVertically) {
-                if (settings.savedModels.isNotEmpty()) {
-                    PopupTile(
-                        label = l10n.savedModels,
-                        text = null,
-                        icon = Icons.Outlined.Bolt,
-                        onClick = { showSwitcher = true },
-                    )
-                }
-                PopupTile(
-                    label = l10n.pickLanguage,
-                    text = null,
-                    icon = Icons.Outlined.Language,
-                    emoji = ui.targetLanguage.flagEmoji,
-                    onClick = { showLanguagePicker = true },
-                )
-            }
-        }
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isTwoPane = maxWidth >= 840.dp
+        val isMedium = maxWidth >= 600.dp && !isTwoPane
 
-        // Missing API key warning banner (only relevant for AI actions)
-        if (needsKey) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = RitalTokens.TouchTarget)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colors.warning.copy(alpha = 0.14f))
-                    .border(0.8.dp, colors.warning.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                    .clickable(role = Role.Button, onClick = onOpenSettingsProviders)
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Outlined.WarningAmber, null, tint = colors.warning, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(l10n.missingAPIKeyBanner, color = colors.textPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Text(l10n.configureNow, color = colors.warning, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        // Input Card
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(colors.surface)
-                .border(1.dp, colors.cardBorder, RoundedCornerShape(18.dp))
-                .padding(10.dp),
-        ) {
-            CompositionLocalProvider(LocalLayoutDirection provides inputDir) {
-                OutlinedTextField(
-                    value = ui.inputText,
-                    onValueChange = vm::setInputText,
-                    placeholder = { Text(l10n.inputPlaceholder, color = colors.textSecondary, fontSize = 14.sp) },
-                    minLines = 3,
-                    maxLines = 7,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color.Transparent,
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedTextColor = colors.textPrimary,
-                        unfocusedTextColor = colors.textPrimary,
-                        cursorColor = colors.accent,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            if (!ui.pendingImageBase64.isNullOrEmpty()) {
-                Row(
-                    modifier = Modifier.padding(bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
-                ) {
-                    PopupTile(
-                        label = l10n.visionAnalyze,
-                        icon = Icons.Outlined.ImageSearch,
-                        style = TileStyle.SUGGESTED,
-                        onClick = vm::analyzePendingImage,
-                    )
-                    IconButton(onClick = vm::clearPendingImage) {
-                        Icon(Icons.Outlined.Clear, l10n.clear, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-
+        val headerContent: @Composable () -> Unit = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS)) {
-                    MiniChip(Icons.Outlined.ContentPaste, l10n.paste) {
-                        val pasted = SystemHelpers.readFromClipboard(context)
-                        if (pasted.isNotBlank()) vm.setInputText(pasted)
-                    }
-                    MiniChip(Icons.Outlined.DocumentScanner, "OCR") {
-                        imagePicker.launch("image/*")
-                    }
-                    if (ui.inputText.isNotEmpty() || !ui.pendingImageBase64.isNullOrEmpty()) {
-                        MiniChip(Icons.Outlined.Clear, l10n.clear) { vm.clearWorkspace() }
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    RitalLogo(size = 38.dp, circular = true, accentColor = colors.accent)
+                    Column {
+                        Text(
+                            text = "RitalAI",
+                            color = colors.textPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Text(
+                            text = subtitleText,
+                            color = colors.textSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
-                Text(
-                    text = "${ui.inputText.length}",
-                    color = colors.textSecondary,
-                    fontSize = 11.sp,
-                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS), verticalAlignment = Alignment.CenterVertically) {
+                    if (settings.savedModels.isNotEmpty()) {
+                        PopupTile(
+                            label = l10n.savedModels,
+                            text = null,
+                            icon = Icons.Outlined.Bolt,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showSwitcher = true
+                            },
+                        )
+                    }
+                    PopupTile(
+                        label = l10n.pickLanguage,
+                        text = null,
+                        icon = Icons.Outlined.Language,
+                        emoji = ui.targetLanguage.flagEmoji,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showLanguagePicker = true
+                        },
+                    )
+                }
             }
         }
 
-        // Offline Smart Converter Card (HEX / Currency / Units / Temp / Math / JSON)
-        ui.smartContext?.let { detection ->
-            SmartConverterCard(
-                detection = detection,
-                l10n = l10n,
-                onCopy = { SystemHelpers.copyToClipboard(context, it) },
-            )
-        }
+        val inputPaneContent: @Composable () -> Unit = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (needsKey) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = RitalTokens.TouchTarget)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.warning.copy(alpha = 0.14f))
+                            .border(0.8.dp, colors.warning.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .clickable(role = Role.Button, onClick = onOpenSettingsProviders)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Outlined.WarningAmber, null, tint = colors.warning, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(l10n.missingAPIKeyBanner, color = colors.textPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        Text(l10n.configureNow, color = colors.warning, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
 
-        // Adaptive ActionRow using BoxWithConstraints internally
-        ActionRow(
-            vm = vm,
-            ui = ui,
-            popup = popup,
-            settings = settings,
-            l10n = l10n,
-            isPopup = false,
-        )
+                // Input Card
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(colors.surface)
+                        .border(1.dp, colors.cardBorder, RoundedCornerShape(18.dp))
+                        .padding(10.dp),
+                ) {
+                    CompositionLocalProvider(LocalLayoutDirection provides inputDir) {
+                        OutlinedTextField(
+                            value = ui.inputText,
+                            onValueChange = vm::setInputText,
+                            placeholder = { Text(l10n.inputPlaceholder, color = colors.textSecondary, fontSize = 14.sp) },
+                            minLines = 3,
+                            maxLines = 7,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedTextColor = colors.textPrimary,
+                                unfocusedTextColor = colors.textPrimary,
+                                cursorColor = colors.accent,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
 
-        // Reference, External Extensions & Custom Prompts Row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
-        ) {
-            MiniChip(Icons.Outlined.MenuBook, l10n.dictionary) { vm.lookupDictionary() }
-            MiniChip(Icons.Outlined.Public, l10n.wikipedia) { vm.lookupWikipedia() }
-            MiniChip(Icons.Outlined.Search, l10n.webSearch) {
-                if (ui.inputText.isNotBlank()) SystemHelpers.webSearch(context, ui.inputText)
-            }
-            extensions.filter { it.isEnabled }.forEach { ext ->
-                MiniChip(Icons.Outlined.Extension, ext.name) { vm.runExtension(ext) }
-            }
-            settings.customPrompts.forEach { cp ->
-                MiniChip(Icons.Outlined.AutoAwesome, cp.title) { vm.runCustomPrompt(cp, isFastTask = false) }
-            }
-        }
+                    if (!ui.pendingImageBase64.isNullOrEmpty()) {
+                        Row(
+                            modifier = Modifier.padding(bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
+                        ) {
+                            PopupTile(
+                                label = l10n.visionAnalyze,
+                                icon = Icons.Outlined.ImageSearch,
+                                style = TileStyle.SUGGESTED,
+                                onClick = vm::analyzePendingImage,
+                            )
+                            IconButton(onClick = vm::clearPendingImage) {
+                                Icon(Icons.Outlined.Clear, l10n.clear, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
 
-        if (popup.result == PopupResult.TEXT) {
-            RitalPopup(Modifier.fillMaxWidth(), inline = true) {
-                ResultSection(
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS)) {
+                            MiniChip(Icons.Outlined.ContentPaste, l10n.paste) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val pasted = SystemHelpers.readFromClipboard(context)
+                                if (pasted.isNotBlank()) vm.setInputText(pasted)
+                            }
+                            MiniChip(Icons.Outlined.DocumentScanner, "OCR") {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                imagePicker.launch("image/*")
+                            }
+                            if (ui.inputText.isNotEmpty() || !ui.pendingImageBase64.isNullOrEmpty()) {
+                                MiniChip(Icons.Outlined.Clear, l10n.clear) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    vm.clearWorkspace()
+                                }
+                            }
+                        }
+                        Text(
+                            text = "${ui.inputText.length}",
+                            color = colors.textSecondary,
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+
+                // Offline Smart Converter Card (HEX / Currency / Units / Temp / Math / JSON)
+                ui.smartContext?.let { detection ->
+                    SmartConverterCard(
+                        detection = detection,
+                        l10n = l10n,
+                        onCopy = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            SystemHelpers.copyToClipboard(context, it)
+                        },
+                    )
+                }
+
+                // Adaptive ActionRow using BoxWithConstraints internally
+                ActionRow(
                     vm = vm,
                     ui = ui,
                     popup = popup,
-                    uiLanguage = settings.uiLanguage,
-                    isSpeaking = isSpeaking,
+                    settings = settings,
                     l10n = l10n,
-                    onSignIn = signIn,
                     isPopup = false,
                 )
+
+                // Reference, External Extensions & Custom Prompts Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
+                ) {
+                    MiniChip(Icons.Outlined.MenuBook, l10n.dictionary) { vm.lookupDictionary() }
+                    MiniChip(Icons.Outlined.Public, l10n.wikipedia) { vm.lookupWikipedia() }
+                    MiniChip(Icons.Outlined.Search, l10n.webSearch) {
+                        if (ui.inputText.isNotBlank()) SystemHelpers.webSearch(context, ui.inputText)
+                    }
+                    extensions.filter { it.isEnabled }.forEach { ext ->
+                        MiniChip(Icons.Outlined.Extension, ext.name) { vm.runExtension(ext) }
+                    }
+                    settings.customPrompts.forEach { cp ->
+                        MiniChip(Icons.Outlined.AutoAwesome, cp.title) { vm.runCustomPrompt(cp, isFastTask = false) }
+                    }
+                }
             }
-        } else if (ui.isLoading || ui.errorMessage != null || !ui.infoMessage.isNullOrBlank()) {
-            StatusLine(ui, l10n)
         }
 
-        // Follow-up / Ask AI bar (deep mode: isFastTask = false)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(colors.surfaceElevated)
-                .border(0.8.dp, colors.cardBorder, RoundedCornerShape(16.dp))
-                .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = followUpText,
-                onValueChange = { followUpText = it },
-                placeholder = {
-                    Text(
-                        text = if (ui.outputText.isNotEmpty()) l10n.followUpPlaceholder else l10n.askAIPlaceholder,
-                        color = colors.textSecondary,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+        val resultPaneContent: @Composable () -> Unit = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (popup.result == PopupResult.TEXT) {
+                    RitalPopup(Modifier.fillMaxWidth(), inline = true) {
+                        ResultSection(
+                            vm = vm,
+                            ui = ui,
+                            popup = popup,
+                            uiLanguage = settings.uiLanguage,
+                            isSpeaking = isSpeaking,
+                            l10n = l10n,
+                            onSignIn = signIn,
+                            isPopup = false,
+                        )
+                    }
+                } else if (ui.isLoading || ui.errorMessage != null || !ui.infoMessage.isNullOrBlank()) {
+                    StatusLine(ui, l10n)
+                }
+
+                // Inline ML Kit pack download button when translation pack is missing/failed
+                if (ui.mlKitError != null && ui.targetLanguage != TranslationLanguage.AUTO) {
+                    OutlinedButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            vm.downloadMlKitPackInline(ui.targetLanguage.isoCode)
+                        },
+                        modifier = Modifier.defaultMinSize(minHeight = RitalTokens.TouchTarget),
+                    ) {
+                        Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(l10n.downloadPackNow, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
+                // Follow-up / Ask AI bar (deep mode: isFastTask = false)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(colors.surfaceElevated)
+                        .border(0.8.dp, colors.cardBorder, RoundedCornerShape(16.dp))
+                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = followUpText,
+                        onValueChange = { followUpText = it },
+                        placeholder = {
+                            Text(
+                                text = if (ui.outputText.isNotEmpty()) l10n.followUpPlaceholder else l10n.askAIPlaceholder,
+                                color = colors.textSecondary,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { submitFollowUpOrAsk() }),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedTextColor = colors.textPrimary,
+                            unfocusedTextColor = colors.textPrimary,
+                        ),
+                        modifier = Modifier.weight(1f),
                     )
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { submitFollowUpOrAsk() }),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color.Transparent,
-                    unfocusedBorderColor = Color.Transparent,
-                    focusedTextColor = colors.textPrimary,
-                    unfocusedTextColor = colors.textPrimary,
-                ),
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(
-                onClick = submitFollowUpOrAsk,
-                enabled = followUpText.isNotBlank(),
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (ui.isLoading) vm.cancelGeneration() else submitFollowUpOrAsk()
+                        },
+                        enabled = ui.isLoading || followUpText.isNotBlank(),
+                    ) {
+                        AnimatedContent(
+                            targetState = ui.isLoading,
+                            transitionSpec = {
+                                if (reduceMotion) fadeIn() togetherWith fadeOut()
+                                else (fadeIn(RitalTokens.effectsSpec(false)) + scaleIn(initialScale = 0.8f)) togetherWith
+                                    (fadeOut(RitalTokens.exitSpec(false)) + scaleOut(targetScale = 0.8f))
+                            },
+                            label = "sendStopMorph",
+                        ) { loading ->
+                            Icon(
+                                imageVector = if (loading) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.Send,
+                                contentDescription = if (loading) l10n.stop else l10n.send,
+                                tint = if (loading) colors.danger else colors.accent,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isTwoPane) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Icon(Icons.AutoMirrored.Outlined.Send, l10n.send, tint = colors.accent)
+                headerContent()
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        inputPaneContent()
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        resultPaneContent()
+                    }
+                }
+            }
+        } else {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .then(if (isMedium) Modifier.widthIn(max = 720.dp) else Modifier)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    headerContent()
+                    inputPaneContent()
+                    resultPaneContent()
+                }
             }
         }
     }
@@ -488,6 +606,6 @@ private fun MiniChip(
     ) {
         Icon(icon, null, tint = colors.accent, modifier = Modifier.size(15.dp))
         Spacer(Modifier.width(6.dp))
-        Text(label, color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(label, color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

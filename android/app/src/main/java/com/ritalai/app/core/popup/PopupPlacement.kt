@@ -46,4 +46,8 @@ object PopupPlacement {
         val y = if (anchor == null) maxY else (b.height * anchor.yFraction).toInt()
         return x.coerceAtLeast(left) to y.coerceIn(minY, maxY)
     }
+
+    /** Normalized vertical origin in [0.12f, 0.88f] for morphing from the bubble into the popup. */
+    fun morphAnchorYFraction(bubbleCenterY: Float, popupTopY: Float, popupHeight: Float): Float =
+        ((bubbleCenterY - popupTopY) / popupHeight.coerceAtLeast(1f)).coerceIn(0.12f, 0.88f)
 }

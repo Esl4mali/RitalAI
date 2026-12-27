@@ -35,7 +35,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +66,7 @@ fun HistoryScreen(
 ) {
     val colors = LocalRitalColors.current
     val reduceMotion = LocalReduceMotion.current
+    val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -145,7 +149,7 @@ fun HistoryScreen(
                             .clip(RoundedCornerShape(16.dp))
                             .background(colors.surface)
                             .border(0.8.dp, colors.cardBorder, RoundedCornerShape(16.dp))
-                            .clickable { onSelect(item) }
+                            .clickable(role = Role.Button) { onSelect(item) }
                             .padding(12.dp),
                     ) {
                         Row(
@@ -155,7 +159,10 @@ fun HistoryScreen(
                         ) {
                             Text(label, color = colors.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                             Row(horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS)) {
-                                IconButton(onClick = { SystemHelpers.copyToClipboard(context, item.outputText) }) {
+                                IconButton(onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    SystemHelpers.copyToClipboard(context, item.outputText)
+                                }) {
                                     Icon(Icons.Outlined.ContentCopy, l10n.copy, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
                                 }
                                 IconButton(onClick = { onDelete(item.id) }) {

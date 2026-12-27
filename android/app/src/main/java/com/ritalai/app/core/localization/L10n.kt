@@ -241,6 +241,16 @@ class L10n(val lang: AppLanguage) {
     val glassStyle get() = t("نمط الزجاج", "Glass Style")
     val customColor get() = t("لون مخصّص", "Custom Color")
     val livePreview get() = t("معاينة مباشرة", "Live Preview")
+    val dynamicColorTitle get() = t("ألوان النظام الديناميكية", "Dynamic Color")
+    val dynamicColorSubtitle get() = t("مزامنة ألوان التطبيق مع خلفية الجهاز (Material You)", "Match app accents to your wallpaper (Material You)")
+    val downloadPackNow get() = t("تنزيل الحزمة الآن", "Download pack now")
+    val undo get() = t("تراجع", "Undo")
+    val deletedItem get() = t("تم الحذف", "Deleted")
+    val copiedToast get() = t("تم النسخ إلى الحافظة", "Copied to clipboard")
+    val swapLanguages get() = t("تبديل اللغتين", "Swap languages")
+    val writingToolsGroup get() = t("الكتابة", "Writing")
+    val referenceToolsGroup get() = t("المرجع", "Reference")
+    val extensionsToolsGroup get() = t("الإضافات", "Extensions")
 
     // System & Updates
     val systemIntegration get() = t("دمج النظام", "System Integration")

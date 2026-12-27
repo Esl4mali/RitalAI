@@ -329,9 +329,12 @@ class RitalAccessibilityService : AccessibilityService() {
                 val root = runCatching { window.root }.getOrNull() ?: continue
                 val pkg = root.packageName?.toString()
                 recycleSafely(root)
-                if (pkg != svc.packageName) return pkg
+                if (!pkg.isNullOrBlank() && pkg != svc.packageName) return pkg
             }
-            return null
+            val activeRoot = runCatching { svc.rootInActiveWindow }.getOrNull() ?: return null
+            val activePkg = activeRoot.packageName?.toString()
+            recycleSafely(activeRoot)
+            return activePkg?.takeIf { it.isNotBlank() && it != svc.packageName }
         }
 
         /** Walks another app's whole screen, so [isCancelled] is checked at every node. */

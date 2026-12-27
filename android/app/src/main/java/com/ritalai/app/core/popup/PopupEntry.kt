@@ -33,6 +33,16 @@ object PopupEntry {
         return false
     }
 
+    /** True if the selection is meaningful text, or (when enabled) matches a smart converter pattern. */
+    fun shouldTriggerAutoPopup(text: String, smartConverterEnabled: Boolean): Boolean {
+        if (isMeaningfulSelection(text)) return true
+        return smartConverterEnabled &&
+            com.ritalai.app.core.service.SmartContextDetector.detect(
+                text = text,
+                uiLanguage = com.ritalai.app.core.model.AppLanguage.ENGLISH,
+            ) != null
+    }
+
     /** A selection is only offered while it is recent, meaningful and its app is still in front. */
     fun usableSelection(
         text: String,
@@ -40,10 +50,11 @@ object PopupEntry {
         foreground: String?,
         ageMs: Long,
         maxAgeMs: Long,
+        smartConverterEnabled: Boolean = true,
     ): String = if (
         ageMs in 0..maxAgeMs &&
         selectedIn.isNotEmpty() &&
         selectedIn == foreground &&
-        isMeaningfulSelection(text)
+        shouldTriggerAutoPopup(text, smartConverterEnabled)
     ) text else ""
 }

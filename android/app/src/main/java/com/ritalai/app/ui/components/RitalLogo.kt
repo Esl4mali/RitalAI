@@ -15,25 +15,33 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.ritalai.app.ui.theme.LocalRitalColors
 
 @Composable
 fun RitalLogo(
     size: Dp = 36.dp,
     circular: Boolean = false,
-    accentColor: Color = Color(0xFF22D3EE),
+    accentColor: Color = LocalRitalColors.current.accent,
     modifier: Modifier = Modifier,
 ) {
+    val colors = LocalRitalColors.current
+    val isDark = colors.isDark
+    val bgFill = if (isDark) Color(0xFF0E1420) else Color.White
+    val borderColor = if (isDark) {
+        Color.White.copy(alpha = if (circular) 0.14f else 0.12f)
+    } else {
+        Color(0xFF0F172A).copy(alpha = 0.12f)
+    }
+    val letterColor = if (isDark) Color.White else Color(0xFF0F172A)
+    val sparkColor = colors.accentSecondary
+
     Box(
         modifier = modifier
             .size(size)
             .drawWithCache {
                 val s = this.size.minDimension / 100f
-                val bgFill = Color(0xFF0E1420)
-                val borderAlpha = if (circular) 0.14f else 0.12f
-                val borderColor = Color.White.copy(alpha = borderAlpha)
                 val borderStroke = Stroke(width = 2f * s)
                 val waveStroke = Stroke(width = 5.2f * s, cap = StrokeCap.Round)
-                val sparkColor = Color(0xFF38BDF8)
 
                 val rectTopLeft = Offset(4f * s, 4f * s)
                 val rectSize = Size(92f * s, 92f * s)
@@ -92,8 +100,8 @@ fun RitalLogo(
                         drawRoundRect(color = bgFill, topLeft = rectTopLeft, size = rectSize, cornerRadius = rectRadius)
                         drawRoundRect(color = borderColor, topLeft = rectTopLeft, size = rectSize, cornerRadius = rectRadius, style = borderStroke)
                     }
-                    drawPath(rPath, color = Color.White)
-                    drawPath(legPath, color = Color.White)
+                    drawPath(rPath, color = letterColor)
+                    drawPath(legPath, color = letterColor)
                     drawPath(wave, color = accentColor, style = waveStroke)
                     drawPath(spark, color = sparkColor)
                 }

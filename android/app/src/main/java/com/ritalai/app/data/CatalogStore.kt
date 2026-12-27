@@ -14,6 +14,7 @@ import okhttp3.Request
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.cancellation.CancellationException
 
 /** Loads the bundled model catalogue and refreshes it from the repository, never blocking a request. */
 class CatalogStore(private val context: Context, client: OkHttpClient) {
@@ -85,6 +86,8 @@ class CatalogStore(private val context: Context, client: OkHttpClient) {
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Keep the last good copy.
             } finally {

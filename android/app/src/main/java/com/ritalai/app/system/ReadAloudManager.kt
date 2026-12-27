@@ -141,7 +141,7 @@ class ReadAloudManager(private val context: Context) {
 
     private fun speakNow(text: String, ownerId: String) {
         val engine = tts ?: return
-        val detectedIso = LanguageDetector.detectSourceISO(text)
+        val detectedIso = LanguageDetector.detectSourceISO(text.take(512))
         val locale = localeForIso(detectedIso)
         engine.language = locale
 

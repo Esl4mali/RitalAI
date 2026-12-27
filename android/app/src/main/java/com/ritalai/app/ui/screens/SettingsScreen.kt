@@ -8,8 +8,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -42,6 +45,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -87,6 +91,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -94,6 +99,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -141,6 +147,7 @@ import com.ritalai.app.ui.theme.LocalReduceMotion
 import com.ritalai.app.ui.theme.LocalRitalColors
 import com.ritalai.app.ui.theme.RitalTokens
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun SettingsScreen(
     settings: RitalSettings,
@@ -176,45 +183,62 @@ fun SettingsScreen(
         )
         Spacer(Modifier.height(10.dp))
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
-        ) {
-            tabs.forEachIndexed { idx, label ->
-                val active = activeTab == idx
-                val interaction = remember { MutableInteractionSource() }
-                val bg by animateColorAsState(
-                    targetValue = if (active) colors.accent else colors.surfaceElevated,
-                    animationSpec = RitalTokens.motion(),
-                    label = "settingsTabBg",
-                )
-                val fg by animateColorAsState(
-                    targetValue = if (active) colors.onAccent else colors.textSecondary,
-                    animationSpec = RitalTokens.motion(),
-                    label = "settingsTabFg",
-                )
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = RitalTokens.TouchTarget, minHeight = RitalTokens.TouchTarget)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(bg)
-                        .clickable(
-                            interactionSource = interaction,
-                            indication = LocalIndication.current,
-                            role = Role.Tab,
-                        ) { onTabChange(idx) }
-                        .semantics { selected = active }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        text = label,
-                        color = fg,
-                        fontSize = 12.5.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+        SharedTransitionLayout {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
+            ) {
+                tabs.forEachIndexed { idx, label ->
+                    val active = activeTab == idx
+                    val interaction = remember { MutableInteractionSource() }
+                    val fg by animateColorAsState(
+                        targetValue = if (active) colors.onAccent else colors.textSecondary,
+                        animationSpec = RitalTokens.motion(),
+                        label = "settingsTabFg",
                     )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = RitalTokens.TouchTarget, minHeight = RitalTokens.TouchTarget)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (active) Color.Transparent else colors.surfaceElevated)
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = LocalIndication.current,
+                                role = Role.Tab,
+                            ) { onTabChange(idx) }
+                            .semantics { selected = active },
+                    ) {
+                        AnimatedVisibility(
+                            visible = active,
+                            enter = fadeIn(RitalTokens.effectsSpec(reduceMotion)),
+                            exit = fadeOut(RitalTokens.exitSpec(reduceMotion)),
+                            modifier = Modifier.matchParentSize(),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .sharedBounds(
+                                        sharedContentState = rememberSharedContentState("settingsTabIndicator"),
+                                        animatedVisibilityScope = this@AnimatedVisibility,
+                                        boundsTransform = { _, _ -> RitalTokens.spatialSpec(reduceMotion) },
+                                    )
+                                    .background(colors.accent, RoundedCornerShape(12.dp)),
+                            )
+                        }
+                        Text(
+                            text = label,
+                            color = fg,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
                 }
             }
         }
@@ -295,7 +319,17 @@ private fun ProvidersTabContent(settings: RitalSettings, ui: WorkbenchUiState, v
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(l10n.advanced, color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Icon(if (showAdvanced) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = colors.textSecondary)
+                val chevronAngle by animateFloatAsState(
+                    targetValue = if (showAdvanced) 180f else 0f,
+                    animationSpec = RitalTokens.snappySpec(reduceMotion),
+                    label = "advancedChevron",
+                )
+                Icon(
+                    imageVector = Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.graphicsLayer { rotationZ = chevronAngle },
+                )
             }
         }
         item(key = "advanced_section") {
@@ -385,7 +419,7 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
         ) {
             AIProvider.entries.filter { it != AIProvider.AUTO }.forEach { p ->
                 val selected = p == provider
-                val brand = Color(p.brandHex)
+                val brand = if (p == AIProvider.XAI && !colors.isDark) Color(0xFF0F172A) else Color(p.brandHex)
                 val interaction = remember { MutableInteractionSource() }
                 Row(
                     modifier = Modifier
@@ -457,8 +491,10 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
                     baseInput = it
                     keyDirty = false
                     vm.clearModelTestState()
-                    vm.updateSettings { cur ->
-                        if (provider == AIProvider.CUSTOM) cur.copy(customBaseURL = it) else cur.copy(ollamaBaseURL = it)
+                    if (provider == AIProvider.CUSTOM) {
+                        vm.setCustomBaseUrlDebounced(it)
+                    } else {
+                        vm.updateSettings { cur -> cur.copy(ollamaBaseURL = it) }
                     }
                 },
                 label = { Text(l10n.baseURL) },
@@ -515,9 +551,7 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
             onValueChange = {
                 modelInput = it
                 vm.clearModelTestState()
-                vm.updateSettings { cur ->
-                    cur.copy(activeSavedModelId = null, modelByProvider = cur.modelByProvider + (provider.rawValue to it.trim()))
-                }
+                vm.setActiveModelDebounced(it.trim())
             },
             label = { Text(l10n.model) },
             placeholder = { Text(l10n.autoBestFreeHint, fontSize = 12.sp, color = colors.textSecondary) },
@@ -543,7 +577,7 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
             ) {
                 Icon(Icons.Outlined.AutoAwesome, null, tint = colors.accent, modifier = Modifier.size(13.dp))
                 Text(
-                    text = "${l10n.autoBestFreeBadge}: ${settings.activeModelFor(provider)}",
+                    text = "${l10n.autoBestFreeBadge}: \u2066${settings.activeModelFor(provider)}\u2069",
                     color = colors.accent,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
@@ -631,7 +665,7 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
                         vm.updateSettings { cur -> cur.copy(savedModels = cur.savedModels + profile, activeSavedModelId = profile.id) }
                         vm.clearModelTestState()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.success, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.success, contentColor = colors.onSuccess),
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = RitalTokens.TouchTarget),
@@ -689,7 +723,7 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
                     .clip(RoundedCornerShape(10.dp))
                     .background(if (isActive) colors.accent.copy(alpha = 0.14f) else colors.surfaceElevated)
                     .border(0.7.dp, if (isActive) colors.accent.copy(alpha = 0.45f) else colors.cardBorder, RoundedCornerShape(10.dp))
-                    .clickable {
+                    .clickable(role = Role.Button) {
                         vm.clearModelTestState()
                         vm.activateSavedProfile(profile)
                     }
@@ -712,8 +746,9 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
                             )
                         }
                     }
-                    Text("${profile.provider.displayName} • ${profile.modelId}", color = colors.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${profile.provider.displayName} • \u2066${profile.modelId}\u2069", color = colors.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                Spacer(Modifier.width(RitalTokens.SpaceS))
                 IconButton(
                     onClick = {
                         editingProfile = profile
@@ -858,6 +893,7 @@ private fun ModelPickerDialog(
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
+                .weight(1f, fill = false)
                 .heightIn(max = 380.dp),
             verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
         ) {
@@ -870,7 +906,7 @@ private fun ModelPickerDialog(
                         .clip(RoundedCornerShape(11.dp))
                         .background(if (isSelected) colors.accent.copy(alpha = 0.14f) else colors.surfaceElevated)
                         .border(0.7.dp, if (isSelected) colors.accent.copy(alpha = 0.6f) else colors.cardBorder, RoundedCornerShape(11.dp))
-                        .clickable { onSelectModel(m.id) }
+                        .clickable(role = Role.Button) { onSelectModel(m.id) }
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -971,6 +1007,9 @@ private fun EnginesTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm:
                                 text = "${lang.flagEmoji} ${if (settings.uiLanguage == AppLanguage.ARABIC) lang.arabicName else lang.englishName}",
                                 color = colors.textPrimary,
                                 fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
                             if (downloaded) {
                                 Row(
@@ -1040,7 +1079,7 @@ private fun EnginesTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm:
                     value = libreUrl,
                     onValueChange = {
                         libreUrl = it
-                        vm.updateSettings { cur -> cur.copy(libreTranslateURL = it) }
+                        vm.setLibreTranslateUrlDebounced(it)
                     },
                     singleLine = true,
                     colors = settingsFieldColors(),
@@ -1161,6 +1200,7 @@ private fun ServicesTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm
                             .background(colors.surfaceElevated)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
                     ) {
                         Text(
                             text = settings.customServiceTitles[action.rawValue]?.takeIf { it.isNotBlank() } ?: l10n.actionTitle(action),
@@ -1366,6 +1406,7 @@ private fun ServicesTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(ext.name, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -1514,6 +1555,26 @@ private fun AppearanceTabContent(settings: RitalSettings, vm: MainViewModel, l10
 
         item(key = "accent_theme") {
             SettingsSectionCard(l10n.accentTheme) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = RitalTokens.TouchTarget)
+                            .padding(bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(l10n.dynamicColorTitle, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(l10n.dynamicColorSubtitle, color = colors.textSecondary, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = settings.useDynamicColor,
+                            onCheckedChange = vm::setUseDynamicColor,
+                            colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
+                        )
+                    }
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
                     verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
@@ -1562,7 +1623,10 @@ private fun AppearanceTabContent(settings: RitalSettings, vm: MainViewModel, l10
                         onValueChange = { rVal = it },
                         onValueChangeFinished = { vm.updateSettings { it.copy(customAccentRGB = RGBColor(rVal, gVal, bVal)) } },
                         colors = SliderDefaults.colors(thumbColor = Color.Red, activeTrackColor = Color.Red),
-                        modifier = Modifier.semantics { contentDescription = redDesc },
+                        modifier = Modifier.semantics {
+                            contentDescription = redDesc
+                            stateDescription = "${(rVal * 255).toInt()}"
+                        },
                     )
                     Text("G", color = colors.textSecondary, fontSize = 11.sp)
                     Slider(
@@ -1570,7 +1634,10 @@ private fun AppearanceTabContent(settings: RitalSettings, vm: MainViewModel, l10
                         onValueChange = { gVal = it },
                         onValueChangeFinished = { vm.updateSettings { it.copy(customAccentRGB = RGBColor(rVal, gVal, bVal)) } },
                         colors = SliderDefaults.colors(thumbColor = Color.Green, activeTrackColor = Color.Green),
-                        modifier = Modifier.semantics { contentDescription = greenDesc },
+                        modifier = Modifier.semantics {
+                            contentDescription = greenDesc
+                            stateDescription = "${(gVal * 255).toInt()}"
+                        },
                     )
                     Text("B", color = colors.textSecondary, fontSize = 11.sp)
                     Slider(
@@ -1578,7 +1645,10 @@ private fun AppearanceTabContent(settings: RitalSettings, vm: MainViewModel, l10
                         onValueChange = { bVal = it },
                         onValueChangeFinished = { vm.updateSettings { it.copy(customAccentRGB = RGBColor(rVal, gVal, bVal)) } },
                         colors = SliderDefaults.colors(thumbColor = Color.Blue, activeTrackColor = Color.Blue),
-                        modifier = Modifier.semantics { contentDescription = blueDesc },
+                        modifier = Modifier.semantics {
+                            contentDescription = blueDesc
+                            stateDescription = "${(bVal * 255).toInt()}"
+                        },
                     )
                 }
             }
@@ -1607,7 +1677,12 @@ private fun AppearanceTabContent(settings: RitalSettings, vm: MainViewModel, l10
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     RitalLogo(size = 42.dp, accentColor = colors.accent)
                     Column {
-                        Text("RitalAI • OLED Obsidian", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (colors.isDark) "RitalAI • OLED Obsidian" else "RitalAI • Clean Daylight",
+                            color = colors.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
                         Text(l10n.batteryFriendlyNote, color = colors.textSecondary, fontSize = 11.5.sp)
                     }
                 }
@@ -1707,7 +1782,10 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
                     onValueChangeFinished = { vm.updateSettings { it.copy(bubbleVerticalRatio = bubbleRatioDraft) } },
                     valueRange = 0.12f..0.88f,
                     colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent),
-                    modifier = Modifier.semantics { contentDescription = l10n.bubblePosition },
+                    modifier = Modifier.semantics {
+                        contentDescription = l10n.bubblePosition
+                        stateDescription = "${(bubbleRatioDraft * 100).toInt()}%"
+                    },
                 )
                 Text("${l10n.bubbleIdleOpacity}: ${(bubbleOpacityDraft * 100).toInt()}%", color = colors.textSecondary, fontSize = 11.5.sp)
                 Slider(
@@ -1716,7 +1794,10 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
                     onValueChangeFinished = { vm.updateSettings { it.copy(bubbleIdleOpacity = bubbleOpacityDraft) } },
                     valueRange = 0.25f..1.0f,
                     colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent),
-                    modifier = Modifier.semantics { contentDescription = l10n.bubbleIdleOpacity },
+                    modifier = Modifier.semantics {
+                        contentDescription = l10n.bubbleIdleOpacity
+                        stateDescription = "${(bubbleOpacityDraft * 100).toInt()}%"
+                    },
                 )
                 Row(
                     modifier = Modifier
@@ -1848,7 +1929,7 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
                                     ApkUpdater.install(context)
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.success, contentColor = Color.White),
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.success, contentColor = colors.onSuccess),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = RitalTokens.TouchTarget)
@@ -1877,7 +1958,7 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
                                     updateNote = if (started) null else l10n.updateDownloadFailed
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.success, contentColor = Color.White),
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.success, contentColor = colors.onSuccess),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = RitalTokens.TouchTarget)

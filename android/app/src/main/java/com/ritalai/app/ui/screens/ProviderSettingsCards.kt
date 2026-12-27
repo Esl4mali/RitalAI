@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -330,6 +331,7 @@ internal fun PasteKeyCard(settings: RitalSettings, ui: WorkbenchUiState, vm: Mai
             if (longEnough && detected == null) {
                 Text(l10n.chooseKeyProvider, color = colors.warning, fontSize = 12.sp)
                 FlowRow(
+                    modifier = Modifier.selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
                     verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
                 ) {

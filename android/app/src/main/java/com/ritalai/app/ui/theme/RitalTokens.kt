@@ -1,7 +1,12 @@
 package com.ritalai.app.ui.theme
 
+import android.os.Build
+import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -22,7 +27,7 @@ import androidx.compose.ui.unit.dp
 /** True when the user turned animations off in the system settings. */
 val LocalReduceMotion = staticCompositionLocalOf { false }
 
-/** The only place for the popup's radii, spacing, sizes and motion. */
+/** Shared radii, spacing, touch targets, haptics and M3-aligned spatial/effects motion tokens. */
 object RitalTokens {
     val PopupShape = RoundedCornerShape(18.dp)
     val CardShape = RoundedCornerShape(16.dp)
@@ -35,18 +40,36 @@ object RitalTokens {
 
     val PopupMaxWidth = 420.dp
     val ExpandedWidthBreakpoint = 600.dp
+    val TwoPaneWidthBreakpoint = 840.dp
     val TouchTarget = 48.dp
     val IconSize = 18.dp
 
     const val STAGGER_MS = 32L
 
+    /** Container transforms, bounds and layout shifts: crisp settle with zero wobble (~260ms). */
+    fun <T> spatialSpec(reduceMotion: Boolean): FiniteAnimationSpec<T> =
+        if (reduceMotion) snap() else spring(dampingRatio = 0.85f, stiffness = 480f)
+
+    /** Chips, active pills, indicators and compact control reflow (~190ms). */
+    fun <T> snappySpec(reduceMotion: Boolean): FiniteAnimationSpec<T> =
+        if (reduceMotion) snap() else spring(dampingRatio = 0.82f, stiffness = 620f)
+
+    /** Non-spatial opacity, color, tint and icon cross-morphs (never bouncy). */
+    fun <T> effectsSpec(reduceMotion: Boolean): FiniteAnimationSpec<T> =
+        tween(durationMillis = if (reduceMotion) 110 else 150, easing = FastOutSlowInEasing)
+
+    /** Crisp dismissal/collapse curve. */
+    fun <T> exitSpec(reduceMotion: Boolean): FiniteAnimationSpec<T> =
+        tween(durationMillis = if (reduceMotion) 90 else 155, easing = FastOutLinearInEasing)
+
+    /** Alias kept for existing callers; resolves to [spatialSpec]. */
     fun <T> motionSpec(reduceMotion: Boolean): FiniteAnimationSpec<T> =
-        if (reduceMotion) snap() else spring(dampingRatio = 0.86f, stiffness = 420f)
+        spatialSpec(reduceMotion)
 
     /** Growing, moving and entering: critically damped, instant when Reduce Motion is on. */
     @Composable
     @ReadOnlyComposable
-    fun <T> motion(): FiniteAnimationSpec<T> = motionSpec(LocalReduceMotion.current)
+    fun <T> motion(): FiniteAnimationSpec<T> = spatialSpec(LocalReduceMotion.current)
 
     /** Press feedback. */
     @Composable
@@ -54,41 +77,73 @@ object RitalTokens {
     fun <T> press(): FiniteAnimationSpec<T> =
         if (LocalReduceMotion.current) snap() else spring(dampingRatio = 0.72f, stiffness = 900f)
 
+    fun reducedFadeEnter(): EnterTransition = fadeIn(tween(110))
+
+    fun reducedFadeExit(): ExitTransition = fadeOut(tween(90))
+
     fun horizontalTabEnter(direction: Int, reduceMotion: Boolean): EnterTransition =
         if (reduceMotion) {
-            fadeIn(tween(0))
+            reducedFadeEnter()
         } else {
             slideInHorizontally(
                 initialOffsetX = { it / 14 * direction },
-                animationSpec = motionSpec<IntOffset>(reduceMotion),
-            ) + fadeIn(motionSpec<Float>(reduceMotion))
+                animationSpec = spatialSpec<IntOffset>(reduceMotion),
+            ) + fadeIn(effectsSpec<Float>(reduceMotion))
         }
 
     fun horizontalTabExit(direction: Int, reduceMotion: Boolean): ExitTransition =
         if (reduceMotion) {
-            fadeOut(tween(0))
+            reducedFadeExit()
         } else {
             slideOutHorizontally(
                 targetOffsetX = { -it / 16 * direction },
-                animationSpec = motionSpec<IntOffset>(reduceMotion),
-            ) + fadeOut(motionSpec<Float>(reduceMotion))
+                animationSpec = spatialSpec<IntOffset>(reduceMotion),
+            ) + fadeOut(exitSpec<Float>(reduceMotion))
         }
 
     @Composable
     @ReadOnlyComposable
     fun verticalBarEnter(): EnterTransition =
         if (LocalReduceMotion.current) {
-            fadeIn(tween(0))
+            reducedFadeEnter()
         } else {
-            slideInVertically(initialOffsetY = { it }, animationSpec = motion<IntOffset>()) + fadeIn(motion<Float>())
+            slideInVertically(initialOffsetY = { it }, animationSpec = motion<IntOffset>()) +
+                fadeIn(effectsSpec<Float>(false))
         }
 
     @Composable
     @ReadOnlyComposable
     fun verticalBarExit(): ExitTransition =
         if (LocalReduceMotion.current) {
-            fadeOut(tween(0))
+            reducedFadeExit()
         } else {
-            slideOutVertically(targetOffsetY = { it }, animationSpec = motion<IntOffset>()) + fadeOut(motion<Float>())
+            slideOutVertically(targetOffsetY = { it }, animationSpec = motion<IntOffset>()) +
+                fadeOut(exitSpec<Float>(false))
         }
+
+    fun hapticTick(view: View) {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
+
+    fun hapticConfirm(view: View) {
+        val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            HapticFeedbackConstants.CONFIRM
+        } else {
+            HapticFeedbackConstants.KEYBOARD_TAP
+        }
+        view.performHapticFeedback(code)
+    }
+
+    fun hapticReject(view: View) {
+        val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            HapticFeedbackConstants.REJECT
+        } else {
+            HapticFeedbackConstants.LONG_PRESS
+        }
+        view.performHapticFeedback(code)
+    }
+
+    fun hapticOpen(view: View) {
+        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+    }
 }
