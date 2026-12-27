@@ -826,78 +826,84 @@ struct PopupView: View {
     @ViewBuilder
     private func expandedMoreTools(ranked: [SmartAction], copyOption: PopupOption) -> some View {
         let isArabic = settings.uiLanguage == .arabic
-        var writingOptions: [PopupOption] = ranked.compactMap { item in
-            guard case .write(let action) = item else { return nil }
-            return PopupOption(
-                id: item.id,
-                label: settings.displayTitle(for: action),
-                writingAction: action,
-                isSelected: popup.result == .text && state.lastWritingAction == action,
-                action: { pick(item) }
+        let writingOptions: [PopupOption] = {
+            var result: [PopupOption] = ranked.compactMap { item in
+                guard case .write(let action) = item else { return nil }
+                return PopupOption(
+                    id: item.id,
+                    label: settings.displayTitle(for: action),
+                    writingAction: action,
+                    isSelected: popup.result == .text && state.lastWritingAction == action,
+                    action: { pick(item) }
+                )
+            }
+            if let tIdx = result.firstIndex(where: { $0.id == WritingAction.translate.rawValue }) {
+                result.insert(copyOption, at: tIdx + 1)
+            } else {
+                result.append(copyOption)
+            }
+            result.append(
+                PopupOption(id: "ask", label: l10n.title(for: .askAI), icon: "sparkles") {
+                    state.popup = popup.opening(.ask)
+                    focus(.question)
+                }
             )
-        }
-        if let tIdx = writingOptions.firstIndex(where: { $0.id == WritingAction.translate.rawValue }) {
-            writingOptions.insert(copyOption, at: tIdx + 1)
-        } else {
-            writingOptions.append(copyOption)
-        }
-        writingOptions.append(
-            PopupOption(id: "ask", label: l10n.title(for: .askAI), icon: "sparkles") {
-                state.popup = popup.opening(.ask)
-                focus(.question)
+            result += settings.customPrompts.map { prompt in
+                PopupOption(id: prompt.id.uuidString, label: prompt.title, icon: prompt.symbolName) {
+                    actions.runCustom(prompt)
+                }
             }
-        )
-        writingOptions += settings.customPrompts.map { prompt in
-            PopupOption(id: prompt.id.uuidString, label: prompt.title, icon: prompt.symbolName) {
-                actions.runCustom(prompt)
-            }
-        }
+            return result
+        }()
 
-        var referenceOptions: [PopupOption] = []
-        if let detection = state.smartContextDetection {
-            referenceOptions.append(
+        let referenceOptions: [PopupOption] = {
+            var result: [PopupOption] = []
+            if let detection = state.smartContextDetection {
+                result.append(
+                    PopupOption(
+                        id: SmartAction.convert.id,
+                        label: detection.inlineChipPreview,
+                        icon: detection.symbolName,
+                        isSelected: popup.result == .conversion,
+                        action: {
+                            settings.recordActionUse(SmartAction.convert.id)
+                            actions.convert()
+                        }
+                    )
+                )
+            }
+            if settings.isBuiltInExtensionEnabled(.dictionary) {
+                result.append(
+                    PopupOption(
+                        id: "dictionary",
+                        label: l10n.title(for: .dictionary),
+                        icon: BuiltInExtensionID.dictionary.symbolName,
+                        isSelected: state.activeExtensionID == "dictionary",
+                        action: actions.dictionary
+                    )
+                )
+            }
+            if settings.isBuiltInExtensionEnabled(.wikipedia) {
+                result.append(
+                    PopupOption(
+                        id: "wikipedia",
+                        label: l10n.title(for: .wikipedia),
+                        icon: BuiltInExtensionID.wikipedia.symbolName,
+                        isSelected: state.activeExtensionID == "wikipedia",
+                        action: actions.wikipedia
+                    )
+                )
+            }
+            result.append(
                 PopupOption(
-                    id: SmartAction.convert.id,
-                    label: detection.inlineChipPreview,
-                    icon: detection.symbolName,
-                    isSelected: popup.result == .conversion,
-                    action: {
-                        settings.recordActionUse(SmartAction.convert.id)
-                        actions.convert()
-                    }
+                    id: "lens",
+                    label: l10n.title(for: .visionSearch),
+                    icon: WritingAction.visionSearch.symbolName,
+                    action: actions.circleToSearch
                 )
             )
-        }
-        if settings.isBuiltInExtensionEnabled(.dictionary) {
-            referenceOptions.append(
-                PopupOption(
-                    id: "dictionary",
-                    label: l10n.title(for: .dictionary),
-                    icon: BuiltInExtensionID.dictionary.symbolName,
-                    isSelected: state.activeExtensionID == "dictionary",
-                    action: actions.dictionary
-                )
-            )
-        }
-        if settings.isBuiltInExtensionEnabled(.wikipedia) {
-            referenceOptions.append(
-                PopupOption(
-                    id: "wikipedia",
-                    label: l10n.title(for: .wikipedia),
-                    icon: BuiltInExtensionID.wikipedia.symbolName,
-                    isSelected: state.activeExtensionID == "wikipedia",
-                    action: actions.wikipedia
-                )
-            )
-        }
-        referenceOptions.append(
-            PopupOption(
-                id: "lens",
-                label: l10n.title(for: .visionSearch),
-                icon: WritingAction.visionSearch.symbolName,
-                action: actions.circleToSearch
-            )
-        )
+            return result
+        }()
 
         let extensionOptions: [PopupOption] = settings.externalExtensions.filter { $0.isEnabled }.map { ext in
             PopupOption(
