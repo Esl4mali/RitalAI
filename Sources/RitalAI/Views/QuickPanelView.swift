@@ -129,10 +129,17 @@ public struct QuickPanelView: View {
                         appleTranslationConfig = nil
                         return
                     }
-                    appleTranslationConfig = TranslationSession.Configuration(
+                    var config = TranslationSession.Configuration(
                         source: Locale.Language(identifier: src),
                         target: Locale.Language(identifier: dst)
                     )
+                    // An unchanged language pair does not rerun .translationTask; invalidate() does.
+                    if var previous = appleTranslationConfig as? TranslationSession.Configuration,
+                       previous.source == config.source, previous.target == config.target {
+                        previous.invalidate()
+                        config = previous
+                    }
+                    appleTranslationConfig = config
                 }
                 .translationTask(appleTranslationConfig as? TranslationSession.Configuration) { session in
                     guard let requestID = state.appleTranslationRequestID else { return }

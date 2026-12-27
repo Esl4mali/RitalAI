@@ -640,7 +640,7 @@ struct PopupView: View {
                     style: .suggested,
                     accent: readableAccent
                 ) {
-                    if let clip = NSPasteboard.general.string(forType: .string) { state.inputText = clip }
+                    if let clip = QuickPanelController.readSafeClipboardText() { state.inputText = clip }
                 }
                 PopupTile(label: l10n.title(for: .visionSearch), icon: WritingAction.visionSearch.symbolName, accent: readableAccent, action: actions.circleToSearch)
                 PopupTile(label: l10n.title(for: .askAI), icon: "sparkles", accent: readableAccent) {

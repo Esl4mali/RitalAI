@@ -274,11 +274,12 @@ pub fn should_short_circuit_same_language(
     }
 }
 
-fn resolve_mymemory_source<'a>(source: &'a str, target: &str, confident: bool) -> &'a str {
-    if !confident && same_language(source, target) {
-        "Autodetect"
-    } else {
+/// An unconfident guess (e.g. `"maison"` falling back to `en`) must never reach MyMemory.
+fn resolve_mymemory_source(source: &str, confident: bool) -> &str {
+    if confident {
         source
+    } else {
+        "Autodetect"
     }
 }
 
@@ -335,7 +336,7 @@ pub async fn translate_free(
     let translated = match engine {
         TranslationEngine::GoogleDirect => translate_google_direct(client, clean, tl, ar).await?,
         TranslationEngine::MyMemory => {
-            let effective_sl = resolve_mymemory_source(source, tl, confident);
+            let effective_sl = resolve_mymemory_source(source, confident);
             translate_mymemory(client, clean, effective_sl, tl, confident, ar).await?
         }
         TranslationEngine::LibreTranslate => {
@@ -770,11 +771,13 @@ mod tests {
                 assert!(confident && src == "tr", "diacritic identifies Turkish");
             } else {
                 assert!(!confident, "expected uncertain for {word:?}");
-                assert_eq!(resolve_mymemory_source(src, "en", confident), "Autodetect");
+                assert_eq!(resolve_mymemory_source(src, confident), "Autodetect");
             }
         }
         let (en_src, en_conf) = detect_source_language_with_confidence("Hello world from Windows");
         assert!(en_conf && en_src == "en");
-        assert_eq!(resolve_mymemory_source(en_src, "en", en_conf), "en");
+        assert_eq!(resolve_mymemory_source(en_src, en_conf), "en");
+        let (src, confident) = detect_source_language_with_confidence("maison");
+        assert_eq!(resolve_mymemory_source(src, confident), "Autodetect");
     }
 }

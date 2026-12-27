@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -31,7 +32,8 @@ object OcrService {
         recognizeTextDetailedFromUri(context, uri).text
 
     suspend fun recognizeTextDetailedFromUri(context: Context, uri: Uri): OcrResult = withContext(Dispatchers.IO) {
-        val image = InputImage.fromFilePath(context, uri)
+        val bitmap = decodeUpright(context, uri, 2048) ?: throw IOException("Unreadable image")
+        val image = InputImage.fromBitmap(bitmap, 0)
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         try {
             val rawText = suspendCancellableCoroutine { cont ->
@@ -106,6 +108,42 @@ object OcrService {
         return matrix
     }
 
+    /** Decodes with EXIF rotation applied and the longest side at most [maxDimension]. */
+    private fun decodeUpright(context: Context, uri: Uri, maxDimension: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        var sample = 1
+        while (bounds.outWidth / sample > maxDimension * 2 || bounds.outHeight / sample > maxDimension * 2) {
+            sample *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val decoded = context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, decodeOpts)
+        } ?: return null
+
+        val exifMatrix = readExifMatrix(context, uri)
+        val upright = if (exifMatrix != null) {
+            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, exifMatrix, true)
+                .also { if (it !== decoded) decoded.recycle() }
+        } else {
+            decoded
+        }
+
+        val scale = minOf(1f, maxDimension.toFloat() / maxOf(upright.width, upright.height))
+        return if (scale < 1f) {
+            Bitmap.createScaledBitmap(
+                upright,
+                (upright.width * scale).toInt().coerceAtLeast(1),
+                (upright.height * scale).toInt().coerceAtLeast(1),
+                true,
+            ).also { if (it !== upright) upright.recycle() }
+        } else upright
+    }
+
     suspend fun encodeUriToResizedBase64(
         context: Context,
         uri: Uri,
@@ -113,38 +151,7 @@ object OcrService {
         quality: Int = 82,
     ): EncodedImage? = withContext(Dispatchers.IO) {
         try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it, null, bounds)
-            }
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
-
-            var sample = 1
-            while (bounds.outWidth / sample > maxDimension * 2 || bounds.outHeight / sample > maxDimension * 2) {
-                sample *= 2
-            }
-            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-            val decoded = context.contentResolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it, null, decodeOpts)
-            } ?: return@withContext null
-
-            val exifMatrix = readExifMatrix(context, uri)
-            val upright = if (exifMatrix != null) {
-                Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, exifMatrix, true)
-                    .also { if (it !== decoded) decoded.recycle() }
-            } else {
-                decoded
-            }
-
-            val scale = minOf(1f, maxDimension.toFloat() / maxOf(upright.width, upright.height))
-            val scaled = if (scale < 1f) {
-                Bitmap.createScaledBitmap(
-                    upright,
-                    (upright.width * scale).toInt().coerceAtLeast(1),
-                    (upright.height * scale).toInt().coerceAtLeast(1),
-                    true,
-                ).also { if (it !== upright) upright.recycle() }
-            } else upright
+            val scaled = decodeUpright(context, uri, maxDimension) ?: return@withContext null
 
             val out = ByteArrayOutputStream()
             scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)

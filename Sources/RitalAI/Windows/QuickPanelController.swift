@@ -585,7 +585,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         "com.agilebits.onepassword"
     ]
 
-    private static func readSafeClipboardPreview() -> String? {
+    /// Clipboard text, or nil when a password manager marked it concealed/transient.
+    static func readSafeClipboardText() -> String? {
         let pb = NSPasteboard.general
         if let types = pb.types, types.contains(where: { sensitivePasteboardTypes.contains($0.rawValue) }) {
             return nil
@@ -595,7 +596,11 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                 return nil
             }
         }
-        guard let raw = pb.string(forType: .string) else { return nil }
+        return pb.string(forType: .string)
+    }
+
+    private static func readSafeClipboardPreview() -> String? {
+        guard let raw = readSafeClipboardText() else { return nil }
         let singleLine = raw
             .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
             .joined(separator: " ")
@@ -1058,7 +1063,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         if !hasText {
             switch index {
             case 0:
-                if let clip = NSPasteboard.general.string(forType: .string), !clip.isEmpty {
+                if let clip = Self.readSafeClipboardText(), !clip.isEmpty {
                     state.inputText = clip
                     return true
                 }
@@ -1767,7 +1772,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                         self.state.pendingAppleTargetCode = dstCode
                         let reqID = UUID()
                         self.state.appleTranslationRequestID = reqID
-                        self.scheduleAppleSheetGuard(requestID: reqID, timeoutSeconds: 12)
+                        // Longer text takes longer on device: 20s minimum, 120s cap.
+                        let timeout = UInt64(min(120, 20 + text.count / 100))
+                        self.scheduleAppleSheetGuard(requestID: reqID, timeoutSeconds: timeout)
                     case .needsDownload(let srcCode, let dstCode):
                         self.state.statusNotice = l10n.appleTranslateNotInstalled
                         self.state.pendingAppleSourceCode = srcCode
@@ -1830,6 +1837,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             self.state.appleTranslationRequestID = nil
             self.state.pendingAppleSourceCode = nil
             self.state.pendingAppleTargetCode = nil
+            self.state.errorMessage = self.settings.l10n.appleTranslateTimedOut
         }
     }
 
@@ -2213,7 +2221,13 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                     self.dismiss()
                 }
             } else {
-                self.state.statusNotice = self.settings.l10n.accessibilityNeededForReplace
+                // Replace can also be refused with access granted (protected app, secure input).
+                TextSelectionService.forgetLateCopy()
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                self.state.statusNotice = AXIsProcessTrusted()
+                    ? self.settings.l10n.replaceRefusedCopied
+                    : self.settings.l10n.accessibilityNeededForReplace
             }
         }
     }

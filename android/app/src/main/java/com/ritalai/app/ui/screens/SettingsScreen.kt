@@ -212,7 +212,7 @@ fun SettingsScreen(
                             ) { onTabChange(idx) }
                             .semantics { selected = active },
                     ) {
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = active,
                             enter = fadeIn(RitalTokens.effectsSpec(reduceMotion)),
                             exit = fadeOut(RitalTokens.exitSpec(reduceMotion)),
