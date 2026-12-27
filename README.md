@@ -4,7 +4,7 @@
   <p><strong>مساعد ترجمة وكتابة ذكي فائق السرعة لأنظمة macOS و Windows و Android</strong></p>
 
   <p>
-    <a href="https://github.com/Esl4mali/RitalAI/releases/latest"><img src="https://img.shields.io/badge/Download-Latest%20Release-22D3EE?style=for-the-badge&logo=github" alt="Download Latest Release" /></a>
+    <a href="https://github.com/Esl4mali/RitalAI/releases/latest"><img src="https://img.shields.io/badge/Download-v1.3.0-22D3EE?style=for-the-badge&logo=github" alt="Download v1.3.0" /></a>
     <a href="https://github.com/Esl4mali/RitalAI/releases"><img src="https://img.shields.io/github/downloads/Esl4mali/RitalAI/total?style=for-the-badge&color=10B981&label=Downloads" alt="Total Downloads" /></a>
     <a href="#english"><img src="https://img.shields.io/badge/%F0%9F%8C%90-English-1E293B?style=for-the-badge" alt="English Translation" /></a>
   </p>
@@ -24,29 +24,28 @@
 
 | النظام | الملف | التثبيت |
 | :--- | :--- | :--- |
-| **macOS** (Apple و Intel) | [**RitalAI-1.2.2.dmg**](https://github.com/Esl4mali/RitalAI/releases/download/v1.2.2/RitalAI-1.2.2.dmg) | اسحب التطبيق إلى مجلد التطبيقات، وعند أول تشغيل اضغط بزر الفأرة الأيمن ← **فتح**، ثم فعّل صلاحيتي إمكانية الوصول وتسجيل الشاشة. |
-| **Windows 10 / 11** (مثبّت) | [**RitalAI_1.2.2_x64-setup.exe**](https://github.com/Esl4mali/RitalAI/releases/download/v1.2.2/RitalAI_1.2.2_x64-setup.exe) | شغّل المثبّت واتبع الخطوات، وسيعمل البرنامج مباشرةً في شريط المهام مع اختصار `Ctrl + Shift + Space`. |
-| **Windows 10 / 11** (MSI) | [**RitalAI_1.2.2_x64_en-US.msi**](https://github.com/Esl4mali/RitalAI/releases/download/v1.2.2/RitalAI_1.2.2_x64_en-US.msi) | حزمة التثبيت القياسية لأجهزة ويندوز. |
-| **Android 10+** (`arm64-v8a` ~8.5 MB) | [**RitalAI-1.2.2-arm64-v8a.apk**](https://github.com/Esl4mali/RitalAI/releases/download/v1.2.2/RitalAI-1.2.2-arm64-v8a.apk) | لمعظم هواتف أندرويد الحديثة. فعّل **الظهور فوق التطبيقات** و**إمكانية الوصول** لتفعيل السحب والإفلات الذكي للفقرة. |
-| **Android 10+** (`armeabi-v7a` ~7.8 MB) | [**RitalAI-1.2.2-armeabi-v7a.apk**](https://github.com/Esl4mali/RitalAI/releases/download/v1.2.2/RitalAI-1.2.2-armeabi-v7a.apk) | للأجهزة الأقدم بمعمارية `32-bit`. |
+| **macOS** (Apple و Intel) | [**RitalAI-1.3.0.dmg**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI-1.3.0.dmg) | اسحب التطبيق إلى مجلد التطبيقات. على **macOS 15 Sequoia والأحدث**: افتح التطبيق أولاً، ثم من **إعدادات النظام ← الخصوصية والأمان** اضغط **الفتح على أي حال (Open Anyway)** (أو نفّذ `xattr -cr /Applications/RitalAI.app`)، ثم فعّل صلاحيتي إمكانية الوصول وتسجيل الشاشة. |
+| **Windows 10 / 11** (مثبّت) | [**RitalAI_1.3.0_x64-setup.exe**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI_1.3.0_x64-setup.exe) | شغّل المثبّت واتبع الخطوات، وسيعمل البرنامج مباشرةً في شريط المهام مع اختصار `Ctrl + Shift + Space`. |
+| **Windows 10 / 11** (MSI) | [**RitalAI_1.3.0_x64_en-US.msi**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI_1.3.0_x64_en-US.msi) | حزمة التثبيت القياسية لأجهزة ويندوز. |
+| **Android 10+** (`arm64-v8a` ~8.5 MB) | [**RitalAI-1.3.0-arm64-v8a.apk**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI-1.3.0-arm64-v8a.apk) | لمعظم هواتف أندرويد الحديثة. فعّل **الظهور فوق التطبيقات** و**إمكانية الوصول** لتفعيل السحب والإفلات الذكي للفقرة. |
+| **Android 10+** (`armeabi-v7a` ~7.8 MB) | [**RitalAI-1.3.0-armeabi-v7a.apk**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI-1.3.0-armeabi-v7a.apk) | للأجهزة الأقدم بمعمارية `32-bit`. |
 
-> **ملاحظة:** الترجمة المجانية عبر **Google** و**MyMemory** و**ترجمة Apple المحلية** (macOS 15+) و**ML Kit المحلية** (Android) تعمل فوراً **دون الحاجة إلى مفتاح API**. الإصدارات السابقة: [v1.2.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.2.1) • [v1.2.0](https://github.com/Esl4mali/RitalAI/releases/tag/v1.2.0) • [v1.1.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.1.1) • [v1.0.4](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.4) • [v1.0.3](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.3) • [v1.0.2](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.2) • [v1.0.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.1) • [v1.0.0](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.0).
+> **ملاحظة:** الترجمة المجانية عبر **Google** و**MyMemory** و**ترجمة Apple المحلية** (macOS 15+) و**ML Kit المحلية** (Android)، إضافةً إلى الوضع التلقائي المجاني **Automatic (`auto`)** بعد الموافقة المسبقة، تعمل **دون الحاجة إلى مفتاح API**. الإصدارات السابقة: [v1.2.2](https://github.com/Esl4mali/RitalAI/releases/tag/v1.2.2) • [v1.2.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.2.1) • [v1.2.0](https://github.com/Esl4mali/RitalAI/releases/tag/v1.2.0) • [v1.1.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.1.1) • [v1.0.4](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.4) • [v1.0.3](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.3) • [v1.0.2](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.2) • [v1.0.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.1) • [v1.0.0](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.0).
 >
-> **تحديثات Android:** يُثبّت التحديث الجديد فوق الإصدار القديم مباشرةً مع الحفاظ على بياناتك دون حذف التطبيق؛ لذلك تُوقّع إصدارات CI بالمفتاح نفسه عبر الأسرار `ANDROID_KEYSTORE_BASE64` و`ANDROID_KEYSTORE_PASSWORD` و`ANDROID_KEY_ALIAS` و`ANDROID_KEY_PASSWORD`. الإصدارات القديمة التي وُقّعت بمفاتيح تجريبية مختلفة تحتاج إلى إعادة تثبيت يدوية مرة واحدة فقط.
+> **تحديثات Android:** يُثبّت التحديث الجديد فوق الإصدار القديم مباشرةً مع الحفاظ على بياناتك دون حذف التطبيق؛ لذلك تُوقّع إصدارات CI بالمفتاح نفسه عبر أسرار المستودع. الإصدارات القديمة التي وُقّعت بمفاتيح تجريبية مختلفة تحتاج إلى إعادة تثبيت يدوية مرة واحدة فقط.
 
 ---
 
-## أبرز المزايا
+## أبرز المزايا (إصدار `v1.3.0`)
 
-- **أيقونة عائمة وسحب وإفلات ذكي للفقرة:** تلتصق بحافة الشاشة وتتحول عند السحب لمؤشر تصويب يبرز **الفقرة كاملةً** ويلتقطها تلقائياً عند الإفلات فوق النص (على macOS وWindows وAndroid عبر خدمة إمكانية الوصول الاختيارية).
-- **شبكة خدمات أنيقة من 5 أعمدة + موشن سلس:** أيقونات خطية واضحة وعناوين مختصرة في البوب أب عند التحديد وقائمة «المزيد» واللوحة السريعة، مع حركة Spring ناعمة وانتقالات انسيابية بين التبويبات والثيمات.
-- **5 محركات ترجمة + شريط لغات ذكي:** تبديل فوري بين `Google` و`Apple / ML Kit` (محلي دون إنترنت) و`MyMemory` و`LibreTranslate` وموديل الذكاء، مع **شريط لغات مرتّب ذكياً** يظهر أعلى الشبكة عند الترجمة وقائمة 22 لغة بالبحث والتثبيت.
-- **10 مزودات ذكاء اصطناعي + اختبار الاتصال:** بشعاراتها ورابط مباشر لـ `Get API Key`، قائمة موديلات ذكية بالبحث واختيار تلقائي لأفضل موديل مجاني، و**زر اختبار الاتصال** مع عرض زمن الاستجابة (`ms`) وحفظ وتعديل وحذف الموديلات المحفوظة على **جميع المنصات**.
+- **بوب أب مدمج موحّد + لوحة كاملة متكاملة (`Quick Panel`):** بطاقة فورية مدمجة تنبثق من حافة الأيقونة مع ترتيب ذكي للخدمات، ولوحة كاملة أوسع للأسئلة العميقة والشرح والتوسيع والنبرة والأوامر المخصّصة ومتابعة الحوار بوضع إبداعي كامل (`isFastTask = false`) مع تجميع بث سلس بسرعة `60/120Hz`.
+- **أيقونة عائمة وسحب وإفلات ذكي للفقرة:** تلتصق بحافة الشاشة وتنكمش لمقبض حافة دقيق عند الخمول (`24×48px` منطقة استشعار على Windows وثبات كامل في واجهات `RTL` على macOS وAndroid)، وتتحوّل عند السحب لمؤشر تصويب يبرز **الفقرة كاملةً** ويلتقطها تلقائياً عند الإفلات.
+- **11 مزوّد ذكاء اصطناعي + وضع مجاني `auto` محدّث:** يتضمن `Automatic (Free)` عبر Kilo بالموديلات المجانية الأسرع والأدق (`nvidia/nemotron-3.5-super-vl:free` ثم `upstage/solar-mini-4-5-free` و`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` و`nvidia/nemotron-3.5-lightning:free` و`kilo-auto/free`) مع مهلة أول حرف 7 ثوانٍ وتجاوز تلقائي للموديل المتعثر 90 ثانية، بالإضافة إلى `Gemini` و`OpenAI` و`Anthropic` و`OpenRouter` (تسجيل دخول PKCE أو مفتاح) و`DeepSeek` و`xAI` و`Groq` و`Mistral` و`Ollama` المحلي و`Custom`.
+- **5 محركات ترجمة + شريط لغات ذكي:** تبديل فوري بين `Google` و`Apple / ML Kit` (محلي دون إنترنت) و`MyMemory` و`LibreTranslate` وموديل الذكاء، مع إصلاح ترجمة الكلمات القصيرة على `Google Direct` وشريط لغات مرتّب ذكياً وقائمة 22 لغة بالبحث والتثبيت.
+- **أمان وسلامة التحديثات (`Ed25519 + SHA-256`):** التحقق المزدوج من توقيع `Ed25519` (`.sig`) وبصمة `SHA-256` في محدّث macOS وWindows، وعزل تحديثات Android في مسار خاص، وحماية حقول كلمات المرور والحافظة السرية، ومنع إرسال `Ctrl+C` للطرفيات على Windows، وسياسة روابط صارمة ضد `SSRF` مع توثيق كامل في [THREAT-MODEL.md](THREAT-MODEL.md).
+- **إتاحة وصول شاملة + تباين `WCAG` وموشن مرن:** تحسين تباين الوضع الفاتح وتباين الألوان المخصّصة، ودعم كامل لقارئات الشاشة والتنقل بلوحة المفاتيح (`VoiceOver` و`TalkBack` و`WAI-ARIA`)، وحركة Spring منضبطة تحترم تفضيل **تقليل الحركة (`Reduce Motion`)** على جميع المنصات.
 - **تطبيق Android أصلي فائق الخفة (~8.5 MB):** مبني بـ **Kotlin + Jetpack Compose** مع دعم قائمة تحديد النص (`ACTION_PROCESS_TEXT`)، مربع الإعدادات السريعة (`Quick Tile`)، مشاركة الصور والنصوص، قراءة الصور `OCR` عبر خدمات Google Play، وحزم ترجمة `ML Kit` دون إنترنت.
-- **أدوات الكتابة الكاملة:** تصحيح، إعادة صياغة، 11 نبرة، تلخيص، شرح، رد ذكي، أوامر مخصّصة، استبدال مباشر للنص، قراءة صوتية، والتقاط الشاشة (`OCR`).
-- **قواميس ومحولات ذكية:** قاموس النظام وويكيبيديا، وتحويل فوري دون إنترنت للألوان (`HEX`) والعملات والوحدات والمعادلات و`JSON`، وإضافات `.auraext` وقواميس `CSV/TSV/JSON`.
-- **تحديث تلقائي داخل التطبيق:** تحقق وتنزيل وتثبيت التحديثات مباشرةً من GitHub لكل منصة (مع اختيار حزمة معمارية المعالج تلقائياً على أندرويد).
-- **مظهر OLED Obsidian فاخر:** يشمل **الأبيض النقي** و**الأسود الفاحم** ومنتقي لون مخصّص و4 أنماط زجاجية مع دعم تلقائي لاتجاه العربية (`RTL`) والإنجليزية (`LTR`).
+- **أدوات الكتابة والقواميس والمحولات الذكية:** تصحيح، إعادة صياغة، 11 نبرة، تلخيص، شرح، رد ذكي، أوامر مخصّصة، استبدال مباشر للنص، قراءة صوتية، والتقاط الشاشة (`OCR`)، وقاموس النظام وويكيبيديا، ومحول فوري لـ `HEX` والعملات والوحدات والمعادلات و`JSON`، وإضافات `.auraext` وقواميس `CSV/TSV/JSON`.
 
 ---
 
@@ -80,7 +79,7 @@
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/settings-providers.png" width="100%" alt="إعدادات مزودات الذكاء" /><br/>
-      <sub><b>مزودات الذكاء الـ 10 واختبار الاتصال وحفظ الموديل</b></sub>
+      <sub><b>مزودات الذكاء الـ 11 واختبار الاتصال وحفظ الموديل</b></sub>
     </td>
   </tr>
   <tr>
@@ -120,29 +119,30 @@
 <br/>
 
 ### RitalAI Translate
-A fast AI translation and writing assistant for **macOS**, **Windows**, and **Android**.
+A fast, security-hardened AI translation and writing assistant for **macOS**, **Windows**, and **Android**.
 
 #### Direct Download
 | Platform | Installer | Quick Install |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon & Intel) | [**RitalAI-1.2.2.dmg**](https://github.com/Esl4mali/RitalAI/releases/download/v1.2.2/RitalAI-1.2.2.dmg) | Drag to `Applications`. First launch: right-click → **Open**, then grant Accessibility & Screen Recording permissions. |
-| **Windows 10 / 11** (Setup) | [**RitalAI_1.2.2_x64-setup.exe**](https://github.com/Esl4mali/RitalAI/releases/download/v1.2.2/RitalAI_1.2.2_x64-setup.exe) | Run the setup wizard; **RitalAI** stays in your system tray with `Ctrl + Shift + Space`. |
-| **Windows 10 / 11** (MSI) | [**RitalAI_1.2.2_x64_en-US.msi**](https://github.com/Esl4mali/RitalAI/releases/download/v1.2.2/RitalAI_1.2.2_x64_en-US.msi) | Standard Windows Installer package. |
-| **Android 10+** (`arm64-v8a` ~8.5 MB) | [**RitalAI-1.2.2-arm64-v8a.apk**](https://github.com/Esl4mali/RitalAI/releases/download/v1.2.2/RitalAI-1.2.2-arm64-v8a.apk) | Modern 64-bit phones. Grant **Overlay** & **Accessibility** for smart drag-to-select paragraphs. |
-| **Android 10+** (`armeabi-v7a` ~7.8 MB) | [**RitalAI-1.2.2-armeabi-v7a.apk**](https://github.com/Esl4mali/RitalAI/releases/download/v1.2.2/RitalAI-1.2.2-armeabi-v7a.apk) | Older 32-bit ARM devices. |
+| **macOS** (Apple Silicon & Intel) | [**RitalAI-1.3.0.dmg**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI-1.3.0.dmg) | Drag to `Applications`. **macOS 15 Sequoia+**: open the app once, then go to **System Settings → Privacy & Security → Open Anyway** (or run `xattr -cr /Applications/RitalAI.app`), then grant Accessibility & Screen Recording permissions. |
+| **Windows 10 / 11** (Setup) | [**RitalAI_1.3.0_x64-setup.exe**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI_1.3.0_x64-setup.exe) | Run the setup wizard; **RitalAI** stays in your system tray with `Ctrl + Shift + Space`. |
+| **Windows 10 / 11** (MSI) | [**RitalAI_1.3.0_x64_en-US.msi**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI_1.3.0_x64_en-US.msi) | Standard Windows Installer package. |
+| **Android 10+** (`arm64-v8a` ~8.5 MB) | [**RitalAI-1.3.0-arm64-v8a.apk**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI-1.3.0-arm64-v8a.apk) | Modern 64-bit phones. Grant **Overlay** & **Accessibility** for smart drag-to-select paragraphs. |
+| **Android 10+** (`armeabi-v7a` ~7.8 MB) | [**RitalAI-1.3.0-armeabi-v7a.apk**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI-1.3.0-armeabi-v7a.apk) | Older 32-bit ARM devices. |
 
-> Free translation works immediately **with no API key required** via Google, MyMemory, Apple On-Device (macOS 15+), and ML Kit On-Device (Android). Previous releases: [v1.2.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.2.1) • [v1.2.0](https://github.com/Esl4mali/RitalAI/releases/tag/v1.2.0) • [v1.1.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.1.1) • [v1.0.4](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.4) • [v1.0.3](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.3) • [v1.0.2](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.2) • [v1.0.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.1) • [v1.0.0](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.0).
+> Free translation works immediately **with no API key required** via Google, MyMemory, Apple On-Device (macOS 15+), ML Kit On-Device (Android), and the keyless **Automatic (`auto`)** mode (after explicit inline consent). Previous releases: [v1.2.2](https://github.com/Esl4mali/RitalAI/releases/tag/v1.2.2) • [v1.2.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.2.1) • [v1.2.0](https://github.com/Esl4mali/RitalAI/releases/tag/v1.2.0) • [v1.1.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.1.1) • [v1.0.4](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.4) • [v1.0.3](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.3) • [v1.0.2](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.2) • [v1.0.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.1) • [v1.0.0](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.0).
 >
-> **Android updates:** New APKs install directly over the old version while keeping your data — no need to uninstall. CI releases are signed with one stable key via the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` secrets. Old builds signed with different ephemeral keys need a one-time manual reinstall.
+> **Android updates:** New APKs install directly over the old version while keeping your data — no need to uninstall. CI releases are signed with one stable key via repository secrets. Old builds signed with different ephemeral keys need a one-time manual reinstall.
 
-#### Key Features
-- **Edge-Peek Bubble & Smart Paragraph Capture:** Turns into a crosshair when dragged over text, highlights the paragraph, and captures/translates it automatically on drop across **macOS, Windows, and Android** (via opt-in Accessibility Service on Android).
-- **5-Column Services Tile Grid & Smooth Motion:** Clean icons, crisp labels, spring animations, and fluid theme/tab transitions across selection popup, More Tools, and Quick Panel.
-- **5 Translation Engines + Smart Language Strip:** One-tap switching across `Google Direct`, `Apple / ML Kit On-Device`, `MyMemory`, `LibreTranslate`, and `AI Model`, with a smart-ordered language pill strip and 22-language searchable picker.
-- **10 AI Providers (BYOK) + Connection Testing:** Brand logos, `Get API Key` links, searchable model picker (leave blank to auto-pick the best free model), live **Test Connection** with latency (`ms`), and saved model profile CRUD on every platform.
+#### Key Features (`v1.3.0`)
+- **Unified Compact Popup + Full Quick Panel:** Edge-anchored compact action popup with smart action ranking, paired with a full Quick Panel that runs `Ask AI`, `Explain`, `Expand`, `Tone`, `Custom Prompts`, and `Follow-up` in full-depth mode (`isFastTask = false`) and streams smoothly at `60/120Hz` via 30ms coalescing.
+- **Edge-Peek Bubble & Smart Paragraph Capture:** Shrinks to a sleek edge handle when idle (`24×48px` Windows hover strip, RTL-safe edge docking on macOS & Android), turns into a crosshair on drag, highlights the paragraph, and captures/translates on drop.
+- **11 AI Providers + Upgraded `auto` Free Stack:** Keyless `Automatic (Free)` via Kilo powered by benchmarked fast models (`nvidia/nemotron-3.5-super-vl:free`, `upstage/solar-mini-4-5-free`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`, `nvidia/nemotron-3.5-lightning:free`, `kilo-auto/free`) with a 7s first-visible-token timeout and 90s demotion, plus `Gemini`, `OpenAI`, `Anthropic`, `OpenRouter` (PKCE sign-in or API key), `DeepSeek`, `xAI`, `Groq`, `Mistral`, local `Ollama`, and `Custom`.
+- **5 Translation Engines + Smart Language Strip:** One-tap switching across `Google Direct` (with short-word `sl=auto` fix), `Apple / ML Kit On-Device`, `MyMemory`, `LibreTranslate`, and `AI Model`, plus a smart-ordered language strip and 22-language searchable picker.
+- **Security & Verified Updates (`Ed25519 + SHA-256`):** Mandatory GitHub API SHA-256 digest + detached `.sig` Ed25519 verification on macOS/Windows, private-storage APK TOCTOU re-verification on Android, password/concealed clipboard & terminal `Ctrl+C` guards, strict anti-SSRF URL validation, and a documented [THREAT-MODEL.md](THREAT-MODEL.md).
+- **Accessibility, WCAG Contrast & Fluid Motion:** WCAG-AA Light-mode & luminance-aware accent contrast, VoiceOver/TalkBack/WAI-ARIA keyboard navigation & labels, and critically damped motion that respects `Reduce Motion` across every surface.
 - **Lightweight Native Android App (~8.5 MB):** Built in **Kotlin + Jetpack Compose** with `ACTION_PROCESS_TEXT`, Quick Settings Tile, image sharing, Play Services dynamic OCR, offline ML Kit packs, and ABI-aware in-app updates.
-- **Full Writing Suite & Smart Converters:** Grammar fix, rewrite, 11 tones, summarize, explain, smart reply, custom prompts, direct text replace, read aloud, OCR, System Dictionary, Wikipedia, offline HEX/currency/unit/math/JSON detection, custom glossaries (`CSV/TSV/JSON`), and `.auraext` extensions.
-- **OLED Obsidian Luxury UI:** Pure White, Pure Black, custom color picker, 4 glass styles, and automatic `RTL`/`LTR` direction.
+- **Full Writing Suite & Smart Converters:** Grammar fix, paraphrase/rewrite, 11 tones, summarize, explain, smart reply, custom prompts, direct text replace, read aloud, OCR, System Dictionary, Wikipedia, offline HEX/currency/unit/math/JSON detection, custom glossaries (`CSV/TSV/JSON`), and `.auraext` extensions.
 
 #### Quick Shortcuts & Access
 | Action | macOS | Windows | Android |

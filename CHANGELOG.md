@@ -1,5 +1,25 @@
 # Changelog — سجل التحديثات
 
+## [1.3.0] — 2026-12-27
+
+### الأمان والاستقرار والذكاء المجاني والموشن / Security, Stability, Free AI Stack & 60/120Hz Motion
+- **الأمان وسلامة التحديثات وسلسلة الإمداد (`Ed25519 + SHA-256` & `THREAT-MODEL.md`):**
+  - إضافة التحقق المزدوج من توقيع `Ed25519` (`.sig`) وبصمة `SHA-256` في محدّث macOS (`CryptoKit`) وWindows (`ed25519-dalek`) مع أداة التوقيع `scripts/sign_release.mjs`، وإزالة استدعاء `powershell` من محدّث Windows واستبدال مثبّت MSI بـ `%SystemRoot%\System32\msiexec.exe`.
+  - نقل ملفات تحديث Android في `ApkUpdater` إلى المجلد الخاص `filesDir/updates/` مع إعادة التحقق قبل التثبيت وتضييق `file_paths.xml` وإزالة السقوط الصامت لتوقيع Debug في `release`.
+  - توثيق نموذج التهديد في `THREAT-MODEL.md`، وتثبيت إجراءات GitHub Actions ببصمات SHA-1 (40 خانة) وصلاحيات دنيا، وإضافة بوابات `check_models.mjs` و`npm test` و`cargo test --locked` في مسار الإصدار.
+  - تشديد سياسة الروابط ضد التباس المحلّل و`SSRF` (`url_policy.rs` وmacOS/Android)، وعزل مفاتيح `Custom`/`Ollama` حسب عنوان الخادم، وتأمين `KeychainStore`/`SecureKeyStore` و`LoopbackCallbackServer` بمهلة 2 ثانية.
+  - حماية حقول كلمات المرور والحافظة السرية (`AXSecureTextField` / `IsSecureEventInputEnabled` / `ConcealedType` / `CurrentIsPassword` / `isSensitiveNode`)، ومنع إرسال `Ctrl+C` فوق الطرفيات على Windows (`WindowsTerminal` وVS Code و`cmd`/`powershell`).
+- **الاستقرار ودعم `RTL` ومعالجة تنبيهات `OSV` (المنصات الثلاث):**
+  - Windows: ترقية `lru` من `0.12` إلى `0.19` (`RUSTSEC-2026-0002` / `RUSTSEC-2026-0253`)، وإزالة `chrono` (`RUSTSEC-2026-0543`) ببديل قياسي خفيف، وإتمام الهجرة من `tauri-plugin-shell` إلى `tauri-plugin-opener` عبر الطبقات الأربع، وتفكيك صلاحيات `capabilities/` لكل نافذة مع سياسة CSP صارمة.
+  - إصلاح تمدد `PopupWindow` على Windows (`shrink-0` لمنع الانحصار عند `260px`) وإبطال `resumeToken` عند تغيير النص، وإصلاح ثبات الفقاعة العائمة في `RTL` على macOS وAndroid (`Gravity.LEFT` و`layoutDirection: .leftToRight`) وسباق الإغلاق والفتح المتزامن على macOS.
+  - نقل فحوصات `AX`/`UIA` وعمليات `DataStore`/`SAF` إلى خيوط خلفية، وإصلاح ترجمة الكلمات القصيرة على `Google Direct`، ومحلل `CSV` وفق `RFC-4180`، ومحلل `Retry-After` (`RFC-7231` HTTP-date)، وإغلاق سباقات `StreamRegistry` و`hide_radial_internal`.
+- **ترقية الذكاء المجاني وتوحيد العقد (`catalog/models.json` & `catalog/contract-fixtures.json`):**
+  - ترقية قائمة `auto` المجانية إلى أسرع وأدق النماذج المجتازة للاختبار الحي: `nvidia/nemotron-3.5-super-vl:free` ثم `upstage/solar-mini-4-5-free` ثم `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` ثم `nvidia/nemotron-3.5-lightning:free` و`kilo-auto/free`، مع إضافة `nvidia/nemotron-3.5-super-vl:free` في `openrouter` وتوحيد مهلة الـ 7 ثوانٍ وتأخير الـ 90 ثانية في المنصات الثلاث.
+  - فصل الوضع السريع (`isFastTask`) عن اللوحة الكاملة (`QuickPanel`) بحيث تعمل خدمات `Ask AI` و`Explain` و`Expand` و`Tone` و`Custom Prompts` و`Follow-up` بالوضع الإبداعي الكامل (`isFastTask = false`) مع بقاء أزرار البوب أب المدمج سريعة الاستجابة.
+- **إتاحة الوصول وتباين `WCAG` وموشن `60/120Hz`:**
+  - تحسين تباين الوضع الفاتح وتباين النص فوق الألوان المخصّصة وفق `WCAG-AA` مع متابعة تغيير ثيم النظام لحظياً، وإصلاح أخطاء التنقل بلوحة المفاتيح (`Tab`/`Enter`/`Space`) وإضافة تسميات وسمات `VoiceOver` و`TalkBack` و`WAI-ARIA` وأهداف لمس متوافقة (`>= 48dp` على Android و`>= 26px` على Windows) وحواف `displayCutout` الآمنة.
+  - تجميع تدفق البث كل ~30ms في مخازن معزولة لتخفيف إعادة البناء عند `60/120Hz`، وتقليص منطقة الفقاعة الخاملة على Windows إلى `24×48px`، وإلغاء التخصيصات المتكررة داخل `RitalBubbleOrbView`، وضبط منحنيات Spring منضبطة تحترم `Reduce Motion` بالكامل على macOS وWindows وAndroid.
+
 ## [1.2.2] — 2026-12-24
 
 ### تحوّل الأيقونة ومقبض الحافة وتنظيف ويندوز وترجمة المخرجات / Bubble Morph, Idle Edge Handle & UX Polish
