@@ -204,7 +204,7 @@ object SmartContextDetector {
             dateRegex.matches(trimmed) ||
             slashDateRegex.matches(trimmed) ||
             bareRatioRegex.matches(trimmed) ||
-            phoneHyphenRegex.matches(normalized.replace(" ", ""))
+            phoneHyphenRegex.matches(trimmed)
         ) return null
 
         val result = MathParser(normalized).parse() ?: return null
