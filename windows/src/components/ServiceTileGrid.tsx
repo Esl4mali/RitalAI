@@ -64,7 +64,7 @@ export const ServiceTileGrid: React.FC<ServiceTileGridProps> = ({
                   transition: { type: "spring", stiffness: 600, damping: 26 },
                 }
           }
-          className={`group relative flex flex-col items-center justify-center border cursor-pointer outline-none select-none transition-colors duration-150 ${
+          className={`group relative flex flex-col items-center justify-center border cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] select-none transition-colors duration-150 motion-reduce:transition-none ${
             compact ? "h-[54px] rounded-[12px] px-1 gap-1" : "h-[68px] rounded-[15px] px-1.5 gap-1.5"
           }`}
           style={{

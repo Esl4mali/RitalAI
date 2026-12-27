@@ -1,4 +1,5 @@
 use crate::models::{TranslationEngine, TranslationLanguage};
+use crate::url_policy;
 use lru::LruCache;
 use std::num::NonZeroUsize;
 use std::sync::{Mutex, OnceLock};
@@ -8,6 +9,8 @@ fn translate_client() -> Result<&'static reqwest::Client, String> {
     CLIENT
         .get_or_init(|| {
             reqwest::Client::builder()
+                .redirect(url_policy::no_redirect_policy())
+                .connect_timeout(std::time::Duration::from_secs(8))
                 .timeout(std::time::Duration::from_secs(12))
                 .build()
                 .map_err(|e| e.to_string())
@@ -95,7 +98,7 @@ fn detect_latin_language(text: &str) -> &'static str {
         "danke",
     ];
     const TR: &[&str] = &[
-        "ve", "bir", "bu", "için", "ile", "de", "da", "ne", "çok", "daha", "gibi", "ama",
+        "ve", "bir", "bir", "bu", "için", "ile", "de", "da", "ne", "çok", "daha", "gibi", "ama",
         "ben", "sen", "biz", "siz", "var", "yok", "olan", "olarak", "merhaba", "nasıl",
         "neden", "şey", "kadar", "sonra", "önce", "her", "şu", "ya", "ki", "mi", "mı",
     ];
@@ -174,7 +177,6 @@ fn detect_latin_language(text: &str) -> &'static str {
             }
         }
     }
-    // Turkish dotless i / ş / ğ are highly distinctive even for a single word.
     if has_any_char(&lower, "ığş") {
         if let Some(entry) = scores.iter_mut().find(|(code, _)| *code == "tr") {
             entry.1 += 4;
@@ -190,7 +192,6 @@ fn detect_latin_language(text: &str) -> &'static str {
 }
 
 /// Best-effort offline source-language detection shared by all free translation engines.
-/// Script checks run first so Japanese kana, Persian, Urdu, etc. are not folded into Arabic/Chinese.
 pub fn detect_source_language(text: &str) -> &'static str {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -224,7 +225,6 @@ pub fn detect_source_language(text: &str) -> &'static str {
         trimmed,
         &[(0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF)],
     ) {
-        // Persian uses پ چ ژ گ; Urdu uses ٹ ڈ ڑ ں ھ ہ ے ۓ.
         if has_any_char(trimmed, "ٹڈڑںھہےۓ") {
             return "ur";
         }
@@ -249,6 +249,20 @@ pub fn same_language(source: &str, target: &str) -> bool {
     normalize_language_code(source) == normalize_language_code(target)
 }
 
+/// Google Direct and LibreTranslate use server-side `auto` detection (`sl=auto` / `source=auto`),
+/// so short foreign words (e.g. `"maison"`, `"Bonjour"`, `"سلام دنیا"`) must NOT be short-circuited
+/// by our offline heuristic.
+pub fn should_short_circuit_same_language(
+    engine: TranslationEngine,
+    source: &str,
+    target: &str,
+) -> bool {
+    match engine {
+        TranslationEngine::GoogleDirect | TranslationEngine::LibreTranslate => false,
+        TranslationEngine::MyMemory | TranslationEngine::AiModel => same_language(source, target),
+    }
+}
+
 pub fn resolve_target_code(text: &str, target: TranslationLanguage) -> &'static str {
     match target {
         TranslationLanguage::Auto => {
@@ -262,24 +276,9 @@ pub fn resolve_target_code(text: &str, target: TranslationLanguage) -> &'static 
     }
 }
 
-/// Remote LibreTranslate servers must use HTTPS; plain HTTP is only tolerated for loopback.
+/// Remote LibreTranslate servers must use HTTPS; plain HTTP is only allowed for loopback.
 pub fn is_allowed_libre_url(base_url: &str) -> bool {
-    let trimmed = base_url.trim();
-    let lower = trimmed.to_lowercase();
-    if lower.starts_with("https://") {
-        return true;
-    }
-    let Some(rest) = lower.strip_prefix("http://") else {
-        return false;
-    };
-    let authority = rest.split('/').next().unwrap_or(rest);
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
-    if host_port.starts_with('[') {
-        let host = host_port.split(']').next().unwrap_or(host_port).trim_start_matches('[');
-        return host == "::1";
-    }
-    let host = host_port.split(':').next().unwrap_or(host_port);
-    host == "localhost" || host == "127.0.0.1"
+    url_policy::is_allowed_server_url(base_url)
 }
 
 pub async fn translate_free(
@@ -307,21 +306,20 @@ pub async fn translate_free(
 
     let tl = resolve_target_code(clean, target);
     let source = detect_source_language(clean);
-    if same_language(source, tl) {
-        // Already in the requested language: never force a fake opposite source language.
+    if should_short_circuit_same_language(engine, source, tl) {
         return Ok(clean.to_string());
     }
     let client = translate_client()?;
 
     let translated = match engine {
-        TranslationEngine::GoogleDirect => translate_google_direct(&client, clean, tl).await?,
-        TranslationEngine::MyMemory => translate_mymemory(&client, clean, source, tl).await?,
+        TranslationEngine::GoogleDirect => translate_google_direct(client, clean, tl).await?,
+        TranslationEngine::MyMemory => translate_mymemory(client, clean, source, tl).await?,
         TranslationEngine::LibreTranslate => {
             let base = libre_url.unwrap_or("http://localhost:5000").trim_end_matches('/');
             if !is_allowed_libre_url(base) {
                 return Err("LibreTranslate server must use HTTPS (plain HTTP is only allowed for localhost).".into());
             }
-            translate_libre(&client, clean, tl, base).await?
+            translate_libre(client, clean, tl, base).await?
         }
         TranslationEngine::AiModel => {
             return Err("AI model translation uses streaming endpoint.".into());
@@ -394,7 +392,6 @@ async fn translate_google_direct(
         }
     }
 
-    // Fallback endpoint (POST avoids HTTP 414 on long paragraphs)
     let fallback_url = format!(
         "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={tl}&dt=t"
     );
@@ -458,9 +455,6 @@ fn split_word_by_bytes(word: &str, max_bytes: usize) -> Vec<String> {
     out
 }
 
-/// Splits text into chunks whose UTF-8 byte size never exceeds `max_bytes` (MyMemory's limit
-/// is 500 bytes, not characters — Arabic/CJK use 2-3 bytes per character). Separators are kept
-/// with each chunk so paragraph layout survives reassembly.
 pub fn chunk_text_by_bytes(text: &str, max_bytes: usize) -> Vec<TranslationTextChunk> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -667,6 +661,8 @@ mod tests {
         assert!(is_allowed_libre_url("http://127.0.0.1:5000"));
         assert!(is_allowed_libre_url("http://[::1]:5000"));
         assert!(!is_allowed_libre_url("http://libretranslate.example.com"));
+        assert!(!is_allowed_libre_url("http://evil.example?@localhost"));
+        assert!(!is_allowed_libre_url("http://evil.example\\@localhost"));
     }
 
     #[test]
@@ -674,6 +670,21 @@ mod tests {
         assert!(same_language("zh-CN", "zh"));
         assert!(same_language("ar", "ar"));
         assert!(!same_language("en", "ar"));
+    }
+
+    #[test]
+    fn google_direct_does_not_short_circuit_short_foreign_words() {
+        for word in ["maison", "Bonjour", "سلام دنیا"] {
+            let src = detect_source_language(word);
+            assert!(
+                !should_short_circuit_same_language(TranslationEngine::GoogleDirect, src, "en"),
+                "GoogleDirect must not short-circuit {word}"
+            );
+            assert!(
+                !should_short_circuit_same_language(TranslationEngine::GoogleDirect, src, "ar"),
+                "GoogleDirect must not short-circuit {word}"
+            );
+        }
     }
 
     #[test]

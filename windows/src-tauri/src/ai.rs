@@ -6,25 +6,30 @@ use crate::ai_request::{is_chat_model_id, is_local_server, AiRequest, Omit};
 use crate::auto_engine::{exhausted_error, reword, AutoHealth};
 use crate::catalog::{auto_source_base_url, Catalog, MAX_CATALOG_BYTES, REMOTE_URL};
 use crate::models::{AIProvider, ModelInfo, TestConnectionResult};
+use crate::url_policy;
 use futures_util::StreamExt;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::task::AbortHandle;
 use tokio::time::{timeout, timeout_at, Instant};
 
 const TEST_LIMIT: Duration = Duration::from_secs(8);
 const AUTO_FIRST_TOKEN: Duration = Duration::from_secs(7);
 const LIST_LIMIT: Duration = Duration::from_secs(12);
+const MAX_SSE_LINE_BYTES: usize = 1024 * 1024;
+const MAX_RETRY_AFTER_SECS: u64 = 86_400;
 
 fn ai_client() -> Result<&'static reqwest::Client, AiError> {
     static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
             // No overall timeout: every caller sets first-token and between-chunk limits instead.
+            // Redirects disabled so API keys are never forwarded across hosts.
             reqwest::Client::builder()
+                .redirect(url_policy::no_redirect_policy())
                 .connect_timeout(Duration::from_secs(8))
                 .build()
                 .map_err(|e| e.to_string())
@@ -46,45 +51,156 @@ fn timed_out() -> AiError {
     AiError::new(ErrorClass::Timeout, "")
 }
 
+/// Parses `Retry-After` as either integer seconds or an RFC-7231 HTTP-date relative to `now_epoch_secs`.
+pub fn parse_retry_after_at(raw: &str, now_epoch_secs: u64) -> Option<u64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(secs) = trimmed.parse::<u64>() {
+        return Some(secs.min(MAX_RETRY_AFTER_SECS));
+    }
+    parse_http_date_epoch(trimmed)
+        .map(|target| target.saturating_sub(now_epoch_secs).min(MAX_RETRY_AFTER_SECS))
+}
+
+fn parse_month(m: &str) -> Option<u32> {
+    match m {
+        "Jan" => Some(1),
+        "Feb" => Some(2),
+        "Mar" => Some(3),
+        "Apr" => Some(4),
+        "May" => Some(5),
+        "Jun" => Some(6),
+        "Jul" => Some(7),
+        "Aug" => Some(8),
+        "Sep" => Some(9),
+        "Oct" => Some(10),
+        "Nov" => Some(11),
+        "Dec" => Some(12),
+        _ => None,
+    }
+}
+
+/// Converts civil UTC date to Unix epoch seconds using Howard Hinnant's algorithm.
+fn civil_to_epoch(year: i64, month: u32, day: u32, hour: u32, min: u32, sec: u32) -> Option<u64> {
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour >= 24 || min >= 60 || sec >= 60 {
+        return None;
+    }
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = month as u64;
+    let d = day as u64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + (doe as i64) - 719_468;
+    if days < 0 {
+        return None;
+    }
+    Some((days as u64) * 86_400 + (hour as u64) * 3_600 + (min as u64) * 60 + (sec as u64))
+}
+
+fn parse_hms(hms: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = hms.split(':');
+    let h = parts.next()?.parse::<u32>().ok()?;
+    let m = parts.next()?.parse::<u32>().ok()?;
+    let s = parts.next()?.parse::<u32>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((h, m, s))
+}
+
+fn parse_http_date_epoch(s: &str) -> Option<u64> {
+    // IMF-fixdate: "Wed, 21 Oct 2015 07:28:00 GMT"
+    let parts: Vec<&str> = s.split_whitespace().collect();
+    if parts.len() == 6 && parts[5] == "GMT" && parts[0].ends_with(',') {
+        let day = parts[1].parse::<u32>().ok()?;
+        let month = parse_month(parts[2])?;
+        let year = parts[3].parse::<i64>().ok()?;
+        let (h, m, sec) = parse_hms(parts[4])?;
+        return civil_to_epoch(year, month, day, h, m, sec);
+    }
+    // RFC 850: "Sunday, 06-Nov-94 08:49:37 GMT"
+    if parts.len() == 4 && parts[3] == "GMT" && parts[0].ends_with(',') {
+        let mut dmy = parts[1].split('-');
+        let day = dmy.next()?.parse::<u32>().ok()?;
+        let month = parse_month(dmy.next()?)?;
+        let yr2 = dmy.next()?.parse::<i64>().ok()?;
+        let year = if yr2 >= 70 { 1900 + yr2 } else { 2000 + yr2 };
+        let (h, m, sec) = parse_hms(parts[2])?;
+        return civil_to_epoch(year, month, day, h, m, sec);
+    }
+    // asctime: "Sun Nov  6 08:49:37 1994"
+    if parts.len() == 5 {
+        let month = parse_month(parts[1])?;
+        let day = parts[2].parse::<u32>().ok()?;
+        let (h, m, sec) = parse_hms(parts[3])?;
+        let year = parts[4].parse::<i64>().ok()?;
+        return civil_to_epoch(year, month, day, h, m, sec);
+    }
+    None
+}
+
+struct StreamState {
+    handles: HashMap<String, (u64, AbortHandle)>,
+    cancelled: VecDeque<String>,
+}
+
 pub struct StreamRegistry {
     next_token: AtomicU64,
-    handles: Mutex<HashMap<String, (u64, AbortHandle)>>,
+    inner: Mutex<StreamState>,
 }
 
 impl StreamRegistry {
     pub fn new() -> Self {
         Self {
             next_token: AtomicU64::new(1),
-            handles: Mutex::new(HashMap::new()),
+            inner: Mutex::new(StreamState {
+                handles: HashMap::new(),
+                cancelled: VecDeque::new(),
+            }),
         }
     }
 
     pub fn insert(&self, id: String, handle: AbortHandle) -> u64 {
         let token = self.next_token.fetch_add(1, Ordering::Relaxed);
-        let mut map = self.handles.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, prev)) = map.insert(id, (token, handle)) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.cancelled.retain(|c| c != &id);
+        if let Some((_, prev)) = guard.handles.insert(id, (token, handle)) {
             prev.abort();
         }
         token
     }
 
     pub fn cancel(&self, id: &str) {
-        if let Some((_, handle)) = self
-            .handles
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(id)
-        {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, handle)) = guard.handles.remove(id) {
             handle.abort();
         }
+        if !guard.cancelled.iter().any(|c| c == id) {
+            if guard.cancelled.len() >= 64 {
+                guard.cancelled.pop_front();
+            }
+            guard.cancelled.push_back(id.to_string());
+        }
+    }
+
+    pub fn is_cancelled(&self, id: &str, token: u64) -> bool {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.cancelled.iter().any(|c| c == id) {
+            return true;
+        }
+        !guard.handles.get(id).is_some_and(|(t, _)| *t == token)
     }
 
     /// False when the entry was already cancelled or replaced.
     pub fn remove_if_token(&self, id: &str, token: u64) -> bool {
-        let mut map = self.handles.lock().unwrap_or_else(|e| e.into_inner());
-        let current = map.get(id).is_some_and(|(t, _)| *t == token);
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let current = guard.handles.get(id).is_some_and(|(t, _)| *t == token);
         if current {
-            map.remove(id);
+            guard.handles.remove(id);
         }
         current
     }
@@ -99,7 +215,6 @@ pub struct Limits {
 
 impl Limits {
     pub fn for_server(provider: AIProvider, base_url: &str) -> Self {
-        // A local server loads the model from disk on the first call, which can take a while.
         let first = if is_local_server(provider, base_url) {
             120
         } else {
@@ -190,7 +305,10 @@ pub fn parse_sse_payload(provider: AIProvider, payload: &str) -> SseParsed {
             if thought {
                 return SseParsed::Event(StreamEvent::Reasoning);
             }
-            if !finish_reason.is_empty() && finish_reason != "STOP" {
+            if finish_reason == "STOP" || finish_reason == "MAX_TOKENS" {
+                return SseParsed::Done;
+            }
+            if !finish_reason.is_empty() {
                 let detail = format!("Gemini stopped generating: {finish_reason}");
                 return SseParsed::Error(AiError::new(ErrorClass::Server, detail));
             }
@@ -225,6 +343,8 @@ pub fn parse_sse_payload(provider: AIProvider, payload: &str) -> SseParsed {
 }
 
 async fn send(req: &AiRequest, omit: Omit) -> Result<reqwest::Response, AiError> {
+    url_policy::validate_server_url(&req.base_url)
+        .map_err(|e| AiError::new(ErrorClass::BadRequest, e))?;
     let mut builder = ai_client()?.post(req.endpoint()).json(&req.body(omit));
     let key = req.api_key.trim();
     builder = match req.provider {
@@ -247,11 +367,14 @@ async fn open_stream(req: &AiRequest) -> Result<reqwest::Response, AiError> {
         if resp.status().is_success() {
             return Ok(resp);
         }
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
         let retry_after_secs = resp
             .headers()
             .get(reqwest::header::RETRY_AFTER)
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.trim().parse().ok());
+            .and_then(|v| parse_retry_after_at(v, now_secs));
         let body = resp.text().await.unwrap_or_default();
         if status == 400 && omit == Omit::default() {
             if let Some(next) = Omit::from_rejection(&body) {
@@ -280,7 +403,6 @@ where
         .await
         .map_err(|_| timed_out())??;
     let mut stream = resp.bytes_stream();
-    // Raw bytes are buffered so multi-byte UTF-8 (Arabic) never splits across network chunks.
     let mut buf: Vec<u8> = Vec::new();
     let mut alive = false;
     let mut got_text = false;
@@ -304,6 +426,9 @@ where
             None => buf.push(b'\n'),
         }
         while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+            if pos > MAX_SSE_LINE_BYTES {
+                return Err(AiError::new(ErrorClass::Server, "SSE line exceeded 1 MB limit"));
+            }
             let raw: Vec<u8> = buf.drain(..=pos).collect();
             let line = String::from_utf8_lossy(&raw);
             let Some(payload) = line.trim().strip_prefix("data:").map(str::trim) else {
@@ -328,6 +453,9 @@ where
                 SseParsed::Ignore => {}
             }
         }
+        if buf.len() > MAX_SSE_LINE_BYTES {
+            return Err(AiError::new(ErrorClass::Server, "SSE line exceeded 1 MB limit"));
+        }
         if ended {
             return if got_text {
                 Ok(())
@@ -344,8 +472,8 @@ fn auto_health() -> &'static Mutex<AutoHealth> {
 }
 
 fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
 }
 
@@ -367,13 +495,42 @@ pub async fn stream_auto<F>(
 where
     F: FnMut(StreamEvent) -> ControlFlow<()> + Send,
 {
-    stream_auto_inner(catalog, consent, prompt, true, on_event).await
+    stream_auto_with_base(catalog, consent, prompt, None, true, on_event).await
 }
 
 async fn stream_auto_inner<F>(
     catalog: &Catalog,
     consent: bool,
     prompt: AutoPrompt<'_>,
+    require_text: bool,
+    on_event: &mut F,
+) -> Result<String, AiError>
+where
+    F: FnMut(StreamEvent) -> ControlFlow<()> + Send,
+{
+    stream_auto_with_base(catalog, consent, prompt, None, require_text, on_event).await
+}
+
+#[cfg(test)]
+pub(crate) async fn stream_auto_on_base<F>(
+    catalog: &Catalog,
+    consent: bool,
+    prompt: AutoPrompt<'_>,
+    base_override: &str,
+    require_text: bool,
+    on_event: &mut F,
+) -> Result<String, AiError>
+where
+    F: FnMut(StreamEvent) -> ControlFlow<()> + Send,
+{
+    stream_auto_with_base(catalog, consent, prompt, Some(base_override), require_text, on_event).await
+}
+
+async fn stream_auto_with_base<F>(
+    catalog: &Catalog,
+    consent: bool,
+    prompt: AutoPrompt<'_>,
+    base_override: Option<&str>,
     require_text: bool,
     on_event: &mut F,
 ) -> Result<String, AiError>
@@ -390,7 +547,7 @@ where
     let mut attempts = vec![];
     let health = || auto_health().lock().unwrap_or_else(|e| e.into_inner());
     for entry in entries {
-        let Some(base_url) = auto_source_base_url(&entry.source) else {
+        let Some(base_url) = base_override.or_else(|| auto_source_base_url(&entry.source)) else {
             continue;
         };
         let req = AiRequest {
@@ -424,8 +581,12 @@ where
                 return Err(reword(e).with_model(&entry.model));
             }
             Err(e) => {
+                let offline = e.class == ErrorClass::Offline;
                 health().record_failure(&entry, &e, now_ms());
                 attempts.push((entry, e));
+                if offline {
+                    return Err(exhausted_error(&attempts, false));
+                }
             }
         }
     }
@@ -541,6 +702,11 @@ pub async fn fetch_models(
     api_key: &str,
     base_url: &str,
 ) -> Result<Vec<ModelInfo>, AiError> {
+    if provider == AIProvider::Auto {
+        return Ok(vec![]);
+    }
+    url_policy::validate_server_url(base_url)
+        .map_err(|e| AiError::new(ErrorClass::BadRequest, e))?;
     let base = base_url.trim().trim_end_matches('/');
     let key = api_key.trim();
     let client = ai_client()?;
@@ -553,7 +719,10 @@ pub async fn fetch_models(
             .get(format!("{base}/models?limit=100"))
             .header("x-api-key", key)
             .header("anthropic-version", "2023-06-01"),
-        AIProvider::Ollama => client.get(format!("{}/api/tags", base.trim_end_matches("/v1"))),
+        AIProvider::Ollama => {
+            let b = client.get(format!("{}/api/tags", base.trim_end_matches("/v1")));
+            if key.is_empty() { b } else { b.bearer_auth(key) }
+        }
         _ if key.is_empty() => client.get(format!("{base}/models")),
         _ => client.get(format!("{base}/models")).bearer_auth(key),
     };
@@ -593,7 +762,6 @@ pub fn parse_model_list(provider: AIProvider, body: &str) -> Vec<ModelInfo> {
             .as_str()
             .or(item["display_name"].as_str())
             .unwrap_or(id);
-        // Only what the provider states: guessing "free" from a model name misled users before.
         let free_price = item["pricing"]["prompt"] == "0" && item["pricing"]["completion"] == "0";
         out.push(ModelInfo {
             id: id.to_string(),
@@ -733,8 +901,6 @@ mod tests {
         );
     }
 
-    /// Local HTTP server that answers each connection with the next canned response.
-    /// Returns its base URL and the request bodies it received.
     fn serve(replies: Vec<&'static str>) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -847,6 +1013,80 @@ mod tests {
             .unwrap_err();
         assert_eq!(e.class, ErrorClass::Offline);
         assert!(!e.detail.contains("secret-key"));
+    }
+
+    #[test]
+    fn parses_rfc7231_http_date_retry_after_and_gemini_max_tokens() {
+        assert_eq!(
+            parse_retry_after_at("Wed, 21 Oct 2015 07:28:00 GMT", 1445412420),
+            Some(60)
+        );
+        assert_eq!(parse_retry_after_at("120", 1445412420), Some(120));
+        assert_eq!(parse_retry_after_at("999999", 1445412420), Some(86400));
+        assert_eq!(parse_retry_after_at("not-a-date", 1445412420), None);
+        assert_eq!(
+            parse_sse_payload(AIProvider::Gemini, r#"{"candidates":[{"finishReason":"MAX_TOKENS"}]}"#),
+            SseParsed::Done
+        );
+    }
+
+    #[tokio::test]
+    async fn sse_line_over_1mb_is_rejected_and_ollama_sends_bearer_auth() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut req_buf = vec![];
+            let mut tmp = [0u8; 4096];
+            loop {
+                let n = s.read(&mut tmp).unwrap_or(0);
+                req_buf.extend_from_slice(&tmp[..n]);
+                let all = String::from_utf8_lossy(&req_buf);
+                if let Some((head, body)) = all.split_once("\r\n\r\n") {
+                    let len = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                        })
+                        .unwrap_or(0);
+                    if body.len() >= len {
+                        break;
+                    }
+                }
+                if n == 0 {
+                    break;
+                }
+            }
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndata: ");
+            let big = vec![b'a'; 1024 * 1024 + 64];
+            let _ = s.write_all(&big);
+            let _ = s.write_all(b"\n");
+            let _ = s.flush();
+        });
+        let err = collect(&request(url, "m")).await.unwrap_err();
+        assert_eq!(err.class, ErrorClass::Server);
+
+        let (ollama_url, seen) = serve(vec!["HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"models\":[]}"]);
+        let _ = fetch_models(AIProvider::Ollama, "my-ollama-token", &ollama_url).await.unwrap();
+        let req_raw = &seen.lock().unwrap()[0];
+        assert!(req_raw.contains("authorization: Bearer my-ollama-token") || req_raw.contains("Authorization: Bearer my-ollama-token"));
+    }
+
+    #[tokio::test]
+    async fn stream_auto_short_circuits_immediately_on_offline() {
+        let cat = Catalog {
+            auto: vec![
+                crate::catalog::AutoEntry { source: "kilo".into(), model: "m1".into(), reasoning_effort: None },
+                crate::catalog::AutoEntry { source: "kilo".into(), model: "m2".into(), reasoning_effort: None },
+            ],
+            ..bundled()
+        };
+        let prompt = AutoPrompt { system: "", user: "hi", fast: true };
+        let err = stream_auto_on_base(&cat, true, prompt, "http://127.0.0.1:1/v1", true, &mut |_| ControlFlow::Continue(())).await.unwrap_err();
+        assert_eq!(err.class, ErrorClass::Offline);
+        assert!(!err.detail.contains("m2"), "stream_auto must short-circuit on Offline instead of trying m2: {}", err.detail);
     }
 
     #[test]

@@ -4,12 +4,16 @@ import {
   readText as tauriReadClipboard,
   writeText as tauriWriteClipboard,
 } from "@tauri-apps/plugin-clipboard-manager";
-import { open as shellOpen } from "@tauri-apps/plugin-shell";
-import {
+import { currentMonitor, getCurrentWindow, LogicalSize, PhysicalPosition } from "@tauri-apps/api/window";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import type {
   AiError,
   AIProvider,
+  AppLanguage,
   AppSettings,
+  BubbleEdge,
   Catalog,
+  CustomGlossaryEntry,
   DictionaryResult,
   HistoryItem,
   ModelInfo,
@@ -233,9 +237,12 @@ export async function cancelAiStream(requestId: string): Promise<void> {
   await invoke("cancel_ai_stream", { requestId });
 }
 
-export async function detectSmartContext(text: string): Promise<SmartContextDetection | null> {
+export async function detectSmartContext(
+  text: string,
+  uiLanguage?: AppLanguage
+): Promise<SmartContextDetection | null> {
   if (!isTauriRuntime()) return null;
-  return invoke<SmartContextDetection | null>("detect_smart_context_cmd", { text });
+  return invoke<SmartContextDetection | null>("detect_smart_context_cmd", { text, uiLanguage });
 }
 
 export async function lookupDictionary(word: string): Promise<DictionaryResult> {
@@ -246,8 +253,34 @@ export async function lookupWikipedia(query: string): Promise<DictionaryResult> 
   return invoke<DictionaryResult>("lookup_wikipedia_cmd", { query });
 }
 
-export async function runJsonExtension(endpoint: string, jsonPath: string | null, text: string): Promise<string> {
-  return invoke<string>("run_json_extension_cmd", { endpoint, jsonPath, text });
+export async function runJsonExtension(extensionId: string, text: string): Promise<string> {
+  return invoke<string>("run_json_extension_cmd", { extensionId, text });
+}
+
+export async function parseGlossary(content: string): Promise<CustomGlossaryEntry[]> {
+  if (!isTauriRuntime()) {
+    const trimmed = content.trim();
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed
+            .filter((item) => item?.term && item?.definition)
+            .map((item) => ({
+              id: typeof item.id === "string" && item.id.trim() ? item.id : crypto.randomUUID(),
+              term: String(item.term),
+              definition: String(item.definition),
+              category: item.category ? String(item.category) : null,
+              example: item.example ? String(item.example) : null,
+            }));
+        }
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  }
+  return invoke<CustomGlossaryEntry[]>("parse_glossary_cmd", { content });
 }
 
 export async function getHistory(): Promise<HistoryItem[]> {
@@ -305,7 +338,7 @@ export async function openExternalUrl(url: string): Promise<void> {
   const trimmed = url.trim();
   if (!/^https?:\/\//i.test(trimmed)) return;
   if (isTauriRuntime()) {
-    await shellOpen(trimmed);
+    await openUrl(trimmed);
   } else {
     window.open(trimmed, "_blank", "noopener,noreferrer");
   }
@@ -339,6 +372,51 @@ export async function getLaunchAtLogin(): Promise<boolean> {
 export async function setLaunchAtLogin(enabled: boolean): Promise<boolean> {
   if (!isTauriRuntime()) return enabled;
   return invoke<boolean>("set_launch_at_login", { enabled });
+}
+
+let bubbleResizeQueue: Promise<void> = Promise.resolve();
+let lastBubbleBoundsKey = "";
+
+/**
+ * Resizes the Windows floating bubble window and keeps it anchored to the docked screen edge
+ * so idle states (24x48) never block underlying browser or IDE scrollbars.
+ */
+export function resizeBubbleWindow(
+  width: number,
+  height: number,
+  edge: BubbleEdge,
+  verticalRatio: number
+): Promise<void> {
+  if (!isTauriRuntime()) return Promise.resolve();
+  const key = `${width}x${height}:${edge}:${verticalRatio.toFixed(3)}`;
+  if (key === lastBubbleBoundsKey) return bubbleResizeQueue;
+  lastBubbleBoundsKey = key;
+
+  bubbleResizeQueue = bubbleResizeQueue
+    .then(async () => {
+      const win = getCurrentWindow();
+      const mon = await currentMonitor().catch(() => null);
+      const scale = mon?.scaleFactor || (await win.scaleFactor().catch(() => 1)) || 1;
+      await win.setSize(new LogicalSize(width, height));
+      if (mon) {
+        const wa = mon.workArea;
+        const pw = Math.round(width * scale);
+        const ph = Math.round(height * scale);
+        const ratio = Math.max(0.08, Math.min(0.9, verticalRatio));
+        const x =
+          edge === "left"
+            ? wa.position.x
+            : Math.max(wa.position.x, wa.position.x + wa.size.width - pw);
+        const maxY = Math.max(wa.position.y, wa.position.y + wa.size.height - ph);
+        const y = Math.max(
+          wa.position.y,
+          Math.min(maxY, wa.position.y + Math.round(Math.max(0, wa.size.height - ph) * ratio))
+        );
+        await win.setPosition(new PhysicalPosition(x, y));
+      }
+    })
+    .catch(() => {});
+  return bubbleResizeQueue;
 }
 
 export async function beginBubbleDrag(): Promise<void> {
@@ -401,6 +479,8 @@ export function buildSystemPrompt(action: string, targetLang: TranslationLanguag
       return "You are RitalAI, an expert Arabic & English editor. Fix spelling, grammar, punctuation, and clarity while preserving the original language and meaning. Output ONLY the corrected text.";
     case "rewrite":
       return "You are RitalAI. Rewrite the text so it reads naturally, fluently, and elegantly in the same language. Output ONLY the rewritten text.";
+    case "paraphrase":
+      return "You are a skilled editor. Paraphrase the user's text using fresh wording and sentence structures while keeping the exact same meaning and language. Output ONLY the paraphrased text. Do not add quotes or explanations.";
     case "summarize":
       return "You are RitalAI. Summarize the text concisely into key bullet points or a sharp short paragraph in the same language.";
     case "expand":

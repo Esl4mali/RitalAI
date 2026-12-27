@@ -96,31 +96,44 @@ impl Loopback {
         let deadline = Instant::now() + limit;
         while Instant::now() < deadline && !cancel.load(Ordering::Relaxed) {
             match self.listener.accept() {
-                Ok((stream, _)) => match serve(stream, state) {
+                Ok((stream, _)) => match serve(stream, state, cancel) {
                     Callback::Code(code) => return Some(code),
                     Callback::Denied => return None,
                     Callback::Reject => {}
                 },
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(80));
+                    std::thread::sleep(Duration::from_millis(50));
                 }
-                Err(_) => std::thread::sleep(Duration::from_millis(200)),
+                Err(_) => std::thread::sleep(Duration::from_millis(120)),
             }
         }
         None
     }
 }
 
-fn serve(mut stream: TcpStream, state: &str) -> Callback {
+fn serve(mut stream: TcpStream, state: &str, cancel: &AtomicBool) -> Callback {
     let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let read_deadline = Instant::now() + Duration::from_secs(2);
     let mut buf = Vec::with_capacity(2048);
     let mut chunk = [0u8; 1024];
     while buf.len() < 16 * 1024 && !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+        if cancel.load(Ordering::Relaxed) {
+            return Callback::Reject;
+        }
+        let Some(remaining) = read_deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        let _ = stream.set_read_timeout(Some(remaining.min(Duration::from_millis(250))));
         match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => break,
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                if Instant::now() >= read_deadline {
+                    break;
+                }
+            }
+            Err(_) => break,
         }
     }
     let head = String::from_utf8_lossy(&buf);
@@ -214,6 +227,27 @@ mod tests {
         let replies = client.join().unwrap();
         assert!(replies[0].starts_with("HTTP/1.1 400"));
         assert!(replies[1].starts_with("HTTP/1.1 200") && !replies[1].contains("good"));
+    }
+
+    #[test]
+    fn slow_client_hits_2s_total_deadline() {
+        let lb = Loopback::bind().unwrap();
+        let port = lb.port;
+        let client = std::thread::spawn(move || {
+            let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            for _ in 0..8 {
+                if write!(s, "G").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
+        let started = Instant::now();
+        let code = lb.wait_for_code("s", &AtomicBool::new(false), Duration::from_millis(2400));
+        let elapsed = started.elapsed();
+        assert_eq!(code, None);
+        assert!(elapsed < Duration::from_millis(3200), "slow client exceeded 2s serve deadline: {elapsed:?}");
+        let _ = client.join();
     }
 
     #[test]

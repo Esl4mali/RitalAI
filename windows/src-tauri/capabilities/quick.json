@@ -1,8 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "default",
-  "description": "Default permissions for RitalAI multi-window desktop assistant",
-  "windows": ["bubble", "radial", "quick", "settings"],
+  "identifier": "quick",
+  "description": "Permissions for RitalAI quick panel window",
+  "windows": [
+    "quick"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-show",
@@ -12,10 +14,8 @@
     "core:window:allow-set-size",
     "core:window:allow-start-dragging",
     "core:event:default",
-    "global-shortcut:default",
-    "clipboard-manager:default",
     "clipboard-manager:allow-read-text",
     "clipboard-manager:allow-write-text",
-    "shell:allow-open"
+    "opener:allow-open-url"
   ]
 }

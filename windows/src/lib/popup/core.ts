@@ -173,3 +173,57 @@ export function recordRecent(recent: TranslationLanguage[], used: TranslationLan
   if (used === "auto") return recent;
   return [used, ...recent.filter((l) => l !== used)].slice(0, 6);
 }
+
+export interface ResumeGate {
+  beginRun: () => void;
+  bindError: () => number;
+  invalidate: (onClearError?: () => void) => void;
+  prepareResume: (onResume: () => void, onClearStaleError?: () => void) => () => void;
+  currentToken: () => number;
+  boundErrorToken: () => number | null;
+}
+
+/**
+ * Tracks resumable error tokens across text edits and async auth/consent flows.
+ * Token is bound when a resumable error occurs (not when the user clicks).
+ * Any text edit invalidates the token and clears the stale resumable error.
+ */
+export function createResumeGate(): ResumeGate {
+  let token = 1;
+  let errorToken: number | null = null;
+
+  return {
+    beginRun() {
+      token += 1;
+      errorToken = null;
+    },
+    bindError() {
+      errorToken = token;
+      return token;
+    },
+    invalidate(onClearError?: () => void) {
+      token += 1;
+      if (errorToken !== null) {
+        errorToken = null;
+        onClearError?.();
+      }
+    },
+    prepareResume(onResume: () => void, onClearStaleError?: () => void) {
+      const bound = errorToken;
+      return () => {
+        if (bound !== null && token === bound && errorToken === bound) {
+          errorToken = null;
+          onResume();
+        } else {
+          onClearStaleError?.();
+        }
+      };
+    },
+    currentToken() {
+      return token;
+    },
+    boundErrorToken() {
+      return errorToken;
+    },
+  };
+}

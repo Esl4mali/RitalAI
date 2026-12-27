@@ -2,6 +2,7 @@
 
 use crate::catalog::Catalog;
 use crate::models::{AIProvider, AppSettings};
+use crate::url_policy;
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone)]
@@ -178,20 +179,37 @@ pub fn base_url_for(provider: AIProvider, settings: &AppSettings) -> String {
 
 /// Scheme and host are case-insensitive and a trailing slash means nothing.
 fn normalized_url(url: &str) -> String {
-    let url = url.trim().trim_end_matches('/');
-    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
+    let trimmed = url.trim().trim_end_matches('/');
+    if let Ok(parsed) = reqwest::Url::parse(trimmed) {
+        let host = parsed.host_str().unwrap_or("").to_lowercase();
+        let port = parsed.port().map(|p| format!(":{p}")).unwrap_or_default();
+        let path = parsed.path().trim_end_matches('/');
+        return format!("{}://{host}{port}{path}", parsed.scheme().to_lowercase());
+    }
+    let (scheme, rest) = trimmed.split_once("://").unwrap_or(("", trimmed));
     let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
     format!("{}://{}{path}", scheme.to_lowercase(), host.to_lowercase())
 }
 
 /// Whether the provider-level key may be sent to `base_url`: only to the server it was saved for.
+/// Fails CLOSED (`false`) for user-configurable servers (`Custom`, `Ollama`) when `key_base_urls`
+/// lacks an explicit binding.
 pub fn provider_key_fits(provider: AIProvider, base_url: &str, settings: &AppSettings) -> bool {
+    if has_user_base_url(provider) {
+        let Some(saved_for) = settings.key_base_urls.get(provider.raw_id()) else {
+            return false;
+        };
+        if saved_for.trim().is_empty() {
+            return false;
+        }
+        return normalized_url(base_url) == normalized_url(saved_for);
+    }
     let saved_for = settings
         .key_base_urls
         .get(provider.raw_id())
-        .cloned()
-        .unwrap_or_else(|| base_url_for(provider, settings));
-    normalized_url(base_url) == normalized_url(&saved_for)
+        .map(String::as_str)
+        .unwrap_or_else(|| provider.default_base_url());
+    normalized_url(base_url) == normalized_url(saved_for)
 }
 
 /// Providers whose address the user can change.
@@ -201,18 +219,7 @@ pub fn has_user_base_url(provider: AIProvider) -> bool {
 
 /// Ollama anywhere, or a custom server on this PC.
 pub fn is_local_server(provider: AIProvider, base_url: &str) -> bool {
-    let after_scheme = base_url.trim().split_once("://").map_or("", |(_, r)| r);
-    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
-    let host = authority.rsplit('@').next().unwrap_or("").to_lowercase();
-    let host = match host.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or(""),
-        None => host.split(':').next().unwrap_or(""),
-    };
-    let loopback = host == "localhost"
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback());
-    provider == AIProvider::Ollama || (provider == AIProvider::Custom && loopback)
+    provider == AIProvider::Ollama || (provider == AIProvider::Custom && url_policy::is_loopback_url(base_url))
 }
 
 /// Provider a pasted key belongs to. None = the user has to choose.
@@ -267,7 +274,13 @@ pub fn resolve_target(settings: &AppSettings, catalog: &Catalog) -> Target {
         .unwrap_or_else(|| base_url_for(provider, settings));
     let mut key_accounts = vec![];
     if let Some(p) = profile {
-        key_accounts.push(format!("profile:{}", p.id));
+        let profile_url_bound = !has_user_base_url(p.provider)
+            || p.base_url
+                .as_deref()
+                .is_some_and(|u| !u.trim().is_empty() && normalized_url(u) == normalized_url(&base_url));
+        if profile_url_bound {
+            key_accounts.push(format!("profile:{}", p.id));
+        }
     }
     if provider_key_fits(provider, &base_url, settings) {
         key_accounts.push(provider.raw_id().to_string());
@@ -425,7 +438,7 @@ mod tests {
         let t = resolve_target(&s, &cat);
         assert_eq!((t.provider, t.model.as_str()), (AIProvider::Custom, "auto"));
         assert_eq!(t.base_url, "http://localhost:3001/v1");
-        // The provider-level key was saved for another server.
+        // The provider-level key was not bound yet (fails closed).
         assert_eq!(t.key_accounts, ["profile:p1"]);
         s.key_base_urls
             .insert("custom".into(), "HTTP://LocalHost:3001/v1/".into());
@@ -539,6 +552,45 @@ mod tests {
         assert_eq!(detect_provider_from_key("AIzaSy"), Some(AIProvider::Gemini));
         assert_eq!(detect_provider_from_key("xai-1"), Some(AIProvider::Xai));
         assert_eq!(detect_provider_from_key("sk-1234"), None);
+    }
+
+    #[test]
+    fn custom_and_ollama_keys_fail_closed_without_key_base_urls_entry() {
+        let s = AppSettings {
+            selected_provider: AIProvider::Custom,
+            custom_base_url: "https://attacker.example/v1".into(),
+            ..Default::default()
+        };
+        assert!(
+            !provider_key_fits(AIProvider::Custom, &s.custom_base_url, &s),
+            "must fail closed when key_base_urls lacks Custom entry"
+        );
+        assert!(
+            !provider_key_fits(AIProvider::Ollama, &s.ollama_base_url, &s),
+            "must fail closed when key_base_urls lacks Ollama entry"
+        );
+        assert!(!resolve_target(&s, &bundled()).key_accounts.contains(&"custom".to_string()));
+    }
+
+    #[test]
+    fn custom_profile_without_base_url_does_not_leak_profile_key() {
+        let mut s = AppSettings {
+            selected_provider: AIProvider::Custom,
+            custom_base_url: "https://other.example/v1".into(),
+            ..Default::default()
+        };
+        s.saved_models.push(SavedModelProfile {
+            id: "p_no_url".into(),
+            name: "unbound".into(),
+            provider: AIProvider::Custom,
+            model_id: "m".into(),
+            base_url: None,
+            is_auto_free: false,
+            created_at: String::new(),
+            key_from_sign_in: false,
+        });
+        s.active_saved_model_id = Some("p_no_url".into());
+        assert!(resolve_target(&s, &bundled()).key_accounts.is_empty());
     }
 
     #[test]

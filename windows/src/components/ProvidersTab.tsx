@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   BookmarkCheck,
   Check,
@@ -29,7 +29,7 @@ import {
   testPastedKey,
   toAiError,
 } from "../lib/tauri";
-import {
+import type {
   AiError,
   AIProvider,
   AppSettings,
@@ -43,7 +43,8 @@ import { ProviderBrandIcon } from "./ProviderBrandIcon";
 
 const FREE_LLM_API_URL = "http://localhost:3001/v1";
 const AUTO_TEST_DELAY_MS = 700;
-/** Shorter drafts are still being typed. Enter submits them anyway. */
+const URL_DEBOUNCE_MS = 320;
+/** Shorter drafts are still being typed. Enter or the Submit button tests them anyway. */
 const MIN_KEY_LENGTH = 20;
 
 type TestState =
@@ -74,6 +75,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
   const entry = catalog.providers[selected];
   const usesProfile = Boolean(settings.activeSavedModelId);
   const isActive = (id: AIProvider) => selected === id && !usesProfile;
+  const listboxId = useId();
 
   // Keys: the UI only knows whether one exists
   const [hasKey, setHasKey] = useState(false);
@@ -114,25 +116,74 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
     []
   );
 
-  // Live model list
+  // Live model list with sequence guard
   const [models, setModels] = useState<{ provider: AIProvider; list: ModelInfo[] }>({ provider: "auto", list: [] });
   const [refreshing, setRefreshing] = useState(false);
+  const refreshSeq = useRef(0);
   const refreshModels = async (provider: AIProvider) => {
+    const seq = ++refreshSeq.current;
     setRefreshing(true);
     try {
-      setModels({ provider, list: await fetchModels(provider) });
+      const list = await fetchModels(provider);
+      if (refreshSeq.current === seq) {
+        setModels({ provider, list });
+      }
     } finally {
-      setRefreshing(false);
+      if (refreshSeq.current === seq) {
+        setRefreshing(false);
+      }
     }
   };
 
   const [modelInput, setModelInput] = useState(settings.modelByProvider[selected] ?? "");
   const [showDropdown, setShowDropdown] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(0);
   useEffect(() => {
     setModelInput(settings.modelByProvider[selected] ?? "");
+    setHighlightedIndex(0);
   }, [selected, settings.modelByProvider]);
   const saveModel = (provider: AIProvider, id: string) =>
     updateSettings({ modelByProvider: { ...latestSettings().modelByProvider, [provider]: id } });
+
+  // Debounced server URL editing (Ollama / Custom) so fast typing never drops keystrokes
+  const serverUrlValue = selected === "ollama" ? settings.ollamaBaseUrl : settings.customBaseUrl;
+  const [urlDraft, setUrlDraft] = useState(serverUrlValue);
+  const urlFocusedRef = useRef(false);
+  const urlTimerRef = useRef<number | null>(null);
+  const urlTargetProviderRef = useRef<"ollama" | "custom">(selected === "ollama" ? "ollama" : "custom");
+
+  useEffect(() => {
+    if (!urlFocusedRef.current) {
+      setUrlDraft(serverUrlValue);
+    }
+    urlTargetProviderRef.current = selected === "ollama" ? "ollama" : "custom";
+  }, [selected, serverUrlValue]);
+
+  useEffect(() => {
+    return () => {
+      if (urlTimerRef.current !== null) window.clearTimeout(urlTimerRef.current);
+    };
+  }, []);
+
+  const commitServerUrl = (target: "ollama" | "custom", value: string) => {
+    if (urlTimerRef.current !== null) {
+      window.clearTimeout(urlTimerRef.current);
+      urlTimerRef.current = null;
+    }
+    const patch = target === "ollama" ? { ollamaBaseUrl: value } : { customBaseUrl: value };
+    void updateSettings(patch);
+  };
+
+  const handleServerUrlChange = (value: string) => {
+    const target: "ollama" | "custom" = selected === "ollama" ? "ollama" : "custom";
+    urlTargetProviderRef.current = target;
+    setUrlDraft(value);
+    if (urlTimerRef.current !== null) window.clearTimeout(urlTimerRef.current);
+    urlTimerRef.current = window.setTimeout(() => {
+      urlTimerRef.current = null;
+      commitServerUrl(target, value);
+    }, URL_DEBOUNCE_MS);
+  };
 
   /** With `key`, tests that pasted key before anything is saved; otherwise the stored one. */
   const runTest = async (provider: AIProvider, key?: string) => {
@@ -164,17 +215,6 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
     if (!result.success) return;
     if (result.usedDefault && !key) await saveModel(provider, result.resolvedModel);
     if (provider !== "auto") void refreshModels(provider).catch(() => {});
-  };
-
-  const chooseProvider = async (provider: AIProvider) => {
-    cancelTest();
-    setActionError(null);
-    setSessionOnly(false);
-    if (needsProvider && keyDraft.trim() && provider !== "auto") {
-      await submitKey(keyDraft, provider);
-      return;
-    }
-    await updateSettings({ selectedProvider: provider, activeSavedModelId: null });
   };
 
   // Paste a key
@@ -209,6 +249,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
       const provider = await identifyKey(key, fallback);
       if (submittedKey.current !== key) return;
       if (!provider) {
+        setDraftProvider(null);
         setNeedsProvider(true);
         setShowAdvanced(true);
         return;
@@ -217,7 +258,9 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
       setDraftProvider(provider);
       await runTest(provider, key);
     } catch (err) {
-      setActionError(toAiError(err));
+      if (submittedKey.current === key) {
+        setActionError(toAiError(err));
+      }
     }
   };
   useEffect(() => {
@@ -228,6 +271,21 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
     }, AUTO_TEST_DELAY_MS);
     return () => clearTimeout(timer);
   }, [keyDraft]);
+
+  const chooseProvider = async (provider: AIProvider) => {
+    cancelTest();
+    refreshSeq.current += 1;
+    setRefreshing(false);
+    setActionError(null);
+    setSessionOnly(false);
+    if (needsProvider && keyDraft.trim() && provider !== "auto" && provider !== "ollama") {
+      await submitKey(keyDraft, provider);
+      return;
+    }
+    setDraftProvider(null);
+    setNeedsProvider(false);
+    await updateSettings({ selectedProvider: provider, activeSavedModelId: null });
+  };
 
   // OpenRouter sign-in
   const auth = useOpenRouterSignIn();
@@ -282,14 +340,15 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
   const saveProfile = async () => {
     const modelId = modelInput.trim() || entry?.default || "";
     const id = crypto.randomUUID();
+    const latest = latestSettings();
     const profile: SavedModelProfile = {
       id,
       name: profileName.trim() || `${providerName(selected, ar)} (${modelId || t.ai.firstListed})`,
       provider: selected,
       modelId,
-      baseUrl: selected === "ollama" ? settings.ollamaBaseUrl : selected === "custom" ? settings.customBaseUrl : null,
+      baseUrl: selected === "ollama" ? latest.ollamaBaseUrl : selected === "custom" ? latest.customBaseUrl : null,
       isAutoFree: false,
-      keyFromSignIn: selected === "openrouter" && latestSettings().openrouterSignedIn,
+      keyFromSignIn: selected === "openrouter" && latest.openrouterSignedIn,
       createdAt: new Date().toISOString(),
     };
     try {
@@ -322,13 +381,34 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
     return all.filter((m) => m.id.toLowerCase().includes(q) || m.displayName.toLowerCase().includes(q));
   }, [models, selected, entry, modelInput, settings.modelByProvider]);
 
-  const primary = "px-3 py-1.5 rounded-lg text-xs font-semibold text-white border-0 cursor-pointer disabled:opacity-60";
-  const secondary = "obsidian-card px-3 py-1.5 rounded-lg text-xs cursor-pointer";
-  const link = "text-[11px] bg-transparent border-0 cursor-pointer hover:underline text-[var(--text-secondary)]";
-  const iconButton = "w-7 h-7 rounded-lg obsidian-card flex items-center justify-center cursor-pointer";
+  const comboboxOptions = useMemo(
+    () => [{ id: "", displayName: "", isFree: false } as ModelInfo, ...listedModels],
+    [listedModels]
+  );
+
+  useEffect(() => {
+    if (highlightedIndex >= comboboxOptions.length) {
+      setHighlightedIndex(Math.max(0, comboboxOptions.length - 1));
+    }
+  }, [comboboxOptions.length, highlightedIndex]);
+
+  const selectComboboxOption = (option: ModelInfo) => {
+    setModelInput(option.id);
+    setShowDropdown(false);
+    void saveModel(selected, option.id);
+  };
+
+  const focusRing = "outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
+  const primary = `px-3 py-1.5 rounded-lg text-xs font-semibold border-0 cursor-pointer disabled:opacity-60 ${focusRing}`;
+  const secondary = `obsidian-card px-3 py-1.5 rounded-lg text-xs cursor-pointer ${focusRing}`;
+  const link = `text-[11px] bg-transparent border-0 cursor-pointer hover:underline text-[var(--text-secondary)] rounded ${focusRing}`;
+  const iconButton = `w-7 h-7 rounded-lg obsidian-card flex items-center justify-center cursor-pointer ${focusRing}`;
 
   const activeBadge = (
-    <span className="px-2.5 py-1 rounded-lg text-[11px] border border-emerald-400/50 bg-emerald-500/15 text-emerald-300">
+    <span
+      className="px-2.5 py-1 rounded-lg text-[11px] border border-emerald-500/45 bg-emerald-500/15 font-semibold"
+      style={{ color: "var(--status-success)" }}
+    >
       {t.common.active}
     </span>
   );
@@ -336,7 +416,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
     isActive(id) ? (
       activeBadge
     ) : (
-      <button type="button" onClick={() => chooseProvider(id)} className={secondary}>
+      <button type="button" onClick={() => void chooseProvider(id)} className={secondary}>
         {t.common.use}
       </button>
     );
@@ -360,7 +440,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
             </button>
           )}
           {mine?.phase === "done" && mine.result.success && (
-            <span className="text-xs text-emerald-400 flex items-center gap-1">
+            <span className="text-xs flex items-center gap-1" style={{ color: "var(--status-success)" }}>
               <Check size={13} />
               {t.ai.connected} · <span dir="ltr">{mine.result.resolvedModel}</span> ·{" "}
               <span dir="ltr">{(mine.result.latencyMs / 1000).toFixed(1)}s</span>
@@ -368,7 +448,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
           )}
         </div>
         {mine?.phase === "done" && mine.result.usedDefault && (
-          <div className="text-xs text-amber-400">
+          <div className="text-xs" style={{ color: "var(--status-warning)" }}>
             {t.ai.usedDefault} <span dir="ltr">{mine.result.resolvedModel}</span>
           </div>
         )}
@@ -414,10 +494,10 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
             <button
               type="button"
               onClick={() =>
-                updateSettings({ freeSourceConsent: true, selectedProvider: "auto", activeSavedModelId: null })
+                void updateSettings({ freeSourceConsent: true, selectedProvider: "auto", activeSavedModelId: null })
               }
               className={primary}
-              style={{ background: accent }}
+              style={{ background: accent, color: "var(--accent-on-primary)" }}
             >
               {t.ai.useFree}
             </button>
@@ -440,7 +520,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
         {hasRouterKey ? (
           <div className="flex flex-wrap items-start justify-between gap-2">
             {testRow("openrouter")}
-            <button type="button" onClick={signOut} className={link}>
+            <button type="button" onClick={() => void signOut()} className={link}>
               {t.ai.signOut}
             </button>
           </div>
@@ -450,7 +530,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
             <button type="button" onClick={auth.cancel} className={secondary}>
               {t.common.cancel}
             </button>
-            <button type="button" onClick={startManual} className={link}>
+            <button type="button" onClick={() => void startManual()} className={link}>
               {t.ai.useCode}
             </button>
           </div>
@@ -460,16 +540,17 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
               dir="ltr"
               value={codeDraft}
               onChange={(e) => setCodeDraft(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && finishManual()}
+              onKeyDown={(e) => e.key === "Enter" && void finishManual()}
               placeholder={t.ai.codePlaceholder}
-              className="flex-1 obsidian-card rounded-xl px-3 py-2 text-xs bg-transparent outline-none"
+              aria-label={t.ai.codePlaceholder}
+              className={`flex-1 obsidian-card rounded-xl px-3 py-2 text-xs bg-transparent ${focusRing}`}
             />
             <button
               type="button"
-              onClick={finishManual}
+              onClick={() => void finishManual()}
               disabled={confirmingCode}
               className={primary}
-              style={{ background: accent }}
+              style={{ background: accent, color: "var(--accent-on-primary)" }}
             >
               {t.ai.confirm}
             </button>
@@ -479,10 +560,15 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" onClick={startSignIn} className={primary} style={{ background: accent }}>
+            <button
+              type="button"
+              onClick={() => void startSignIn()}
+              className={primary}
+              style={{ background: accent, color: "var(--accent-on-primary)" }}
+            >
               {t.ai.signIn}
             </button>
-            <button type="button" onClick={startManual} className={link}>
+            <button type="button" onClick={() => void startManual()} className={link}>
               {t.ai.useCode}
             </button>
           </div>
@@ -496,7 +582,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
           <div className="text-sm font-semibold">{t.ai.pasteTitle}</div>
           <div className="text-xs text-[var(--text-muted)]">{t.ai.pasteText}</div>
         </div>
-        <div className="flex items-center gap-2 obsidian-card rounded-xl px-3 py-2">
+        <div className="flex items-center gap-2 obsidian-card rounded-xl px-3 py-1.5">
           <input
             type={showKey ? "text" : "password"}
             dir="ltr"
@@ -504,26 +590,43 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
             spellCheck={false}
             value={keyDraft}
             onChange={(e) => editDraft(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && submitKey(keyDraft, selected)}
+            onKeyDown={(e) => e.key === "Enter" && void submitKey(keyDraft, selected)}
             placeholder={t.ai.pastePlaceholder}
-            className="flex-1 bg-transparent border-0 outline-none text-xs text-[var(--text-primary)]"
+            aria-label={t.ai.pasteTitle}
+            className={`flex-1 bg-transparent border-0 text-xs text-[var(--text-primary)] rounded ${focusRing}`}
           />
           <button
             type="button"
             onClick={() => setShowKey((v) => !v)}
-            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] bg-transparent border-0 cursor-pointer"
+            aria-label={t.ai.showHideKey}
+            aria-pressed={showKey}
+            title={t.ai.showHideKey}
+            className={`w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] bg-transparent border-0 cursor-pointer ${focusRing}`}
           >
             {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
           </button>
+          <button
+            type="button"
+            disabled={!keyDraft.trim()}
+            onClick={() => void submitKey(keyDraft, selected)}
+            className={primary}
+            style={{ background: accent, color: "var(--accent-on-primary)" }}
+          >
+            {t.ai.submitKey}
+          </button>
         </div>
-        {needsProvider && <div className="text-xs text-amber-400">{t.ai.chooseProvider}</div>}
+        {needsProvider && (
+          <div className="text-xs" style={{ color: "var(--status-warning)" }}>
+            {t.ai.chooseProvider}
+          </div>
+        )}
         {draftProvider && (
           <>
             <div className="flex items-center gap-2 text-xs">
               <ProviderBrandIcon provider={draftProvider} size={16} />
               <span className="font-medium">{providerName(draftProvider, ar)}</span>
             </div>
-            {testRow(draftProvider, () => submitKey(keyDraft, draftProvider))}
+            {testRow(draftProvider, () => void submitKey(keyDraft, draftProvider))}
           </>
         )}
         {!draftProvider && meta.requiresApiKey && selected !== "openrouter" && (
@@ -537,7 +640,11 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
             {hasKey && testRow(selected)}
           </>
         )}
-        {sessionOnly && <div className="text-xs text-amber-400">{t.ai.sessionOnly}</div>}
+        {sessionOnly && (
+          <div className="text-xs" style={{ color: "var(--status-warning)" }}>
+            {t.ai.sessionOnly}
+          </div>
+        )}
       </div>
 
       {actionError && <AiErrorText error={actionError} lang={lang} />}
@@ -548,30 +655,36 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
           type="button"
           aria-expanded={showAdvanced}
           onClick={() => setShowAdvanced((v) => !v)}
-          className="w-full flex items-center justify-between text-xs font-semibold bg-transparent border-0 cursor-pointer text-[var(--text-primary)]"
+          className={`w-full flex items-center justify-between text-xs font-semibold bg-transparent border-0 cursor-pointer text-[var(--text-primary)] rounded ${focusRing}`}
         >
           <span>{t.ai.advanced}</span>
-          <ChevronDown size={14} className={showAdvanced ? "rotate-180" : ""} />
+          <ChevronDown size={14} className={showAdvanced ? "rotate-180 transition-transform" : "transition-transform"} />
         </button>
 
         {showAdvanced && (
           <>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {PROVIDERS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => chooseProvider(p.id)}
-                  className={`px-3 py-2.5 rounded-xl flex items-center gap-2 text-xs font-medium cursor-pointer border transition ${
-                    selected === p.id
-                      ? "bg-white/10 border-[var(--accent-primary)] shadow-md"
-                      : "bg-white/3 border-[var(--surface-border)] hover:bg-white/7"
-                  }`}
-                >
-                  <ProviderBrandIcon provider={p.id} size={18} />
-                  <span className="truncate">{providerName(p.id, ar)}</span>
-                </button>
-              ))}
+              {PROVIDERS.map((p) => {
+                const activeTile = isActive(p.id);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-pressed={activeTile}
+                    onClick={() => void chooseProvider(p.id)}
+                    className={`px-3 py-2.5 rounded-xl flex items-center gap-2 text-xs font-medium cursor-pointer border transition ${focusRing} ${
+                      activeTile
+                        ? "bg-white/10 border-[var(--accent-primary)] shadow-md"
+                        : selected === p.id
+                        ? "bg-white/6 border-[var(--surface-border)]"
+                        : "bg-white/3 border-[var(--surface-border)] hover:bg-white/7"
+                    }`}
+                  >
+                    <ProviderBrandIcon provider={p.id} size={18} />
+                    <span className="truncate">{providerName(p.id, ar)}</span>
+                  </button>
+                );
+              })}
             </div>
 
             {(meta.apiKeyUrl || (hasKey && selected !== "openrouter")) && (
@@ -579,7 +692,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                 {meta.apiKeyUrl && (
                   <button
                     type="button"
-                    onClick={() => openExternalUrl(meta.apiKeyUrl!)}
+                    onClick={() => void openExternalUrl(meta.apiKeyUrl!)}
                     className={`${link} flex items-center gap-1`}
                   >
                     <span>{selected === "ollama" ? "ollama.com" : t.common.getApiKey}</span>
@@ -604,27 +717,35 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
 
             {(selected === "ollama" || selected === "custom") && (
               <div className="space-y-2">
-                <label className="text-xs font-semibold">{t.ai.serverAddress}</label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold">{t.ai.serverAddress}</label>
+                  {useButton(selected)}
+                </div>
                 <input
                   dir="ltr"
-                  value={selected === "ollama" ? settings.ollamaBaseUrl : settings.customBaseUrl}
-                  onChange={(e) =>
-                    updateSettings(
-                      selected === "ollama" ? { ollamaBaseUrl: e.target.value } : { customBaseUrl: e.target.value }
-                    )
-                  }
-                  className="w-full obsidian-card rounded-xl px-3 py-2 text-xs bg-transparent outline-none"
+                  value={urlDraft}
+                  aria-label={t.ai.serverAddress}
+                  onFocus={() => {
+                    urlFocusedRef.current = true;
+                  }}
+                  onChange={(e) => handleServerUrlChange(e.target.value)}
+                  onBlur={() => {
+                    urlFocusedRef.current = false;
+                    commitServerUrl(urlTargetProviderRef.current, urlDraft);
+                  }}
+                  className={`w-full obsidian-card rounded-xl px-3 py-2 text-xs bg-transparent ${focusRing}`}
                 />
                 <div className="flex flex-wrap items-start gap-2">
                   {selected === "custom" && (
                     <button
                       type="button"
-                      onClick={() =>
-                        updateSettings({
+                      onClick={() => {
+                        setUrlDraft(FREE_LLM_API_URL);
+                        void updateSettings({
                           customBaseUrl: FREE_LLM_API_URL,
                           modelByProvider: { ...latestSettings().modelByProvider, custom: "auto" },
-                        })
-                      }
+                        });
+                      }}
                       className={secondary}
                     >
                       {t.ai.freeLlmPreset}
@@ -635,7 +756,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
               </div>
             )}
 
-            {/* Model picker */}
+            {/* Model picker with WAI-ARIA combobox/listbox keyboard navigation */}
             {selected !== "auto" && (
               <div className="space-y-2">
                 <label className="text-xs font-semibold">{t.ai.model}</label>
@@ -644,27 +765,84 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                     <Search size={14} className="text-[var(--text-muted)]" />
                     <input
                       dir="ltr"
+                      role="combobox"
+                      aria-autocomplete="list"
+                      aria-expanded={showDropdown}
+                      aria-controls={listboxId}
+                      aria-activedescendant={
+                        showDropdown && highlightedIndex >= 0 && comboboxOptions[highlightedIndex]
+                          ? `${listboxId}-opt-${highlightedIndex}`
+                          : undefined
+                      }
+                      aria-label={t.ai.model}
                       value={modelInput}
-                      onFocus={() => setShowDropdown(true)}
+                      onFocus={() => {
+                        setShowDropdown(true);
+                        setHighlightedIndex(0);
+                      }}
                       onClick={() => setShowDropdown(true)}
-                      onChange={(e) => setModelInput(e.target.value)}
+                      onChange={(e) => {
+                        setModelInput(e.target.value);
+                        setShowDropdown(true);
+                        setHighlightedIndex(0);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "ArrowDown") {
+                          e.preventDefault();
+                          if (!showDropdown) {
+                            setShowDropdown(true);
+                            setHighlightedIndex(0);
+                          } else if (comboboxOptions.length > 0) {
+                            setHighlightedIndex((i) => (i + 1) % comboboxOptions.length);
+                          }
+                        } else if (e.key === "ArrowUp") {
+                          e.preventDefault();
+                          if (!showDropdown) {
+                            setShowDropdown(true);
+                            setHighlightedIndex(Math.max(0, comboboxOptions.length - 1));
+                          } else if (comboboxOptions.length > 0) {
+                            setHighlightedIndex((i) => (i - 1 + comboboxOptions.length) % comboboxOptions.length);
+                          }
+                        } else if (e.key === "Home" && showDropdown) {
+                          e.preventDefault();
+                          setHighlightedIndex(0);
+                        } else if (e.key === "End" && showDropdown && comboboxOptions.length > 0) {
+                          e.preventDefault();
+                          setHighlightedIndex(comboboxOptions.length - 1);
+                        } else if (e.key === "Enter") {
+                          if (showDropdown && comboboxOptions[highlightedIndex]) {
+                            e.preventDefault();
+                            selectComboboxOption(comboboxOptions[highlightedIndex]);
+                          } else {
+                            setShowDropdown(false);
+                            const id = modelInput.trim();
+                            if ((settings.modelByProvider[selected] ?? "") !== id) void saveModel(selected, id);
+                          }
+                        } else if (e.key === "Escape" && showDropdown) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setShowDropdown(false);
+                        }
+                      }}
                       onBlur={() => {
                         setShowDropdown(false);
                         const id = modelInput.trim();
                         if ((settings.modelByProvider[selected] ?? "") !== id) void saveModel(selected, id);
                       }}
                       placeholder={entry?.default || t.ai.firstListed}
-                      className="flex-1 bg-transparent border-0 outline-none text-xs text-[var(--text-primary)]"
+                      className={`flex-1 bg-transparent border-0 text-xs text-[var(--text-primary)] rounded ${focusRing}`}
                     />
                     {modelInput && (
                       <button
                         type="button"
+                        aria-label={t.ai.clearModel}
+                        title={t.ai.clearModel}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => {
                           setModelInput("");
                           void saveModel(selected, "");
                         }}
-                        className="text-[var(--text-muted)] bg-transparent border-0 cursor-pointer"
+                        className={`text-[var(--text-muted)] hover:text-[var(--text-primary)] bg-transparent border-0 cursor-pointer rounded ${focusRing}`}
                       >
                         <X size={13} />
                       </button>
@@ -677,43 +855,60 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                       setActionError(null);
                       refreshModels(selected).catch((err) => setActionError(toAiError(err)));
                     }}
-                    className="w-9 h-9 rounded-xl obsidian-card flex items-center justify-center cursor-pointer"
+                    aria-label={t.ai.refreshModels}
+                    className={`w-9 h-9 rounded-xl obsidian-card flex items-center justify-center cursor-pointer ${focusRing}`}
                     title={t.ai.refreshModels}
                   >
-                    <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} />
+                    <RefreshCw size={14} className={refreshing ? "animate-spin motion-reduce:animate-none" : ""} />
                   </button>
 
                   {showDropdown && (
-                    <div className="obsidian-surface absolute top-11 start-0 end-11 max-h-56 overflow-y-auto rounded-xl p-1.5 z-30 shadow-2xl space-y-0.5">
-                      {[{ id: "", displayName: "", isFree: false } as ModelInfo, ...listedModels].map((m) => (
-                        <button
-                          key={m.id || "default"}
-                          type="button"
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            setModelInput(m.id);
-                            setShowDropdown(false);
-                            void saveModel(selected, m.id);
-                          }}
-                          className="w-full px-2.5 py-1.5 rounded-lg text-start text-xs hover:bg-white/8 flex items-center justify-between gap-2 cursor-pointer"
-                        >
-                          {m.id ? (
-                            <span className="truncate font-mono text-[11px]" dir="ltr">
-                              {m.id}
-                            </span>
-                          ) : (
-                            <span>
-                              {t.ai.defaultModel}:{" "}
-                              <span dir={entry ? "ltr" : undefined}>{entry?.default || t.ai.firstListed}</span>
-                            </span>
-                          )}
-                          {m.isFree && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
-                              FREE
-                            </span>
-                          )}
-                        </button>
-                      ))}
+                    <div
+                      id={listboxId}
+                      role="listbox"
+                      aria-label={t.ai.model}
+                      className="obsidian-surface absolute top-11 start-0 end-11 max-h-56 overflow-y-auto rounded-xl p-1.5 z-30 shadow-2xl space-y-0.5"
+                    >
+                      {comboboxOptions.map((m, idx) => {
+                        const isHighlighted = idx === highlightedIndex;
+                        const isSelected = (settings.modelByProvider[selected] ?? "") === m.id;
+                        return (
+                          <button
+                            key={m.id || "default"}
+                            id={`${listboxId}-opt-${idx}`}
+                            role="option"
+                            aria-selected={isSelected}
+                            type="button"
+                            onMouseEnter={() => setHighlightedIndex(idx)}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              selectComboboxOption(m);
+                            }}
+                            className={`w-full px-2.5 py-1.5 rounded-lg text-start text-xs flex items-center justify-between gap-2 cursor-pointer border-0 bg-transparent text-[var(--text-primary)] ${
+                              isHighlighted ? "bg-white/12" : "hover:bg-white/8"
+                            }`}
+                          >
+                            {m.id ? (
+                              <span className="truncate font-mono text-[11px]" dir="ltr">
+                                {m.id}
+                              </span>
+                            ) : (
+                              <span>
+                                {t.ai.defaultModel}:{" "}
+                                <span dir={entry ? "ltr" : undefined}>{entry?.default || t.ai.firstListed}</span>
+                              </span>
+                            )}
+                            {m.isFree && (
+                              <span
+                                className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 font-semibold"
+                                style={{ color: "var(--status-success)" }}
+                              >
+                                FREE
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -723,9 +918,10 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                     value={profileName}
                     onChange={(e) => setProfileName(e.target.value)}
                     placeholder={t.ai.profileName}
-                    className="flex-1 obsidian-card rounded-xl px-3 py-1.5 text-xs bg-transparent outline-none"
+                    aria-label={t.ai.profileName}
+                    className={`flex-1 obsidian-card rounded-xl px-3 py-1.5 text-xs bg-transparent ${focusRing}`}
                   />
-                  <button type="button" onClick={saveProfile} className={`${secondary} flex items-center gap-1.5`}>
+                  <button type="button" onClick={() => void saveProfile()} className={`${secondary} flex items-center gap-1.5`}>
                     <BookmarkCheck size={14} />
                     {t.common.saveModel}
                   </button>
@@ -751,13 +947,15 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                           <input
                             value={draft.name}
                             onChange={(e) => setEditing({ ...draft, name: e.target.value })}
-                            className="flex-1 min-w-0 obsidian-card rounded-lg px-2 py-1 text-xs bg-transparent outline-none"
+                            aria-label={t.ai.profileName}
+                            className={`flex-1 min-w-0 obsidian-card rounded-lg px-2 py-1 text-xs bg-transparent ${focusRing}`}
                           />
                           <input
                             dir="ltr"
                             value={draft.modelId}
                             onChange={(e) => setEditing({ ...draft, modelId: e.target.value })}
-                            className="flex-1 min-w-0 obsidian-card rounded-lg px-2 py-1 text-xs font-mono bg-transparent outline-none"
+                            aria-label={t.ai.model}
+                            className={`flex-1 min-w-0 obsidian-card rounded-lg px-2 py-1 text-xs font-mono bg-transparent ${focusRing}`}
                           />
                         </div>
                       ) : (
@@ -777,12 +975,15 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                             onClick={async () => {
                               await updateSettings({
                                 savedModels: latestSettings().savedModels.map((m) =>
-                                  m.id === p.id ? { ...m, name: draft.name.trim() || m.name, modelId: draft.modelId.trim() } : m
+                                  m.id === p.id
+                                    ? { ...m, name: draft.name.trim() || m.name, modelId: draft.modelId.trim() }
+                                    : m
                                 ),
                               });
                               setEditing(null);
                             }}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 text-xs cursor-pointer border-0"
+                            className={`px-2.5 py-1 rounded-lg bg-emerald-500/20 text-xs cursor-pointer border-0 font-semibold ${focusRing}`}
+                            style={{ color: "var(--status-success)" }}
                           >
                             {t.common.save}
                           </button>
@@ -797,7 +998,9 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                           ) : (
                             <button
                               type="button"
-                              onClick={() => updateSettings({ activeSavedModelId: p.id, selectedProvider: p.provider })}
+                              onClick={() =>
+                                void updateSettings({ activeSavedModelId: p.id, selectedProvider: p.provider })
+                              }
                               className={secondary}
                             >
                               {t.common.use}
@@ -805,6 +1008,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                           )}
                           <button
                             type="button"
+                            aria-label={`${t.common.edit} ${p.name}`}
                             title={t.common.edit}
                             onClick={() => setEditing({ id: p.id, name: p.name, modelId: p.modelId })}
                             className={iconButton}
@@ -813,9 +1017,11 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                           </button>
                           <button
                             type="button"
+                            aria-label={`${t.common.delete} ${p.name}`}
                             title={t.common.delete}
-                            onClick={() => deleteProfile(p.id)}
-                            className={`${iconButton} text-rose-400`}
+                            onClick={() => void deleteProfile(p.id)}
+                            className={iconButton}
+                            style={{ color: "var(--status-danger)" }}
                           >
                             <Trash2 size={12} />
                           </button>

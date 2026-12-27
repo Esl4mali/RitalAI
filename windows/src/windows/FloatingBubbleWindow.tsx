@@ -2,37 +2,32 @@ import React, { useEffect, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Crosshair } from "lucide-react";
 import { RitalLogo } from "../components/RitalLogo";
-import { applyThemeToDocument, resolveAccentColors, rgbToHex } from "../lib/themes";
-import { beginBubbleDrag, DEFAULT_SETTINGS, getSettings, onEvent } from "../lib/tauri";
-import { AppSettings } from "../types/rital";
+import { useSyncedSettings } from "../hooks/useSyncedSettings";
+import { useStrings } from "../lib/i18n";
+import { resolveAccentColors, rgbToHex } from "../lib/themes";
+import { beginBubbleDrag, onEvent, resizeBubbleWindow } from "../lib/tauri";
 
 export const FloatingBubbleWindow: React.FC = () => {
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const { settings } = useSyncedSettings();
   const [hovered, setHovered] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [targeting, setTargeting] = useState(false);
   const [hasTarget, setHasTarget] = useState(false);
   const reducedMotion = useReducedMotion();
+  const t = useStrings(settings.uiLanguage);
 
   useEffect(() => {
-    getSettings().then((s) => {
-      setSettings(s);
-      applyThemeToDocument(s);
-    });
-    const subs = [
-      onEvent<AppSettings>("rital://settings-updated", (s) => {
-        setSettings(s);
-        applyThemeToDocument(s);
-      }),
-      onEvent<{ dragging: boolean; targeting: boolean; hasTarget?: boolean }>("rital://bubble-drag-state", (ev) => {
+    const sub = onEvent<{ dragging: boolean; targeting: boolean; hasTarget?: boolean }>(
+      "rital://bubble-drag-state",
+      (ev) => {
         setDragging(Boolean(ev?.dragging));
         setTargeting(Boolean(ev?.targeting));
         setHasTarget(Boolean(ev?.hasTarget));
-      }),
-    ];
+      }
+    );
     return () => {
-      subs.forEach((p) => p.then((fn) => fn()));
+      void sub.then((fn) => fn());
     };
   }, []);
 
@@ -45,9 +40,28 @@ export const FloatingBubbleWindow: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [hovered, dragging]);
 
+  const isIdlePill = collapsed && !hovered && !dragging;
+
+  // Shrink idle window hitbox to 24x48 so it stops blocking underlying scrollbars;
+  // expand cleanly to 56x56 on hover and 96x96 on drag.
+  useEffect(() => {
+    if (dragging) {
+      void resizeBubbleWindow(96, 96, settings.bubbleEdge, settings.bubbleVerticalRatio);
+      return;
+    }
+    if (!isIdlePill) {
+      void resizeBubbleWindow(56, 56, settings.bubbleEdge, settings.bubbleVerticalRatio);
+      return;
+    }
+    const delay = reducedMotion ? 0 : 220;
+    const timer = window.setTimeout(() => {
+      void resizeBubbleWindow(24, 48, settings.bubbleEdge, settings.bubbleVerticalRatio);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [dragging, isIdlePill, settings.bubbleEdge, settings.bubbleVerticalRatio, reducedMotion]);
+
   const accent = rgbToHex(resolveAccentColors(settings).primary);
   const isRight = settings.bubbleEdge === "right";
-  const isIdlePill = collapsed && !hovered && !dragging;
 
   const handlePointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
@@ -58,40 +72,38 @@ export const FloatingBubbleWindow: React.FC = () => {
   return (
     <div
       className="relative w-screen h-screen flex items-center justify-center bg-transparent overflow-hidden"
-      onMouseEnter={!isIdlePill ? () => setHovered(true) : undefined}
+      onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
-      {isIdlePill && (
-        <div
-          className={`absolute inset-y-0 ${isRight ? "right-0" : "left-0"} w-[24px] flex items-center justify-center z-10 cursor-pointer`}
-          onMouseEnter={() => setHovered(true)}
-          onPointerDown={handlePointerDown}
-        />
-      )}
       <motion.button
         type="button"
-        title="RitalAI Translate"
+        aria-label={t.common.floatingBubbleLabel}
+        title={t.appTitle}
         onPointerDown={handlePointerDown}
         initial={false}
         animate={{
           width: isIdlePill ? 5 : targeting ? 44 : 42,
           height: isIdlePill ? 38 : targeting ? 44 : 42,
-          x: dragging ? 0 : isIdlePill ? (isRight ? 44.5 : -44.5) : isRight ? 13 : -13,
+          x: dragging ? 0 : isIdlePill ? (isRight ? 7 : -7) : isRight ? 3 : -3,
           scale: targeting && hasTarget ? 1.05 : 1,
           opacity:
             hovered || dragging
               ? 1
               : isIdlePill
-              ? Math.min(settings.bubbleIdleOpacity, 0.56)
+              ? Math.min(settings.bubbleIdleOpacity, 0.62)
               : settings.bubbleIdleOpacity,
         }}
-        transition={reducedMotion ? { duration: 0 } : { type: "spring", stiffness: 460, damping: 32 }}
-        className={`relative rounded-full flex items-center justify-center overflow-hidden p-0 cursor-grab active:cursor-grabbing border-0 outline-none ${
-          dragging ? "edge-pulse" : ""
+        transition={
+          reducedMotion
+            ? { duration: 0 }
+            : { duration: 0.24, ease: [0.16, 1, 0.3, 1] }
+        }
+        className={`relative rounded-full flex items-center justify-center overflow-hidden p-0 cursor-grab active:cursor-grabbing border-0 outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
+          dragging ? "edge-pulse motion-reduce:animate-none" : ""
         }`}
         style={{
           background: isIdlePill
-            ? "rgba(15, 23, 42, 0.48)"
+            ? "rgba(15, 23, 42, 0.56)"
             : targeting
             ? hasTarget
               ? "#0A1E1A"
@@ -110,7 +122,7 @@ export const FloatingBubbleWindow: React.FC = () => {
           <Crosshair size={20} style={{ color: hasTarget ? "#10B981" : accent }} />
         ) : (
           <div
-            className="w-[42px] h-[42px] rounded-full overflow-hidden flex items-center justify-center transition-opacity duration-150"
+            className="w-[42px] h-[42px] rounded-full overflow-hidden flex items-center justify-center transition-opacity duration-150 motion-reduce:transition-none"
             style={{ opacity: isIdlePill ? 0 : 1 }}
           >
             <RitalLogo size={42} circular frameless accentColor={accent} />

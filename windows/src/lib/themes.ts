@@ -1,4 +1,4 @@
-import { AccentTheme, AppSettings, RGBColor } from "../types/rital";
+import type { AccentTheme, AppSettings, RGBColor } from "../types/rital";
 
 export interface ThemePalette {
   id: AccentTheme;
@@ -27,18 +27,75 @@ export function rgbToHex(rgb: RGBColor): string {
 
 export function hexToRgb(hex: string): RGBColor {
   const clean = hex.replace("#", "").trim();
-  if (clean.length === 3) {
+  if (/^[0-9a-fA-F]{3}$/.test(clean)) {
     return {
-      r: parseInt(clean[0] + clean[0], 16) || 34,
-      g: parseInt(clean[1] + clean[1], 16) || 211,
-      b: parseInt(clean[2] + clean[2], 16) || 238,
+      r: parseInt(clean[0] + clean[0], 16),
+      g: parseInt(clean[1] + clean[1], 16),
+      b: parseInt(clean[2] + clean[2], 16),
     };
   }
-  return {
-    r: parseInt(clean.slice(0, 2), 16) || 34,
-    g: parseInt(clean.slice(2, 4), 16) || 211,
-    b: parseInt(clean.slice(4, 6), 16) || 238,
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+    return {
+      r: parseInt(clean.slice(0, 2), 16),
+      g: parseInt(clean.slice(2, 4), 16),
+      b: parseInt(clean.slice(4, 6), 16),
+    };
+  }
+  return { r: 34, g: 211, b: 238 };
+}
+
+export function relativeLuminance(rgb: RGBColor): number {
+  const channel = (v: number) => {
+    const s = Math.max(0, Math.min(255, v)) / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
   };
+  return 0.2126 * channel(rgb.r) + 0.7152 * channel(rgb.g) + 0.0722 * channel(rgb.b);
+}
+
+export function contrastRatio(a: RGBColor, b: RGBColor): number {
+  const la = relativeLuminance(a);
+  const lb = relativeLuminance(b);
+  const lighter = Math.max(la, lb);
+  const darker = Math.min(la, lb);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+const DARK_TEXT_RGB: RGBColor = { r: 15, g: 23, b: 42 };
+const LIGHT_TEXT_RGB: RGBColor = { r: 255, g: 255, b: 255 };
+
+export function contrastForeground(bg: RGBColor): "#0f172a" | "#ffffff" {
+  return contrastRatio(bg, DARK_TEXT_RGB) >= contrastRatio(bg, LIGHT_TEXT_RGB) ? "#0f172a" : "#ffffff";
+}
+
+export function gradientForeground(primary: RGBColor, secondary: RGBColor): "#0f172a" | "#ffffff" {
+  const darkMin = Math.min(contrastRatio(primary, DARK_TEXT_RGB), contrastRatio(secondary, DARK_TEXT_RGB));
+  const lightMin = Math.min(contrastRatio(primary, LIGHT_TEXT_RGB), contrastRatio(secondary, LIGHT_TEXT_RGB));
+  return darkMin >= lightMin ? "#0f172a" : "#ffffff";
+}
+
+function mixRgb(a: RGBColor, b: RGBColor, t: number): RGBColor {
+  return {
+    r: Math.round(a.r + (b.r - a.r) * t),
+    g: Math.round(a.g + (b.g - a.g) * t),
+    b: Math.round(a.b + (b.b - a.b) * t),
+  };
+}
+
+/**
+ * Ensures an accent color used as foreground text or icon reaches WCAG AA (>= 4.5:1)
+ * against the active surface background in both Light and Dark modes.
+ */
+export function readableAccent(rgb: RGBColor, isLight: boolean): string {
+  const surface: RGBColor = isLight ? { r: 248, g: 250, b: 252 } : { r: 11, g: 15, b: 25 };
+  if (contrastRatio(rgb, surface) >= 4.5) return rgbToHex(rgb);
+  const target = isLight ? DARK_TEXT_RGB : LIGHT_TEXT_RGB;
+  for (let step = 1; step <= 100; step++) {
+    const candidate = mixRgb(rgb, target, step / 100);
+    if (contrastRatio(candidate, surface) >= 4.55) {
+      return rgbToHex(candidate);
+    }
+  }
+  return isLight ? "#0f172a" : "#ffffff";
 }
 
 export function resolveAccentColors(settings: Pick<AppSettings, "accentTheme" | "customAccentRgb">) {
@@ -55,17 +112,25 @@ export function resolveAccentColors(settings: Pick<AppSettings, "accentTheme" | 
   return { primary: found.primary, secondary: found.secondary };
 }
 
-export function applyThemeToDocument(settings: AppSettings) {
+export function resolveIsLight(settings: Pick<AppSettings, "appearanceMode">): boolean {
+  const prefersDark = typeof window !== "undefined"
+    ? window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true
+    : true;
+  return settings.appearanceMode === "light" || (settings.appearanceMode === "system" && !prefersDark);
+}
+
+export function applyThemeToDocument(settings: AppSettings, titleOverride?: string) {
+  if (typeof document === "undefined") return;
   const root = document.documentElement;
   const { primary, secondary } = resolveAccentColors(settings);
+  const isLight = resolveIsLight(settings);
 
   root.style.setProperty("--accent-primary", rgbToHex(primary));
   root.style.setProperty("--accent-secondary", rgbToHex(secondary));
   root.style.setProperty("--accent-primary-rgb", `${Math.round(primary.r)}, ${Math.round(primary.g)}, ${Math.round(primary.b)}`);
   root.style.setProperty("--accent-secondary-rgb", `${Math.round(secondary.r)}, ${Math.round(secondary.g)}, ${Math.round(secondary.b)}`);
-
-  const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
-  const isLight = settings.appearanceMode === "light" || (settings.appearanceMode === "system" && !prefersDark);
+  root.style.setProperty("--accent-on-primary", gradientForeground(primary, secondary));
+  root.style.setProperty("--accent-text", readableAccent(primary, isLight));
 
   root.classList.toggle("theme-light", isLight);
   root.classList.remove("glass-liquid", "glass-glass", "glass-translucent", "glass-solid");
@@ -76,6 +141,31 @@ export function applyThemeToDocument(settings: AppSettings) {
 
   root.setAttribute("dir", settings.uiLanguage === "ar" ? "rtl" : "ltr");
   root.setAttribute("lang", settings.uiLanguage);
+
+  if (titleOverride) {
+    document.title = titleOverride;
+  } else {
+    document.title = settings.uiLanguage === "ar" ? "RitalAI — للترجمة" : "RitalAI — Translation";
+  }
+}
+
+export function subscribeSystemTheme(
+  getLatestSettings: () => AppSettings,
+  getTitle?: () => string | undefined
+): () => void {
+  if (typeof window === "undefined" || !window.matchMedia) return () => {};
+  const mql = window.matchMedia("(prefers-color-scheme: dark)");
+  const handler = () => {
+    const s = getLatestSettings();
+    if (s.appearanceMode === "system") {
+      applyThemeToDocument(s, getTitle?.());
+    }
+  };
+  if (typeof mql.addEventListener === "function") {
+    mql.addEventListener("change", handler);
+    return () => mql.removeEventListener("change", handler);
+  }
+  return () => {};
 }
 
 export function isArabicText(text: string): boolean {

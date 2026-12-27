@@ -3,13 +3,19 @@ use crate::models::{
     SmartContextDetection, SmartContextKind,
 };
 use crate::translate::detect_is_arabic;
+use crate::url_policy;
+use futures_util::StreamExt;
 use std::sync::OnceLock;
+
+const MAX_EXTENSION_RESPONSE_BYTES: usize = 512 * 1024;
 
 fn ext_client() -> Result<&'static reqwest::Client, String> {
     static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
             reqwest::Client::builder()
+                .redirect(url_policy::no_redirect_policy())
+                .connect_timeout(std::time::Duration::from_secs(8))
                 .timeout(std::time::Duration::from_secs(12))
                 .build()
                 .map_err(|e| e.to_string())
@@ -18,17 +24,24 @@ fn ext_client() -> Result<&'static reqwest::Client, String> {
         .map_err(|e| e.clone())
 }
 
-pub fn detect_smart_context(text: &str) -> Option<SmartContextDetection> {
+fn is_ar(ui_language: &str) -> bool {
+    ui_language.trim().eq_ignore_ascii_case("ar")
+}
+
+pub fn detect_smart_context(text: &str, ui_language: &str) -> Option<SmartContextDetection> {
     let trimmed = text.trim();
-    if trimmed.is_empty() || trimmed.len() > 2000 {
+    if trimmed.is_empty() || trimmed.len() > 2500 {
         return None;
     }
+    let ar = is_ar(ui_language);
 
     // 1. HEX Color (#RGB or #RRGGBB)
     if let Some(hex_body) = trimmed.strip_prefix('#') {
-        if (hex_body.len() == 3 || hex_body.len() == 6) && hex_body.chars().all(|c| c.is_ascii_hexdigit()) {
+        if (hex_body.len() == 3 || hex_body.len() == 6)
+            && hex_body.chars().all(|c| c.is_ascii_hexdigit())
+        {
             let expanded = if hex_body.len() == 3 {
-                hex_body.chars().flat_map(|c| [c, c]).collect::<String>()
+                hex_body.chars().flat_map(|c| [c, c]).collect::<String>().to_uppercase()
             } else {
                 hex_body.to_uppercase()
             };
@@ -39,7 +52,7 @@ pub fn detect_smart_context(text: &str) -> Option<SmartContextDetection> {
             let hsl = format!("hsl({h:.0}, {s:.0}%, {l:.0}%)");
             let formatted = format!("#{expanded}\nrgb({r}, {g}, {b})\n{hsl}");
             return Some(SmartContextDetection {
-                title: "معاينة اللون".into(),
+                title: if ar { "معاينة اللون" } else { "Color Preview" }.into(),
                 subtitle: format!("rgb({r}, {g}, {b})"),
                 formatted_result: formatted,
                 kind: SmartContextKind::HexColor {
@@ -60,8 +73,8 @@ pub fn detect_smart_context(text: &str) -> Option<SmartContextDetection> {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
             if let Ok(pretty) = serde_json::to_string_pretty(&val) {
                 return Some(SmartContextDetection {
-                    title: "تنسيق JSON".into(),
-                    subtitle: "JSON صالح".into(),
+                    title: if ar { "تنسيق JSON" } else { "Format JSON" }.into(),
+                    subtitle: if ar { "JSON صالح" } else { "Valid prettified JSON" }.into(),
                     formatted_result: pretty.clone(),
                     kind: SmartContextKind::FormattedJSON { pretty },
                 });
@@ -69,26 +82,25 @@ pub fn detect_smart_context(text: &str) -> Option<SmartContextDetection> {
         }
     }
 
-    // 3. Currency ($100, 50 EUR, 200 SAR, 1000 EGP)
-    if let Some(curr) = detect_currency(trimmed) {
+    // 3. Currency ($100, 50 EUR, 200 SAR, 1000 EGP, ...)
+    if let Some(curr) = detect_currency(trimmed, ar) {
         return Some(curr);
     }
 
-    // 4. Units & Temperature (100F, 37C, 10km, 5kg)
-    if let Some(unit) = detect_unit(trimmed) {
+    // 4. Units & Temperature (100F, 37C, 10km, 5kg, ...)
+    if let Some(unit) = detect_unit(trimmed, ar) {
         return Some(unit);
     }
 
     // 5. Safe Arithmetic Expression
     if let Some(result) = eval_math_expression(trimmed) {
-        let formatted = if (result.fract()).abs() < 1e-9 {
-            format!("{}", result.round() as i64)
-        } else {
-            format!("{result:.4}").trim_end_matches('0').trim_end_matches('.').to_string()
-        };
+        if !result.is_finite() || result.abs() > 1e15 {
+            return None;
+        }
+        let formatted = format_number_clean(result);
         return Some(SmartContextDetection {
-            title: "نتيجة حسابية".into(),
-            subtitle: trimmed.into(),
+            title: if ar { "نتيجة حسابية" } else { "Calculator" }.into(),
+            subtitle: format!("{trimmed} = {formatted}"),
             formatted_result: format!("{trimmed} = {formatted}"),
             kind: SmartContextKind::MathResult {
                 expression: trimmed.into(),
@@ -98,6 +110,22 @@ pub fn detect_smart_context(text: &str) -> Option<SmartContextDetection> {
     }
 
     None
+}
+
+fn format_number_clean(value: f64) -> String {
+    if !value.is_finite() {
+        return String::new();
+    }
+    if (value - value.round()).abs() < 1e-9 && value.abs() <= 9e15 {
+        let rounded = value.round();
+        // Avoid "-0"
+        if rounded == 0.0 {
+            return "0".to_string();
+        }
+        return format!("{rounded:.0}");
+    }
+    let s = format!("{value:.4}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f64, f64, f64) {
@@ -122,12 +150,29 @@ fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f64, f64, f64) {
     (h * 360.0, s * 100.0, l * 100.0)
 }
 
-fn detect_currency(text: &str) -> Option<SmartContextDetection> {
-    let lower = text.to_lowercase();
+/// USD-referenced baseline rates aligned with macOS `SmartContextDetector.defaultUSDRates`.
+fn usd_rate_for(code: &str) -> Option<f64> {
+    match code {
+        "USD" => Some(1.0),
+        "EUR" => Some(0.92),
+        "GBP" => Some(0.79),
+        "SAR" => Some(3.75),
+        "AED" => Some(3.67),
+        "EGP" => Some(49.50),
+        "KWD" => Some(0.31),
+        "TRY" => Some(35.0),
+        _ => None,
+    }
+}
+
+fn detect_currency(text: &str, ar: bool) -> Option<SmartContextDetection> {
+    let lower = text.trim().to_lowercase();
     let (amount, code) = if let Some(rest) = lower.strip_prefix('$') {
         (rest.trim().replace(',', "").parse::<f64>().ok()?, "USD")
     } else if let Some(rest) = lower.strip_prefix('€') {
         (rest.trim().replace(',', "").parse::<f64>().ok()?, "EUR")
+    } else if let Some(rest) = lower.strip_prefix('£') {
+        (rest.trim().replace(',', "").parse::<f64>().ok()?, "GBP")
     } else {
         let parts: Vec<&str> = lower.split_whitespace().collect();
         if parts.len() != 2 {
@@ -137,37 +182,31 @@ fn detect_currency(text: &str) -> Option<SmartContextDetection> {
         let cur = match parts[1] {
             "usd" => "USD",
             "eur" => "EUR",
-            "sar" | "ريال" => "SAR",
-            "egp" | "جنيه" => "EGP",
-            "aed" => "AED",
             "gbp" => "GBP",
+            "sar" | "ريال" => "SAR",
+            "aed" | "درهم" => "AED",
+            "egp" | "جنيه" => "EGP",
+            "kwd" | "دينار" => "KWD",
+            "try" => "TRY",
             _ => return None,
         };
         (num, cur)
     };
 
-    // Offline reference rates against USD
-    if !amount.is_finite() || amount < 0.0 {
+    if !amount.is_finite() || amount < 0.0 || amount > 1e15 {
         return None;
     }
-    let rate_to_usd = match code {
-        "USD" => 1.0,
-        "EUR" => 1.08,
-        "GBP" => 1.27,
-        "SAR" => 0.2666,
-        "AED" => 0.2723,
-        "EGP" => 0.0204,
-        _ => return None,
-    };
-    let usd = amount * rate_to_usd;
-    let targets = [("USD", 1.0), ("EUR", 1.08), ("SAR", 0.2666), ("AED", 0.2723), ("EGP", 0.0204)];
+    let src_rate = usd_rate_for(code)?;
+    let usd = amount / src_rate;
+    let targets = ["USD", "SAR", "AED", "EGP", "EUR"];
     let mut conversions = vec![];
     let mut lines = vec![];
-    for (t_code, t_rate) in targets {
+    for t_code in targets {
         if t_code == code {
             continue;
         }
-        let converted = usd / t_rate;
+        let t_rate = usd_rate_for(t_code)?;
+        let converted = usd * t_rate;
         let formatted = format!("{converted:.2} {t_code}");
         lines.push(formatted.clone());
         conversions.push(CurrencyConversionItem {
@@ -176,9 +215,10 @@ fn detect_currency(text: &str) -> Option<SmartContextDetection> {
         });
     }
     let source_formatted = format!("{amount:.2} {code}");
+    let approx_label = if ar { "تقريبي" } else { "approx." };
     Some(SmartContextDetection {
-        title: "تحويل عملات".into(),
-        subtitle: source_formatted.clone(),
+        title: if ar { "تحويل العملة" } else { "Currency" }.into(),
+        subtitle: format!("{source_formatted} ({approx_label})"),
         formatted_result: format!("{source_formatted} ≈\n{}", lines.join("\n")),
         kind: SmartContextKind::Currency {
             source_formatted,
@@ -187,28 +227,41 @@ fn detect_currency(text: &str) -> Option<SmartContextDetection> {
     })
 }
 
-fn detect_unit(text: &str) -> Option<SmartContextDetection> {
+fn detect_unit(text: &str, ar: bool) -> Option<SmartContextDetection> {
     let clean = text.trim().to_lowercase();
     let split_idx = clean.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))?;
     if split_idx == 0 {
         return None;
     }
     let num = clean[..split_idx].trim().parse::<f64>().ok()?;
+    if !num.is_finite() || num.abs() > 1e12 {
+        return None;
+    }
     let unit = clean[split_idx..].trim();
-    let (src, dst) = match unit {
-        "f" | "°f" => (format!("{num:.1}°F"), format!("{:.1}°C", (num - 32.0) * 5.0 / 9.0)),
-        "c" | "°c" => (format!("{num:.1}°C"), format!("{:.1}°F", num * 9.0 / 5.0 + 32.0)),
-        "km" => (format!("{num:.2} km"), format!("{:.2} mi", num * 0.621371)),
-        "mi" => (format!("{num:.2} mi"), format!("{:.2} km", num * 1.60934)),
-        "kg" => (format!("{num:.2} kg"), format!("{:.2} lb", num * 2.20462)),
-        "lb" | "lbs" => (format!("{num:.2} lb"), format!("{:.2} kg", num * 0.453592)),
-        "cm" => (format!("{num:.2} cm"), format!("{:.2} in", num / 2.54)),
-        "in" => (format!("{num:.2} in"), format!("{:.2} cm", num * 2.54)),
+    let (is_temp, src, dst) = match unit {
+        "f" | "°f" => (true, format!("{num:.1}°F"), format!("{:.1}°C", (num - 32.0) * 5.0 / 9.0)),
+        "c" | "°c" => (true, format!("{num:.1}°C"), format!("{:.1}°F", num * 9.0 / 5.0 + 32.0)),
+        "km" if num >= 0.0 => (false, format!("{num:.2} km"), format!("{:.2} mi", num / 1.60934)),
+        "mi" | "mile" | "miles" if num >= 0.0 => (false, format!("{num:.2} mi"), format!("{:.2} km", num * 1.60934)),
+        "ft" | "feet" if num >= 0.0 => (false, format!("{num:.2} ft"), format!("{:.2} m", num * 0.3048)),
+        "kg" if num >= 0.0 => (false, format!("{num:.2} kg"), format!("{:.2} lb", num / 0.453592)),
+        "lb" | "lbs" if num >= 0.0 => (false, format!("{num:.2} lb"), format!("{:.2} kg", num * 0.453592)),
+        "oz" if num >= 0.0 => (false, format!("{num:.2} oz"), format!("{:.2} g", num * 28.3495)),
+        "g" if num >= 0.0 => (false, format!("{num:.2} g"), format!("{:.2} oz", num / 28.3495)),
+        "cm" if num >= 0.0 => (false, format!("{num:.2} cm"), format!("{:.2} in", num / 2.54)),
+        "in" | "inch" | "inches" if num >= 0.0 => (false, format!("{num:.2} in"), format!("{:.2} cm", num * 2.54)),
         _ => return None,
     };
+    let title = if is_temp {
+        if ar { "تحويل الحرارة" } else { "Temperature" }
+    } else if ar {
+        "تحويل الوحدات"
+    } else {
+        "Unit Conversion"
+    };
     Some(SmartContextDetection {
-        title: "تحويل وحدات".into(),
-        subtitle: src.clone(),
+        title: title.into(),
+        subtitle: format!("{src} = {dst}"),
         formatted_result: format!("{src} = {dst}"),
         kind: SmartContextKind::UnitConversion {
             source_formatted: src,
@@ -311,14 +364,32 @@ impl<'a> MathParser<'a> {
     }
 }
 
-fn is_date_or_phone_like(s: &str) -> bool {
-    let compact: String = s.chars().filter(|c| !c.is_whitespace()).collect();
-    if compact.starts_with('-') && compact[1..].chars().all(|c| c.is_ascii_digit() || c == '.') {
-        return true;
+fn is_date_ratio_or_phone_like(s: &str) -> bool {
+    let trimmed = s.trim();
+    // Single negative literal like "-42" or "-3.14"
+    if let Some(rest) = trimmed.strip_prefix('-') {
+        if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit() || c == '.') {
+            return true;
+        }
     }
-    let body = compact.strip_prefix('+').unwrap_or(&compact);
-    let parts: Vec<&str> = body.split('-').collect();
-    parts.len() >= 3 && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+    // Tightly hyphenated dates/phones without spaces around '-': "2026-12-26", "010-1234-5678"
+    if !trimmed.chars().any(char::is_whitespace) {
+        let body = trimmed.strip_prefix('+').unwrap_or(trimmed);
+        let hyphen_parts: Vec<&str> = body.split('-').collect();
+        if hyphen_parts.len() >= 3
+            && hyphen_parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        {
+            return true;
+        }
+        // Tightly slashed dates/ratios without spaces around '/': "2026/12/26", "24/7", "120/80"
+        let slash_parts: Vec<&str> = trimmed.split('/').collect();
+        if slash_parts.len() >= 2
+            && slash_parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn eval_math_expression(expr: &str) -> Option<f64> {
@@ -326,7 +397,7 @@ pub fn eval_math_expression(expr: &str) -> Option<f64> {
     if !trimmed.chars().any(|c| matches!(c, '+' | '-' | '*' | '/')) {
         return None;
     }
-    if is_date_or_phone_like(&trimmed) {
+    if is_date_ratio_or_phone_like(&trimmed) {
         return None;
     }
     let mut parser = MathParser { bytes: trimmed.as_bytes(), pos: 0, depth: 0 };
@@ -339,30 +410,106 @@ pub fn eval_math_expression(expr: &str) -> Option<f64> {
     }
 }
 
+/// Parses RFC-4180 CSV (supporting quoted commas, quoted newlines, escaped `""`, CRLF, and UTF-8 BOM)
+/// or JSON array glossary payloads.
+fn parse_rfc4180_csv(input: &str) -> Vec<Vec<String>> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut field = String::new();
+    let mut in_quotes = false;
+    let mut at_field_start = true;
+    let mut chars = input.strip_prefix('\u{FEFF}').unwrap_or(input).chars().peekable();
+
+    while let Some(c) = chars.next() {
+        if in_quotes {
+            if c == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    field.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                field.push(c);
+            }
+        } else {
+            match c {
+                '"' if at_field_start => {
+                    in_quotes = true;
+                    at_field_start = false;
+                }
+                ',' => {
+                    row.push(field.trim().to_string());
+                    field.clear();
+                    at_field_start = true;
+                }
+                '\r' => {
+                    if chars.peek() == Some(&'\n') {
+                        chars.next();
+                    }
+                    row.push(field.trim().to_string());
+                    field.clear();
+                    if row.iter().any(|f| !f.is_empty()) {
+                        rows.push(std::mem::take(&mut row));
+                    } else {
+                        row.clear();
+                    }
+                    at_field_start = true;
+                }
+                '\n' => {
+                    row.push(field.trim().to_string());
+                    field.clear();
+                    if row.iter().any(|f| !f.is_empty()) {
+                        rows.push(std::mem::take(&mut row));
+                    } else {
+                        row.clear();
+                    }
+                    at_field_start = true;
+                }
+                ch if ch.is_whitespace() && at_field_start => {}
+                ch => {
+                    field.push(ch);
+                    at_field_start = false;
+                }
+            }
+        }
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(field.trim().to_string());
+        if row.iter().any(|f| !f.is_empty()) {
+            rows.push(row);
+        }
+    }
+    rows
+}
+
 pub fn parse_glossary_csv_or_json(content: &str) -> Vec<CustomGlossaryEntry> {
     let trimmed = content.trim();
     if trimmed.starts_with('[') {
-        if let Ok(entries) = serde_json::from_str::<Vec<CustomGlossaryEntry>>(trimmed) {
+        if let Ok(mut entries) = serde_json::from_str::<Vec<CustomGlossaryEntry>>(trimmed) {
+            for e in &mut entries {
+                if e.id.trim().is_empty() {
+                    e.id = uuid::Uuid::new_v4().to_string();
+                }
+            }
             return entries;
         }
     }
     let mut out = vec![];
-    for (idx, line) in trimmed.lines().enumerate() {
-        let l = line.trim();
-        if l.is_empty() {
-            continue;
-        }
-        let parts: Vec<&str> = l.splitn(3, ',').map(|s| s.trim().trim_matches('"')).collect();
-        if parts.len() >= 2 {
-            if idx == 0 && parts[0].eq_ignore_ascii_case("term") {
+    for (idx, row) in parse_rfc4180_csv(trimmed).into_iter().enumerate() {
+        if row.len() >= 2 {
+            if idx == 0 && row[0].eq_ignore_ascii_case("term") {
+                continue;
+            }
+            if row[0].is_empty() || row[1].is_empty() {
                 continue;
             }
             out.push(CustomGlossaryEntry {
                 id: uuid::Uuid::new_v4().to_string(),
-                term: parts[0].to_string(),
-                definition: parts[1].to_string(),
-                category: parts.get(2).map(|s| s.to_string()).filter(|s| !s.is_empty()),
-                example: None,
+                term: row[0].clone(),
+                definition: row[1].clone(),
+                category: row.get(2).cloned().filter(|s| !s.is_empty()),
+                example: row.get(3).cloned().filter(|s| !s.is_empty()),
             });
         }
     }
@@ -470,19 +617,34 @@ pub async fn lookup_wikipedia(query: &str) -> Result<DictionaryResult, String> {
 
 pub async fn run_json_api_extension(endpoint: &str, json_path: Option<&str>, text: &str) -> Result<String, String> {
     let trimmed_ep = endpoint.trim();
-    if !(trimmed_ep.starts_with("http://") || trimmed_ep.starts_with("https://")) {
-        return Err("Only http:// and https:// extension URLs are allowed.".into());
-    }
-    let url = trimmed_ep.replace("{text}", &urlencoding::encode(text.trim()));
+    let substituted = trimmed_ep.replace("{text}", &urlencoding::encode(text.trim()));
+    url_policy::validate_extension_api_url(&substituted)?;
+
     let client = ext_client()?;
-    let json: serde_json::Value = client
-        .get(&url)
+    let resp = client
+        .get(&substituted)
         .send()
         .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
         .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("Extension HTTP {}", resp.status().as_u16()));
+    }
+    if let Some(len) = resp.content_length() {
+        if len as usize > MAX_EXTENSION_RESPONSE_BYTES {
+            return Err("Extension response exceeds 512 KB limit.".into());
+        }
+    }
+    let mut body = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = chunk_res.map_err(|e| e.to_string())?;
+        if body.len() + chunk.len() > MAX_EXTENSION_RESPONSE_BYTES {
+            return Err("Extension response exceeds 512 KB limit.".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+
+    let json: serde_json::Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
     if let Some(path) = json_path.filter(|s| !s.trim().is_empty()) {
         let mut cur = &json;
         for part in path.split('.') {
@@ -502,20 +664,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn evaluates_chained_subtraction_and_rejects_dates_ratios_and_overflow() {
+        let math = detect_smart_context("100 - 20 - 30", "en").expect("100 - 20 - 30 must evaluate");
+        match math.kind {
+            SmartContextKind::MathResult { result, .. } => assert_eq!(result, "50"),
+            _ => panic!("expected MathResult"),
+        }
+        for rejected in ["2026/12/26", "2026-12-26", "24/7", "120/80", "010-1234-5678", "-42"] {
+            assert!(detect_smart_context(rejected, "en").is_none(), "should reject {rejected}");
+        }
+        assert!(detect_smart_context("1e30 + 1", "en").is_none(), "huge float must not saturate to i64::MAX");
+        assert!(detect_smart_context("inf km", "en").is_none(), "inf unit must be rejected");
+        assert!(detect_smart_context("inf C", "en").is_none(), "inf temp must be rejected");
+    }
+
+    #[test]
+    fn parses_rfc4180_csv_with_quotes_commas_and_newlines() {
+        let csv = "term,definition,category\n\"API, REST\",\"A \"\"web\"\" interface,\nline two\",tech";
+        let entries = parse_glossary_csv_or_json(csv);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].term, "API, REST");
+        assert_eq!(entries[0].definition, "A \"web\" interface,\nline two");
+        assert_eq!(entries[0].category.as_deref(), Some("tech"));
+    }
+
+    #[test]
     fn detects_hex_currency_unit_math_and_json() {
-        let hex = detect_smart_context("#22D3EE").unwrap();
+        let hex = detect_smart_context("#22D3EE", "ar").unwrap();
         assert!(matches!(hex.kind, SmartContextKind::HexColor { .. }));
+        assert_eq!(hex.title, "معاينة اللون");
 
-        let cur = detect_smart_context("$100").unwrap();
+        let hex_en = detect_smart_context("#22D3EE", "en").unwrap();
+        assert_eq!(hex_en.title, "Color Preview");
+
+        let cur = detect_smart_context("$100", "en").unwrap();
         assert!(matches!(cur.kind, SmartContextKind::Currency { .. }));
+        assert!(cur.formatted_result.contains("375.00 SAR"));
 
-        let temp = detect_smart_context("100F").unwrap();
+        let temp = detect_smart_context("100F", "ar").unwrap();
         assert!(temp.formatted_result.contains("37.8°C"));
 
-        let math = detect_smart_context("(12 + 8) * 3").unwrap();
+        let math = detect_smart_context("(12 + 8) * 3", "en").unwrap();
         assert!(math.formatted_result.contains("= 60"));
 
-        let json = detect_smart_context(r#"{"app":"RitalAI","ok":true}"#).unwrap();
+        let json = detect_smart_context(r#"{"app":"RitalAI","ok":true}"#, "en").unwrap();
         assert!(matches!(json.kind, SmartContextKind::FormattedJSON { .. }));
     }
 
@@ -534,7 +726,7 @@ mod tests {
         assert!(eval_math_expression(&deep).is_none());
         assert!(eval_math_expression("2026-12-22").is_none());
         assert!(eval_math_expression("010-1234-5678").is_none());
-        assert!(detect_smart_context("$NaN").is_none());
-        assert!(detect_smart_context("$-50").is_none());
+        assert!(detect_smart_context("$NaN", "en").is_none());
+        assert!(detect_smart_context("$-50", "en").is_none());
     }
 }

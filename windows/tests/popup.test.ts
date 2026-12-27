@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   back,
+  createResumeGate,
   initialState,
   isForeign,
   leavePanel,
@@ -112,4 +113,38 @@ test("targets start with the default or the opposite and end with the source", (
   assert.equal(targets(english, "french")[0], "french");
   assert.equal(targets(arabic, "arabic")[0], "english");
   assert.deepEqual(recordRecent(["english"], "french"), ["french", "english"]);
+});
+
+test("resumeToken binds on error and invalidates on text change", () => {
+  const gate = createResumeGate();
+  let resumed = 0;
+  let cleared = 0;
+
+  // Bind when error occurs
+  gate.bindError();
+  const resumeCallback = gate.prepareResume(
+    () => { resumed += 1; },
+    () => { cleared += 1; }
+  );
+
+  // Changing sourceText / inputText / askInput invalidates token & clears resumable error
+  gate.invalidate(() => {
+    cleared += 1;
+  });
+  assert.equal(cleared, 1);
+
+  // Clicking or completing OAuth after text change must NOT re-run the stale request
+  resumeCallback();
+  assert.equal(resumed, 0);
+  assert.equal(cleared, 2);
+
+  // Fresh run + error without text change DOES resume
+  gate.beginRun();
+  gate.bindError();
+  const validResume = gate.prepareResume(
+    () => { resumed += 1; },
+    () => {}
+  );
+  validResume();
+  assert.equal(resumed, 1);
 });

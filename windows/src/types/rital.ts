@@ -45,6 +45,7 @@ export type WritingAction =
   | "translate"
   | "fixGrammar"
   | "rewrite"
+  | "paraphrase"
   | "summarize"
   | "expand"
   | "explain"
@@ -52,13 +53,17 @@ export type WritingAction =
   | "toneChange";
 
 export type WritingTone =
-  | "professional"
-  | "casual"
-  | "friendly"
   | "formal"
+  | "professional"
+  | "friendly"
+  | "casual"
+  | "engaging"
+  | "confident"
   | "concise"
-  | "empathetic"
-  | "persuasive";
+  | "humorous"
+  | "compassionate"
+  | "romantic"
+  | "sarcastic";
 
 export type AppearanceMode = "system" | "dark" | "light";
 export type GlassStyle = "liquidGlass" | "glass" | "translucent" | "solid";

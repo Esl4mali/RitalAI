@@ -2,10 +2,40 @@ use crate::models::{AIProvider, AppSettings, HistoryItem};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const KEYRING_SERVICE: &str = "com.ritalai.windows";
+
+/// Formats a Unix epoch second timestamp as UTC RFC-3339 (`YYYY-MM-DDTHH:MM:SSZ`) using stdlib only.
+pub fn format_utc_rfc3339(epoch_secs: u64) -> String {
+    let secs_of_day = epoch_secs % 86_400;
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+
+    // Howard Hinnant's civil-from-days algorithm (days since 1970-01-01).
+    let z = (epoch_secs / 86_400) as i64 + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64; // [0, 146096]
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
+    let year = y + if m <= 2 { 1 } else { 0 };
+    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+pub fn utc_rfc3339_now() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format_utc_rfc3339(secs)
+}
 
 /// Reads settings field by field when needed: one unknown value (for example a provider added by a
 /// newer version) must not reset everything else. The flag is false when something was dropped.
@@ -54,7 +84,7 @@ impl SettingsManager {
                 let (settings, lossless) = parse_settings(&raw);
                 if !lossless {
                     // Keep what we could not read, so nothing is lost for good.
-                    let _ = fs::write(config_dir.join("settings.backup.json"), &raw);
+                    let _ = Self::atomic_write(&config_dir.join("settings.backup.json"), &raw);
                 }
                 settings
             }
@@ -75,12 +105,13 @@ impl SettingsManager {
         }
     }
 
-    fn atomic_write(path: &PathBuf, contents: &str) -> Result<(), String> {
-        let tmp = path.with_extension("tmp");
+    fn atomic_write(path: &Path, contents: &str) -> Result<(), String> {
+        let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
         fs::write(&tmp, contents).map_err(|e| e.to_string())?;
-        if fs::rename(&tmp, path).is_err() {
-            fs::write(path, contents).map_err(|e| e.to_string())?;
+        if let Err(rename_err) = fs::rename(&tmp, path) {
+            let write_res = fs::write(path, contents);
             let _ = fs::remove_file(&tmp);
+            write_res.map_err(|e| format!("{rename_err}; fallback write failed: {e}"))?;
         }
         Ok(())
     }
@@ -90,10 +121,22 @@ impl SettingsManager {
     }
 
     pub fn save_settings(&self, next: AppSettings) -> Result<(), String> {
+        let mut guard = self.settings.lock().unwrap_or_else(|e| e.into_inner());
         let json = serde_json::to_string_pretty(&next).map_err(|e| e.to_string())?;
         Self::atomic_write(&self.settings_path, &json)?;
-        *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        *guard = next;
         Ok(())
+    }
+
+    /// Atomically reads, mutates, persists, and returns the updated settings under the settings lock.
+    pub fn update_settings(&self, f: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, String> {
+        let mut guard = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = guard.clone();
+        f(&mut next);
+        let json = serde_json::to_string_pretty(&next).map_err(|e| e.to_string())?;
+        Self::atomic_write(&self.settings_path, &json)?;
+        *guard = next.clone();
+        Ok(next)
     }
 
     pub fn get_history(&self) -> Vec<HistoryItem> {
@@ -111,28 +154,38 @@ impl SettingsManager {
             action_title,
             input_preview: preview,
             output_text: clean_out,
-            created_at: chrono::Utc::now().to_rfc3339(),
+            created_at: utc_rfc3339_now(),
         };
-        let json = {
-            let mut guard = self.history.lock().unwrap_or_else(|e| e.into_inner());
-            guard.insert(0, item);
-            if guard.len() > 30 {
-                guard.truncate(30);
-            }
-            serde_json::to_string_pretty(&*guard).map_err(|e| e.to_string())?
-        };
+        let mut guard = self.history.lock().unwrap_or_else(|e| e.into_inner());
+        let mut updated = guard.clone();
+        updated.insert(0, item);
+        if updated.len() > 30 {
+            updated.truncate(30);
+        }
+        let json = serde_json::to_string_pretty(&updated).map_err(|e| e.to_string())?;
         Self::atomic_write(&self.history_path, &json)?;
+        *guard = updated;
         Ok(())
     }
 
     pub fn clear_history(&self) -> Result<(), String> {
         let mut guard = self.history.lock().unwrap_or_else(|e| e.into_inner());
-        guard.clear();
         Self::atomic_write(&self.history_path, "[]")?;
+        guard.clear();
         Ok(())
     }
 
     pub fn get_api_key(&self, account: &str) -> String {
+        // Session fallback (including empty deletion tombstone) takes precedence over stale keyring entries.
+        if let Some(session_val) = self
+            .fallback_keys
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(account)
+            .cloned()
+        {
+            return session_val;
+        }
         if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, account) {
             if let Ok(secret) = entry.get_password() {
                 if !secret.is_empty() {
@@ -140,12 +193,7 @@ impl SettingsManager {
                 }
             }
         }
-        self.fallback_keys
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(account)
-            .cloned()
-            .unwrap_or_default()
+        String::new()
     }
 
     /// First non-empty key among `accounts`.
@@ -155,6 +203,15 @@ impl SettingsManager {
 
     /// True only when the secure store answered and has no key, so a broken store is not mistaken for that.
     fn is_key_definitely_missing(&self, account: &str) -> bool {
+        if let Some(session_val) = self
+            .fallback_keys
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(account)
+            .cloned()
+        {
+            return session_val.is_empty();
+        }
         self.get_api_key(account).is_empty()
             && matches!(
                 keyring::Entry::new(KEYRING_SERVICE, account).and_then(|e| e.get_password()),
@@ -164,42 +221,40 @@ impl SettingsManager {
 
     /// Keys saved before base URLs were recorded belong to the address configured now.
     pub fn remember_key_base_urls(&self) {
-        let mut settings = self.get_settings();
-        let mut changed = false;
-        for provider in [AIProvider::Ollama, AIProvider::Custom] {
-            let id = provider.raw_id();
-            if !settings.key_base_urls.contains_key(id) && !self.get_api_key(id).is_empty() {
-                let url = crate::ai_request::base_url_for(provider, &settings);
-                settings.key_base_urls.insert(id.into(), url);
-                changed = true;
+        let _ = self.update_settings(|settings| {
+            for provider in [AIProvider::Ollama, AIProvider::Custom] {
+                let id = provider.raw_id();
+                if !settings.key_base_urls.contains_key(id) && !self.get_api_key(id).is_empty() {
+                    let url = crate::ai_request::base_url_for(provider, settings);
+                    settings.key_base_urls.insert(id.into(), url);
+                }
             }
-        }
-        if changed {
-            let _ = self.save_settings(settings);
-        }
+        });
     }
 
     /// Existing users whose provider needs a key they never saved move to "Automatic (free)".
     pub fn migrate_keyless_provider(&self, accounts: &[String]) {
-        let mut settings = self.get_settings();
-        let provider = settings
-            .active_saved_model_id
-            .as_deref()
-            .and_then(|id| settings.saved_models.iter().find(|m| m.id == id))
-            .map_or(settings.selected_provider, |m| m.provider);
-        if provider.requires_api_key() && accounts.iter().all(|a| self.is_key_definitely_missing(a)) {
-            settings.selected_provider = AIProvider::Auto;
-            settings.active_saved_model_id = None;
-            let _ = self.save_settings(settings);
-        }
+        let _ = self.update_settings(|settings| {
+            let provider = settings
+                .active_saved_model_id
+                .as_deref()
+                .and_then(|id| settings.saved_models.iter().find(|m| m.id == id))
+                .map_or(settings.selected_provider, |m| m.provider);
+            if provider.requires_api_key() && accounts.iter().all(|a| self.is_key_definitely_missing(a)) {
+                settings.selected_provider = AIProvider::Auto;
+                settings.active_saved_model_id = None;
+            }
+        });
     }
 
     pub fn save_api_key(&self, account: &str, key: &str) -> Result<(), String> {
         let trimmed = key.trim();
         let keyring_res = keyring::Entry::new(KEYRING_SERVICE, account).and_then(|entry| {
             if trimmed.is_empty() {
-                let _ = entry.delete_credential();
-                Ok(())
+                match entry.delete_credential() {
+                    Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                    Err(e) => Err(e),
+                }
             } else {
                 entry.set_password(trimmed)
             }
@@ -212,8 +267,8 @@ impl SettingsManager {
             Err(err) => {
                 let mut fallback = self.fallback_keys.lock().unwrap_or_else(|e| e.into_inner());
                 if trimmed.is_empty() {
-                    fallback.remove(account);
-                    Ok(())
+                    fallback.insert(account.to_string(), String::new());
+                    Err(format!("Deleted for this session only (OS Credential Manager error: {err})"))
                 } else {
                     fallback.insert(account.to_string(), trimmed.to_string());
                     Err(format!("Saved in memory for this session only (OS Credential Manager unavailable): {err}"))
@@ -254,6 +309,38 @@ mod tests {
         assert!(lossless && !s.free_source_consent);
         assert_eq!(s.selected_provider, AIProvider::Gemini);
         assert!(!parse_settings("{broken").1);
+    }
+
+    #[test]
+    fn formats_utc_rfc3339_without_chrono() {
+        assert_eq!(format_utc_rfc3339(0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_utc_rfc3339(1798304587), "2026-12-26T17:03:07Z");
+    }
+
+    #[test]
+    fn update_settings_mutates_and_persists_atomically() {
+        let dir = std::env::temp_dir().join(format!("ritalai-set-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mgr = SettingsManager::new(dir.clone());
+        let updated = mgr.update_settings(|s| {
+            s.ui_language = "en".into();
+        }).unwrap();
+        assert_eq!(updated.ui_language, "en");
+        assert_eq!(SettingsManager::new(dir.clone()).get_settings().ui_language, "en");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn session_fallback_takes_precedence_for_reads_and_deletions() {
+        let dir = std::env::temp_dir().join(format!("ritalai-fb-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mgr = SettingsManager::new(dir.clone());
+        mgr.fallback_keys.lock().unwrap().insert("custom".into(), "session-secret".into());
+        assert_eq!(mgr.get_api_key("custom"), "session-secret");
+        mgr.fallback_keys.lock().unwrap().insert("custom".into(), String::new());
+        assert_eq!(mgr.get_api_key("custom"), "");
+        assert!(mgr.is_key_definitely_missing("custom"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

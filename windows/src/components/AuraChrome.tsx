@@ -3,19 +3,22 @@ import { isArabicText } from "../lib/themes";
 
 interface ObsidianSurfaceProps extends React.HTMLAttributes<HTMLDivElement> {
   streaming?: boolean;
+  visible?: boolean;
   rounded?: string;
 }
 
 export const ObsidianSurface: React.FC<ObsidianSurfaceProps> = ({
   streaming = false,
+  visible = true,
   rounded = "rounded-2xl",
   className = "",
   children,
   ...rest
 }) => {
+  const glowClass = streaming ? (visible ? "aura-border-glow" : "aura-border-glow aura-border-paused") : "";
   return (
     <div
-      className={`obsidian-surface relative ${rounded} shadow-2xl ${streaming ? "aura-border-glow" : ""} ${className}`}
+      className={`obsidian-surface relative ${rounded} shadow-2xl ${glowClass} ${className}`}
       {...rest}
     >
       {children}
@@ -28,7 +31,7 @@ export const AuraShimmer: React.FC<{ lines?: number }> = ({ lines = 3 }) => (
     {Array.from({ length: lines }).map((_, idx) => (
       <div
         key={idx}
-        className="aura-shimmer h-3.5 rounded-full"
+        className="aura-shimmer h-3.5 rounded-full motion-reduce:animate-none"
         style={{ width: idx === lines - 1 ? "64%" : "100%" }}
       />
     ))}

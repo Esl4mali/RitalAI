@@ -11,6 +11,7 @@ mod popup;
 pub mod settings;
 pub mod translate;
 pub mod update;
+pub mod url_policy;
 pub mod win_system;
 
 use ai::{StreamEvent, StreamRegistry};
@@ -18,8 +19,9 @@ use ai_error::{AiError, ErrorClass};
 use ai_request::AiRequest;
 use catalog::{Catalog, CatalogStore};
 use models::{
-    AIProvider, AppSettings, DictionaryResult, HistoryItem, ModelInfo, OpenRadialPayload,
-    SmartContextDetection, TestConnectionResult, TranslationEngine, TranslationLanguage,
+    AIProvider, AppSettings, CustomGlossaryEntry, DictionaryResult, HistoryItem, ModelInfo,
+    OpenRadialPayload, SmartContextDetection, TestConnectionResult, TranslationEngine,
+    TranslationLanguage,
 };
 use settings::SettingsManager;
 use std::ops::ControlFlow;
@@ -28,14 +30,25 @@ use std::sync::{
     Arc, Mutex,
 };
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Listener, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent,
+    AppHandle, Emitter, Listener, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State,
+    WindowEvent, Wry,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-use tauri_plugin_shell::ShellExt;
+use tauri_plugin_opener::OpenerExt;
 use translate::TranslationCache;
 use win_system::HookSharedState;
+
+pub struct TrayControls {
+    open_quick: MenuItem<Wry>,
+    toggle_bubble: CheckMenuItem<Wry>,
+    toggle_auto: CheckMenuItem<Wry>,
+    toggle_startup: CheckMenuItem<Wry>,
+    check_updates: MenuItem<Wry>,
+    open_settings: MenuItem<Wry>,
+    quit_item: MenuItem<Wry>,
+}
 
 pub struct AppState {
     pub settings_mgr: SettingsManager,
@@ -52,6 +65,7 @@ pub struct AppState {
     popup: Mutex<PopupSession>,
     /// Shortcuts that could not be registered, shown in settings.
     hotkey_errors: Mutex<Vec<String>>,
+    tray: Mutex<Option<TrayControls>>,
 }
 
 /// The popup being shown. `generation` goes up on every open and hide, so late work is dropped.
@@ -61,6 +75,61 @@ struct PopupSession {
     shown: bool,
     from_bubble: bool,
     anchor: Option<popup::Anchor>,
+}
+
+struct TrayLabels {
+    open_quick: &'static str,
+    toggle_bubble: &'static str,
+    toggle_auto: &'static str,
+    toggle_startup: &'static str,
+    check_updates: &'static str,
+    open_settings: &'static str,
+    quit: &'static str,
+}
+
+fn tray_labels(ui_language: &str) -> TrayLabels {
+    if ui_language.trim().eq_ignore_ascii_case("ar") {
+        TrayLabels {
+            open_quick: "فتح اللوحة السريعة",
+            toggle_bubble: "إظهار الأيقونة العائمة",
+            toggle_auto: "البوب أب عند تحديد نص",
+            toggle_startup: "التشغيل مع بدء النظام",
+            check_updates: "التحقق من التحديثات...",
+            open_settings: "الإعدادات",
+            quit: "خروج",
+        }
+    } else {
+        TrayLabels {
+            open_quick: "Open Quick Panel",
+            toggle_bubble: "Show Floating Bubble",
+            toggle_auto: "Auto Popup on Selection",
+            toggle_startup: "Launch at Login",
+            check_updates: "Check for Updates...",
+            open_settings: "Settings",
+            quit: "Quit",
+        }
+    }
+}
+
+fn sync_tray_menu(app: &AppHandle, settings: &AppSettings) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let guard = state.tray.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(tray) = guard.as_ref() else {
+        return;
+    };
+    let labels = tray_labels(&settings.ui_language);
+    let _ = tray.open_quick.set_text(labels.open_quick);
+    let _ = tray.toggle_bubble.set_text(labels.toggle_bubble);
+    let _ = tray.toggle_auto.set_text(labels.toggle_auto);
+    let _ = tray.toggle_startup.set_text(labels.toggle_startup);
+    let _ = tray.check_updates.set_text(labels.check_updates);
+    let _ = tray.open_settings.set_text(labels.open_settings);
+    let _ = tray.quit_item.set_text(labels.quit);
+    let _ = tray.toggle_bubble.set_checked(settings.show_floating_bubble);
+    let _ = tray.toggle_auto.set_checked(settings.auto_popup_on_text_selection);
+    let _ = tray.toggle_startup.set_checked(settings.launch_at_login);
 }
 
 fn work_area_for_point(x: i32, y: i32) -> (i32, i32, i32, i32) {
@@ -81,8 +150,13 @@ fn primary_monitor_bounds(app: &AppHandle) -> (i32, i32, i32, i32) {
     (0, 0, 1920, 1080)
 }
 
-/// Scale factor of the monitor that holds the point.
+/// Scale factor of the monitor that holds the point (prefers Win32 per-monitor effective DPI).
 fn scale_at(app: &AppHandle, x: i32, y: i32) -> f64 {
+    if let Some(dpi_scale) = win_system::get_dpi_scale_for_point(x, y) {
+        if dpi_scale.is_finite() && dpi_scale > 0.2 {
+            return dpi_scale;
+        }
+    }
     app.available_monitors()
         .unwrap_or_default()
         .iter()
@@ -107,6 +181,7 @@ fn window_rect(app: &AppHandle, label: &str) -> Option<popup::Rect> {
 }
 
 /// `on_screen` picks the monitor to dock on; without it the bubble stays on the one it is on.
+/// Handles mixed-DPI monitor transitions by converting logical dimensions before clamping.
 fn position_bubble_at_edge(
     app: &AppHandle,
     edge: &str,
@@ -122,13 +197,40 @@ fn position_bubble_at_edge(
         Some((x, y)) => work_area_for_point(x, y),
         None => primary_monitor_bounds(app),
     };
-    let win_size = bubble.outer_size().unwrap_or(tauri::PhysicalSize { width: 96, height: 96 });
-    let ww = win_size.width as i32;
-    let wh = win_size.height as i32;
+    let target_scale = scale_at(app, mx + mw / 2, my + mh / 2);
+    let src_scale = bubble.scale_factor().ok().filter(|s| *s > 0.2).unwrap_or(target_scale);
+    let cur_size = bubble.outer_size().unwrap_or(PhysicalSize { width: 96, height: 96 });
+    let logical_w = (cur_size.width as f64 / src_scale).max(16.0);
+    let logical_h = (cur_size.height as f64 / src_scale).max(16.0);
+    let est_w = (logical_w * target_scale).round() as i32;
+    let est_h = (logical_h * target_scale).round() as i32;
+
     let ratio = vertical_ratio.clamp(0.08, 0.90);
-    let x = if edge == "left" { mx } else { mx + mw - ww };
-    let y = my + ((mh - wh).max(0) as f64 * ratio).round() as i32;
+    let est_x = if edge == "left" {
+        mx
+    } else {
+        (mx + mw - est_w).max(mx)
+    };
+    let est_y = (my + ((mh - est_h).max(0) as f64 * ratio).round() as i32)
+        .clamp(my, (my + mh - est_h).max(my));
+
+    // Move first so Windows fires WM_DPICHANGED on mixed-DPI transitions, then clamp with actual size.
+    let _ = bubble.set_position(PhysicalPosition::new(est_x, est_y));
+    let actual_size = bubble.outer_size().unwrap_or(PhysicalSize {
+        width: est_w.max(1) as u32,
+        height: est_h.max(1) as u32,
+    });
+    let ww = actual_size.width as i32;
+    let wh = actual_size.height as i32;
+    let x = if edge == "left" {
+        mx
+    } else {
+        (mx + mw - ww).max(mx)
+    };
+    let y = (my + ((mh - wh).max(0) as f64 * ratio).round() as i32)
+        .clamp(my, (my + mh - wh).max(my));
     let _ = bubble.set_position(PhysicalPosition::new(x, y));
+
     if visible {
         let _ = bubble.show();
     } else {
@@ -138,16 +240,16 @@ fn position_bubble_at_edge(
 
 /// Reads the selection. Ctrl+C is sent only when the user explicitly asked (`allow_clipboard`):
 /// a drag or double-click alone must never press keys in someone else's window.
+/// Password fields are never read or copied.
 fn capture_selected_text_safely(allow_clipboard: bool) -> String {
-    // 1. UIA selection read first: instant, zero clipboard mutation, zero terminal SIGINT risk.
     if let Some(uia_text) = win_system::read_selected_text_via_uia() {
         let clean = uia_text.trim().to_string();
         if !clean.is_empty() {
             return clean;
         }
     }
-    // 2. Never send Ctrl+C into terminals: it would interrupt the running command.
     if !allow_clipboard
+        || win_system::is_focused_password_field()
         || win_system::is_foreground_terminal_app()
         || win_system::is_focus_in_embedded_terminal()
     {
@@ -171,7 +273,6 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
         return;
     };
     let is_drop = matches!(origin, Origin::Drop(..));
-    // A shortcut with nothing selected must not wipe what the open popup holds.
     if text.trim().is_empty() && !is_drop && state.hooks.radial_visible.load(Ordering::Relaxed) {
         return;
     }
@@ -197,7 +298,7 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
         None => popup::beside_cursor(x, y, work, scale, settings.ui_language == "ar"),
     };
 
-    hide_radial_internal(app, false);
+    hide_radial_internal(app, false, false);
     let generation = {
         let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
         session.generation += 1;
@@ -215,7 +316,7 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
         None
     };
     let (max_width, max_height) = popup::max_size(&anchor);
-    let smart_context = extensions::detect_smart_context(&text);
+    let smart_context = extensions::detect_smart_context(&text, &settings.ui_language);
     let _ = app.emit_to(
         "radial",
         "rital://open-radial",
@@ -233,7 +334,6 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
         },
     );
 
-    // A page that never answers still gets a visible window.
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(700));
@@ -263,10 +363,23 @@ fn layout_popup(app: &AppHandle, generation: u64, width: f64, height: f64) {
     };
     let rect = popup::place(&anchor, width, height);
     let position = PhysicalPosition::new(rect.x, rect.y);
-    // Moved first, so a change of monitor scale happens before the size is applied.
     let _ = radial.set_position(position);
     let _ = radial.set_size(PhysicalSize::new(rect.w as u32, rect.h as u32));
-    let _ = radial.set_position(position);
+    // Re-clamp in case a mixed-DPI resize adjusted outer dimensions.
+    let actual_size = radial.outer_size().unwrap_or(PhysicalSize {
+        width: rect.w as u32,
+        height: rect.h as u32,
+    });
+    let margin = (8.0 * anchor.scale).round() as i32;
+    let clamped_x = rect.x.clamp(
+        anchor.work.x + margin,
+        (anchor.work.x + anchor.work.w - actual_size.width as i32 - margin).max(anchor.work.x + margin),
+    );
+    let clamped_y = rect.y.clamp(
+        anchor.work.y + margin,
+        (anchor.work.y + anchor.work.h - actual_size.height as i32 - margin).max(anchor.work.y + margin),
+    );
+    let _ = radial.set_position(PhysicalPosition::new(clamped_x, clamped_y));
     if first {
         state.hooks.radial_pinned.store(false, Ordering::Relaxed);
         state.hooks.radial_typing.store(false, Ordering::Relaxed);
@@ -285,10 +398,10 @@ fn layout_popup(app: &AppHandle, generation: u64, width: f64, height: f64) {
 }
 
 fn hide_radial(app: &AppHandle) {
-    hide_radial_internal(app, true);
+    hide_radial_internal(app, true, true);
 }
 
-fn hide_radial_internal(app: &AppHandle, animate: bool) {
+fn hide_radial_internal(app: &AppHandle, animate: bool, restore_focus: bool) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
@@ -304,13 +417,19 @@ fn hide_radial_internal(app: &AppHandle, animate: bool) {
     let hwnd_raw = state.hooks.radial_hwnd.load(Ordering::Relaxed);
     win_system::set_window_no_activate(hwnd_raw, true);
     state.hooks.radial_visible.store(false, Ordering::Relaxed);
-    state.hooks.radial_typing.store(false, Ordering::Relaxed);
-    if !animate && was_from_bubble && state.settings_mgr.get_settings().show_floating_bubble {
-        if let Some(b) = app.get_webview_window("bubble") {
-            let _ = b.show();
-        }
+    let was_typing = state.hooks.radial_typing.swap(false, Ordering::Relaxed);
+    if was_typing && restore_focus {
+        let prev_hwnd = state.hooks.prev_foreground_hwnd.load(Ordering::Relaxed);
+        win_system::restore_foreground_hwnd(prev_hwnd);
     }
-    // The page stops its request and empties itself, so old content never flashes on the next open.
+    if !animate && was_from_bubble && state.settings_mgr.get_settings().show_floating_bubble {
+        let app_m = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(b) = app_m.get_webview_window("bubble") {
+                let _ = b.show();
+            }
+        });
+    }
     let _ = app.emit("rital://radial-hidden", ());
     let wait_ms = if !animate {
         32
@@ -321,24 +440,28 @@ fn hide_radial_internal(app: &AppHandle, animate: bool) {
     };
     let app = app.clone();
     std::thread::spawn(move || {
-        // Wait for CSS fold-out animation (or one to two frames when instant).
         std::thread::sleep(std::time::Duration::from_millis(wait_ms));
-        let Some(state) = app.try_state::<AppState>() else {
-            return;
-        };
-        let session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
-        let still_hidden = session.generation == generation || !session.shown;
-        drop(session);
-        if still_hidden {
-            if let Some(radial) = app.get_webview_window("radial") {
-                let _ = radial.hide();
-            }
-            if animate && was_from_bubble && state.settings_mgr.get_settings().show_floating_bubble {
-                if let Some(b) = app.get_webview_window("bubble") {
-                    let _ = b.show();
+        let app_m = app.clone();
+        // Serialize hide/show transitions on the main thread and verify exact generation match.
+        let _ = app.run_on_main_thread(move || {
+            let Some(state) = app_m.try_state::<AppState>() else {
+                return;
+            };
+            let same_generation = {
+                let session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
+                session.generation == generation
+            };
+            if same_generation {
+                if let Some(radial) = app_m.get_webview_window("radial") {
+                    let _ = radial.hide();
+                }
+                if animate && was_from_bubble && state.settings_mgr.get_settings().show_floating_bubble {
+                    if let Some(b) = app_m.get_webview_window("bubble") {
+                        let _ = b.show();
+                    }
                 }
             }
-        }
+        });
     });
 }
 
@@ -346,7 +469,6 @@ fn hide_quick(app: &AppHandle) {
     if let Some(quick) = app.get_webview_window("quick") {
         let _ = quick.hide();
     }
-    // An action waiting for consent or sign-in must not run behind a closed window.
     let _ = app.emit("rital://quick-hidden", ());
 }
 
@@ -363,7 +485,6 @@ fn register_global_hotkeys(app: &AppHandle, settings: &AppSettings) {
         let app_for_hotkey = app.clone();
         let result = app.global_shortcut().on_shortcut(key.as_str(), move |_app, _sc, event| {
             if event.state == ShortcutState::Pressed {
-                // Reading the selection can take a moment, so it stays off the UI thread.
                 let app = app_for_hotkey.clone();
                 std::thread::spawn(move || {
                     let text = capture_selected_text_safely(true);
@@ -385,6 +506,13 @@ fn register_global_hotkeys(app: &AppHandle, settings: &AppSettings) {
     let _ = app.emit("rital://hotkey-errors", failed);
 }
 
+fn merge_frontend_settings(prev: &AppSettings, mut next: AppSettings) -> AppSettings {
+    // Preserve Rust-owned security & auth fields regardless of what a WebView submits.
+    next.key_base_urls = prev.key_base_urls.clone();
+    next.openrouter_signed_in = prev.openrouter_signed_in;
+    next
+}
+
 #[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> AppSettings {
     state.settings_mgr.get_settings()
@@ -393,30 +521,35 @@ fn get_settings(state: State<'_, AppState>) -> AppSettings {
 #[tauri::command]
 fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: AppSettings) -> Result<(), String> {
     let prev = state.settings_mgr.get_settings();
+    let updated = state.settings_mgr.update_settings(|cur| {
+        *cur = merge_frontend_settings(cur, settings);
+    })?;
+
     state
         .hooks
         .auto_popup_enabled
-        .store(settings.auto_popup_on_text_selection, Ordering::Relaxed);
-    state.settings_mgr.save_settings(settings.clone())?;
+        .store(updated.auto_popup_on_text_selection, Ordering::Relaxed);
 
-    if prev.bubble_edge != settings.bubble_edge
-        || (prev.bubble_vertical_ratio - settings.bubble_vertical_ratio).abs() > 0.005
-        || prev.show_floating_bubble != settings.show_floating_bubble
+    if prev.bubble_edge != updated.bubble_edge
+        || (prev.bubble_vertical_ratio - updated.bubble_vertical_ratio).abs() > 0.005
+        || prev.show_floating_bubble != updated.show_floating_bubble
     {
         position_bubble_at_edge(
             &app,
-            &settings.bubble_edge,
-            settings.bubble_vertical_ratio,
-            settings.show_floating_bubble,
+            &updated.bubble_edge,
+            updated.bubble_vertical_ratio,
+            updated.show_floating_bubble,
             None,
         );
     }
 
-    if prev.quick_panel_hotkey != settings.quick_panel_hotkey
-        || prev.radial_hotkey != settings.radial_hotkey
+    if prev.quick_panel_hotkey != updated.quick_panel_hotkey
+        || prev.radial_hotkey != updated.radial_hotkey
     {
-        register_global_hotkeys(&app, &settings);
+        register_global_hotkeys(&app, &updated);
     }
+
+    sync_tray_menu(&app, &updated);
 
     Ok(())
 }
@@ -438,18 +571,19 @@ fn has_provider_key(state: State<'_, AppState>, provider: AIProvider) -> bool {
 }
 
 #[tauri::command]
-fn delete_api_key(state: State<'_, AppState>, account: String) {
-    let _ = state.settings_mgr.save_api_key(&account, "");
+fn delete_api_key(state: State<'_, AppState>, account: String) -> Result<(), String> {
+    state.settings_mgr.save_api_key(&account, "")
 }
 
 /// Gives a saved model its own copy of the provider's current key.
 #[tauri::command]
-fn copy_key_to_profile(state: State<'_, AppState>, provider: AIProvider, profile_id: String) {
+fn copy_key_to_profile(state: State<'_, AppState>, provider: AIProvider, profile_id: String) -> Result<(), String> {
     let base_url = ai_request::base_url_for(provider, &state.settings_mgr.get_settings());
     let key = provider_key(&state, provider, &base_url);
     if !key.is_empty() {
-        let _ = state.settings_mgr.save_api_key(&format!("profile:{profile_id}"), &key);
+        state.settings_mgr.save_api_key(&format!("profile:{profile_id}"), &key)?;
     }
+    Ok(())
 }
 
 #[tauri::command]
@@ -457,13 +591,17 @@ fn get_catalog(state: State<'_, AppState>) -> Catalog {
     state.catalog.get().as_ref().clone()
 }
 
-/// Saves settings changed on the Rust side and tells every window.
+/// Saves settings changed on the Rust side, updates tray, and tells every window.
 fn apply_settings(app: &AppHandle, change: impl FnOnce(&mut AppSettings)) {
     let state = app.state::<AppState>();
-    let mut settings = state.settings_mgr.get_settings();
-    change(&mut settings);
-    let _ = state.settings_mgr.save_settings(settings.clone());
-    let _ = app.emit("rital://settings-updated", settings);
+    if let Ok(settings) = state.settings_mgr.update_settings(change) {
+        state
+            .hooks
+            .auto_popup_enabled
+            .store(settings.auto_popup_on_text_selection, Ordering::Relaxed);
+        sync_tray_menu(app, &settings);
+        let _ = app.emit("rital://settings-updated", settings);
+    }
 }
 
 #[tauri::command]
@@ -503,7 +641,6 @@ async fn run_tracked_test(
     let result = task.await;
     match (state.tests.remove_if_token(test_id, token), result) {
         (true, Ok(result)) => result,
-        // Cancelled, possibly in the same moment the answer arrived.
         _ => TestConnectionResult {
             success: false,
             resolved_model: tested_model,
@@ -520,9 +657,10 @@ fn configured_model(state: &AppState, provider: AIProvider) -> String {
     state.catalog.get().resolve_model(provider, &requested)
 }
 
-/// Tests the saved key and model of `provider`.
+/// Tests the saved key and model of `provider`. Persists `used_default` model resolution.
 #[tauri::command]
 async fn test_connection(
+    app: AppHandle,
     state: State<'_, AppState>,
     test_id: String,
     provider: AIProvider,
@@ -530,7 +668,14 @@ async fn test_connection(
     let base_url = ai_request::base_url_for(provider, &state.settings_mgr.get_settings());
     let api_key = provider_key(&state, provider, &base_url);
     let model = configured_model(&state, provider);
-    Ok(run_tracked_test(&state, &test_id, provider, api_key, model, base_url).await)
+    let res = run_tracked_test(&state, &test_id, provider, api_key, model, base_url).await;
+    if res.success && res.used_default {
+        let resolved = res.resolved_model.clone();
+        apply_settings(&app, |s| {
+            s.model_by_provider.insert(provider.raw_id().into(), resolved);
+        });
+    }
+    Ok(res)
 }
 
 /// Provider a pasted key belongs to. None = the user has to choose one.
@@ -548,8 +693,6 @@ struct PastedKeyOutcome {
     persisted: bool,
 }
 
-/// Tests a pasted key without touching what is stored. Afterwards the key is saved and its provider
-/// selected, unless the key is wrong or the test was cancelled. So it can still be saved offline.
 #[tauri::command]
 async fn test_pasted_key(
     app: AppHandle,
@@ -605,9 +748,11 @@ fn cancel_connection_test(state: State<'_, AppState>, test_id: String) {
 }
 
 fn open_in_browser(app: &AppHandle, url: &str) -> Result<(), AiError> {
-    #[allow(deprecated)]
-    app.shell()
-        .open(url, None)
+    if !url.starts_with("https://") {
+        return Err(AiError::new(ErrorClass::SignInFailed, "Refusing non-HTTPS browser URL"));
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
         .map_err(|_| AiError::new(ErrorClass::SignInFailed, "Could not open the browser"))
 }
 
@@ -626,7 +771,6 @@ async fn finish_openrouter_sign_in(
     cancel: &AtomicBool,
 ) -> Result<bool, AiError> {
     let key = ai::exchange_openrouter_code(code, verifier).await?;
-    // Cancelled while the key was on its way: keep nothing and change nothing.
     if cancel.load(Ordering::Relaxed) {
         return Err(AiError::new(ErrorClass::Cancelled, ""));
     }
@@ -640,7 +784,6 @@ async fn finish_openrouter_sign_in(
     Ok(persisted)
 }
 
-/// Opens the browser and waits for the approval. Resolves to whether the key could be stored for good.
 #[tauri::command]
 async fn openrouter_sign_in(app: AppHandle, state: State<'_, AppState>) -> Result<bool, AiError> {
     let failed = |e: String| AiError::new(ErrorClass::SignInFailed, e);
@@ -667,7 +810,6 @@ fn openrouter_sign_in_cancel(state: State<'_, AppState>) {
     stop_waiting_sign_in(&state);
 }
 
-/// Fallback when the browser cannot reach this PC's loopback address: the site shows a code to paste.
 #[tauri::command]
 fn openrouter_sign_in_manual_start(app: AppHandle, state: State<'_, AppState>) -> Result<(), AiError> {
     stop_waiting_sign_in(&state);
@@ -709,7 +851,6 @@ fn openrouter_sign_out(app: AppHandle, state: State<'_, AppState>) {
         for p in s.saved_models.iter_mut().filter(|p| copies.contains(&p.id)) {
             p.key_from_sign_in = false;
         }
-        // Without a key nothing on OpenRouter works, except a saved model with its own key.
         let active = s
             .active_saved_model_id
             .as_ref()
@@ -739,10 +880,29 @@ async fn translate_free(
     translate::translate_free(&state.cache, &text, target_lang, engine, libre_url.as_deref()).await
 }
 
+struct StreamCleanupGuard {
+    app: AppHandle,
+    req_id: String,
+    token: Arc<AtomicU64>,
+}
+
+impl Drop for StreamCleanupGuard {
+    fn drop(&mut self) {
+        let tok = self.token.load(Ordering::Acquire);
+        if tok != 0 {
+            if let Some(state) = self.app.try_state::<AppState>() {
+                state.streams.remove_if_token(&self.req_id, tok);
+            }
+        }
+    }
+}
+
 /// Runs one request with the provider, model and key from the saved settings.
+/// Suppresses all chunk/done/error emissions if the stream was cancelled.
 async fn execute_ai(
     app: &AppHandle,
     request_id: &str,
+    token: &Arc<AtomicU64>,
     system_prompt: String,
     user_prompt: String,
     fast: bool,
@@ -752,6 +912,10 @@ async fn execute_ai(
     let catalog = state.catalog.get();
     let target = ai_request::resolve_target(&settings, &catalog);
     let mut on_event = |event: StreamEvent| {
+        let tok = token.load(Ordering::Acquire);
+        if tok != 0 && state.streams.is_cancelled(request_id, tok) {
+            return ControlFlow::Break(());
+        }
         if let StreamEvent::Text(chunk) = event {
             let _ = app.emit(
                 "rital://ai-chunk",
@@ -800,23 +964,29 @@ async fn run_ai_stream(
     let token_cell = Arc::new(AtomicU64::new(0));
     let token_for_task = token_cell.clone();
     let task = tokio::spawn(async move {
-        let _ = match execute_ai(&app_clone, &req_id, system_prompt, user_prompt, fast).await {
-            Ok(()) => app_clone.emit("rital://ai-done", serde_json::json!({ "requestId": req_id })),
-            Err(err) => app_clone.emit(
-                "rital://ai-error",
-                serde_json::json!({ "requestId": req_id, "error": err }),
-            ),
+        let _cleanup = StreamCleanupGuard {
+            app: app_clone.clone(),
+            req_id: req_id.clone(),
+            token: token_for_task.clone(),
         };
+        let outcome = execute_ai(&app_clone, &req_id, &token_for_task, system_prompt, user_prompt, fast).await;
         let tok = token_for_task.load(Ordering::Acquire);
-        if tok != 0 {
-            app_clone.state::<AppState>().streams.remove_if_token(&req_id, tok);
+        let cancelled = tok != 0 && app_clone.state::<AppState>().streams.is_cancelled(&req_id, tok);
+        if !cancelled {
+            let _ = match outcome {
+                Ok(()) => app_clone.emit("rital://ai-done", serde_json::json!({ "requestId": req_id })),
+                Err(err) => app_clone.emit(
+                    "rital://ai-error",
+                    serde_json::json!({ "requestId": req_id, "error": err }),
+                ),
+            };
         }
     });
     let handle = task.abort_handle();
-    let tok = state.streams.insert(request_id.clone(), handle.clone());
+    let tok = state.streams.insert(request_id, handle.clone());
     token_cell.store(tok, Ordering::Release);
     if handle.is_finished() {
-        state.streams.remove_if_token(&request_id, tok);
+        drop(handle);
     }
     Ok(())
 }
@@ -827,8 +997,13 @@ fn cancel_ai_stream(state: State<'_, AppState>, request_id: String) {
 }
 
 #[tauri::command]
-fn detect_smart_context_cmd(text: String) -> Option<SmartContextDetection> {
-    extensions::detect_smart_context(&text)
+fn detect_smart_context_cmd(
+    state: State<'_, AppState>,
+    text: String,
+    ui_language: Option<String>,
+) -> Option<SmartContextDetection> {
+    let lang = ui_language.unwrap_or_else(|| state.settings_mgr.get_settings().ui_language);
+    extensions::detect_smart_context(&text, &lang)
 }
 
 #[tauri::command]
@@ -845,13 +1020,33 @@ async fn lookup_wikipedia_cmd(query: String) -> Result<DictionaryResult, String>
     extensions::lookup_wikipedia(&query).await
 }
 
+/// Looks up a configured & enabled `jsonAPI` extension by its ID in saved settings (never trusts raw endpoints from IPC).
 #[tauri::command]
 async fn run_json_extension_cmd(
-    endpoint: String,
-    json_path: Option<String>,
+    state: State<'_, AppState>,
+    extension_id: Option<String>,
     text: String,
 ) -> Result<String, String> {
-    extensions::run_json_api_extension(&endpoint, json_path.as_deref(), &text).await
+    let id = extension_id
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| "Extension ID is required.".to_string())?;
+    let settings = state.settings_mgr.get_settings();
+    let ext = settings
+        .external_extensions
+        .into_iter()
+        .find(|e| e.id == id && e.is_enabled && e.kind == "jsonAPI")
+        .ok_or_else(|| "Configured JSON extension not found or disabled.".to_string())?;
+    extensions::run_json_api_extension(
+        &ext.endpoint,
+        ext.json_response_path.as_deref(),
+        &text,
+    )
+    .await
+}
+
+#[tauri::command]
+fn parse_glossary_cmd(content: String) -> Vec<CustomGlossaryEntry> {
+    extensions::parse_glossary_csv_or_json(&content)
 }
 
 #[tauri::command]
@@ -923,8 +1118,12 @@ fn get_launch_at_login() -> bool {
 }
 
 #[tauri::command]
-fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
-    win_system::set_launch_at_login(enabled)
+fn set_launch_at_login(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let applied = win_system::set_launch_at_login(enabled)?;
+    apply_settings(&app, |s| {
+        s.launch_at_login = applied;
+    });
+    Ok(applied)
 }
 
 #[tauri::command]
@@ -954,15 +1153,37 @@ fn get_hotkey_errors(state: State<'_, AppState>) -> Vec<String> {
     state.hotkey_errors.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// Puts the full panel beside the point, inside that screen.
+/// Puts the full panel beside the point, inside that screen (mixed-DPI safe).
 fn open_quick_near(app: &AppHandle, x: i32, y: i32, payload: serde_json::Value) {
     let Some(quick) = app.get_webview_window("quick") else {
         return;
     };
     let (mx, my, mw, mh) = work_area_for_point(x, y);
-    let size = quick.outer_size().unwrap_or(PhysicalSize { width: 520, height: 600 });
-    let px = (x - size.width as i32 / 2).clamp(mx + 12, (mx + mw - size.width as i32 - 12).max(mx + 12));
-    let py = (y - 40).clamp(my + 12, (my + mh - size.height as i32 - 12).max(my + 12));
+    let target_scale = scale_at(app, x, y);
+    let src_scale = quick.scale_factor().ok().filter(|s| *s > 0.2).unwrap_or(target_scale);
+    let cur_size = quick.outer_size().unwrap_or(PhysicalSize { width: 520, height: 600 });
+    let logical_w = (cur_size.width as f64 / src_scale).min(mw as f64 / target_scale - 24.0).max(260.0);
+    let logical_h = (cur_size.height as f64 / src_scale).min(mh as f64 / target_scale - 24.0).max(240.0);
+    let est_w = (logical_w * target_scale).round() as i32;
+    let est_h = (logical_h * target_scale).round() as i32;
+    let est_px = (x - est_w / 2).clamp(mx + 12, (mx + mw - est_w - 12).max(mx + 12));
+    let est_py = (y - 40).clamp(my + 12, (my + mh - est_h - 12).max(my + 12));
+
+    let _ = quick.set_position(PhysicalPosition::new(est_px, est_py));
+    let _ = quick.set_size(LogicalSize::new(logical_w, logical_h));
+
+    let actual = quick.outer_size().unwrap_or(PhysicalSize {
+        width: est_w.max(1) as u32,
+        height: est_h.max(1) as u32,
+    });
+    let px = (x - actual.width as i32 / 2).clamp(
+        mx + 12,
+        (mx + mw - actual.width as i32 - 12).max(mx + 12),
+    );
+    let py = (y - 40).clamp(
+        my + 12,
+        (my + mh - actual.height as i32 - 12).max(my + 12),
+    );
     let _ = quick.set_position(PhysicalPosition::new(px, py));
     let _ = quick.show();
     let _ = quick.set_focus();
@@ -976,21 +1197,54 @@ fn expand_popup(app: AppHandle, payload: serde_json::Value) {
         .map(|r| (r.x + r.w / 2, r.y))
         .or_else(win_system::get_cursor_pos)
         .unwrap_or((600, 380));
-    hide_radial_internal(&app, false);
+    hide_radial_internal(&app, false, false);
     open_quick_near(&app, x, y, payload);
 }
 
+struct BubbleDragGuard {
+    app: AppHandle,
+    hooks: HookSharedState,
+    ignored_cursor: bool,
+}
+
+impl Drop for BubbleDragGuard {
+    fn drop(&mut self) {
+        if self.ignored_cursor {
+            if let Some(bubble) = self.app.get_webview_window("bubble") {
+                let _ = bubble.set_ignore_cursor_events(false);
+            }
+        }
+        self.hooks.bubble_dragging.store(false, Ordering::Release);
+        self.hooks.bubble_drag_active.store(false, Ordering::Release);
+    }
+}
+
 #[tauri::command]
-fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
+fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    if state
+        .hooks
+        .bubble_drag_active
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(());
+    }
     let Some(start) = win_system::get_cursor_pos() else {
+        state.hooks.bubble_drag_active.store(false, Ordering::Release);
         return Ok(());
     };
+    let hooks = state.hooks.clone();
     let app_clone = app.clone();
     std::thread::spawn(move || {
+        let mut guard = BubbleDragGuard {
+            app: app_clone.clone(),
+            hooks,
+            ignored_cursor: false,
+        };
         let Some(bubble) = app_clone.get_webview_window("bubble") else {
             return;
         };
-        let win_size = bubble.outer_size().unwrap_or(tauri::PhysicalSize { width: 96, height: 96 });
+        let win_size = bubble.outer_size().unwrap_or(PhysicalSize { width: 96, height: 96 });
         let half_w = win_size.width as i32 / 2;
         let half_h = win_size.height as i32 / 2;
         let mut dragged = false;
@@ -1012,12 +1266,10 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
                 let dist = (((cx - start.0).pow(2) + (cy - start.1).pow(2)) as f64).sqrt();
                 if !dragged && dist > 8.0 {
                     dragged = true;
-                    if let Some(state) = app_clone.try_state::<AppState>() {
-                        state.hooks.bubble_dragging.store(true, Ordering::Relaxed);
-                    }
+                    guard.hooks.bubble_dragging.store(true, Ordering::Relaxed);
                     hide_radial(&app_clone);
-                    // Click-through while dragged, so the preview can look at the very point a drop will use.
                     let _ = bubble.set_ignore_cursor_events(true);
+                    guard.ignored_cursor = true;
                     let _ = bubble.emit(
                         "rital://bubble-drag-state",
                         serde_json::json!({ "dragging": true, "targeting": drag_to_select, "hasTarget": false }),
@@ -1050,12 +1302,11 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
             std::thread::sleep(std::time::Duration::from_millis(8));
         }
 
-        if dragged {
+        if guard.ignored_cursor {
             let _ = bubble.set_ignore_cursor_events(false);
+            guard.ignored_cursor = false;
         }
-        if let Some(state) = app_clone.try_state::<AppState>() {
-            state.hooks.bubble_dragging.store(false, Ordering::Relaxed);
-        }
+        guard.hooks.bubble_dragging.store(false, Ordering::Relaxed);
         let _ = bubble.emit(
             "rital://bubble-drag-state",
             serde_json::json!({ "dragging": false, "targeting": false, "hasTarget": false }),
@@ -1065,11 +1316,7 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
         let (mx, my, mw, mh) = work_area_for_point(rx, ry);
 
         if !dragged {
-            // A click opens the popup beside the bubble; a second click closes it.
-            let open = app_clone
-                .try_state::<AppState>()
-                .map(|s| s.hooks.radial_visible.load(Ordering::Relaxed))
-                .unwrap_or(false);
+            let open = guard.hooks.radial_visible.load(Ordering::Relaxed);
             if open {
                 hide_radial(&app_clone);
                 return;
@@ -1086,13 +1333,10 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
         if near_left || near_right || !drag_to_select {
             let new_edge = if rx < mx + mw / 2 { "left" } else { "right" };
             let new_ratio = ((ry - my) as f64 / mh.max(1) as f64).clamp(0.08, 0.90);
-            if let Some(state) = app_clone.try_state::<AppState>() {
-                let mut s = state.settings_mgr.get_settings();
+            apply_settings(&app_clone, |s| {
                 s.bubble_edge = new_edge.to_string();
                 s.bubble_vertical_ratio = new_ratio;
-                let _ = state.settings_mgr.save_settings(s.clone());
-                let _ = app_clone.emit("rital://settings-updated", s);
-            }
+            });
             position_bubble_at_edge(&app_clone, new_edge, new_ratio, true, Some((rx, ry)));
             return;
         }
@@ -1102,13 +1346,18 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
         std::thread::sleep(std::time::Duration::from_millis(24));
 
         let mut captured = win_system::capture_paragraph_at_point(rx, ry).unwrap_or_default();
-        // A paragraph read through UI Automation is not selected, so there is nothing to replace.
         let mut editable = Some(false);
-        if captured.trim().is_empty()
+        // Inspect the window at (rx, ry) AND embedded terminal / password guards BEFORE triple-click / Ctrl+C.
+        let safe_to_triple_click = captured.trim().is_empty()
             && !win_system::is_point_interactive_control(rx, ry)
+            && !win_system::is_point_password_field(rx, ry)
+            && !win_system::is_focused_password_field()
+            && !win_system::is_point_terminal_app(rx, ry)
+            && !win_system::is_point_embedded_terminal(rx, ry)
             && !win_system::is_foreground_terminal_app()
-        {
-            // Fallback on non-interactive text: triple-click, copy, then restore the clipboard
+            && !win_system::is_focus_in_embedded_terminal();
+
+        if safe_to_triple_click {
             captured = win_system::copy_selection_preserving_clipboard(|| {
                 win_system::send_triple_click_at(rx, ry);
                 std::thread::sleep(std::time::Duration::from_millis(60));
@@ -1117,7 +1366,6 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
             editable = win_system::focused_is_editable();
         }
 
-        // Restore the bubble to its edge on the monitor it was dragged from
         if let Some(state) = app_clone.try_state::<AppState>() {
             let s = state.settings_mgr.get_settings();
             position_bubble_at_edge(
@@ -1136,17 +1384,17 @@ fn begin_bubble_drag(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 async fn capture_paragraph_at_cursor(app: AppHandle, x: i32, y: i32) -> Result<(), String> {
-    let text = tokio::task::spawn_blocking(move || {
+    let (text, editable) = tokio::task::spawn_blocking(move || {
         let mut t = win_system::capture_paragraph_at_point(x, y).unwrap_or_default();
         if t.trim().is_empty() {
             t = capture_selected_text_safely(true);
         }
-        t
+        let ed = win_system::focused_is_editable();
+        (t, ed)
     })
     .await
     .map_err(|e| e.to_string())?;
     if !text.trim().is_empty() {
-        let editable = win_system::focused_is_editable();
         show_popup(&app, text, Origin::Cursor(x, y), editable);
     }
     Ok(())
@@ -1157,7 +1405,7 @@ async fn replace_selected_text(app: AppHandle, state: State<'_, AppState>, text:
     let prev_hwnd = state.hooks.prev_foreground_hwnd.load(Ordering::Relaxed);
     tokio::task::spawn_blocking(move || {
         win_system::paste_text_preserving_clipboard(&text, || {
-            hide_radial_internal(&app, false);
+            hide_radial_internal(&app, false, false);
             hide_quick(&app);
             win_system::restore_foreground_hwnd(prev_hwnd);
         })
@@ -1171,7 +1419,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_opener::init())
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
@@ -1203,11 +1451,14 @@ pub fn run() {
             let hooks = HookSharedState {
                 auto_popup_enabled: Arc::new(AtomicBool::new(initial_settings.auto_popup_on_text_selection)),
                 bubble_dragging: Arc::new(AtomicBool::new(false)),
+                bubble_drag_active: Arc::new(AtomicBool::new(false)),
                 radial_visible: Arc::new(AtomicBool::new(false)),
                 radial_pinned: Arc::new(AtomicBool::new(false)),
                 radial_typing: Arc::new(AtomicBool::new(false)),
                 radial_hwnd: Arc::new(AtomicIsize::new(0)),
                 bubble_hwnd: Arc::new(AtomicIsize::new(0)),
+                quick_hwnd: Arc::new(AtomicIsize::new(0)),
+                settings_hwnd: Arc::new(AtomicIsize::new(0)),
                 radial_shown_ms: Arc::new(AtomicU64::new(0)),
                 prev_foreground_hwnd: Arc::new(AtomicIsize::new(0)),
             };
@@ -1223,25 +1474,32 @@ pub fn run() {
                 hooks: hooks.clone(),
                 popup: Mutex::new(PopupSession::default()),
                 hotkey_errors: Mutex::new(Vec::new()),
+                tray: Mutex::new(None),
             });
 
-            // Apply Win32 overlay styles & record radial HWND for outside-click detection
+            // Apply Win32 overlay styles & record all window HWNDs for local hook hit-testing
             #[cfg(target_os = "windows")]
-            for label in ["bubble", "radial"] {
+            for label in ["bubble", "radial", "quick", "settings"] {
                 if let Some(win) = app.get_webview_window(label) {
                     if let Ok(hwnd) = win.hwnd() {
                         let raw = hwnd.0 as isize;
-                        win_system::apply_overlay_styles(raw);
-                        if label == "radial" {
-                            hooks.radial_hwnd.store(raw, Ordering::Relaxed);
-                        } else {
-                            hooks.bubble_hwnd.store(raw, Ordering::Relaxed);
+                        match label {
+                            "bubble" => {
+                                win_system::apply_overlay_styles(raw);
+                                hooks.bubble_hwnd.store(raw, Ordering::Relaxed);
+                            }
+                            "radial" => {
+                                win_system::apply_overlay_styles(raw);
+                                hooks.radial_hwnd.store(raw, Ordering::Relaxed);
+                            }
+                            "quick" => hooks.quick_hwnd.store(raw, Ordering::Relaxed),
+                            "settings" => hooks.settings_hwnd.store(raw, Ordering::Relaxed),
+                            _ => {}
                         }
                     }
                 }
             }
 
-            // Dock floating bubble cleanly at saved edge immediately on startup
             position_bubble_at_edge(
                 app.handle(),
                 &initial_settings.bubble_edge,
@@ -1250,7 +1508,6 @@ pub fn run() {
                 None,
             );
 
-            // Show Settings window automatically on first launch so user sees the app
             if is_first_run {
                 if let Some(settings_win) = app.get_webview_window("settings") {
                     let _ = settings_win.show();
@@ -1258,7 +1515,6 @@ pub fn run() {
                 }
             }
 
-            // Native event listeners for global selection auto-popup and dismiss
             let app_sel = app.handle().clone();
             app.listen("rital://native-selection", move |ev| {
                 let app_work = app_sel.clone();
@@ -1290,14 +1546,36 @@ pub fn run() {
                 hide_radial(&app_dismiss);
             });
 
-            // Complete System Tray
-            let open_quick = MenuItem::with_id(app, "open_quick", "فتح اللوحة السريعة", true, None::<&str>)?;
-            let toggle_bubble = MenuItem::with_id(app, "toggle_bubble", "إظهار/إخفاء الأيقونة العائمة", true, None::<&str>)?;
-            let toggle_auto = MenuItem::with_id(app, "toggle_auto", "إظهار البوب أب عند تحديد نص", true, None::<&str>)?;
-            let toggle_startup = MenuItem::with_id(app, "toggle_startup", "التشغيل مع بدء النظام", true, None::<&str>)?;
-            let check_updates = MenuItem::with_id(app, "check_updates", "التحقق من التحديثات...", true, None::<&str>)?;
-            let open_settings = MenuItem::with_id(app, "open_settings", "الإعدادات", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "خروج", true, None::<&str>)?;
+            // Localized System Tray with CheckMenuItems synced with ui_language and settings
+            let labels = tray_labels(&initial_settings.ui_language);
+            let open_quick = MenuItem::with_id(app, "open_quick", labels.open_quick, true, None::<&str>)?;
+            let toggle_bubble = CheckMenuItem::with_id(
+                app,
+                "toggle_bubble",
+                labels.toggle_bubble,
+                true,
+                initial_settings.show_floating_bubble,
+                None::<&str>,
+            )?;
+            let toggle_auto = CheckMenuItem::with_id(
+                app,
+                "toggle_auto",
+                labels.toggle_auto,
+                true,
+                initial_settings.auto_popup_on_text_selection,
+                None::<&str>,
+            )?;
+            let toggle_startup = CheckMenuItem::with_id(
+                app,
+                "toggle_startup",
+                labels.toggle_startup,
+                true,
+                win_system::get_launch_at_login(),
+                None::<&str>,
+            )?;
+            let check_updates = MenuItem::with_id(app, "check_updates", labels.check_updates, true, None::<&str>)?;
+            let open_settings = MenuItem::with_id(app, "open_settings", labels.open_settings, true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", labels.quit, true, None::<&str>)?;
             let menu = Menu::with_items(
                 app,
                 &[
@@ -1310,6 +1588,15 @@ pub fn run() {
                     &quit_item,
                 ],
             )?;
+            *app.state::<AppState>().tray.lock().unwrap_or_else(|e| e.into_inner()) = Some(TrayControls {
+                open_quick,
+                toggle_bubble,
+                toggle_auto,
+                toggle_startup,
+                check_updates,
+                open_settings,
+                quit_item,
+            });
 
             let mut tray_builder = TrayIconBuilder::new()
                 .tooltip("RitalAI Translate")
@@ -1337,31 +1624,32 @@ pub fn run() {
                     }
                     "toggle_bubble" => {
                         if let Some(state) = app.try_state::<AppState>() {
-                            let mut s = state.settings_mgr.get_settings();
-                            s.show_floating_bubble = !s.show_floating_bubble;
-                            let _ = state.settings_mgr.save_settings(s.clone());
-                            position_bubble_at_edge(app, &s.bubble_edge, s.bubble_vertical_ratio, s.show_floating_bubble, None);
-                            let _ = app.emit("rital://settings-updated", s);
+                            if let Ok(s) = state.settings_mgr.update_settings(|s| {
+                                s.show_floating_bubble = !s.show_floating_bubble;
+                            }) {
+                                position_bubble_at_edge(
+                                    app,
+                                    &s.bubble_edge,
+                                    s.bubble_vertical_ratio,
+                                    s.show_floating_bubble,
+                                    None,
+                                );
+                                sync_tray_menu(app, &s);
+                                let _ = app.emit("rital://settings-updated", s);
+                            }
                         }
                     }
                     "toggle_auto" => {
-                        if let Some(state) = app.try_state::<AppState>() {
-                            let mut s = state.settings_mgr.get_settings();
+                        apply_settings(app, |s| {
                             s.auto_popup_on_text_selection = !s.auto_popup_on_text_selection;
-                            state.hooks.auto_popup_enabled.store(s.auto_popup_on_text_selection, Ordering::Relaxed);
-                            let _ = state.settings_mgr.save_settings(s.clone());
-                            let _ = app.emit("rital://settings-updated", s);
-                        }
+                        });
                     }
                     "toggle_startup" => {
                         let next = !win_system::get_launch_at_login();
                         let applied = win_system::set_launch_at_login(next).unwrap_or(next);
-                        if let Some(state) = app.try_state::<AppState>() {
-                            let mut s = state.settings_mgr.get_settings();
+                        apply_settings(app, |s| {
                             s.launch_at_login = applied;
-                            let _ = state.settings_mgr.save_settings(s.clone());
-                            let _ = app.emit("rital://settings-updated", s);
-                        }
+                        });
                     }
                     "check_updates" => {
                         if let Some(w) = app.get_webview_window("settings") {
@@ -1387,13 +1675,9 @@ pub fn run() {
             }
             let _ = tray_builder.build(app)?;
 
-            // Global Hotkeys (Ctrl+Shift+Space & Alt+Shift+T by default)
             register_global_hotkeys(app.handle(), &initial_settings);
-
-            // Global Win32 mouse & keyboard hooks
             win_system::start_global_hooks(app.handle().clone(), hooks);
 
-            // Model catalogue refresh: at most once a day, never in the way of a request
             let app_catalog = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(10)).await;
@@ -1411,7 +1695,6 @@ pub fn run() {
                 }
             });
 
-            // Silent auto-update check 5s after launch
             if initial_settings.auto_check_updates {
                 let app_upd = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -1451,6 +1734,7 @@ pub fn run() {
             lookup_dictionary_cmd,
             lookup_wikipedia_cmd,
             run_json_extension_cmd,
+            parse_glossary_cmd,
             get_history,
             add_history,
             clear_history,
@@ -1472,4 +1756,53 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running RitalAI");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_frontend_settings_preserves_rust_owned_fields() {
+        let mut prev = AppSettings::default();
+        prev.key_base_urls.insert("custom".into(), "https://vault.example/v1".into());
+        prev.openrouter_signed_in = true;
+
+        let mut submitted = AppSettings::default();
+        submitted.key_base_urls.clear();
+        submitted.openrouter_signed_in = false;
+        submitted.ui_language = "en".into();
+
+        let merged = merge_frontend_settings(&prev, submitted);
+        assert_eq!(merged.key_base_urls.get("custom").map(String::as_str), Some("https://vault.example/v1"));
+        assert!(merged.openrouter_signed_in);
+        assert_eq!(merged.ui_language, "en");
+    }
+
+    #[test]
+    fn tray_labels_localize_arabic_and_english() {
+        let ar = tray_labels("ar");
+        assert_eq!(ar.open_settings, "الإعدادات");
+        let en = tray_labels("en");
+        assert_eq!(en.open_settings, "Settings");
+    }
+
+    #[tokio::test]
+    async fn stream_registry_suppresses_post_cancel_events_and_cleans_up() {
+        let reg = StreamRegistry::new();
+        let task = tokio::spawn(async {
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        });
+        let tok = reg.insert("req-1".into(), task.abort_handle());
+        assert!(!reg.is_cancelled("req-1", tok));
+        reg.cancel("req-1");
+        assert!(reg.is_cancelled("req-1", tok));
+        assert!(!reg.remove_if_token("req-1", tok));
+
+        // Re-inserting the same ID clears the prior cancelled marker
+        let task2 = tokio::spawn(async {});
+        let tok2 = reg.insert("req-1".into(), task2.abort_handle());
+        assert!(!reg.is_cancelled("req-1", tok2));
+        assert!(reg.remove_if_token("req-1", tok2));
+    }
 }

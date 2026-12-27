@@ -24,10 +24,12 @@ import {
 } from "lucide-react";
 import { AiNotice } from "../components/AiNotice";
 import { ExpressiveServiceIcon } from "../components/ExpressiveServiceIcon";
+import { useSpeech } from "../hooks/useSpeech";
 import { useStrings } from "../lib/i18n";
 import { ALL_LANGUAGES, ALL_SERVICES, DEFAULT_PINNED_LANGUAGES, getLanguageMeta } from "../lib/languages";
 import {
   back,
+  createResumeGate,
   initialState,
   leavePanel,
   openPanel,
@@ -41,7 +43,7 @@ import {
   type SmartAction,
 } from "../lib/popup/core";
 import { countUse, loadRecentLanguages, loadUseCounts, rememberLanguage } from "../lib/popup/storage";
-import { applyThemeToDocument, resolveAccentColors, rgbToHex } from "../lib/themes";
+import { applyThemeToDocument, resolveAccentColors, rgbToHex, subscribeSystemTheme } from "../lib/themes";
 import {
   addHistory,
   buildSystemPrompt,
@@ -83,20 +85,24 @@ import type {
 
 const TONES_ORDER: WritingTone[] = [
   "formal",
-  "friendly",
-  "concise",
   "professional",
+  "friendly",
   "casual",
-  "empathetic",
-  "persuasive",
+  "engaging",
+  "confident",
+  "concise",
+  "humorous",
+  "compassionate",
+  "romantic",
+  "sarcastic",
 ];
 
 type LastRun =
   | { kind: "translate"; lang: TranslationLanguage; engine?: TranslationEngine }
   | { kind: "action"; action: WritingAction; tone?: WritingTone }
   | { kind: "custom"; prompt: CustomPrompt }
-  | { kind: "ask"; question: string }
-  | { kind: "followUp"; question: string }
+  | { kind: "ask"; question: string; baseText: string }
+  | { kind: "followUp"; question: string; baseText: string; prevOutput: string }
   | { kind: "dictionary" | "wikipedia" | "convert" }
   | { kind: "extension"; ext: ExternalExtension };
 
@@ -111,6 +117,29 @@ interface RowOption {
 const SHADOW_PAD = 28; // 14px around the card so drop shadow never clips
 const MAX_POPUP_WIDTH = 430;
 
+const NAVIGATION_KEYS = new Set([
+  "Tab",
+  "Enter",
+  " ",
+  "Spacebar",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
+  "CapsLock",
+  "NumLock",
+  "ScrollLock",
+  "Shift",
+  "Control",
+  "Alt",
+  "Meta",
+  "ContextMenu",
+]);
+
 function tileClass(style: "normal" | "suggested" | "selected" | "quiet" | "danger", iconOnly = false): string {
   const base =
     "popup-tile-in inline-flex items-center justify-center gap-1.5 h-[32px] text-[12px] font-medium whitespace-nowrap rounded-[var(--tile-radius)] border transition cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
@@ -121,7 +150,7 @@ function tileClass(style: "normal" | "suggested" | "selected" | "quiet" | "dange
       : style === "suggested"
       ? "bg-[rgba(var(--accent-primary-rgb),0.15)] border-[rgba(var(--accent-primary-rgb),0.32)] text-[var(--text-primary)] hover:bg-[rgba(var(--accent-primary-rgb),0.23)]"
       : style === "danger"
-      ? "bg-rose-500/15 border-rose-500/30 text-rose-400 hover:bg-rose-500/25"
+      ? "bg-rose-500/15 border-rose-500/30 hover:bg-rose-500/25"
       : style === "quiet"
       ? "bg-transparent border-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-card-hover)] hover:text-[var(--text-primary)]"
       : "bg-[var(--tile-bg)] border-[var(--tile-border)] text-[var(--text-primary)] hover:bg-[var(--tile-bg-hover)] hover:border-[var(--tile-border-hover)]";
@@ -141,13 +170,13 @@ export const PopupWindow: React.FC = () => {
   const [langQuery, setLangQuery] = useState("");
   const [outputText, setOutputText] = useState("");
   const [resultTitle, setResultTitle] = useState("");
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [lastAction, setLastAction] = useState<WritingAction | null>(null);
   const [lastTone, setLastTone] = useState<WritingTone | null>(null);
   const [lastWasTranslate, setLastWasTranslate] = useState(false);
   const [activeTargetLang, setActiveTargetLang] = useState<TranslationLanguage>("auto");
   const [activeEngine, setActiveEngine] = useState<TranslationEngine | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [isSpeaking, setIsSpeaking] = useState(false);
   const [error, setError] = useState<AiError | null>(null);
   const [copyState, setCopyState] = useState<"idle" | "ok" | "failed">("idle");
   const [inputCopyState, setInputCopyState] = useState<"idle" | "ok">("idle");
@@ -168,13 +197,14 @@ export const PopupWindow: React.FC = () => {
   const activeReqId = useRef<string | null>(null);
   const streamOutputRef = useRef("");
   const runSeq = useRef(0);
-  const resumeToken = useRef(0);
+  const resumeGate = useRef(createResumeGate());
   const lastRunRef = useRef<LastRun | null>(null);
   const rerunRef = useRef<() => unknown>(() => {});
   const popupRef = useRef(popup);
   const settingsRef = useRef(settings);
   const isPinnedRef = useRef(false);
   const sourceTextRef = useRef("");
+  const runInputRef = useRef("");
   const resultTitleRef = useRef("");
 
   useEffect(() => { popupRef.current = popup; }, [popup]);
@@ -183,18 +213,32 @@ export const PopupWindow: React.FC = () => {
   useEffect(() => { sourceTextRef.current = sourceText; }, [sourceText]);
   useEffect(() => { resultTitleRef.current = resultTitle; }, [resultTitle]);
 
+  const readAloudEnabled = settings.enabledBuiltInExtensions.includes("readAloud");
+  const smartConverterEnabled = settings.enabledBuiltInExtensions.includes("smartConverter");
+  const effectiveSmartCtx = smartConverterEnabled ? smartCtx : null;
+
+  const speech = useSpeech(readAloudEnabled);
+  const stopSpeechRef = useRef(speech.stop);
+  stopSpeechRef.current = speech.stop;
+
   const t = useStrings(settings.uiLanguage);
+  const tRef = useRef(t);
+  tRef.current = t;
   const rtl = settings.uiLanguage === "ar";
   const colors = resolveAccentColors(settings);
   const primaryHex = rgbToHex(colors.primary);
   const secondaryHex = rgbToHex(colors.secondary);
   const accentGrad = `linear-gradient(135deg, ${primaryHex}, ${secondaryHex})`;
 
-  const stopSpeech = () => {
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    setIsSpeaking(false);
+  const bindAiError = (aiErr: AiError) => {
+    resumeGate.current.bindError();
+    setError(aiErr);
+  };
+
+  const invalidateOnTextEdit = () => {
+    resumeGate.current.invalidate(() => {
+      setError((cur) => (cur ? null : cur));
+    });
   };
 
   const beginRun = () => {
@@ -202,10 +246,11 @@ export const PopupWindow: React.FC = () => {
       void cancelAiStream(activeReqId.current);
       activeReqId.current = null;
     }
-    stopSpeech();
+    stopSpeechRef.current();
     setIsStreaming(false);
+    setLiveAnnouncement("");
     runSeq.current += 1;
-    resumeToken.current += 1;
+    resumeGate.current.beginRun();
     return runSeq.current;
   };
 
@@ -220,6 +265,8 @@ export const PopupWindow: React.FC = () => {
   const stepBack = () => {
     const next = back(popupRef.current);
     if (!next) {
+      stopSpeechRef.current();
+      void setRadialTyping(false);
       void hideCurrentWindow("radial");
       return;
     }
@@ -268,6 +315,21 @@ export const PopupWindow: React.FC = () => {
     }
   }, [popup.editing, popup.asking, popup.panel, popup.expanded]);
 
+  // Reset radialTyping if no text input is mounted (e.g. unmounted while focused)
+  const hasMountedInput =
+    visible &&
+    (showsInput(popup) ||
+      popup.panel === "ask" ||
+      (popup.panel === "languages" && popup.expanded) ||
+      (popup.result === "text" && popup.tools && !isStreaming && !dictResult && Boolean(outputText)) ||
+      Boolean(error));
+
+  useEffect(() => {
+    if (!hasMountedInput) {
+      void setRadialTyping(false);
+    }
+  }, [hasMountedInput]);
+
   const runTranslate = async (
     targetLang: TranslationLanguage,
     engineOverride?: TranslationEngine,
@@ -278,13 +340,15 @@ export const PopupWindow: React.FC = () => {
     const s = settingsRef.current;
     const engine = engineOverride ?? s.translationEngine;
     const seq = beginRun();
+    runInputRef.current = text;
     lastRunRef.current = { kind: "translate", lang: targetLang, engine };
     setLastAction("translate");
     setLastTone(null);
     setLastWasTranslate(true);
     setActiveTargetLang(targetLang);
     setActiveEngine(engine);
-    setResultTitle(s.customServiceTitles?.translate?.trim() || t.actions.translate);
+    const title = s.customServiceTitles?.translate?.trim() || t.actions.translate;
+    setResultTitle(title);
     setDictResult(null);
     setError(null);
     setOutputText("");
@@ -305,7 +369,7 @@ export const PopupWindow: React.FC = () => {
         });
       } catch (err) {
         if (activeReqId.current !== reqId) return;
-        setError(toAiError(err));
+        bindAiError(toAiError(err));
         setIsStreaming(false);
         activeReqId.current = null;
       }
@@ -317,9 +381,10 @@ export const PopupWindow: React.FC = () => {
       const translated = await translateFree(text, targetLang, engine, s.libreTranslateUrl);
       if (runSeq.current !== seq) return;
       setOutputText(translated);
-      void addHistory(t.actions.translate, text, translated).catch(() => {});
+      setLiveAnnouncement(`${title}: ${translated.slice(0, 160)}`);
+      void addHistory(title, text, translated).catch(() => {});
     } catch (err) {
-      if (runSeq.current === seq) setError(toAiError(err));
+      if (runSeq.current === seq) bindAiError(toAiError(err));
     } finally {
       if (runSeq.current === seq) setIsStreaming(false);
     }
@@ -333,6 +398,7 @@ export const PopupWindow: React.FC = () => {
     if (!text) return;
     const s = settingsRef.current;
     beginRun();
+    runInputRef.current = text;
     lastRunRef.current = { kind: "action", action, tone };
     setLastAction(action);
     setLastTone(tone ?? null);
@@ -360,7 +426,7 @@ export const PopupWindow: React.FC = () => {
       });
     } catch (err) {
       if (activeReqId.current !== reqId) return;
-      setError(toAiError(err));
+      bindAiError(toAiError(err));
       setIsStreaming(false);
       activeReqId.current = null;
     }
@@ -370,6 +436,7 @@ export const PopupWindow: React.FC = () => {
     const text = sourceTextRef.current.trim();
     if (!text) return;
     beginRun();
+    runInputRef.current = text;
     lastRunRef.current = { kind: "custom", prompt };
     setLastAction(null);
     setLastTone(null);
@@ -395,19 +462,27 @@ export const PopupWindow: React.FC = () => {
       });
     } catch (err) {
       if (activeReqId.current !== reqId) return;
-      setError(toAiError(err));
+      bindAiError(toAiError(err));
       setIsStreaming(false);
       activeReqId.current = null;
     }
   };
 
-  const runAsk = async (questionRaw?: string, isFollowUp = false) => {
+  const runAsk = async (
+    questionRaw?: string,
+    isFollowUp = false,
+    prevOutputOverride?: string,
+    baseTextOverride?: string
+  ) => {
     const question = (questionRaw ?? (isFollowUp ? followUpInput : popup.asking ? sourceText : askInput)).trim();
     if (!question) return;
-    const prevOutput = outputText.trim();
-    const baseText = popup.asking ? "" : sourceTextRef.current.trim();
+    const prevOutput = (prevOutputOverride ?? outputText).trim();
+    const baseText = (baseTextOverride ?? (popup.asking ? "" : sourceTextRef.current)).trim();
     beginRun();
-    lastRunRef.current = isFollowUp ? { kind: "followUp", question } : { kind: "ask", question };
+    runInputRef.current = baseText || question;
+    lastRunRef.current = isFollowUp
+      ? { kind: "followUp", question, baseText, prevOutput }
+      : { kind: "ask", question, baseText };
     if (isFollowUp) setFollowUpInput("");
     setLastAction(null);
     setLastWasTranslate(false);
@@ -438,7 +513,7 @@ export const PopupWindow: React.FC = () => {
       });
     } catch (err) {
       if (activeReqId.current !== reqId) return;
-      setError(toAiError(err));
+      bindAiError(toAiError(err));
       setIsStreaming(false);
       activeReqId.current = null;
     }
@@ -448,6 +523,7 @@ export const PopupWindow: React.FC = () => {
     const term = sourceTextRef.current.trim().split(/\s+/)[0] || sourceTextRef.current.trim();
     if (!term) return;
     const seq = beginRun();
+    runInputRef.current = term;
     lastRunRef.current = { kind: "dictionary" };
     setLastAction(null);
     setLastWasTranslate(false);
@@ -459,9 +535,12 @@ export const PopupWindow: React.FC = () => {
     setIsStreaming(true);
     try {
       const res = await lookupDictionary(term);
-      if (runSeq.current === seq) setDictResult(res);
+      if (runSeq.current === seq) {
+        setDictResult(res);
+        setLiveAnnouncement(`${t.actions.dictionary}: ${res.word}`);
+      }
     } catch (err) {
-      if (runSeq.current === seq) setError(toAiError(err));
+      if (runSeq.current === seq) bindAiError(toAiError(err));
     } finally {
       if (runSeq.current === seq) setIsStreaming(false);
     }
@@ -471,6 +550,7 @@ export const PopupWindow: React.FC = () => {
     const query = sourceTextRef.current.trim();
     if (!query) return;
     const seq = beginRun();
+    runInputRef.current = query;
     lastRunRef.current = { kind: "wikipedia" };
     setLastAction(null);
     setLastWasTranslate(false);
@@ -482,9 +562,12 @@ export const PopupWindow: React.FC = () => {
     setIsStreaming(true);
     try {
       const res = await lookupWikipedia(query);
-      if (runSeq.current === seq) setDictResult(res);
+      if (runSeq.current === seq) {
+        setDictResult(res);
+        setLiveAnnouncement(`${t.actions.wikipedia}: ${res.word}`);
+      }
     } catch (err) {
-      if (runSeq.current === seq) setError(toAiError(err));
+      if (runSeq.current === seq) bindAiError(toAiError(err));
     } finally {
       if (runSeq.current === seq) setIsStreaming(false);
     }
@@ -498,6 +581,7 @@ export const PopupWindow: React.FC = () => {
       return;
     }
     const seq = beginRun();
+    runInputRef.current = text;
     lastRunRef.current = { kind: "extension", ext };
     setLastAction(null);
     setLastWasTranslate(false);
@@ -508,25 +592,30 @@ export const PopupWindow: React.FC = () => {
     setPopup((cur) => showResult(cur, "text"));
     setIsStreaming(true);
     try {
-      const res = await runJsonExtension(ext.endpoint, ext.jsonResponsePath ?? null, text);
-      if (runSeq.current === seq) setOutputText(res);
+      const res = await runJsonExtension(ext.id, text);
+      if (runSeq.current === seq) {
+        setOutputText(res);
+        setLiveAnnouncement(`${ext.name}: ${res.slice(0, 160)}`);
+      }
     } catch (err) {
-      if (runSeq.current === seq) setError(toAiError(err));
+      if (runSeq.current === seq) bindAiError(toAiError(err));
     } finally {
       if (runSeq.current === seq) setIsStreaming(false);
     }
   };
 
   const runConvert = () => {
-    if (!smartCtx) return;
+    if (!effectiveSmartCtx) return;
     beginRun();
+    runInputRef.current = sourceTextRef.current.trim();
     lastRunRef.current = { kind: "convert" };
-    setResultTitle(smartCtx.title);
-    setOutputText(smartCtx.formattedResult);
+    setResultTitle(effectiveSmartCtx.title);
+    setOutputText(effectiveSmartCtx.formattedResult);
     setDictResult(null);
     setError(null);
     setLastWasTranslate(false);
     setPopup((cur) => showResult(cur, "conversion"));
+    setLiveAnnouncement(`${effectiveSmartCtx.title}: ${effectiveSmartCtx.formattedResult}`);
   };
 
   const rerun = () => {
@@ -535,8 +624,8 @@ export const PopupWindow: React.FC = () => {
     if (last.kind === "translate") return runTranslate(last.lang, last.engine);
     if (last.kind === "action") return runAiAction(last.action, last.tone);
     if (last.kind === "custom") return runCustomPrompt(last.prompt);
-    if (last.kind === "ask") return runAsk(last.question, false);
-    if (last.kind === "followUp") return runAsk(last.question, true);
+    if (last.kind === "ask") return runAsk(last.question, false, undefined, last.baseText);
+    if (last.kind === "followUp") return runAsk(last.question, true, last.prevOutput, last.baseText);
     if (last.kind === "dictionary") return runDictionary();
     if (last.kind === "wikipedia") return runWikipedia();
     if (last.kind === "extension") return runExtension(last.ext);
@@ -546,12 +635,16 @@ export const PopupWindow: React.FC = () => {
 
   useEffect(() => {
     getSettings().then((s) => {
+      settingsRef.current = s;
       setSettings(s);
       applyThemeToDocument(s);
-    });
+    }).catch(() => {});
+
+    const unsubSystemTheme = subscribeSystemTheme(() => settingsRef.current);
 
     const subs = [
       onEvent<AppSettings>("rital://settings-updated", (s) => {
+        settingsRef.current = s;
         setSettings(s);
         applyThemeToDocument(s);
       }),
@@ -571,8 +664,10 @@ export const PopupWindow: React.FC = () => {
         setMaxBounds({ width: payload.maxWidth || MAX_POPUP_WIDTH + SHADOW_PAD, height: payload.maxHeight || 600 });
         setIsPinned(false);
         void setRadialPinned(false);
+        void setRadialTyping(false);
         setIsDrop(Boolean(payload.isDrop));
         setEditable(payload.editable ?? null);
+        sourceTextRef.current = text;
         setSourceText(text);
         setAskInput("");
         setFollowUpInput("");
@@ -588,11 +683,13 @@ export const PopupWindow: React.FC = () => {
         setCopyState("idle");
         setInputCopyState("idle");
         setPopup(initialState(!hasText));
-        setSmartCtx(payload.smartContext ?? null);
+
+        const converterOn = settingsRef.current.enabledBuiltInExtensions.includes("smartConverter");
+        setSmartCtx(converterOn ? payload.smartContext ?? null : null);
         setVisible(true);
 
-        if (!payload.smartContext && hasText) {
-          const detected = await detectSmartContext(text).catch(() => null);
+        if (converterOn && !payload.smartContext && hasText) {
+          const detected = await detectSmartContext(text, settingsRef.current.uiLanguage).catch(() => null);
           if (runSeq.current === seq) setSmartCtx(detected);
         }
 
@@ -608,6 +705,7 @@ export const PopupWindow: React.FC = () => {
           hideTimerRef.current = null;
         }
         beginRun();
+        void setRadialTyping(false);
         sessionRef.current = 0;
         lastSizeRef.current = { w: 0, h: 0 };
         const clearHiddenState = () => {
@@ -627,7 +725,7 @@ export const PopupWindow: React.FC = () => {
         hideTimerRef.current = window.setTimeout(() => {
           hideTimerRef.current = null;
           if (sessionRef.current === 0) clearHiddenState();
-        }, 135);
+        }, 125);
       }),
       onEvent("rital://popup-escape", () => {
         stepBackRef.current();
@@ -643,14 +741,18 @@ export const PopupWindow: React.FC = () => {
           const finalOut = streamOutputRef.current.trim();
           setIsStreaming(false);
           activeReqId.current = null;
+          const title = resultTitleRef.current || "AI";
           if (finalOut) {
-            void addHistory(resultTitleRef.current || "AI", sourceTextRef.current, finalOut);
+            setLiveAnnouncement(`${title}: ${finalOut.slice(0, 160)}`);
+            void addHistory(title, runInputRef.current || sourceTextRef.current, finalOut);
+          } else {
+            setLiveAnnouncement(tRef.current.common.resultReady);
           }
         }
       }),
       onEvent<{ requestId: string; error: AiError }>("rital://ai-error", ({ requestId, error: aiErr }) => {
         if (activeReqId.current === requestId) {
-          setError(aiErr);
+          bindAiError(aiErr);
           setIsStreaming(false);
           activeReqId.current = null;
         }
@@ -658,14 +760,17 @@ export const PopupWindow: React.FC = () => {
     ];
 
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === "Escape") {
         e.preventDefault();
         stepBackRef.current();
         return;
       }
+      if (NAVIGATION_KEYS.has(e.key) || /^F\d{1,2}$/.test(e.key)) return;
       const tag = (document.activeElement?.tagName || "").toLowerCase();
-      if (tag === "input" || tag === "textarea") return;
+      if (tag === "input" || tag === "textarea" || tag === "select") return;
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      stopSpeechRef.current();
       void hideCurrentWindow("radial");
     };
     window.addEventListener("keydown", onKey);
@@ -674,34 +779,34 @@ export const PopupWindow: React.FC = () => {
         window.clearTimeout(hideTimerRef.current);
         hideTimerRef.current = null;
       }
+      unsubSystemTheme();
       window.removeEventListener("keydown", onKey);
       subs.forEach((p) => p.then((fn) => fn()));
     };
   }, []);
 
-  const prepareResume = () => {
-    const token = resumeToken.current;
-    const shown = error;
-    return () => {
-      if (resumeToken.current === token) rerunRef.current();
-      else setError((cur) => (cur === shown ? null : cur));
-    };
-  };
+  const prepareResume = () =>
+    resumeGate.current.prepareResume(
+      () => rerunRef.current(),
+      () => setError((cur) => (cur ? null : cur))
+    );
 
   const agreeToFreeSource = async () => {
     const resume = prepareResume();
     const updated = { ...settingsRef.current, freeSourceConsent: true };
     try {
       await saveSettings(updated);
+      settingsRef.current = updated;
       setSettings(updated);
       resume();
     } catch (err) {
-      setError(toAiError(err));
+      bindAiError(toAiError(err));
     }
   };
 
   const switchEngine = async (engine: TranslationEngine) => {
     const updated = { ...settingsRef.current, translationEngine: engine };
+    settingsRef.current = updated;
     setSettings(updated);
     await saveSettings(updated);
     await runTranslate(activeTargetLang, engine);
@@ -719,7 +824,7 @@ export const PopupWindow: React.FC = () => {
   }, [dictResult, outputText, sourceText]);
 
   const copyableText = useMemo(() => {
-    if (popup.result === "conversion") return smartCtx?.formattedResult ?? "";
+    if (popup.result === "conversion") return effectiveSmartCtx?.formattedResult ?? "";
     if (dictResult) {
       return (
         dictResult.summaryText ||
@@ -730,7 +835,7 @@ export const PopupWindow: React.FC = () => {
       );
     }
     return outputText;
-  }, [popup.result, smartCtx, dictResult, outputText]);
+  }, [popup.result, effectiveSmartCtx, dictResult, outputText]);
 
   const handleCopy = async () => {
     if (!copyableText) return;
@@ -748,23 +853,8 @@ export const PopupWindow: React.FC = () => {
     setTimeout(() => setInputCopyState("idle"), 1400);
   };
 
-  const handleSpeak = () => {
-    if (!("speechSynthesis" in window)) return;
-    if (isSpeaking) {
-      stopSpeech();
-      return;
-    }
-    if (!spokenText.trim()) return;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(spokenText);
-    utter.lang = /[\u0600-\u06FF]/.test(spokenText) ? "ar-SA" : "en-US";
-    utter.onend = () => setIsSpeaking(false);
-    utter.onerror = () => setIsSpeaking(false);
-    setIsSpeaking(true);
-    window.speechSynthesis.speak(utter);
-  };
-
   const handleExpand = async () => {
+    stopSpeechRef.current();
     await expandPopup({
       text: sourceText,
       outputText: copyableText || undefined,
@@ -788,6 +878,7 @@ export const PopupWindow: React.FC = () => {
           : DEFAULT_PINNED_LANGUAGES,
         all: ALL_LANGUAGES.map((l) => ({ id: l.id, iso: l.iso })),
       })[0] ?? "auto";
+    invalidateOnTextEdit();
     sourceTextRef.current = text;
     setSourceText(text);
     setLangQuery("");
@@ -799,7 +890,16 @@ export const PopupWindow: React.FC = () => {
 
   const handlePaste = async () => {
     const clip = await readFromClipboard().catch(() => "");
-    if (clip.trim()) setSourceText(clip);
+    if (clip.trim()) {
+      invalidateOnTextEdit();
+      sourceTextRef.current = clip;
+      setSourceText(clip);
+      if (smartConverterEnabled) {
+        const seq = runSeq.current;
+        const detected = await detectSmartContext(clip, settingsRef.current.uiLanguage).catch(() => null);
+        if (runSeq.current === seq) setSmartCtx(detected);
+      }
+    }
   };
 
   const trackUse = (id: string) => {
@@ -826,6 +926,50 @@ export const PopupWindow: React.FC = () => {
     popup.panel === "ask" ||
     (isDrop && !hasText);
   const maxCardWidth = Math.max(180, Math.min(MAX_POPUP_WIDTH, maxBounds.width - SHADOW_PAD));
+  const focusRing = "outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
+
+  const renderHeaderControls = () => (
+    <div className="flex items-center gap-0.5 shrink-0">
+      <button
+        type="button"
+        onClick={() => void handleExpand()}
+        aria-label={t.common.expandPanel}
+        title={t.common.expandPanel}
+        className={`w-[26px] h-[26px] min-w-[26px] min-h-[26px] rounded-md flex items-center justify-center border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer ${focusRing}`}
+      >
+        <LayoutGrid size={13} />
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          const next = !isPinned;
+          setIsPinned(next);
+          void setRadialPinned(next);
+        }}
+        aria-label={isPinned ? t.common.unpin : t.common.pin}
+        aria-pressed={isPinned}
+        title={isPinned ? t.common.unpin : t.common.pin}
+        className={`w-[26px] h-[26px] min-w-[26px] min-h-[26px] rounded-md flex items-center justify-center border-0 bg-transparent cursor-pointer ${focusRing} ${
+          isPinned ? "" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+        }`}
+        style={isPinned ? { color: "var(--accent-text)" } : undefined}
+      >
+        <Pin size={13} />
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          stopSpeechRef.current();
+          void hideCurrentWindow("radial");
+        }}
+        aria-label={t.common.close}
+        title={t.common.close}
+        className={`w-[26px] h-[26px] min-w-[26px] min-h-[26px] rounded-md flex items-center justify-center border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer ${focusRing}`}
+      >
+        <X size={14} />
+      </button>
+    </div>
+  );
 
   const renderBackTile = (onClick: () => void) => (
     <button
@@ -865,6 +1009,7 @@ export const PopupWindow: React.FC = () => {
             className={tileClass("quiet", !popup.expanded && popup.panel !== "actions")}
             style={{ ["--i" as string]: shown.length }}
             aria-label={popup.expanded ? t.actions.less : t.actions.more}
+            aria-expanded={popup.expanded}
             title={popup.expanded ? t.actions.less : t.actions.more}
             onClick={() => setPopup((cur) => ({ ...cur, expanded: !cur.expanded }))}
           >
@@ -884,7 +1029,7 @@ export const PopupWindow: React.FC = () => {
       uiLanguage: settings.uiLanguage,
       enabled: orderedEnabledServices,
       isEditable: editable === true,
-      hasConversion: Boolean(smartCtx),
+      hasConversion: Boolean(effectiveSmartCtx),
       useCounts,
     });
     const pick = (item: SmartAction) => {
@@ -945,6 +1090,15 @@ export const PopupWindow: React.FC = () => {
         label: t.actions.wikipedia,
         icon: <Globe size={13} />,
         onClick: () => void runWikipedia(),
+      });
+    }
+    if (settings.enabledBuiltInExtensions.includes("webSearch")) {
+      extras.push({
+        id: "webSearch",
+        label: t.actions.webSearch,
+        icon: <Search size={13} />,
+        onClick: () =>
+          void openExternalUrl(`https://www.google.com/search?q=${encodeURIComponent(sourceTextRef.current.trim())}`),
       });
     }
     for (const ext of settings.externalExtensions ?? []) {
@@ -1027,6 +1181,7 @@ export const PopupWindow: React.FC = () => {
                 if (e.key === "Enter" && filtered[0]) toOpt(filtered[0]).onClick();
               }}
               placeholder={t.common.searchLanguages}
+              aria-label={t.common.searchLanguages}
               className="w-full bg-transparent border-0 outline-none text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
             />
           </div>
@@ -1068,8 +1223,8 @@ export const PopupWindow: React.FC = () => {
   };
 
   const renderSmartCard = () => {
-    if (!smartCtx) return null;
-    const kind = smartCtx.kind;
+    if (!effectiveSmartCtx) return null;
+    const kind = effectiveSmartCtx.kind;
     return (
       <div className="rounded-[var(--card-radius)] p-2.5 bg-[var(--surface-card)] border border-[var(--surface-border)] space-y-1.5">
         {kind.type === "hexColor" ? (
@@ -1080,7 +1235,7 @@ export const PopupWindow: React.FC = () => {
             />
             <div className="space-y-0.5 text-[11px] font-mono selectable" dir="ltr">
               <div className="font-bold text-[13px]">{kind.hex}</div>
-              <div className="text-[var(--text-secondary)]">{smartCtx.subtitle}</div>
+              <div className="text-[var(--text-secondary)]">{effectiveSmartCtx.subtitle}</div>
               <div className="text-[var(--text-muted)]">{kind.hslText}</div>
             </div>
           </div>
@@ -1101,7 +1256,7 @@ export const PopupWindow: React.FC = () => {
         ) : kind.type === "unitConversion" ? (
           <div className="flex items-center gap-2 text-[13px]" dir="ltr">
             <span className="text-[var(--text-secondary)]">{kind.sourceFormatted}</span>
-            <span style={{ color: primaryHex }}>→</span>
+            <span style={{ color: "var(--accent-text)" }}>→</span>
             <span className="font-bold selectable">{kind.targetFormatted}</span>
           </div>
         ) : kind.type === "mathResult" ? (
@@ -1125,7 +1280,10 @@ export const PopupWindow: React.FC = () => {
 
   const previewLine = sourceText.trim().slice(0, 300).replace(/\s+/g, " ");
   const canReplace = editable !== false && !error && !dictResult && Boolean(outputText.trim());
-  const canRegenerate = lastRunRef.current !== null && lastRunRef.current.kind !== "dictionary" && lastRunRef.current.kind !== "wikipedia";
+  const canRegenerate =
+    lastRunRef.current !== null &&
+    lastRunRef.current.kind !== "dictionary" &&
+    lastRunRef.current.kind !== "wikipedia";
   const safeExternalUrl =
     dictResult?.externalUrl && /^https?:\/\//i.test(dictResult.externalUrl.trim())
       ? dictResult.externalUrl.trim()
@@ -1148,10 +1306,15 @@ export const PopupWindow: React.FC = () => {
       dir={rtl ? "rtl" : "ltr"}
       className="w-full h-full flex items-start justify-start p-[14px] bg-transparent overflow-hidden"
     >
+      {/* Screen reader announces only finished results (never streaming deltas) */}
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
+      </div>
+
       <div
         key={openKey}
         ref={boxRef}
-        className={`popup-surface ${morphClass} flex flex-col gap-[var(--popup-space)]`}
+        className={`popup-surface ${morphClass} shrink-0 flex flex-col gap-[var(--popup-space)]`}
         style={{
           width: isEmptyCompact
             ? `${Math.min(356, maxCardWidth)}px`
@@ -1162,15 +1325,16 @@ export const PopupWindow: React.FC = () => {
           maxWidth: `${maxCardWidth}px`,
         }}
       >
-        {/* Header: 1-line clickable text preview, menu, pin & close */}
+        {/* Header: 1-line clickable text preview, menu, pin & close (>=26px targets) */}
         {!isEmptyCompact && (
-          <div className="flex items-center gap-1 min-h-[22px] w-full">
+          <div className="flex items-center gap-1 min-h-[26px] w-full">
             {hasText && !inputShown ? (
               <button
                 type="button"
                 onClick={() => setPopup((cur) => ({ ...cur, editing: true }))}
                 title={t.common.edit}
-                className="flex-1 min-w-0 text-start text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] truncate bg-transparent border-0 px-1 py-0.5 cursor-pointer rounded outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                aria-label={t.common.edit}
+                className={`flex-1 min-w-0 text-start text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] truncate bg-transparent border-0 px-1 py-0.5 cursor-pointer rounded ${focusRing}`}
                 dir="auto"
               >
                 {previewLine}
@@ -1178,40 +1342,7 @@ export const PopupWindow: React.FC = () => {
             ) : (
               <div className="flex-1" />
             )}
-            <button
-              type="button"
-              onClick={() => void handleExpand()}
-              aria-label={t.common.expandPanel}
-              title={t.common.expandPanel}
-              className="w-[22px] h-[22px] rounded-md flex items-center justify-center border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-            >
-              <LayoutGrid size={12} />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const next = !isPinned;
-                setIsPinned(next);
-                void setRadialPinned(next);
-              }}
-              aria-label={isPinned ? t.common.unpin : t.common.pin}
-              aria-pressed={isPinned}
-              title={isPinned ? t.common.unpin : t.common.pin}
-              className={`w-[22px] h-[22px] rounded-md flex items-center justify-center border-0 bg-transparent cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
-                isPinned ? "text-[var(--accent-primary)]" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              <Pin size={12} />
-            </button>
-            <button
-              type="button"
-              onClick={() => void hideCurrentWindow("radial")}
-              aria-label={t.common.close}
-              title={t.common.close}
-              className="w-[22px] h-[22px] rounded-md flex items-center justify-center border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-            >
-              <X size={13} />
-            </button>
+            {renderHeaderControls()}
           </div>
         )}
 
@@ -1227,7 +1358,12 @@ export const PopupWindow: React.FC = () => {
             rows={popup.editing ? 2 : 1}
             dir="auto"
             value={sourceText}
-            onChange={(e) => setSourceText(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              invalidateOnTextEdit();
+              sourceTextRef.current = val;
+              setSourceText(val);
+            }}
             onFocus={() => void setRadialTyping(true)}
             onBlur={() => void setRadialTyping(false)}
             onKeyDown={(e) => {
@@ -1237,7 +1373,8 @@ export const PopupWindow: React.FC = () => {
               }
             }}
             placeholder={popup.asking && !popup.editing ? t.common.askQuestion : t.common.inputPlaceholder}
-            className="w-full resize-none rounded-[var(--tile-radius)] px-2.5 py-1.5 text-[12.5px] leading-snug bg-[var(--tile-bg)] border border-[var(--tile-border)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)]"
+            aria-label={popup.asking && !popup.editing ? t.common.askQuestion : t.common.inputPlaceholder}
+            className="w-full resize-none rounded-[var(--tile-radius)] px-2.5 py-1.5 text-[12.5px] leading-snug bg-[var(--tile-bg)] border border-[var(--tile-border)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
           />
         )}
 
@@ -1271,44 +1408,7 @@ export const PopupWindow: React.FC = () => {
               <Sparkles size={13} />
               <span>{t.actions.ask}</span>
             </button>
-            {isEmptyCompact && (
-              <div className="ms-auto flex items-center gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => void handleExpand()}
-                  aria-label={t.common.expandPanel}
-                  title={t.common.expandPanel}
-                  className="w-[22px] h-[22px] rounded-md flex items-center justify-center border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-                >
-                  <LayoutGrid size={12} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !isPinned;
-                    setIsPinned(next);
-                    void setRadialPinned(next);
-                  }}
-                  aria-label={isPinned ? t.common.unpin : t.common.pin}
-                  aria-pressed={isPinned}
-                  title={isPinned ? t.common.unpin : t.common.pin}
-                  className={`w-[22px] h-[22px] rounded-md flex items-center justify-center border-0 bg-transparent cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
-                    isPinned ? "text-[var(--accent-primary)]" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <Pin size={12} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void hideCurrentWindow("radial")}
-                  aria-label={t.common.close}
-                  title={t.common.close}
-                  className="w-[22px] h-[22px] rounded-md flex items-center justify-center border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-                >
-                  <X size={13} />
-                </button>
-              </div>
-            )}
+            {isEmptyCompact && <div className="ms-auto">{renderHeaderControls()}</div>}
           </div>
         ) : popup.panel === "actions" ? (
           renderActionsRow()
@@ -1326,7 +1426,10 @@ export const PopupWindow: React.FC = () => {
               rows={1}
               dir="auto"
               value={askInput}
-              onChange={(e) => setAskInput(e.target.value)}
+              onChange={(e) => {
+                invalidateOnTextEdit();
+                setAskInput(e.target.value);
+              }}
               onFocus={() => void setRadialTyping(true)}
               onBlur={() => void setRadialTyping(false)}
               onKeyDown={(e) => {
@@ -1336,18 +1439,23 @@ export const PopupWindow: React.FC = () => {
                 }
               }}
               placeholder={t.common.askAboutText}
-              className="flex-1 resize-none rounded-[var(--tile-radius)] px-2.5 py-1.5 text-[12.5px] bg-[var(--tile-bg)] border border-[var(--tile-border)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)]"
+              aria-label={t.common.askAboutText}
+              className="flex-1 resize-none rounded-[var(--tile-radius)] px-2.5 py-1.5 text-[12.5px] bg-[var(--tile-bg)] border border-[var(--tile-border)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
             />
           </div>
         )}
 
         {/* Result below the row */}
-        {popup.result === "conversion" && smartCtx && (
-          <div className="space-y-[var(--popup-space)]" role="status">
+        {popup.result === "conversion" && effectiveSmartCtx && (
+          <div className="space-y-[var(--popup-space)]">
             {renderSmartCard()}
             <div className="flex items-center gap-[var(--popup-space)]">
               <button type="button" className={tileClass("suggested")} onClick={() => void handleCopy()}>
-                {copyState === "ok" ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                {copyState === "ok" ? (
+                  <Check size={13} style={{ color: "var(--status-success)" }} />
+                ) : (
+                  <Copy size={13} />
+                )}
                 <span>{copyState === "ok" ? t.common.copied : copyState === "failed" ? t.ai.copyFailed : t.common.copy}</span>
               </button>
               <button
@@ -1364,7 +1472,7 @@ export const PopupWindow: React.FC = () => {
         )}
 
         {popup.result === "text" && (
-          <div className="space-y-[var(--popup-space)] border-t border-[var(--surface-border)] pt-2" role="status">
+          <div className="space-y-[var(--popup-space)] border-t border-[var(--surface-border)] pt-2">
             {dictResult ? (
               <div className="max-h-[240px] overflow-y-auto rounded-[var(--card-radius)] p-2.5 bg-[var(--surface-card)] border border-[var(--surface-border)] space-y-2 text-[12px]">
                 <div className="flex items-center justify-between gap-2">
@@ -1382,7 +1490,7 @@ export const PopupWindow: React.FC = () => {
                 {dictResult.entries.map((entry, idx) => (
                   <div key={idx} className="space-y-1 pt-1 border-t border-[var(--surface-border)]">
                     {entry.partOfSpeech && (
-                      <div className="text-[10px] font-bold uppercase" style={{ color: primaryHex }}>
+                      <div className="text-[10px] font-bold uppercase" style={{ color: "var(--accent-text)" }}>
                         {entry.partOfSpeech}
                       </div>
                     )}
@@ -1413,7 +1521,7 @@ export const PopupWindow: React.FC = () => {
               </div>
             ) : isStreaming ? (
               <div className="flex items-center gap-2 px-1 py-1 text-[12px] text-[var(--text-secondary)]">
-                <span className="w-3.5 h-3.5 rounded-full border-2 border-[var(--accent-primary)] border-t-transparent animate-spin" />
+                <span className="w-3.5 h-3.5 rounded-full border-2 border-[var(--accent-primary)] border-t-transparent animate-spin motion-reduce:animate-none" />
                 <span>{lastWasTranslate ? t.common.translating : t.common.processing}</span>
               </div>
             ) : null}
@@ -1427,6 +1535,7 @@ export const PopupWindow: React.FC = () => {
                   onAgree={() => void agreeToFreeSource()}
                   prepareResume={prepareResume}
                   onWaitingChange={(waiting) => void setRadialPinned(waiting || isPinnedRef.current)}
+                  onTypingChange={(typing) => void setRadialTyping(typing)}
                 />
               </div>
             )}
@@ -1434,7 +1543,12 @@ export const PopupWindow: React.FC = () => {
             {/* Primary result actions */}
             <div className="flex flex-wrap items-center gap-[var(--popup-space)]">
               {isStreaming ? (
-                <button type="button" className={tileClass("danger")} onClick={beginRun}>
+                <button
+                  type="button"
+                  className={tileClass("danger")}
+                  style={{ color: "var(--status-danger)" }}
+                  onClick={beginRun}
+                >
                   <Square size={11} />
                   <span>{t.common.stop}</span>
                 </button>
@@ -1442,7 +1556,11 @@ export const PopupWindow: React.FC = () => {
                 <>
                   {copyableText && (
                     <button type="button" className={tileClass("suggested")} onClick={() => void handleCopy()}>
-                      {copyState === "ok" ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                      {copyState === "ok" ? (
+                        <Check size={13} style={{ color: "var(--status-success)" }} />
+                      ) : (
+                        <Copy size={13} />
+                      )}
                       <span>
                         {copyState === "ok" ? t.common.copied : copyState === "failed" ? t.ai.copyFailed : t.common.copy}
                       </span>
@@ -1458,7 +1576,7 @@ export const PopupWindow: React.FC = () => {
                     <button
                       type="button"
                       className={tileClass("normal")}
-                      onClick={() => void replaceSelectedText(outputText).catch((err) => setError(toAiError(err)))}
+                      onClick={() => void replaceSelectedText(outputText).catch((err) => bindAiError(toAiError(err)))}
                     >
                       <Replace size={13} />
                       <span>{t.common.replace}</span>
@@ -1515,10 +1633,10 @@ export const PopupWindow: React.FC = () => {
                       <span>{t.common.regenerate}</span>
                     </button>
                   )}
-                  {settings.enabledBuiltInExtensions.includes("readAloud") && (
-                    <button type="button" className={tileClass("normal")} onClick={handleSpeak}>
+                  {readAloudEnabled && (
+                    <button type="button" className={tileClass("normal")} onClick={() => speech.toggle(spokenText)}>
                       <Volume2 size={13} />
-                      <span>{isSpeaking ? t.common.stopSpeaking : t.common.speak}</span>
+                      <span>{speech.isSpeaking ? t.common.stopSpeaking : t.common.speak}</span>
                     </button>
                   )}
                   {settings.enabledBuiltInExtensions.includes("wikipedia") &&
@@ -1544,7 +1662,10 @@ export const PopupWindow: React.FC = () => {
                     rows={1}
                     dir="auto"
                     value={followUpInput}
-                    onChange={(e) => setFollowUpInput(e.target.value)}
+                    onChange={(e) => {
+                      invalidateOnTextEdit();
+                      setFollowUpInput(e.target.value);
+                    }}
                     onFocus={() => void setRadialTyping(true)}
                     onBlur={() => void setRadialTyping(false)}
                     onKeyDown={(e) => {
@@ -1554,7 +1675,8 @@ export const PopupWindow: React.FC = () => {
                       }
                     }}
                     placeholder={t.common.followUpPlaceholder}
-                    className="w-full resize-none rounded-[var(--tile-radius)] px-2.5 py-1.5 text-[12px] bg-[var(--tile-bg)] border border-[var(--tile-border)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)]"
+                    aria-label={t.common.followUpPlaceholder}
+                    className="w-full resize-none rounded-[var(--tile-radius)] px-2.5 py-1.5 text-[12px] bg-[var(--tile-bg)] border border-[var(--tile-border)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                   />
                 )}
               </div>

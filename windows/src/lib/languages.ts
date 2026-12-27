@@ -1,4 +1,4 @@
-import { TranslationLanguage, WritingAction } from "../types/rital";
+import type { TranslationLanguage, WritingAction } from "../types/rital";
 
 export interface LanguageMeta {
   id: TranslationLanguage;
@@ -48,6 +48,7 @@ export const ALL_SERVICES: WritingAction[] = [
   "translate",
   "fixGrammar",
   "rewrite",
+  "paraphrase",
   "summarize",
   "expand",
   "explain",

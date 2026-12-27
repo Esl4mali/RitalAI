@@ -1,8 +1,21 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
+use ed25519_dalek::{Signature, VerifyingKey};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::io::Write;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+
+/// Pinned raw 32-byte Ed25519 public key (matches `scripts/sign_release.mjs` & macOS `UpdateService`).
+pub const PINNED_ED25519_PUBLIC_KEY_B64: &str = "/9Wgu0YVr+XQe81uDoHt8ou9AOfqbg0o6P30kTMNb4k=";
+
+/// Upper bound for a downloaded installer (200 MB).
+pub const MAX_UPDATE_BYTES: usize = 200 * 1024 * 1024;
+/// Minimum viable installer size (100 KB).
+pub const MIN_UPDATE_BYTES: usize = 100 * 1024;
+/// Maximum allowed detached `.sig` asset size (4 KB).
+pub const MAX_SIG_BYTES: usize = 4096;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,11 +66,37 @@ pub fn is_newer_version(candidate: &str, current: &str) -> bool {
     false
 }
 
-fn update_client() -> Result<&'static reqwest::Client, String> {
+fn api_client() -> Result<&'static reqwest::Client, String> {
     static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
             reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_secs(20))
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
+fn update_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            let policy = reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() > 5 {
+                    return attempt.error("Too many redirects while downloading update");
+                }
+                if is_allowed_download_host(attempt.url().as_str()) {
+                    attempt.follow()
+                } else {
+                    attempt.error("Update redirect pointed to an untrusted host")
+                }
+            });
+            reqwest::Client::builder()
+                .redirect(policy)
+                .connect_timeout(std::time::Duration::from_secs(15))
                 .timeout(std::time::Duration::from_secs(120))
                 .build()
                 .map_err(|e| e.to_string())
@@ -66,24 +105,61 @@ fn update_client() -> Result<&'static reqwest::Client, String> {
         .map_err(|e| e.clone())
 }
 
+fn parse_release_download_url(raw: &str) -> Option<reqwest::Url> {
+    let trimmed = raw.trim();
+    if trimmed.contains('\\') || trimmed.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    let url = reqwest::Url::parse(trimmed).ok()?;
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    let host = url.host_str()?.to_lowercase();
+    if host != "github.com" {
+        return None;
+    }
+    let path_lower = url.path().to_lowercase();
+    if !path_lower.starts_with("/esl4mali/ritalai/releases/download/") {
+        return None;
+    }
+    if url.path_segments()?.any(|seg| seg == ".." || seg == ".") {
+        return None;
+    }
+    Some(url)
+}
+
 /// Installer links must point at this repository's own release downloads.
 pub fn is_allowed_update_url(url: &str) -> bool {
-    let Some(rest) = url.trim().strip_prefix("https://") else {
+    let Some(parsed) = parse_release_download_url(url) else {
         return false;
     };
-    let lower = rest.to_lowercase();
-    let path = lower.split(['?', '#']).next().unwrap_or("");
-    path.starts_with("github.com/esl4mali/ritalai/releases/download/")
-        && !path.contains("..")
-        && (path.ends_with(".exe") || path.ends_with(".msi"))
+    let path_lower = parsed.path().to_lowercase();
+    path_lower.ends_with(".exe") || path_lower.ends_with(".msi")
+}
+
+/// Detached signature links must point at this repository's own release downloads and end with `.sig`.
+pub fn is_allowed_sig_url(url: &str) -> bool {
+    let Some(parsed) = parse_release_download_url(url) else {
+        return false;
+    };
+    parsed.path().to_lowercase().ends_with(".sig")
 }
 
 /// GitHub redirects downloads to its asset storage. Those paths carry an id, not a file name.
 pub fn is_allowed_download_host(url: &str) -> bool {
-    is_allowed_update_url(url)
-        || ["https://release-assets.githubusercontent.com/", "https://objects.githubusercontent.com/"]
-            .iter()
-            .any(|prefix| url.to_lowercase().starts_with(prefix))
+    if parse_release_download_url(url).is_some() {
+        return true;
+    }
+    let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
+        return false;
+    };
+    if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    matches!(
+        parsed.host_str().map(|h| h.to_lowercase()).as_deref(),
+        Some("release-assets.githubusercontent.com") | Some("objects.githubusercontent.com")
+    )
 }
 
 /// SHA-256 GitHub publishes for the asset behind `url`, as lowercase hex.
@@ -98,14 +174,77 @@ pub fn expected_sha256(release: &serde_json::Value, url: &str) -> Option<String>
         .map(|h| h.to_lowercase())
 }
 
+/// Discovers `<installer_filename>.sig` in `release["assets"]` and validates its URL.
+pub fn expected_sig_url(release: &serde_json::Value, installer_url: &str) -> Option<String> {
+    let assets = release["assets"].as_array()?;
+    let installer_asset = assets
+        .iter()
+        .find(|a| a["browser_download_url"].as_str() == Some(installer_url));
+    let installer_name = installer_asset
+        .and_then(|a| a["name"].as_str())
+        .or_else(|| installer_url.split('?').next().and_then(|p| p.rsplit('/').next()))?;
+    let sig_name = format!("{installer_name}.sig");
+    let sig_url = assets
+        .iter()
+        .find(|a| a["name"].as_str() == Some(sig_name.as_str()))
+        .and_then(|a| a["browser_download_url"].as_str())?;
+    is_allowed_sig_url(sig_url).then(|| sig_url.to_string())
+}
+
+/// Verifies a base64-encoded 64-byte Ed25519 signature over the 32-byte raw SHA-256 digest
+/// using the pinned public key.
+pub fn verify_ed25519_digest(digest_bytes: &[u8; 32], sig_b64: &str) -> Result<(), String> {
+    let pk_vec = STANDARD
+        .decode(PINNED_ED25519_PUBLIC_KEY_B64)
+        .map_err(|e| format!("Invalid pinned Ed25519 public key: {e}"))?;
+    let pk_arr: [u8; 32] = pk_vec
+        .try_into()
+        .map_err(|_| "Pinned Ed25519 public key must be 32 bytes".to_string())?;
+    let verifying_key = VerifyingKey::from_bytes(&pk_arr)
+        .map_err(|e| format!("Invalid Ed25519 public key: {e}"))?;
+
+    let sig_vec = STANDARD
+        .decode(sig_b64.trim())
+        .map_err(|e| format!("Invalid Ed25519 signature encoding: {e}"))?;
+    let sig_arr: [u8; 64] = sig_vec
+        .try_into()
+        .map_err(|_| "Ed25519 signature must be 64 bytes".to_string())?;
+    let signature = Signature::from_bytes(&sig_arr);
+    verifying_key
+        .verify_strict(digest_bytes, &signature)
+        .map_err(|e| format!("Ed25519 signature verification failed: {e}"))
+}
+
 fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+fn private_updates_dir() -> Result<PathBuf, String> {
+    #[cfg(target_os = "windows")]
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    #[cfg(not(target_os = "windows"))]
+    let base = std::env::temp_dir();
+    let dir = base.join("com.ritalai.windows").join("updates");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create private updates dir: {e}"))?;
+    Ok(dir)
+}
+
+fn cleanup_stale_updates(dir: &Path) {
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+}
+
 async fn fetch_latest_release() -> Result<serde_json::Value, String> {
-    let resp = update_client()?
+    let resp = api_client()?
         .get("https://api.github.com/repos/Esl4mali/RitalAI/releases/latest")
-        .timeout(std::time::Duration::from_secs(20))
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", "RitalAI-Windows")
         .send()
@@ -115,6 +254,40 @@ async fn fetch_latest_release() -> Result<serde_json::Value, String> {
         return Err(format!("GitHub HTTP {}", resp.status().as_u16()));
     }
     resp.json().await.map_err(|e| e.to_string())
+}
+
+async fn fetch_signature_b64(sig_url: &str) -> Result<String, String> {
+    if !is_allowed_sig_url(sig_url) {
+        return Err("Refusing to download update signature from untrusted URL.".into());
+    }
+    let resp = update_client()?
+        .get(sig_url)
+        .timeout(std::time::Duration::from_secs(15))
+        .header("User-Agent", "RitalAI-Windows")
+        .send()
+        .await
+        .map_err(|e| format!("Signature download failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Signature download failed (HTTP {})", resp.status().as_u16()));
+    }
+    if !is_allowed_download_host(resp.url().as_str()) {
+        return Err("Signature redirect pointed to an untrusted URL.".into());
+    }
+    if let Some(len) = resp.content_length() {
+        if len as usize > MAX_SIG_BYTES {
+            return Err("Signature file exceeds 4 KB limit.".into());
+        }
+    }
+    let mut buf = Vec::with_capacity(256);
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = chunk_res.map_err(|e| format!("Signature read error: {e}"))?;
+        if buf.len() + chunk.len() > MAX_SIG_BYTES {
+            return Err("Signature file exceeds 4 KB limit.".into());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    String::from_utf8(buf).map_err(|_| "Signature file is not valid UTF-8.".into())
 }
 
 pub async fn check_github_updates(current_version: &str) -> Result<UpdateCheckResult, String> {
@@ -134,11 +307,17 @@ pub async fn check_github_updates(current_version: &str) -> Result<UpdateCheckRe
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    let html_url = json
+    let raw_html_url = json
         .get("html_url")
         .and_then(|v| v.as_str())
-        .unwrap_or("https://github.com/Esl4mali/RitalAI/releases/latest")
-        .to_string();
+        .unwrap_or("https://github.com/Esl4mali/RitalAI/releases/latest");
+    let html_url = if reqwest::Url::parse(raw_html_url)
+        .is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some_and(|h| h.eq_ignore_ascii_case("github.com")))
+    {
+        raw_html_url.to_string()
+    } else {
+        "https://github.com/Esl4mali/RitalAI/releases/latest".to_string()
+    };
 
     let mut download_url: Option<String> = None;
     if let Some(assets) = json.get("assets").and_then(|v| v.as_array()) {
@@ -147,7 +326,7 @@ pub async fn check_github_updates(current_version: &str) -> Result<UpdateCheckRe
                 asset.get("name").and_then(|v| v.as_str()),
                 asset.get("browser_download_url").and_then(|v| v.as_str()),
             ) {
-                if name.ends_with("-setup.exe") || name.ends_with(".exe") {
+                if (name.ends_with("-setup.exe") || name.ends_with(".exe")) && is_allowed_update_url(dl) {
                     download_url = Some(dl.to_string());
                     break;
                 }
@@ -160,7 +339,7 @@ pub async fn check_github_updates(current_version: &str) -> Result<UpdateCheckRe
                     asset.get("name").and_then(|v| v.as_str()),
                     asset.get("browser_download_url").and_then(|v| v.as_str()),
                 ) {
-                    if name.ends_with(".msi") {
+                    if name.ends_with(".msi") && is_allowed_update_url(dl) {
                         download_url = Some(dl.to_string());
                         break;
                     }
@@ -180,63 +359,59 @@ pub async fn check_github_updates(current_version: &str) -> Result<UpdateCheckRe
     })
 }
 
-/// Upper bound for a downloaded installer (200 MB). Anything larger is rejected to avoid
-/// filling the disk or hanging on a malicious/broken response.
-pub const MAX_UPDATE_BYTES: usize = 200 * 1024 * 1024;
-
-/// Verifies the Authenticode signature of the downloaded installer against the running app:
-/// - Signed + valid installer: accepted (and must share the installed app's signer if that app is signed).
-/// - Unsigned installer: accepted ONLY when the currently installed app is also unsigned, because
-///   official RitalAI Windows builds are currently published without a code-signing certificate;
-///   requiring a valid signature unconditionally would reject every legitimate in-app update.
-/// - Invalid/mismatched signature or downgrade from a signed build to an unsigned one: rejected.
-#[cfg(target_os = "windows")]
-fn verify_authenticode_signature(path: &std::path::Path) -> Result<(), String> {
-    let new_path = path.to_string_lossy().replace('\'', "''");
-    let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let current_path = current_exe.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "$new = Get-AuthenticodeSignature -LiteralPath '{new_path}'; \
-         $cur = Get-AuthenticodeSignature -LiteralPath '{current_path}'; \
-         if ($new.Status -eq 'Valid' -and $null -ne $new.SignerCertificate) {{ \
-           if ($cur.Status -eq 'Valid' -and $null -ne $cur.SignerCertificate -and $cur.SignerCertificate.Thumbprint -ne $new.SignerCertificate.Thumbprint) {{ \
-             Write-Output 'SignerMismatch'; exit 1 \
-           }} \
-           exit 0 \
-         }}; \
-         if ($new.Status -ne 'NotSigned') {{ Write-Output $new.Status; exit 1 }}; \
-         if ($cur.Status -eq 'Valid') {{ Write-Output 'UnsignedUpdateRejected'; exit 1 }}; \
-         exit 0"
-    );
-    let output = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            &script,
-        ])
-        .output()
-        .map_err(|e| format!("Unable to run Authenticode verification: {e}"))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        let detail = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        Err(format!(
-            "Update signature verification failed{}",
-            if detail.is_empty() { String::new() } else { format!(": {detail}") }
-        ))
+fn open_read_locked(path: &Path) -> Result<std::fs::File, String> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_READ (1): prevents any other process from modifying or deleting the installer
+        // between verification and launch while allowing the OS loader / msiexec to read it.
+        opts.share_mode(1);
     }
+    opts.open(path).map_err(|e| format!("Failed to lock update installer: {e}"))
+}
+
+fn hash_locked_file(file: &mut std::fs::File) -> Result<([u8; 32], usize), String> {
+    let mut hasher = Sha256::new();
+    let mut total = 0usize;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        total += n;
+        if total > MAX_UPDATE_BYTES {
+            return Err("Update file exceeded the maximum allowed size.".into());
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest: [u8; 32] = hasher.finalize().into();
+    Ok((digest, total))
+}
+
+#[cfg(target_os = "windows")]
+fn system_msiexec_path() -> PathBuf {
+    let sys_root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    sys_root.join("System32").join("msiexec.exe")
 }
 
 pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
     if !is_allowed_update_url(url) {
         return Err("Refusing to download update from untrusted URL.".into());
     }
-    // The checksum comes from the GitHub API, never from the caller.
-    let expected = expected_sha256(&fetch_latest_release().await?, url)
+    // Checksum and optional detached .sig URL come from the GitHub API, never from the caller.
+    let release = fetch_latest_release().await?;
+    let expected = expected_sha256(&release, url)
         .ok_or("No checksum was published for this update. Download it from the release page instead.")?;
+    let sig_b64 = match expected_sig_url(&release, url) {
+        Some(sig_url) => Some(fetch_signature_b64(&sig_url).await?),
+        None => None,
+    };
+
     let client = update_client()?;
     let resp = client
         .get(url)
@@ -261,7 +436,13 @@ pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
     } else {
         "exe"
     };
-    let target = std::env::temp_dir().join(format!("RitalAI-Update-{}.{}", uuid::Uuid::new_v4(), ext));
+    let updates_dir = tokio::task::spawn_blocking(private_updates_dir)
+        .await
+        .map_err(|e| e.to_string())??;
+    let cleanup_dir = updates_dir.clone();
+    let _ = tokio::task::spawn_blocking(move || cleanup_stale_updates(&cleanup_dir)).await;
+
+    let target = updates_dir.join(format!("RitalAI-Update-{}.{}", uuid::Uuid::new_v4(), ext));
     let target_for_write = target.clone();
     let mut file = tokio::task::spawn_blocking(move || std::fs::File::create(&target_for_write))
         .await
@@ -269,7 +450,6 @@ pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
 
     let mut total_bytes: usize = 0;
-    let mut hasher = Sha256::new();
     let mut stream = resp.bytes_stream();
     while let Some(chunk_res) = stream.next().await {
         let chunk = chunk_res.map_err(|e| e.to_string())?;
@@ -283,7 +463,6 @@ pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
             .await;
             return Err("Update file exceeded the maximum allowed size.".into());
         }
-        hasher.update(&chunk);
         file = tokio::task::spawn_blocking(move || -> Result<std::fs::File, String> {
             file.write_all(&chunk).map_err(|e| e.to_string())?;
             Ok(file)
@@ -291,41 +470,68 @@ pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())??;
     }
-    // Closes the handle too: Windows refuses to start an installer that is still open for writing.
     tokio::task::spawn_blocking(move || file.sync_all())
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
 
-    if to_hex(&hasher.finalize()) != expected {
-        let _ = std::fs::remove_file(&target);
-        return Err("The downloaded update does not match its published checksum.".into());
-    }
-    if total_bytes < 100 * 1024 {
-        let _ = std::fs::remove_file(&target);
-        return Err("Downloaded update file is incomplete or invalid.".into());
-    }
+    // Re-open with FILE_SHARE_READ lock and verify SHA-256 + Ed25519 directly from the locked handle
+    // so the file cannot be swapped between verification and execution.
+    let verify_target = target.clone();
+    let expected_clone = expected.clone();
+    let sig_clone = sig_b64.clone();
+    let locked_file = tokio::task::spawn_blocking(move || -> Result<std::fs::File, String> {
+        let mut locked = open_read_locked(&verify_target)?;
+        let (digest, verified_len) = hash_locked_file(&mut locked)?;
+        if verified_len < MIN_UPDATE_BYTES {
+            return Err("Downloaded update file is incomplete or invalid.".into());
+        }
+        if to_hex(&digest) != expected_clone {
+            return Err("The downloaded update does not match its published checksum.".into());
+        }
+        if let Some(ref sig) = sig_clone {
+            verify_ed25519_digest(&digest, sig)?;
+        }
+        Ok(locked)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
 
-    #[cfg(target_os = "windows")]
-    {
-        let verify_path = target.clone();
-        let verification = tokio::task::spawn_blocking(move || verify_authenticode_signature(&verify_path))
-            .await
-            .map_err(|e| e.to_string())?;
-        if let Err(err) = verification {
+    let locked_file = match locked_file {
+        Ok(f) => f,
+        Err(err) => {
             let _ = std::fs::remove_file(&target);
             return Err(err);
         }
-        if ext == "msi" {
-            std::process::Command::new("msiexec")
+    };
+
+    #[cfg(target_os = "windows")]
+    {
+        let child = if ext == "msi" {
+            let msiexec = system_msiexec_path();
+            if !msiexec.is_file() {
+                drop(locked_file);
+                let _ = std::fs::remove_file(&target);
+                return Err("System msiexec.exe was not found.".into());
+            }
+            std::process::Command::new(msiexec)
                 .args(["/i", &target.to_string_lossy()])
                 .spawn()
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| e.to_string())?
         } else {
             std::process::Command::new(&target)
                 .spawn()
-                .map_err(|e| e.to_string())?;
-        }
+                .map_err(|e| e.to_string())?
+        };
+        std::thread::spawn(move || {
+            let mut child = child;
+            let _ = child.wait();
+            drop(locked_file);
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        drop(locked_file);
     }
     Ok(())
 }
@@ -351,6 +557,7 @@ mod tests {
         assert!(!is_allowed_update_url("http://github.com/Esl4mali/RitalAI/releases/download/v1.1.0/a.exe"));
         assert!(!is_allowed_update_url("https://evil.example.com/setup.exe"));
         assert!(!is_allowed_update_url("https://github.com/Esl4mali/RitalAI/releases/download/v1.1.0/readme.txt"));
+        assert!(!is_allowed_update_url("https://user@github.com/Esl4mali/RitalAI/releases/download/v1.1.0/a.exe"));
     }
 
     #[test]
@@ -360,6 +567,25 @@ mod tests {
         assert!(!is_allowed_update_url(cdn));
         assert!(!is_allowed_download_host("https://release-assets.githubusercontent.com.evil.com/x.exe"));
         assert!(!is_allowed_download_host("http://release-assets.githubusercontent.com/x"));
+    }
+
+    #[test]
+    fn discovers_sig_url_and_verifies_ed25519_digest() {
+        let release = serde_json::json!({ "assets": [
+            { "name": "RitalAI_1.3.0_x64-setup.exe", "browser_download_url": "https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI_1.3.0_x64-setup.exe", "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000" },
+            { "name": "RitalAI_1.3.0_x64-setup.exe.sig", "browser_download_url": "https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI_1.3.0_x64-setup.exe.sig" },
+        ]});
+        let sig = expected_sig_url(&release, "https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI_1.3.0_x64-setup.exe");
+        assert_eq!(sig.as_deref(), Some("https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI_1.3.0_x64-setup.exe.sig"));
+        let zero_digest = [0u8; 32];
+        assert!(verify_ed25519_digest(&zero_digest, "invalid-b64").is_err());
+        // Valid 64-byte zeroed sig must still fail cryptographic verification against pinned key
+        let bad_sig = STANDARD.encode([0u8; 64]);
+        assert!(verify_ed25519_digest(&zero_digest, &bad_sig).is_err());
+        // Real Ed25519 signature vector generated by scripts/sign_release.mjs over [0x42; 32]
+        let valid_sig = "BXu61l/6R+4b/HjTFNGZEoIw3xECUF4Y0QHrJ7jz/xJ0pN1NkibVf8frUKI/Z3LuDIoeT/BxTRVS/rl68t70Dg==";
+        assert!(verify_ed25519_digest(&[0x42u8; 32], valid_sig).is_ok());
+        assert!(verify_ed25519_digest(&[0x43u8; 32], valid_sig).is_err());
     }
 
     #[test]

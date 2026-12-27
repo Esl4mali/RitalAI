@@ -8,11 +8,14 @@ use tauri::AppHandle;
 pub struct HookSharedState {
     pub auto_popup_enabled: Arc<AtomicBool>,
     pub bubble_dragging: Arc<AtomicBool>,
+    pub bubble_drag_active: Arc<AtomicBool>,
     pub radial_visible: Arc<AtomicBool>,
     pub radial_pinned: Arc<AtomicBool>,
     pub radial_typing: Arc<AtomicBool>,
     pub radial_hwnd: Arc<AtomicIsize>,
     pub bubble_hwnd: Arc<AtomicIsize>,
+    pub quick_hwnd: Arc<AtomicIsize>,
+    pub settings_hwnd: Arc<AtomicIsize>,
     pub radial_shown_ms: Arc<AtomicU64>,
     pub prev_foreground_hwnd: Arc<AtomicIsize>,
 }
@@ -28,14 +31,16 @@ pub fn now_epoch_ms() -> u64 {
 mod platform {
     use super::*;
     use crate::clipboard_watch::{judge, Observation, Verdict};
-    use std::os::windows::process::CommandExt;
     use std::sync::atomic::{AtomicI32, Ordering};
     use std::sync::{mpsc, Mutex, MutexGuard, OnceLock};
     use std::thread;
     use std::time::Duration;
     use tauri::Emitter;
     use windows::core::{w, PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{CloseHandle, GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows::Win32::Foundation::{
+        CloseHandle, GlobalFree, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HANDLE, HGLOBAL, HWND,
+        LPARAM, LRESULT, POINT, RECT, WPARAM,
+    };
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
@@ -51,35 +56,42 @@ mod platform {
     use windows::Win32::System::Memory::{
         GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
     };
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
+        HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_SZ,
+    };
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationTextPattern, IUIAutomationValuePattern,
-        TextUnit_Paragraph, UIA_ButtonControlTypeId, UIA_EditControlTypeId, UIA_HyperlinkControlTypeId,
-        UIA_MenuItemControlTypeId, UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ValuePatternId,
+        CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern,
+        IUIAutomationValuePattern, TextUnit_Paragraph, UIA_ButtonControlTypeId,
+        UIA_EditControlTypeId, UIA_HyperlinkControlTypeId, UIA_MenuItemControlTypeId,
+        UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ValuePatternId,
     };
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
         KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VIRTUAL_KEY, VK_C,
-        VK_CONTROL, VK_ESCAPE, VK_INSERT, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL,
-        VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_V, VK_X,
+        VK_CONTROL, VK_ESCAPE, VK_INSERT, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
+        VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_V, VK_X,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW,
-        GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, SetCursorPos,
+        CallNextHookEx, DispatchMessageW, GetAncestor, GetCursorPos, GetForegroundWindow,
+        GetMessageW, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, SetCursorPos,
         SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, TranslateMessage,
-        UnhookWindowsHookEx, WindowFromPoint, GWL_EXSTYLE, HWND_TOPMOST, KBDLLHOOKSTRUCT,
+        UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, HWND_TOPMOST, KBDLLHOOKSTRUCT,
         LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
         SWP_NOMOVE, SWP_NOSIZE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN,
         WM_LBUTTONUP, WM_RBUTTONDOWN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     };
 
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const CF_UNICODETEXT: u32 = 13;
     /// Larger clipboards are left alone instead of being copied around.
     const MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
+    const RUN_SUBKEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    const RUN_VALUE: PCWSTR = w!("RitalAI");
 
     pub fn apply_overlay_styles(hwnd_raw: isize) {
         unsafe {
@@ -145,6 +157,18 @@ mod platform {
         (0, 0, 1920, 1080)
     }
 
+    pub fn get_dpi_scale_for_point(x: i32, y: i32) -> Option<f64> {
+        unsafe {
+            let mon = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+            let mut dpi_x = 0u32;
+            let mut dpi_y = 0u32;
+            if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y).is_ok() && dpi_x > 0 {
+                return Some((dpi_x as f64) / 96.0);
+            }
+        }
+        None
+    }
+
     pub fn get_foreground_hwnd() -> isize {
         unsafe {
             let hwnd = GetForegroundWindow();
@@ -170,64 +194,92 @@ mod platform {
         }
     }
 
+    fn is_terminal_exe_name(exe: &str) -> bool {
+        matches!(
+            exe,
+            "windowsterminal.exe"
+                | "wt.exe"
+                | "cmd.exe"
+                | "powershell.exe"
+                | "pwsh.exe"
+                | "conhost.exe"
+                | "mintty.exe"
+                | "wezterm-gui.exe"
+                | "alacritty.exe"
+                | "kitty.exe"
+                | "putty.exe"
+                | "kitty_portable.exe"
+                | "securecrt.exe"
+                | "mobaxterm.exe"
+                | "hyper.exe"
+                | "tabby.exe"
+                | "warp.exe"
+                | "terminus.exe"
+                | "termius.exe"
+                | "rio.exe"
+                | "ghostty.exe"
+                | "conemu.exe"
+                | "conemu64.exe"
+                | "cmder.exe"
+                | "xshell.exe"
+        )
+    }
+
+    unsafe fn is_hwnd_terminal_app(hwnd: HWND) -> bool {
+        if hwnd.0.is_null() {
+            return false;
+        }
+        let mut pid: u32 = 0;
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return false;
+        }
+        let Ok(proc_handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            proc_handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(proc_handle);
+        if !ok || len == 0 {
+            return false;
+        }
+        let path = String::from_utf16_lossy(&buf[..len as usize]).to_lowercase();
+        let exe = path.rsplit(['\\', '/']).next().unwrap_or("");
+        is_terminal_exe_name(exe)
+    }
+
     pub fn is_foreground_terminal_app() -> bool {
+        unsafe { is_hwnd_terminal_app(GetForegroundWindow()) }
+    }
+
+    /// Inspects the top-level window at `(x, y)` (`WindowFromPoint` -> `GetAncestor(GA_ROOT)` -> PID)
+    /// so dropping the bubble over a side-by-side terminal never sends `Ctrl+C` (SIGINT).
+    pub fn is_point_terminal_app(x: i32, y: i32) -> bool {
         unsafe {
-            let hwnd = GetForegroundWindow();
+            let hwnd = WindowFromPoint(POINT { x, y });
             if hwnd.0.is_null() {
                 return false;
             }
-            let mut pid: u32 = 0;
-            let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if pid == 0 {
-                return false;
-            }
-            let Ok(proc_handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-                return false;
-            };
-            let mut buf = [0u16; 512];
-            let mut len = buf.len() as u32;
-            let ok = QueryFullProcessImageNameW(
-                proc_handle,
-                PROCESS_NAME_WIN32,
-                PWSTR(buf.as_mut_ptr()),
-                &mut len,
-            )
-            .is_ok();
-            let _ = CloseHandle(proc_handle);
-            if !ok || len == 0 {
-                return false;
-            }
-            let path = String::from_utf16_lossy(&buf[..len as usize]).to_lowercase();
-            let exe = path.rsplit(['\\', '/']).next().unwrap_or("");
-            matches!(
-                exe,
-                "windowsterminal.exe"
-                    | "wt.exe"
-                    | "cmd.exe"
-                    | "powershell.exe"
-                    | "pwsh.exe"
-                    | "conhost.exe"
-                    | "mintty.exe"
-                    | "wezterm-gui.exe"
-                    | "alacritty.exe"
-                    | "kitty.exe"
-                    | "putty.exe"
-                    | "kitty_portable.exe"
-                    | "securecrt.exe"
-                    | "mobaxterm.exe"
-                    | "hyper.exe"
-                    | "tabby.exe"
-                    | "warp.exe"
-                    | "terminus.exe"
-                    | "termius.exe"
-                    | "rio.exe"
-                    | "ghostty.exe"
-                    | "conemu.exe"
-                    | "conemu64.exe"
-                    | "cmder.exe"
-                    | "xshell.exe"
-            )
+            let root = GetAncestor(hwnd, GA_ROOT);
+            let target = if root.0.is_null() { hwnd } else { root };
+            is_hwnd_terminal_app(target)
         }
+    }
+
+    unsafe fn is_embedded_terminal_element(elem: &IUIAutomationElement) -> bool {
+        let class = elem.CurrentClassName().map(|b| b.to_string()).unwrap_or_default();
+        let name = elem.CurrentName().map(|b| b.to_string()).unwrap_or_default();
+        let class = class.to_lowercase();
+        class.contains("xterm")
+            || class.contains("terminal")
+            || name.to_lowercase().starts_with("terminal")
     }
 
     /// Terminals embedded in editors (VS Code, JetBrains) share the editor's process name.
@@ -243,12 +295,59 @@ mod platform {
             let Ok(focused) = automation.GetFocusedElement() else {
                 return false;
             };
-            let class = focused.CurrentClassName().map(|b| b.to_string()).unwrap_or_default();
-            let name = focused.CurrentName().map(|b| b.to_string()).unwrap_or_default();
-            let class = class.to_lowercase();
-            class.contains("xterm")
-                || class.contains("terminal")
-                || name.to_lowercase().starts_with("terminal")
+            is_embedded_terminal_element(&focused)
+        }
+    }
+
+    pub fn is_point_embedded_terminal(x: i32, y: i32) -> bool {
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let _com = ComGuard(hr.is_ok());
+            let Ok(automation) =
+                CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+            else {
+                return false;
+            };
+            let Ok(elem) = automation.ElementFromPoint(POINT { x, y }) else {
+                return false;
+            };
+            is_embedded_terminal_element(&elem)
+        }
+    }
+
+    unsafe fn is_password_element(elem: &IUIAutomationElement) -> bool {
+        elem.CurrentIsPassword().is_ok_and(|b| b.as_bool())
+    }
+
+    pub fn is_focused_password_field() -> bool {
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let _com = ComGuard(hr.is_ok());
+            let Ok(automation) =
+                CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+            else {
+                return false;
+            };
+            let Ok(focused) = automation.GetFocusedElement() else {
+                return false;
+            };
+            is_password_element(&focused)
+        }
+    }
+
+    pub fn is_point_password_field(x: i32, y: i32) -> bool {
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let _com = ComGuard(hr.is_ok());
+            let Ok(automation) =
+                CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+            else {
+                return false;
+            };
+            let Ok(elem) = automation.ElementFromPoint(POINT { x, y }) else {
+                return false;
+            };
+            is_password_element(&elem)
         }
     }
 
@@ -305,17 +404,31 @@ mod platform {
     /// Every clipboard format that lives in plain memory: text, HTML, RTF, images, file lists.
     struct ClipboardSnapshot(Vec<(u32, Vec<u8>)>);
 
-    /// Bytes of an HGLOBAL clipboard entry. The clipboard must be open.
-    unsafe fn read_global(format: u32) -> Option<Vec<u8>> {
-        let mem = HGLOBAL(GetClipboardData(format).ok()?.0);
+    enum ReadGlobalError {
+        EmptyOrUnavailable,
+        TooLarge,
+    }
+
+    /// Bytes of an HGLOBAL clipboard entry, enforcing `max_bytes` BEFORE `GlobalLock` / `.to_vec()`.
+    unsafe fn read_global_bounded(format: u32, max_bytes: usize) -> Result<Vec<u8>, ReadGlobalError> {
+        let Ok(data) = GetClipboardData(format) else {
+            return Err(ReadGlobalError::EmptyOrUnavailable);
+        };
+        let mem = HGLOBAL(data.0);
         let size = GlobalSize(mem);
+        if size == 0 {
+            return Err(ReadGlobalError::EmptyOrUnavailable);
+        }
+        if size > max_bytes {
+            return Err(ReadGlobalError::TooLarge);
+        }
         let ptr = GlobalLock(mem) as *const u8;
         if ptr.is_null() {
-            return None;
+            return Err(ReadGlobalError::EmptyOrUnavailable);
         }
         let bytes = std::slice::from_raw_parts(ptr, size).to_vec();
         let _ = GlobalUnlock(mem);
-        Some(bytes)
+        Ok(bytes)
     }
 
     /// Hands a copy of `bytes` to the clipboard, which must be open and owned by us.
@@ -330,7 +443,6 @@ mod platform {
         }
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
         let _ = GlobalUnlock(mem);
-        // On success Windows owns the memory.
         if SetClipboardData(format, HANDLE(mem.0)).is_err() {
             let _ = GlobalFree(mem);
             return false;
@@ -351,7 +463,6 @@ mod platform {
                 break;
             }
             found += 1;
-            // GDI handles and private ranges are not memory blocks. Windows recreates bitmaps from DIB.
             if matches!(format, 2 | 3 | 9 | 14 | 0x80..=0x8E | 0x200..=0x3FF) {
                 continue;
             }
@@ -364,24 +475,23 @@ mod platform {
             if name == "DataObject" || name == "Ole Private Data" {
                 continue;
             }
-            if let Some(bytes) = unsafe { read_global(format) } {
-                total += bytes.len();
-                if total > MAX_SNAPSHOT_BYTES {
-                    return None;
+            let remaining = MAX_SNAPSHOT_BYTES.saturating_sub(total);
+            match unsafe { read_global_bounded(format, remaining) } {
+                Ok(bytes) => {
+                    total += bytes.len();
+                    items.push((format, bytes));
                 }
-                items.push((format, bytes));
+                Err(ReadGlobalError::TooLarge) => return None,
+                Err(ReadGlobalError::EmptyOrUnavailable) => {}
             }
         }
         (found == 0 || !items.is_empty()).then_some(ClipboardSnapshot(items))
     }
 
-    /// Replaces the clipboard and asks clipboard managers, history and cloud sync to skip it.
-    /// With `only_if`, does nothing unless the content still has that sequence number.
     fn write_clipboard(items: &[(u32, Vec<u8>)], only_if: Option<u32>) -> bool {
         let Some(_open) = ClipboardGuard::open() else {
             return false;
         };
-        // Checked while open: nobody else can change the content between check and write.
         if only_if.is_some_and(|expected| clipboard_sequence() != expected) {
             return false;
         }
@@ -411,11 +521,9 @@ mod platform {
         }
     }
 
-    /// Text and the sequence number of that content. Reading can itself raise the number, because
-    /// some apps only produce the text on request, so it is taken after the read while still open.
     fn read_clipboard_text() -> Option<(String, u32)> {
         let _open = ClipboardGuard::open()?;
-        let bytes = unsafe { read_global(CF_UNICODETEXT) }.unwrap_or_default();
+        let bytes = unsafe { read_global_bounded(CF_UNICODETEXT, MAX_SNAPSHOT_BYTES) }.unwrap_or_default();
         let units: Vec<u16> = bytes
             .chunks_exact(2)
             .map(|p| u16::from_le_bytes([p[0], p[1]]))
@@ -424,7 +532,6 @@ mod platform {
         Some((String::from_utf16_lossy(&units), clipboard_sequence()))
     }
 
-    /// Returns once the app stopped adding formats.
     fn wait_until_settled(mut current: u32) {
         for _ in 0..10 {
             thread::sleep(Duration::from_millis(30));
@@ -461,8 +568,6 @@ mod platform {
         }
     }
 
-    /// Copies the selection of the focused app and puts the previous clipboard back, whatever it held.
-    /// `select` runs just before Ctrl+C.
     pub fn copy_selection_preserving_clipboard(select: impl FnOnce()) -> Option<String> {
         let op = begin_clipboard_op();
         let before = snapshot_clipboard()?;
@@ -472,7 +577,6 @@ mod platform {
         let target_pid = window_pid(unsafe { GetForegroundWindow() });
         trigger_copy_shortcut();
 
-        // Wait for the app to answer, then until it stops adding formats.
         let mut current = start;
         for _ in 0..50 {
             thread::sleep(Duration::from_millis(10));
@@ -482,7 +586,6 @@ mod platform {
             }
         }
         if current == start {
-            // No answer yet. Do not keep the user waiting, but clean up if it still comes.
             let my_op = *op;
             thread::spawn(move || undo_late_copy(before, start, start_ms, target_pid, my_op));
             return None;
@@ -493,8 +596,6 @@ mod platform {
         Some(text.trim().to_string()).filter(|t| !t.is_empty())
     }
 
-    /// Pastes `text` through the clipboard and puts the previous clipboard back afterwards.
-    /// `focus_target` brings the target window forward.
     pub fn paste_text_preserving_clipboard(text: &str, focus_target: impl FnOnce()) -> Result<(), String> {
         let _op = begin_clipboard_op();
         let before = snapshot_clipboard();
@@ -506,7 +607,6 @@ mod platform {
         focus_target();
         thread::sleep(Duration::from_millis(95));
         trigger_paste_shortcut();
-        // Slow apps read the clipboard well after the key press.
         thread::sleep(Duration::from_millis(450));
         if let Some(before) = before {
             write_clipboard(&before.0, Some(ours));
@@ -544,18 +644,6 @@ mod platform {
         }
     }
 
-    pub fn is_point_in_own_process(x: i32, y: i32) -> bool {
-        unsafe {
-            let hwnd = WindowFromPoint(POINT { x, y });
-            if hwnd.0.is_null() {
-                return false;
-            }
-            let mut pid: u32 = 0;
-            let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            pid == std::process::id()
-        }
-    }
-
     fn key_input(vk: VIRTUAL_KEY, key_up: bool) -> INPUT {
         INPUT {
             r#type: INPUT_KEYBOARD,
@@ -576,7 +664,6 @@ mod platform {
     }
 
     pub fn send_ctrl_combo(vk: VIRTUAL_KEY) {
-        // Release any held Shift/Alt/Win modifiers first (prevents Ctrl+Shift+Space -> Ctrl+Shift+C DevTools collision!)
         let mut inputs = Vec::with_capacity(12);
         unsafe {
             for mod_vk in [
@@ -646,6 +733,7 @@ mod platform {
     }
 
     /// Reads the currently selected text directly via UI Automation without touching the clipboard.
+    /// Never reads from password fields (`CurrentIsPassword()`).
     pub fn read_selected_text_via_uia() -> Option<String> {
         unsafe {
             let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -653,6 +741,9 @@ mod platform {
             let automation: IUIAutomation =
                 CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
             let focused = automation.GetFocusedElement().ok()?;
+            if is_password_element(&focused) {
+                return None;
+            }
             let pattern = focused
                 .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
                 .ok()?;
@@ -711,6 +802,9 @@ mod platform {
             let automation: IUIAutomation =
                 CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
             let elem = automation.GetFocusedElement().ok()?;
+            if is_password_element(&elem) {
+                return Some(false);
+            }
             if let Ok(value) =
                 elem.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
             {
@@ -729,11 +823,13 @@ mod platform {
             let automation: IUIAutomation =
                 CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
             let elem = automation.ElementFromPoint(POINT { x, y }).ok()?;
+            if is_password_element(&elem) {
+                return None;
+            }
 
             if let Ok(pattern) =
                 elem.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
             {
-                // Use RangeFromPoint + ExpandToEnclosingUnit(Paragraph) so we grab the exact paragraph under cursor!
                 if let Ok(range) = pattern.RangeFromPoint(POINT { x, y }) {
                     let _ = range.ExpandToEnclosingUnit(TextUnit_Paragraph);
                     if let Ok(bstr) = range.GetText(2500) {
@@ -775,6 +871,9 @@ mod platform {
     }
 
     pub fn probe_hover_target_at_point(x: i32, y: i32) -> Option<String> {
+        if is_point_password_field(x, y) {
+            return None;
+        }
         let txt = capture_paragraph_at_point(x, y)?;
         let clean = txt.replace('\n', " ").trim().to_string();
         if clean.chars().count() < 2 {
@@ -796,6 +895,21 @@ mod platform {
     static LAST_UP_X: AtomicI32 = AtomicI32::new(0);
     static LAST_UP_Y: AtomicI32 = AtomicI32::new(0);
 
+    fn is_point_in_own_cached_windows(state: &HookSharedState, px: i32, py: i32) -> bool {
+        [
+            &state.radial_hwnd,
+            &state.bubble_hwnd,
+            &state.quick_hwnd,
+            &state.settings_hwnd,
+        ]
+        .iter()
+        .any(|hwnd| {
+            get_window_rect(hwnd.load(Ordering::Relaxed))
+                .map(|(l, t, r, b)| px >= l && px <= r && py >= t && py <= b)
+                .unwrap_or(false)
+        })
+    }
+
     unsafe extern "system" fn mouse_hook_proc(
         n_code: i32,
         w_param: WPARAM,
@@ -803,7 +917,6 @@ mod platform {
     ) -> LRESULT {
         if n_code >= 0 {
             let info = *(l_param.0 as *const MSLLHOOKSTRUCT);
-            // Ignore synthetic/injected mouse events (e.g. our own triple-click fallback)
             if (info.flags & LLMHF_INJECTED) != 0 {
                 return CallNextHookEx(None, n_code, w_param, l_param);
             }
@@ -824,7 +937,6 @@ mod platform {
                     let elapsed =
                         now_epoch_ms().saturating_sub(state.radial_shown_ms.load(Ordering::Relaxed));
                     if elapsed > 160 {
-                        // The bubble handles its own click: a second one closes the popup.
                         let inside = [&state.radial_hwnd, &state.bubble_hwnd].iter().any(|hwnd| {
                             get_window_rect(hwnd.load(Ordering::Relaxed))
                                 .map(|(l, t, r, b)| px >= l && px <= r && py >= t && py <= b)
@@ -847,7 +959,11 @@ mod platform {
 
                     let auto_on = state.auto_popup_enabled.load(Ordering::Relaxed);
                     let dragging_bubble = state.bubble_dragging.load(Ordering::Relaxed);
-                    if auto_on && !dragging_bubble && !is_point_in_own_process(px, py) {
+                    // Only compare against RitalAI's own cached HWNDs (never cross-process WindowFromPoint in WH_MOUSE_LL!).
+                    if auto_on
+                        && !dragging_bubble
+                        && !is_point_in_own_cached_windows(state, px, py)
+                    {
                         let dx = (px - DOWN_X.load(Ordering::Relaxed)).abs();
                         let dy = (py - DOWN_Y.load(Ordering::Relaxed)).abs();
                         let is_drag = dx > 14 || dy > 14;
@@ -874,8 +990,15 @@ mod platform {
             if (kb.flags.0 & LLKHF_INJECTED.0) != 0 {
                 return CallNextHookEx(None, n_code, w_param, l_param);
             }
-            // Ctrl+C, Ctrl+X and Ctrl+Insert, in any combination: these can be the user's own copy.
-            if [VK_C, VK_X, VK_INSERT].iter().any(|k| k.0 as u32 == kb.vkCode) {
+            let ctrl_held = GetAsyncKeyState(VK_CONTROL.0 as i32) < 0;
+            let shift_held = GetAsyncKeyState(VK_SHIFT.0 as i32) < 0;
+            // Only Ctrl+C, Ctrl+X, Ctrl+Insert, or Shift+Insert count as user copy actions (not plain 'c'/'x' typing!).
+            if (ctrl_held
+                && (kb.vkCode == VK_C.0 as u32
+                    || kb.vkCode == VK_X.0 as u32
+                    || kb.vkCode == VK_INSERT.0 as u32))
+                || (shift_held && kb.vkCode == VK_INSERT.0 as u32)
+            {
                 LAST_USER_COPY_ACTION_MS.store(now_epoch_ms(), Ordering::Relaxed);
             }
             if let Some((tx, state)) = HOOK_CTX.get() {
@@ -898,10 +1021,8 @@ mod platform {
                             || vk == VK_RMENU.0
                             || vk == VK_LWIN.0
                             || vk == VK_RWIN.0;
-                        let ctrl_held = GetAsyncKeyState(VK_CONTROL.0 as i32) < 0;
                         let is_recent_copy = vk == VK_C.0 && ctrl_held && elapsed < 650;
                         if vk == VK_ESCAPE.0 {
-                            // Esc steps back one stage; the popup decides when to close.
                             let _ = tx.try_send(HookEvent::EscapeRadial);
                         } else if !is_modifier && !is_recent_copy {
                             let _ = tx.try_send(HookEvent::DismissRadial);
@@ -915,7 +1036,6 @@ mod platform {
 
     pub fn start_global_hooks(app: AppHandle, state: HookSharedState) {
         let (tx, rx) = mpsc::sync_channel::<HookEvent>(32);
-        // Single dedicated worker thread handles hook events (zero thread-spawn inside low-level hook callbacks!)
         thread::spawn(move || {
             while let Ok(ev) = rx.recv() {
                 match ev {
@@ -941,7 +1061,6 @@ mod platform {
             let mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), None, 0).ok();
             let kb_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), None, 0).ok();
             let mut msg = MSG::default();
-            // Check > 0 so GetMessageW returning -1 never spins at 100% CPU.
             while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
@@ -963,65 +1082,71 @@ mod platform {
         send_ctrl_combo(VK_V);
     }
 
+    struct RegKeyGuard(HKEY);
+    impl Drop for RegKeyGuard {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = RegCloseKey(self.0);
+            }
+        }
+    }
+
     pub fn get_launch_at_login() -> bool {
-        std::process::Command::new("reg")
-            .creation_flags(CREATE_NO_WINDOW)
-            .args([
-                "query",
-                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                "/v",
-                "RitalAI",
-            ])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+        unsafe {
+            let mut hkey = HKEY::default();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, RUN_SUBKEY, 0, KEY_READ, &mut hkey) != ERROR_SUCCESS {
+                return false;
+            }
+            let _guard = RegKeyGuard(hkey);
+            let mut size = 0u32;
+            RegQueryValueExW(hkey, RUN_VALUE, None, None, None, Some(&mut size)) == ERROR_SUCCESS
+        }
     }
 
     pub fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
-        if enabled {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let val = format!("\"{}\"", exe.display());
-            let status = std::process::Command::new("reg")
-                .creation_flags(CREATE_NO_WINDOW)
-                .args([
-                    "add",
-                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                    "/v",
-                    "RitalAI",
-                    "/t",
-                    "REG_SZ",
-                    "/d",
-                    &val,
-                    "/f",
-                ])
-                .status()
-                .map_err(|e| e.to_string())?;
-            if !status.success() {
-                return Err("Failed to write startup registry entry.".into());
+        unsafe {
+            let mut hkey = HKEY::default();
+            let open_err = RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                RUN_SUBKEY,
+                0,
+                KEY_READ | KEY_SET_VALUE,
+                &mut hkey,
+            );
+            if open_err != ERROR_SUCCESS {
+                return Err(format!("Failed to open startup registry key (error {})", open_err.0));
             }
-            Ok(true)
-        } else {
-            let _ = std::process::Command::new("reg")
-                .creation_flags(CREATE_NO_WINDOW)
-                .args([
-                    "delete",
-                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                    "/v",
-                    "RitalAI",
-                    "/f",
-                ])
-                .status();
-            Ok(false)
+            let _guard = RegKeyGuard(hkey);
+            if enabled {
+                let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                let val = format!("\"{}\"", exe.display());
+                let wide: Vec<u16> = val.encode_utf16().chain(std::iter::once(0)).collect();
+                let bytes = std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
+                let set_err = RegSetValueExW(hkey, RUN_VALUE, 0, REG_SZ, Some(bytes));
+                if set_err != ERROR_SUCCESS {
+                    return Err(format!("Failed to write startup registry value (error {})", set_err.0));
+                }
+                Ok(true)
+            } else {
+                let del_err = RegDeleteValueW(hkey, RUN_VALUE);
+                if del_err != ERROR_SUCCESS && del_err != ERROR_FILE_NOT_FOUND {
+                    return Err(format!("Failed to delete startup registry value (error {})", del_err.0));
+                }
+                Ok(false)
+            }
         }
     }
 }
 
 #[cfg(target_os = "windows")]
 pub use platform::{
-    apply_overlay_styles, capture_paragraph_at_point, copy_selection_preserving_clipboard, focused_is_editable, get_cursor_pos, get_foreground_hwnd, get_launch_at_login,
-    get_monitor_work_area_for_point, get_window_rect, is_focus_in_embedded_terminal,
-    is_foreground_terminal_app, is_left_mouse_down, is_point_in_own_process, is_point_interactive_control,
-    paste_text_preserving_clipboard, probe_hover_target_at_point, read_selected_text_via_uia, restore_foreground_hwnd,
+    apply_overlay_styles, capture_paragraph_at_point, copy_selection_preserving_clipboard,
+    focused_is_editable, get_cursor_pos, get_dpi_scale_for_point, get_foreground_hwnd,
+    get_launch_at_login, get_monitor_work_area_for_point, get_window_rect,
+    is_focus_in_embedded_terminal, is_focused_password_field, is_foreground_terminal_app,
+    is_left_mouse_down, is_point_embedded_terminal, is_point_interactive_control,
+    is_point_password_field, is_point_terminal_app, paste_text_preserving_clipboard,
+    probe_hover_target_at_point, read_selected_text_via_uia, restore_foreground_hwnd,
     send_triple_click_at, set_launch_at_login, set_window_no_activate, start_global_hooks,
 };
 
@@ -1034,6 +1159,10 @@ pub fn get_monitor_work_area_for_point(_x: i32, _y: i32) -> (i32, i32, i32, i32)
     (0, 0, 1920, 1080)
 }
 #[cfg(not(target_os = "windows"))]
+pub fn get_dpi_scale_for_point(_x: i32, _y: i32) -> Option<f64> {
+    None
+}
+#[cfg(not(target_os = "windows"))]
 pub fn get_foreground_hwnd() -> isize {
     0
 }
@@ -1044,7 +1173,23 @@ pub fn is_foreground_terminal_app() -> bool {
     false
 }
 #[cfg(not(target_os = "windows"))]
+pub fn is_point_terminal_app(_x: i32, _y: i32) -> bool {
+    false
+}
+#[cfg(not(target_os = "windows"))]
 pub fn is_focus_in_embedded_terminal() -> bool {
+    false
+}
+#[cfg(not(target_os = "windows"))]
+pub fn is_point_embedded_terminal(_x: i32, _y: i32) -> bool {
+    false
+}
+#[cfg(not(target_os = "windows"))]
+pub fn is_focused_password_field() -> bool {
+    false
+}
+#[cfg(not(target_os = "windows"))]
+pub fn is_point_password_field(_x: i32, _y: i32) -> bool {
     false
 }
 #[cfg(not(target_os = "windows"))]
@@ -1086,10 +1231,6 @@ pub fn is_left_mouse_down() -> bool {
 #[cfg(not(target_os = "windows"))]
 pub fn get_window_rect(_hwnd_raw: isize) -> Option<(i32, i32, i32, i32)> {
     None
-}
-#[cfg(not(target_os = "windows"))]
-pub fn is_point_in_own_process(_x: i32, _y: i32) -> bool {
-    false
 }
 #[cfg(not(target_os = "windows"))]
 pub fn send_triple_click_at(_x: i32, _y: i32) {}

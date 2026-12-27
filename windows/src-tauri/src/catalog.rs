@@ -49,8 +49,18 @@ pub fn auto_source_base_url(source: &str) -> Option<&'static str> {
     }
 }
 
-fn is_sane_model_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 160 && id.chars().all(|c| !c.is_whitespace() && !c.is_control())
+/// Matches `^[A-Za-z0-9~][A-Za-z0-9._:/~@-]{0,159}$` and rejects `..` path traversal.
+pub fn is_sane_model_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    if bytes.is_empty() || bytes.len() > 160 || id.contains("..") {
+        return false;
+    }
+    let first = bytes[0];
+    let first_ok = first.is_ascii_alphanumeric() || first == b'~';
+    first_ok
+        && bytes[1..].iter().all(|&b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'/' | b'~' | b'@' | b'-')
+        })
 }
 
 fn parse_raw(raw: &str) -> Option<Catalog> {
@@ -103,7 +113,9 @@ impl Catalog {
         match self.providers.get(provider.raw_id()) {
             Some(p) => {
                 let bare = wanted.trim_start_matches("models/");
-                if wanted.is_empty() || p.retired.iter().any(|r| r == bare) {
+                if wanted.is_empty()
+                    || p.retired.iter().any(|r| r.eq_ignore_ascii_case(bare))
+                {
                     p.default.clone()
                 } else {
                     wanted.to_string()
@@ -171,20 +183,33 @@ impl CatalogStore {
         }
         *last = Some(now);
         if let Ok(since_epoch) = now.duration_since(SystemTime::UNIX_EPOCH) {
-            let _ = std::fs::write(&self.attempt_path, since_epoch.as_secs().to_string());
+            let tmp = self.attempt_path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+            if std::fs::write(&tmp, since_epoch.as_secs().to_string()).is_ok() {
+                if std::fs::rename(&tmp, &self.attempt_path).is_err() {
+                    let _ = std::fs::write(&self.attempt_path, since_epoch.as_secs().to_string());
+                    let _ = std::fs::remove_file(&tmp);
+                }
+            }
         }
         true
     }
 
     /// Stores a downloaded catalogue. Returns true when the active catalogue changed.
+    /// Never overwrites `catalog.json` on disk when rejecting an older or identical catalogue.
     pub fn accept_remote(&self, raw: &str) -> bool {
         let Some(next) = parse(raw) else {
             return false;
         };
-        let _ = std::fs::write(&self.cache_path, raw);
         let mut cur = self.current.lock().unwrap_or_else(|e| e.into_inner());
         if next.updated < cur.updated || **cur == next {
             return false;
+        }
+        let tmp = self.cache_path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        if std::fs::write(&tmp, raw).is_ok() {
+            if std::fs::rename(&tmp, &self.cache_path).is_err() {
+                let _ = std::fs::write(&self.cache_path, raw);
+                let _ = std::fs::remove_file(&tmp);
+            }
         }
         *cur = Arc::new(next);
         true
@@ -266,6 +291,36 @@ mod tests {
         assert!(store.accept_remote(&BUNDLED.replace(&bundled().updated, "2099-01-01")));
         assert_eq!(CatalogStore::new(dir.clone()).get().updated, "2099-01-01");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reject_older_remote_does_not_overwrite_disk_cache() {
+        let dir = std::env::temp_dir().join(format!("ritalai-cat-no-overwrite-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = CatalogStore::new(dir.clone());
+        let newer = BUNDLED.replace(&bundled().updated, "2099-01-01");
+        assert!(store.accept_remote(&newer));
+        let older = BUNDLED.replace(&bundled().updated, "2020-01-01");
+        assert!(!store.accept_remote(&older));
+        let disk = std::fs::read_to_string(dir.join("catalog.json")).unwrap();
+        assert!(disk.contains("2099-01-01"), "rejected older remote overwrote catalog.json on disk");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn enforces_model_id_regex_and_case_insensitive_retired() {
+        let cat = bundled();
+        let def = cat.default_model(AIProvider::Gemini).unwrap().to_string();
+        assert_eq!(cat.resolve_model(AIProvider::Gemini, "models/GEMINI-2.5-FLASH"), def);
+        for bad in ["../v1/files?x=1", "model?foo=bar", "model#frag", "bad model"] {
+            let injected = BUNDLED.replace("gpt-6-luna", bad);
+            if let Some(parsed) = parse(&injected) {
+                assert!(
+                    !parsed.providers["openai"].suggested.contains(&bad.to_string()),
+                    "bad model id {bad} was not filtered"
+                );
+            }
+        }
     }
 
     #[test]

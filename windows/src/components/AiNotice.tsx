@@ -1,7 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useStrings } from "../lib/i18n";
-import { openAppWindow, openRouterSignIn, openRouterSignInCancel, toAiError } from "../lib/tauri";
-import { AiError, AppLanguage } from "../types/rital";
+import {
+  openAppWindow,
+  openRouterManualFinish,
+  openRouterManualStart,
+  openRouterSignIn,
+  openRouterSignInCancel,
+  toAiError,
+} from "../lib/tauri";
+import type { AiError, AppLanguage } from "../types/rital";
 
 /** Browser sign-in state shared by the popups and the settings window. */
 export function useOpenRouterSignIn() {
@@ -38,11 +45,13 @@ export function useOpenRouterSignIn() {
 export const AiErrorText: React.FC<{ error: AiError; lang: AppLanguage }> = ({ error, lang }) => {
   const t = useStrings(lang);
   return (
-    <div className="space-y-1.5 text-xs leading-relaxed text-rose-300">
+    <div role="alert" className="space-y-1.5 text-xs leading-relaxed" style={{ color: "var(--status-danger)" }}>
       <div>{t.ai.errors[error.class]}</div>
       {(error.detail || error.model) && (
         <details className="text-[11px] text-[var(--text-muted)]">
-          <summary className="cursor-pointer">{t.ai.details}</summary>
+          <summary className="cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] rounded">
+            {t.ai.details}
+          </summary>
           <div dir="auto" className="selectable break-words pt-1">
             {error.model && (
               <div>
@@ -67,13 +76,29 @@ interface AiNoticeProps {
   prepareResume: () => () => void;
   /** Lets the popup stay open while the browser is in front. */
   onWaitingChange?: (waiting: boolean) => void;
+  /** Notifies PopupWindow when the user focuses the manual code field. */
+  onTypingChange?: (typing: boolean) => void;
 }
 
 /** Shown inside the popup in place of a result: consent question, or an error with a way forward. */
-export const AiNotice: React.FC<AiNoticeProps> = ({ error, lang, accent, onAgree, prepareResume, onWaitingChange }) => {
+export const AiNotice: React.FC<AiNoticeProps> = ({
+  error,
+  lang,
+  accent,
+  onAgree,
+  prepareResume,
+  onWaitingChange,
+  onTypingChange,
+}) => {
   const t = useStrings(lang);
   const auth = useOpenRouterSignIn();
   const alive = useRef(true);
+  const [manualCode, setManualCode] = useState(false);
+  const [codeDraft, setCodeDraft] = useState("");
+  const [confirmingCode, setConfirmingCode] = useState(false);
+  const [manualError, setManualError] = useState<AiError | null>(null);
+  const manualResumeRef = useRef<(() => void) | null>(null);
+
   const cancelIfWaiting = useRef(() => {});
   cancelIfWaiting.current = () => {
     if (auth.waiting) auth.cancel();
@@ -93,13 +118,59 @@ export const AiNotice: React.FC<AiNoticeProps> = ({ error, lang, accent, onAgree
 
   const startSignIn = async () => {
     const resume = prepareResume();
+    setManualError(null);
+    setManualCode(false);
     onWaitingChange?.(true);
     const result = await auth.signIn();
     onWaitingChange?.(false);
     if (result !== null && alive.current) resume();
   };
 
-  const secondary = "obsidian-card px-3 py-1.5 rounded-lg text-xs cursor-pointer";
+  const startManual = async () => {
+    manualResumeRef.current = prepareResume();
+    if (auth.waiting) auth.cancel();
+    setManualError(null);
+    onWaitingChange?.(true);
+    try {
+      await openRouterManualStart();
+      if (alive.current) setManualCode(true);
+    } catch (err) {
+      if (alive.current) setManualError(toAiError(err));
+      onWaitingChange?.(false);
+    }
+  };
+
+  const finishManual = async () => {
+    if (!codeDraft.trim() || confirmingCode) return;
+    setConfirmingCode(true);
+    setManualError(null);
+    try {
+      await openRouterManualFinish(codeDraft.trim());
+      if (!alive.current) return;
+      setManualCode(false);
+      setCodeDraft("");
+      onTypingChange?.(false);
+      onWaitingChange?.(false);
+      manualResumeRef.current?.();
+    } catch (err) {
+      if (alive.current) setManualError(toAiError(err));
+    } finally {
+      if (alive.current) setConfirmingCode(false);
+    }
+  };
+
+  const cancelManual = () => {
+    setManualCode(false);
+    setCodeDraft("");
+    setManualError(null);
+    onTypingChange?.(false);
+    onWaitingChange?.(false);
+  };
+
+  const focusRing = "outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
+  const secondary = `obsidian-card px-3 py-1.5 rounded-lg text-xs cursor-pointer ${focusRing}`;
+  const linkBtn = `text-[11px] bg-transparent border-0 cursor-pointer hover:underline text-[var(--text-secondary)] ${focusRing} rounded`;
+
   return (
     <div className="space-y-2.5 p-1">
       {consent ? (
@@ -108,33 +179,83 @@ export const AiNotice: React.FC<AiNoticeProps> = ({ error, lang, accent, onAgree
         <AiErrorText error={error} lang={lang} />
       )}
       {auth.error && <AiErrorText error={auth.error} lang={lang} />}
+      {manualError && <AiErrorText error={manualError} lang={lang} />}
+
       {auth.waiting ? (
-        <div className="flex items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span>{t.ai.waitingBrowser}</span>
-          <button type="button" onClick={auth.cancel} className={secondary}>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => void startManual()} className={linkBtn}>
+              {t.ai.useCode}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                auth.cancel();
+                onWaitingChange?.(false);
+              }}
+              className={secondary}
+            >
+              {t.common.cancel}
+            </button>
+          </div>
+        </div>
+      ) : manualCode ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            dir="ltr"
+            value={codeDraft}
+            onChange={(e) => setCodeDraft(e.target.value)}
+            onFocus={() => onTypingChange?.(true)}
+            onBlur={() => onTypingChange?.(false)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void finishManual();
+              }
+            }}
+            placeholder={t.ai.codePlaceholder}
+            aria-label={t.ai.codePlaceholder}
+            className={`flex-1 min-w-[140px] obsidian-card rounded-lg px-2.5 py-1.5 text-xs bg-transparent ${focusRing}`}
+          />
+          <button
+            type="button"
+            onClick={() => void finishManual()}
+            disabled={confirmingCode || !codeDraft.trim()}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border-0 cursor-pointer disabled:opacity-60 ${focusRing}`}
+            style={{ background: accent, color: "var(--accent-on-primary)" }}
+          >
+            {t.ai.confirm}
+          </button>
+          <button type="button" onClick={cancelManual} className={secondary}>
             {t.common.cancel}
           </button>
         </div>
       ) : (
         (offerSignIn || offerSettings) && (
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {consent && (
               <button
                 type="button"
                 onClick={onAgree}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white border-0 cursor-pointer"
-                style={{ background: accent }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border-0 cursor-pointer ${focusRing}`}
+                style={{ background: accent, color: "var(--accent-on-primary)" }}
               >
                 {t.ai.useFree}
               </button>
             )}
             {offerSignIn && (
-              <button type="button" onClick={startSignIn} className={secondary}>
-                {t.ai.signIn}
-              </button>
+              <>
+                <button type="button" onClick={() => void startSignIn()} className={secondary}>
+                  {t.ai.signIn}
+                </button>
+                <button type="button" onClick={() => void startManual()} className={linkBtn}>
+                  {t.ai.useCode}
+                </button>
+              </>
             )}
             {offerSettings && (
-              <button type="button" onClick={() => openAppWindow("settings")} className={secondary}>
+              <button type="button" onClick={() => void openAppWindow("settings")} className={secondary}>
                 {t.common.settings}
               </button>
             )}

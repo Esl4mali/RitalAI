@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from "react";
 import { Check, Pin, Search, X } from "lucide-react";
+import { useStrings } from "../lib/i18n";
 import { ALL_LANGUAGES, DEFAULT_PINNED_LANGUAGES } from "../lib/languages";
-import { AppLanguage, TranslationLanguage } from "../types/rital";
+import type { AppLanguage, TranslationLanguage } from "../types/rital";
 
 interface SmartLanguagePickerProps {
   uiLanguage: AppLanguage;
@@ -22,7 +23,9 @@ export const SmartLanguagePicker: React.FC<SmartLanguagePickerProps> = ({
 }) => {
   const [query, setQuery] = useState("");
   const ar = uiLanguage === "ar";
+  const t = useStrings(uiLanguage);
   const effectivePinned = pinnedLanguages.length > 0 ? pinnedLanguages : DEFAULT_PINNED_LANGUAGES;
+  const focusRing = "outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -46,14 +49,16 @@ export const SmartLanguagePicker: React.FC<SmartLanguagePickerProps> = ({
           onChange={(e) => setQuery(e.target.value)}
           onFocus={() => onSearchFocusChange?.(true)}
           onBlur={() => onSearchFocusChange?.(false)}
-          placeholder={ar ? "ابحث عن لغة..." : "Search languages..."}
-          className="flex-1 bg-transparent border-0 outline-none text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+          placeholder={t.common.searchLanguages}
+          aria-label={t.common.searchLanguages}
+          className={`flex-1 bg-transparent border-0 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] ${focusRing} rounded`}
         />
         {query && (
           <button
             type="button"
             onClick={() => setQuery("")}
-            className="text-[var(--text-muted)] bg-transparent border-0 cursor-pointer"
+            aria-label={t.common.clearSearch}
+            className={`text-[var(--text-muted)] hover:text-[var(--text-primary)] bg-transparent border-0 cursor-pointer rounded ${focusRing}`}
           >
             <X size={11} />
           </button>
@@ -76,7 +81,8 @@ export const SmartLanguagePicker: React.FC<SmartLanguagePickerProps> = ({
                   key={id}
                   type="button"
                   onClick={() => onSelect(id)}
-                  className={`px-2 py-1 rounded-full text-[10px] flex items-center gap-1 cursor-pointer border transition ${
+                  aria-pressed={active}
+                  className={`px-2 py-1 rounded-full text-[10px] flex items-center gap-1 cursor-pointer border transition ${focusRing} ${
                     active
                       ? "border-[var(--accent-primary)] bg-white/15 font-bold"
                       : "border-[var(--surface-border)] bg-white/5 hover:bg-white/10"
@@ -96,6 +102,7 @@ export const SmartLanguagePicker: React.FC<SmartLanguagePickerProps> = ({
         {filtered.map((lang) => {
           const active = lang.id === selectedLanguage;
           const pinned = effectivePinned.includes(lang.id);
+          const langName = ar ? lang.ar : lang.en;
           return (
             <div
               key={lang.id}
@@ -106,24 +113,25 @@ export const SmartLanguagePicker: React.FC<SmartLanguagePickerProps> = ({
               <button
                 type="button"
                 onClick={() => onSelect(lang.id)}
-                className="flex-1 flex items-center gap-2 text-start bg-transparent border-0 cursor-pointer text-[var(--text-primary)]"
+                className={`flex-1 flex items-center gap-2 text-start bg-transparent border-0 cursor-pointer text-[var(--text-primary)] rounded ${focusRing}`}
               >
                 <span className="text-xs">{lang.flag}</span>
                 <div className="min-w-0 flex-1">
-                  <div className={`text-[11px] truncate ${active ? "font-bold" : ""}`}>
-                    {ar ? lang.ar : lang.en}
-                  </div>
+                  <div className={`text-[11px] truncate ${active ? "font-bold" : ""}`}>{langName}</div>
                   <div className="text-[9px] text-[var(--text-muted)] truncate">{lang.native}</div>
                 </div>
-                {active && <Check size={12} className="text-[var(--accent-primary)]" />}
+                {active && <Check size={12} style={{ color: "var(--accent-text)" }} />}
               </button>
               <button
                 type="button"
                 onClick={() => onTogglePin(lang.id)}
-                className={`w-6 h-6 rounded-full flex items-center justify-center bg-transparent border-0 cursor-pointer ${
-                  pinned ? "text-[var(--accent-primary)]" : "text-[var(--text-muted)] hover:text-white"
+                aria-label={`${pinned ? t.common.unpin : t.common.pin} ${langName}`}
+                aria-pressed={pinned}
+                className={`w-6 h-6 rounded-full flex items-center justify-center bg-transparent border-0 cursor-pointer ${focusRing} ${
+                  pinned ? "" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 }`}
-                title={pinned ? (ar ? "إلغاء التثبيت" : "Unpin") : ar ? "تثبيت اللغة" : "Pin"}
+                style={pinned ? { color: "var(--accent-text)" } : undefined}
+                title={pinned ? t.common.unpin : t.common.pin}
               >
                 <Pin size={11} className={pinned ? "fill-current" : ""} />
               </button>
