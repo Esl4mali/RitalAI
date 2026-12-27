@@ -29,6 +29,8 @@ object SmartContextDetector {
     private val currCodeRegex = Regex("^(\\d+(?:,\\d{3})*(?:\\.\\d+)?)\\s*(USD|EUR|GBP|SAR|AED|EGP|KWD|TRY)$", RegexOption.IGNORE_CASE)
     private val negNumRegex = Regex("^-\\d+(?:\\.\\d+)?$")
     private val dateRegex = Regex("^\\d{2,4}-\\d{1,2}-\\d{2,4}$")
+    private val slashDateRegex = Regex("^\\d{1,4}/\\d{1,2}/\\d{1,4}$")
+    private val bareRatioRegex = Regex("^\\d{1,4}/\\d{1,4}$")
     private val phoneHyphenRegex = Regex("^\\+?\\d{2,4}(?:-\\d{2,5}){2,}$")
 
     fun detect(
@@ -197,7 +199,13 @@ object SmartContextDetector {
         val allowed = "0123456789+-*/(). "
         if (!normalized.all { it in allowed }) return null
         if (normalized.none { it.isDigit() } || normalized.none { it in "+-*/" }) return null
-        if (negNumRegex.matches(normalized) || dateRegex.matches(normalized) || phoneHyphenRegex.matches(normalized.replace(" ", ""))) return null
+        val trimmed = text.trim()
+        if (negNumRegex.matches(normalized) ||
+            dateRegex.matches(trimmed) ||
+            slashDateRegex.matches(trimmed) ||
+            bareRatioRegex.matches(trimmed) ||
+            phoneHyphenRegex.matches(normalized.replace(" ", ""))
+        ) return null
 
         val result = MathParser(normalized).parse() ?: return null
         if (!result.isFinite()) return null

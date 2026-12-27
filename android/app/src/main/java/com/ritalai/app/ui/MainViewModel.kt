@@ -1143,19 +1143,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val sb = StringBuilder()
         sb.append(res.word)
         if (!res.phonetic.isNullOrBlank()) sb.append("  •  ${res.phonetic}")
-        sb.append("
-")
+        sb.append("\n")
         if (!res.summaryText.isNullOrBlank()) {
             sb.append(res.summaryText)
         } else {
             for (e in res.entries) {
-                if (e.partOfSpeech.isNotBlank()) sb.append("
-[${e.partOfSpeech}]
-")
-                for (d in e.definitions) sb.append("• $d
-")
-                if (e.examples.isNotEmpty()) sb.append("  "${e.examples.first()}"
-")
+                if (e.partOfSpeech.isNotBlank()) sb.append("\n[${e.partOfSpeech}]\n")
+                for (d in e.definitions) sb.append("• $d\n")
+                if (e.examples.isNotEmpty()) sb.append("  \"${e.examples.first()}\"\n")
             }
         }
         return sb.toString().trim()

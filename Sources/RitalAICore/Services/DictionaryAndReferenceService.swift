@@ -127,16 +127,33 @@ public enum GlossaryParser {
 }
 
 public final class DictionaryAndReferenceService: Sendable {
+    private final class RedirectBlockerDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            // Never follow HTTP redirects (prevents SSRF to loopback/metadata endpoints).
+            completionHandler(nil)
+        }
+    }
+
     private let session: URLSession
+    private let redirectDelegate: RedirectBlockerDelegate?
 
     public init(session: URLSession? = nil) {
         if let session {
             self.session = session
+            self.redirectDelegate = nil
         } else {
             let config = URLSessionConfiguration.default
             config.timeoutIntervalForRequest = 8
             config.waitsForConnectivity = false
-            self.session = URLSession(configuration: config)
+            let delegate = RedirectBlockerDelegate()
+            self.redirectDelegate = delegate
+            self.session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         }
     }
 

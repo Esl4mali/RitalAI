@@ -175,20 +175,38 @@ pub fn expected_sha256(release: &serde_json::Value, url: &str) -> Option<String>
 }
 
 /// Discovers `<installer_filename>.sig` in `release["assets"]` and validates its URL.
-pub fn expected_sig_url(release: &serde_json::Value, installer_url: &str) -> Option<String> {
-    let assets = release["assets"].as_array()?;
+/// - Returns `Ok(None)` ONLY when no matching `.sig` asset exists in the release.
+/// - Returns `Err(...)` when a matching `.sig` asset exists but has a missing or untrusted URL
+///   (strict abort; never silently falls back to SHA-256-only).
+pub fn expected_sig_url(release: &serde_json::Value, installer_url: &str) -> Result<Option<String>, String> {
+    let Some(assets) = release["assets"].as_array() else {
+        return Ok(None);
+    };
     let installer_asset = assets
         .iter()
         .find(|a| a["browser_download_url"].as_str() == Some(installer_url));
-    let installer_name = installer_asset
+    let Some(installer_name) = installer_asset
         .and_then(|a| a["name"].as_str())
-        .or_else(|| installer_url.split('?').next().and_then(|p| p.rsplit('/').next()))?;
+        .or_else(|| installer_url.split('?').next().and_then(|p| p.rsplit('/').next()))
+    else {
+        return Ok(None);
+    };
     let sig_name = format!("{installer_name}.sig");
-    let sig_url = assets
+    let Some(sig_asset) = assets
         .iter()
         .find(|a| a["name"].as_str() == Some(sig_name.as_str()))
-        .and_then(|a| a["browser_download_url"].as_str())?;
-    is_allowed_sig_url(sig_url).then(|| sig_url.to_string())
+    else {
+        return Ok(None);
+    };
+    let sig_url = sig_asset["browser_download_url"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Release signature asset is missing a download URL.".to_string())?;
+    if !is_allowed_sig_url(sig_url) {
+        return Err("Release signature asset points to an untrusted URL.".into());
+    }
+    Ok(Some(sig_url.to_string()))
 }
 
 /// Verifies a base64-encoded 64-byte Ed25519 signature over the 32-byte raw SHA-256 digest
@@ -407,7 +425,7 @@ pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
     let release = fetch_latest_release().await?;
     let expected = expected_sha256(&release, url)
         .ok_or("No checksum was published for this update. Download it from the release page instead.")?;
-    let sig_b64 = match expected_sig_url(&release, url) {
+    let sig_b64 = match expected_sig_url(&release, url)? {
         Some(sig_url) => Some(fetch_signature_b64(&sig_url).await?),
         None => None,
     };
@@ -571,12 +589,33 @@ mod tests {
 
     #[test]
     fn discovers_sig_url_and_verifies_ed25519_digest() {
+        let exe_url = "https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI_1.3.0_x64-setup.exe";
+        let sig_url = "https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI_1.3.0_x64-setup.exe.sig";
         let release = serde_json::json!({ "assets": [
-            { "name": "RitalAI_1.3.0_x64-setup.exe", "browser_download_url": "https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI_1.3.0_x64-setup.exe", "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000" },
-            { "name": "RitalAI_1.3.0_x64-setup.exe.sig", "browser_download_url": "https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI_1.3.0_x64-setup.exe.sig" },
+            { "name": "RitalAI_1.3.0_x64-setup.exe", "browser_download_url": exe_url, "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000" },
+            { "name": "RitalAI_1.3.0_x64-setup.exe.sig", "browser_download_url": sig_url },
         ]});
-        let sig = expected_sig_url(&release, "https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI_1.3.0_x64-setup.exe");
-        assert_eq!(sig.as_deref(), Some("https://github.com/Esl4mali/RitalAI/releases/download/v1.3.0/RitalAI_1.3.0_x64-setup.exe.sig"));
+        let sig = expected_sig_url(&release, exe_url).unwrap();
+        assert_eq!(sig.as_deref(), Some(sig_url));
+
+        // No .sig asset -> Ok(None) (pre-rollout SHA-256-only fallback allowed)
+        let no_sig_release = serde_json::json!({ "assets": [
+            { "name": "RitalAI_1.3.0_x64-setup.exe", "browser_download_url": exe_url, "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000" },
+        ]});
+        assert_eq!(expected_sig_url(&no_sig_release, exe_url), Ok(None));
+
+        // Present .sig asset with untrusted or missing URL -> Err(...) strict abort
+        let untrusted_sig_release = serde_json::json!({ "assets": [
+            { "name": "RitalAI_1.3.0_x64-setup.exe", "browser_download_url": exe_url },
+            { "name": "RitalAI_1.3.0_x64-setup.exe.sig", "browser_download_url": "https://evil.example.com/RitalAI_1.3.0_x64-setup.exe.sig" },
+        ]});
+        assert!(expected_sig_url(&untrusted_sig_release, exe_url).is_err());
+
+        let missing_url_sig_release = serde_json::json!({ "assets": [
+            { "name": "RitalAI_1.3.0_x64-setup.exe", "browser_download_url": exe_url },
+            { "name": "RitalAI_1.3.0_x64-setup.exe.sig", "browser_download_url": null },
+        ]});
+        assert!(expected_sig_url(&missing_url_sig_release, exe_url).is_err());
         let zero_digest = [0u8; 32];
         assert!(verify_ed25519_digest(&zero_digest, "invalid-b64").is_err());
         // Valid 64-byte zeroed sig must still fail cryptographic verification against pinned key

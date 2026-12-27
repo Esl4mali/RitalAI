@@ -240,7 +240,7 @@ private fun HeaderIconButton(icon: ImageVector, label: String, onClick: () -> Un
 /** One line of what the actions below will work on, so nothing is ever sent unseen. */
 @Composable
 private fun TextPreview(text: String, l10n: L10n, modifier: Modifier = Modifier, onEdit: () -> Unit) {
-    val line = remember(text) { text.trim().take(300).replace(Regex("\s+"), " ") }
+    val line = remember(text) { text.trim().take(300).replace(Regex("\\s+"), " ") }
     Box(
         contentAlignment = Alignment.CenterStart,
         modifier = modifier

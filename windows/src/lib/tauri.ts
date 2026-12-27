@@ -376,10 +376,21 @@ export async function setLaunchAtLogin(enabled: boolean): Promise<boolean> {
 
 let bubbleResizeQueue: Promise<void> = Promise.resolve();
 let lastBubbleBoundsKey = "";
+let bubbleResizeSeq = 0;
+let bubbleDraggingActive = false;
+
+export function setBubbleDraggingState(active: boolean): void {
+  bubbleDraggingActive = active;
+  bubbleResizeSeq += 1;
+  if (active) {
+    lastBubbleBoundsKey = "";
+  }
+}
 
 /**
  * Resizes the Windows floating bubble window and keeps it anchored to the docked screen edge
  * so idle states (24x48) never block underlying browser or IDE scrollbars.
+ * Never runs while a drag is active (Rust `begin_bubble_drag` owns 96x96 sizing & cursor tracking).
  */
 export function resizeBubbleWindow(
   width: number,
@@ -387,17 +398,22 @@ export function resizeBubbleWindow(
   edge: BubbleEdge,
   verticalRatio: number
 ): Promise<void> {
-  if (!isTauriRuntime()) return Promise.resolve();
+  if (!isTauriRuntime() || bubbleDraggingActive) return Promise.resolve();
   const key = `${width}x${height}:${edge}:${verticalRatio.toFixed(3)}`;
   if (key === lastBubbleBoundsKey) return bubbleResizeQueue;
   lastBubbleBoundsKey = key;
+  const seq = ++bubbleResizeSeq;
 
   bubbleResizeQueue = bubbleResizeQueue
     .then(async () => {
+      if (seq !== bubbleResizeSeq || bubbleDraggingActive) return;
       const win = getCurrentWindow();
       const mon = await currentMonitor().catch(() => null);
+      if (seq !== bubbleResizeSeq || bubbleDraggingActive) return;
       const scale = mon?.scaleFactor || (await win.scaleFactor().catch(() => 1)) || 1;
+      if (seq !== bubbleResizeSeq || bubbleDraggingActive) return;
       await win.setSize(new LogicalSize(width, height));
+      if (seq !== bubbleResizeSeq || bubbleDraggingActive) return;
       if (mon) {
         const wa = mon.workArea;
         const pw = Math.round(width * scale);
@@ -412,6 +428,7 @@ export function resizeBubbleWindow(
           wa.position.y,
           Math.min(maxY, wa.position.y + Math.round(Math.max(0, wa.size.height - ph) * ratio))
         );
+        if (seq !== bubbleResizeSeq || bubbleDraggingActive) return;
         await win.setPosition(new PhysicalPosition(x, y));
       }
     })

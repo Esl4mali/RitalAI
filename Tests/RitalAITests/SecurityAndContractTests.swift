@@ -424,4 +424,113 @@ struct SecurityAndContractTests {
             _ = try await task.value
         }
     }
+
+    @Test func dictionaryServiceDefaultSessionBlocksHTTPRedirects() async throws {
+        func bindOneShotServer(statusLine: String, headers: String = "") throws -> (fd: Int32, port: UInt16) {
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { throw URLError(.cannotOpenFile) }
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = 0
+            addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+            var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let ok = withUnsafeMutablePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    bind(fd, $0, len) == 0 && listen(fd, 2) == 0 && getsockname(fd, $0, &len) == 0
+                }
+            }
+            guard ok else {
+                close(fd)
+                throw URLError(.cannotOpenFile)
+            }
+            return (fd, UInt16(bigEndian: addr.sin_port))
+        }
+
+        let target = try bindOneShotServer(statusLine: "200 OK")
+        let redirector = try bindOneShotServer(
+            statusLine: "302 Found",
+            headers: "Location: http://127.0.0.1:\(target.port)/secret\r\n"
+        )
+        defer {
+            close(redirector.fd)
+            close(target.fd)
+        }
+
+        let targetHitLock = NSLock()
+        nonisolated(unsafe) var targetWasHit = false
+
+        let redirThread = DispatchQueue(label: "test.redir")
+        redirThread.async {
+            var p = pollfd(fd: redirector.fd, events: Int16(POLLIN), revents: 0)
+            if poll(&p, 1, 3000) > 0 {
+                let c = accept(redirector.fd, nil, nil)
+                if c >= 0 {
+                    var buf = [UInt8](repeating: 0, count: 1024)
+                    _ = recv(c, &buf, buf.count, 0)
+                    let resp = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:\(target.port)/secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    _ = Array(resp.utf8).withUnsafeBytes { send(c, $0.baseAddress!, $0.count, 0) }
+                    close(c)
+                }
+            }
+        }
+
+        let targetThread = DispatchQueue(label: "test.target")
+        targetThread.async {
+            var p = pollfd(fd: target.fd, events: Int16(POLLIN), revents: 0)
+            if poll(&p, 1, 1500) > 0 {
+                let c = accept(target.fd, nil, nil)
+                if c >= 0 {
+                    targetHitLock.withLock { targetWasHit = true }
+                    let resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                    _ = Array(resp.utf8).withUnsafeBytes { send(c, $0.baseAddress!, $0.count, 0) }
+                    close(c)
+                }
+            }
+        }
+
+        let service = DictionaryAndReferenceService()
+        let ext = ExternalExtension(
+            name: "Redirector",
+            kind: .jsonAPI,
+            endpoint: "http://127.0.0.1:\(redirector.port)/start"
+        )
+        await #expect(throws: Error.self) {
+            _ = try await service.executeJSONAPIExtension(ext, text: "test")
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        let hit = targetHitLock.withLock { targetWasHit }
+        #expect(!hit, "Redirect target should never be contacted")
+    }
+
+    @Test func parseRetryAfterMatchesContractFixtures() throws {
+        let fixturesURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("catalog/contract-fixtures.json")
+        let data = try Data(contentsOf: fixturesURL)
+        let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let retryAfter = try #require(json["retryAfter"] as? [String: Any])
+
+        let numeric = try #require(retryAfter["numeric"] as? [[String: Any]])
+        for item in numeric {
+            let header = try #require(item["header"] as? String)
+            let expected = try #require(item["expectedSeconds"] as? Double)
+            #expect(AIErrorClassifier.parseRetryAfter(header) == expected)
+        }
+
+        let httpDates = try #require(retryAfter["httpDate"] as? [[String: Any]])
+        for item in httpDates {
+            let header = try #require(item["header"] as? String)
+            let nowEpoch = try #require(item["nowEpoch"] as? Double)
+            let expected = try #require(item["expectedSeconds"] as? Double)
+            #expect(AIErrorClassifier.parseRetryAfter(header, now: Date(timeIntervalSince1970: nowEpoch)) == expected)
+        }
+
+        let invalid = try #require(retryAfter["invalid"] as? [String])
+        for bad in invalid {
+            #expect(AIErrorClassifier.parseRetryAfter(bad) == nil, "Expected nil for invalid Retry-After: \(bad)")
+        }
+        #expect(AIErrorClassifier.parseRetryAfter("-5") == nil)
+        #expect(AIErrorClassifier.parseRetryAfter("NaN") == nil)
+    }
 }

@@ -5,7 +5,7 @@ import { RitalLogo } from "../components/RitalLogo";
 import { useSyncedSettings } from "../hooks/useSyncedSettings";
 import { useStrings } from "../lib/i18n";
 import { resolveAccentColors, rgbToHex } from "../lib/themes";
-import { beginBubbleDrag, onEvent, resizeBubbleWindow } from "../lib/tauri";
+import { beginBubbleDrag, onEvent, resizeBubbleWindow, setBubbleDraggingState } from "../lib/tauri";
 
 export const FloatingBubbleWindow: React.FC = () => {
   const { settings } = useSyncedSettings();
@@ -21,7 +21,9 @@ export const FloatingBubbleWindow: React.FC = () => {
     const sub = onEvent<{ dragging: boolean; targeting: boolean; hasTarget?: boolean }>(
       "rital://bubble-drag-state",
       (ev) => {
-        setDragging(Boolean(ev?.dragging));
+        const isDragging = Boolean(ev?.dragging);
+        setBubbleDraggingState(isDragging);
+        setDragging(isDragging);
         setTargeting(Boolean(ev?.targeting));
         setHasTarget(Boolean(ev?.hasTarget));
       }
@@ -43,10 +45,9 @@ export const FloatingBubbleWindow: React.FC = () => {
   const isIdlePill = collapsed && !hovered && !dragging;
 
   // Shrink idle window hitbox to 24x48 so it stops blocking underlying scrollbars;
-  // expand cleanly to 56x56 on hover and 96x96 on drag.
+  // expand to 56x56 on hover when not dragging (Rust owns 96x96 sizing & positioning during drag).
   useEffect(() => {
     if (dragging) {
-      void resizeBubbleWindow(96, 96, settings.bubbleEdge, settings.bubbleVerticalRatio);
       return;
     }
     if (!isIdlePill) {

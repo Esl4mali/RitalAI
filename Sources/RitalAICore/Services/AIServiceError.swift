@@ -118,7 +118,8 @@ public enum AIErrorClassifier {
     static func parseRetryAfter(_ value: String?, now: Date = Date()) -> TimeInterval? {
         guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
         let seconds: TimeInterval
-        if let number = Double(raw), number.isFinite {
+        if let number = Double(raw) {
+            guard number.isFinite, number >= 0 else { return nil }
             seconds = number
         } else {
             let formatter = DateFormatter()

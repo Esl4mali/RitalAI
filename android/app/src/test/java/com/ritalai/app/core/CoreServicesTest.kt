@@ -194,7 +194,13 @@ class CoreServicesTest {
         assertTrue(json?.kind is SmartContextKind.FormattedJSON)
 
         assertNull(SmartContextDetector.detect("2026-12-22", AppLanguage.ENGLISH))
+        assertNull(SmartContextDetector.detect("2026/12/26", AppLanguage.ENGLISH))
+        assertNull(SmartContextDetector.detect("24/7", AppLanguage.ENGLISH))
+        assertNull(SmartContextDetector.detect("120/80", AppLanguage.ENGLISH))
         assertNull(SmartContextDetector.detect("-42", AppLanguage.ENGLISH))
+
+        val sub = SmartContextDetector.detect("100 - 20 - 30", AppLanguage.ENGLISH)
+        assertEquals("50", sub?.formattedResult)
     }
 
     @Test

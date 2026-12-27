@@ -1244,9 +1244,9 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
         let Some(bubble) = app_clone.get_webview_window("bubble") else {
             return;
         };
-        let win_size = bubble.outer_size().unwrap_or(PhysicalSize { width: 96, height: 96 });
-        let half_w = win_size.width as i32 / 2;
-        let half_h = win_size.height as i32 / 2;
+        let win_size = bubble.outer_size().unwrap_or(PhysicalSize { width: 56, height: 56 });
+        let mut half_w = win_size.width as i32 / 2;
+        let mut half_h = win_size.height as i32 / 2;
         let mut dragged = false;
         let mut last = start;
         let mut last_probe_ms: u64 = 0;
@@ -1270,12 +1270,36 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
                     hide_radial(&app_clone);
                     let _ = bubble.set_ignore_cursor_events(true);
                     guard.ignored_cursor = true;
+                    // Resize bubble window to 96x96 logical (scaled by DPI) BEFORE centering on cursor
+                    // so the 44px crosshair stays centered under the cursor without snapping to an edge.
+                    let drag_scale = scale_at(&app_clone, cx, cy);
+                    let drag_px = (96.0 * drag_scale).round().max(48.0) as u32;
+                    let _ = bubble.set_size(PhysicalSize::new(drag_px, drag_px));
+                    let actual = bubble.outer_size().unwrap_or(PhysicalSize {
+                        width: drag_px,
+                        height: drag_px,
+                    });
+                    half_w = actual.width as i32 / 2;
+                    half_h = actual.height as i32 / 2;
                     let _ = bubble.emit(
                         "rital://bubble-drag-state",
                         serde_json::json!({ "dragging": true, "targeting": drag_to_select, "hasTarget": false }),
                     );
                 }
                 if dragged {
+                    let cur_scale = scale_at(&app_clone, cx, cy);
+                    let desired_px = (96.0 * cur_scale).round().max(48.0) as u32;
+                    if let Ok(cur_sz) = bubble.outer_size() {
+                        if cur_sz.width.abs_diff(desired_px) > 2 || cur_sz.height.abs_diff(desired_px) > 2 {
+                            let _ = bubble.set_size(PhysicalSize::new(desired_px, desired_px));
+                            let updated = bubble.outer_size().unwrap_or(PhysicalSize {
+                                width: desired_px,
+                                height: desired_px,
+                            });
+                            half_w = updated.width as i32 / 2;
+                            half_h = updated.height as i32 / 2;
+                        }
+                    }
                     let _ = bubble.set_position(PhysicalPosition::new(cx - half_w, cy - half_h));
                     if drag_to_select {
                         let now_ms = win_system::now_epoch_ms();
@@ -1333,6 +1357,9 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
         if near_left || near_right || !drag_to_select {
             let new_edge = if rx < mx + mw / 2 { "left" } else { "right" };
             let new_ratio = ((ry - my) as f64 / mh.max(1) as f64).clamp(0.08, 0.90);
+            let restore_scale = scale_at(&app_clone, rx, ry);
+            let restore_px = (56.0 * restore_scale).round().max(24.0) as u32;
+            let _ = bubble.set_size(PhysicalSize::new(restore_px, restore_px));
             apply_settings(&app_clone, |s| {
                 s.bubble_edge = new_edge.to_string();
                 s.bubble_vertical_ratio = new_ratio;
@@ -1366,6 +1393,9 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
             editable = win_system::focused_is_editable();
         }
 
+        let restore_scale = scale_at(&app_clone, start.0, start.1);
+        let restore_px = (56.0 * restore_scale).round().max(24.0) as u32;
+        let _ = bubble.set_size(PhysicalSize::new(restore_px, restore_px));
         if let Some(state) = app_clone.try_state::<AppState>() {
             let s = state.settings_mgr.get_settings();
             position_bubble_at_edge(
