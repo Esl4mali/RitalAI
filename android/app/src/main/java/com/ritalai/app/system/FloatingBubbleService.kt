@@ -14,6 +14,7 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -116,21 +117,15 @@ class FloatingBubbleService : Service() {
         }
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         // Android 15+ lets a background restart go to the foreground only while an overlay is visible,
-        // so the bubble has to be on screen first.
-        attachBubble()
-        enterForeground(attempt = 0)
-        observeSettings()
-    }
-
-    private fun enterForeground(attempt: Int) {
-        if (startForegroundSafely()) return
-        val delayMs = FOREGROUND_RETRY_DELAYS_MS.getOrNull(attempt)
-        if (delayMs != null) {
-            handler.postDelayed({ enterForeground(attempt + 1) }, delayMs)
-        } else {
+        // so the bubble has to be on screen first, followed immediately by startForeground().
+        val attached = attachBubble()
+        if (!attached || !startForegroundSafely()) {
+            if (!attached) startForegroundSafely()
             postRestoreNotification(this)
             stopSelf()
+            return
         }
+        observeSettings()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -149,7 +144,7 @@ class FloatingBubbleService : Service() {
             }
             return START_NOT_STICKY
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun startForegroundSafely(): Boolean {
@@ -242,8 +237,8 @@ class FloatingBubbleService : Service() {
         return if (edge == BubbleEdge.RIGHT) screenW - sizePx else 0
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun attachBubble() {
+    @SuppressLint("ClickableViewAccessibility", "RtlHardcoded")
+    private fun attachBubble(): Boolean {
         val sizePx = dp(52f)
         val (screenW, screenH) = screenBounds()
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.coerceAtLeast(dp(6f))
@@ -257,7 +252,8 @@ class FloatingBubbleService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
+            // Physical left/right coordinates must stay fixed on RTL Arabic devices.
+            gravity = Gravity.TOP or Gravity.LEFT
             x = edgeXFor(currentEdge, screenW, sizePx)
             y = (screenH * currentRatio).toInt()
             layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -376,7 +372,7 @@ class FloatingBubbleService : Service() {
                             val previous = hoverJob
                             hoverJob = scope.launch {
                                 previous?.join()
-                                val captured = scanAt(PointF(dropX, dropY)) ?: cachedHover
+                                val captured = scanAt(PointF(dropX, dropY))
                                 openQuickPopup(dragDropMode = true, captured = captured)
                             }
                         }
@@ -403,10 +399,15 @@ class FloatingBubbleService : Service() {
             }
         }
 
+        val added = runCatching { windowManager?.addView(view, params) }.isSuccess
+        if (!added) {
+            detachHighlightOverlay()
+            return false
+        }
         layoutParams = params
         bubbleView = view
-        runCatching { windowManager?.addView(view, params) }
         scheduleFade()
+        return true
     }
 
     /** One scan at a time: each round takes the newest point, so slow pages can't pile up work. */
@@ -448,6 +449,7 @@ class FloatingBubbleService : Service() {
         updateHighlight(null)
     }
 
+    @SuppressLint("RtlHardcoded")
     private fun attachHighlightOverlay() {
         val wm = windowManager ?: return
         if (highlightView != null) return
@@ -465,7 +467,7 @@ class FloatingBubbleService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
+            gravity = Gravity.TOP or Gravity.LEFT
             layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             } else {
@@ -802,6 +804,15 @@ class FloatingBubbleService : Service() {
             strokeWidth = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 0.8f, resources.displayMetrics)
         }
         private val pillRect = RectF()
+        private val rPath = Path()
+        private val wPath = Path()
+        private val shaderMatrix = Matrix()
+        private val cachedBgShader = LinearGradient(
+            0f, 0f, 1f, 1f,
+            Color.rgb(12, 18, 30),
+            Color.rgb(19, 28, 48),
+            Shader.TileMode.CLAMP,
+        )
         private val crosshairPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             color = Color.rgb(34, 211, 238)
@@ -865,6 +876,26 @@ class FloatingBubbleService : Service() {
             }
         }
 
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            val r = minOf(w, h) / 2f - 4f
+            rPath.rewind()
+            rPath.moveTo(-r * 0.28f, r * 0.34f)
+            rPath.lineTo(-r * 0.28f, -r * 0.34f)
+            rPath.lineTo(r * 0.08f, -r * 0.34f)
+            rPath.quadTo(r * 0.32f, -r * 0.34f, r * 0.32f, -r * 0.10f)
+            rPath.quadTo(r * 0.32f, r * 0.10f, r * 0.04f, r * 0.10f)
+            rPath.lineTo(-r * 0.28f, r * 0.10f)
+
+            wPath.rewind()
+            wPath.moveTo(-r * 0.02f, r * 0.12f)
+            wPath.cubicTo(
+                r * 0.12f, r * 0.08f,
+                r * 0.14f, r * 0.38f,
+                r * 0.34f, r * 0.32f,
+            )
+        }
+
         override fun onDetachedFromWindow() {
             collapseAnimator?.cancel()
             super.onDetachedFromWindow()
@@ -905,12 +936,11 @@ class FloatingBubbleService : Service() {
             val cornerR = minOf(curW, curH) / 2f
             pillRect.set(curCx - curW / 2f, cy - curH / 2f, curCx + curW / 2f, cy + curH / 2f)
 
-            bgPaint.shader = LinearGradient(
-                pillRect.left, pillRect.top, pillRect.right, pillRect.bottom,
-                Color.rgb(12, 18, 30),
-                Color.rgb(19, 28, 48),
-                Shader.TileMode.CLAMP,
-            )
+            shaderMatrix.reset()
+            shaderMatrix.setScale(pillRect.width().coerceAtLeast(1f), pillRect.height().coerceAtLeast(1f))
+            shaderMatrix.postTranslate(pillRect.left, pillRect.top)
+            cachedBgShader.setLocalMatrix(shaderMatrix)
+            bgPaint.shader = cachedBgShader
             bgPaint.alpha = ((1f - t * 0.65f).coerceIn(0f, 1f) * 255).toInt()
             canvas.drawRoundRect(pillRect, cornerR, cornerR, bgPaint)
 
@@ -935,26 +965,10 @@ class FloatingBubbleService : Service() {
 
                 letterPaint.alpha = logoAlpha
                 letterPaint.strokeWidth = r * 0.16f
-                val rPath = Path().apply {
-                    moveTo(-r * 0.28f, r * 0.34f)
-                    lineTo(-r * 0.28f, -r * 0.34f)
-                    lineTo(r * 0.08f, -r * 0.34f)
-                    quadTo(r * 0.32f, -r * 0.34f, r * 0.32f, -r * 0.10f)
-                    quadTo(r * 0.32f, r * 0.10f, r * 0.04f, r * 0.10f)
-                    lineTo(-r * 0.28f, r * 0.10f)
-                }
                 canvas.drawPath(rPath, letterPaint)
 
                 wavePaint.alpha = logoAlpha
                 wavePaint.strokeWidth = r * 0.15f
-                val wPath = Path().apply {
-                    moveTo(-r * 0.02f, r * 0.12f)
-                    cubicTo(
-                        r * 0.12f, r * 0.08f,
-                        r * 0.14f, r * 0.38f,
-                        r * 0.34f, r * 0.32f,
-                    )
-                }
                 canvas.drawPath(wPath, wavePaint)
 
                 sparkPaint.color = Color.argb(logoAlpha, 34, 211, 238)
@@ -970,7 +984,6 @@ class FloatingBubbleService : Service() {
         const val ACTION_STOP = "com.ritalai.app.action.STOP_BUBBLE"
         private const val RESTORE_NOTIF_ID = 4103
         private const val HOVER_INTERVAL_MS = 80L
-        private val FOREGROUND_RETRY_DELAYS_MS = listOf(500L, 1_000L)
 
         @Volatile
         private var isRunning = false

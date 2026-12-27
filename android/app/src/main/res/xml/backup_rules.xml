@@ -2,6 +2,8 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="rital_secure_keys.xml" />
     <exclude domain="sharedpref" path="rital_secure_keys_fallback.xml" />
+    <exclude domain="sharedpref" path="rital_pending_update.xml" />
+    <exclude domain="file" path="datastore/rital_settings.preferences_pb" />
     <!-- Never back up translated text or user-authored dictionary data. -->
     <exclude domain="file" path="rital_history.json" />
     <exclude domain="file" path="custom_glossary.json" />

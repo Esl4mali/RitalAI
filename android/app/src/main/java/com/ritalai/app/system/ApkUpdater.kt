@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
 import java.security.MessageDigest
 
@@ -84,31 +85,59 @@ object ApkUpdater {
         }
     }
 
+    private fun privateUpdatesDir(context: Context): File =
+        File(context.filesDir, "updates").apply { mkdirs() }
+
+    private fun isInsidePrivateUpdatesDir(context: Context, file: File): Boolean {
+        val updatesRoot = runCatching { privateUpdatesDir(context).canonicalFile }.getOrNull() ?: return false
+        val target = runCatching { file.canonicalFile }.getOrNull() ?: return false
+        return target.parentFile == updatesRoot
+    }
+
+    private fun validateReleaseApkUrl(apkUrl: String): Uri? {
+        val trimmed = apkUrl.trim()
+        if (trimmed.contains("..") || trimmed.contains("%2e", ignoreCase = true) || trimmed.contains('\\')) {
+            return null
+        }
+        val parsed = trimmed.toHttpUrlOrNull() ?: return null
+        if (parsed.scheme != "https" ||
+            !parsed.host.equals("github.com", ignoreCase = true) ||
+            parsed.username.isNotEmpty() ||
+            parsed.password.isNotEmpty()
+        ) {
+            return null
+        }
+        val segments = parsed.pathSegments
+        if (segments.size < 6 ||
+            segments[0] != "Esl4mali" ||
+            segments[1] != "RitalAI" ||
+            segments[2] != "releases" ||
+            segments[3] != "download" ||
+            segments.any { it.isEmpty() || it == "." || it == ".." }
+        ) {
+            return null
+        }
+        return Uri.parse(parsed.toString())
+    }
+
     fun downloadAndInstall(
         context: Context,
         apkUrl: String,
         versionTag: String,
         expectedSha256: String? = null,
     ): Long {
-        val uri = runCatching { Uri.parse(apkUrl.trim()) }.getOrNull() ?: return -1L
-        // Updates must always travel over TLS from this repository's GitHub release downloads;
-        // the manifest network security config also blocks cleartext traffic.
-        val host = uri.host?.lowercase().orEmpty()
-        val path = uri.path.orEmpty()
-        if (uri.scheme?.lowercase() != "https" ||
-            host != "github.com" ||
-            !path.startsWith("/Esl4mali/RitalAI/releases/download/")
-        ) {
-            return -1L
-        }
+        val uri = validateReleaseApkUrl(apkUrl) ?: return -1L
 
         val destDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return -1L
         val fileName = "RitalAI-${versionTag.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.apk"
         val destFile = File(destDir, fileName)
-        // Keep only the update being downloaded; stale APKs from older versions are not needed.
+        // Clear stale external and private APKs so an older Ready state can never survive a new release download.
         runCatching {
             destDir.listFiles()
                 ?.filter { it.isFile && it.name.startsWith("RitalAI-") && it.name.endsWith(".apk") }
+                ?.forEach { it.delete() }
+            privateUpdatesDir(context).listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".apk") }
                 ?.forEach { it.delete() }
         }
 
@@ -144,25 +173,61 @@ object ApkUpdater {
     private fun checkPendingLocked(context: Context, notify: Boolean) {
         val saved = prefs(context)
         val downloadId = saved.getLong(KEY_DOWNLOAD_ID, -1L)
+        val savedTag = saved.getString(KEY_TAG, null).orEmpty()
+        val expectedSha256 = saved.getString(KEY_SHA256, null)
         val file = saved.getString(KEY_FILE, null)?.let { File(it) }
         if (downloadId < 0L || file == null) return
-        if (!SemVerComparator.isNewer(saved.getString(KEY_TAG, null).orEmpty(), BuildConfig.VERSION_NAME)) {
+        if (!SemVerComparator.isNewer(savedTag, BuildConfig.VERSION_NAME)) {
             // Already installed.
             finish(context, file, ApkUpdateState.Idle)
             return
         }
-        if (_state.value == ApkUpdateState.Ready && file.exists()) return
+        if (_state.value == ApkUpdateState.Ready && file.exists() && isInsidePrivateUpdatesDir(context, file)) {
+            if (verifyDownloadedApk(context, file, expectedSha256)) return
+            finish(context, file, ApkUpdateState.Rejected)
+            return
+        }
 
         when (downloadStatus(context, downloadId)) {
             DownloadManager.STATUS_SUCCESSFUL -> {
-                if (verifyDownloadedApk(context, file, saved.getString(KEY_SHA256, null))) {
-                    _state.value = ApkUpdateState.Ready
-                    // Android 10+ blocks activity starts from the background, so offer a tap-to-install
-                    // notification; the settings screen has the same button.
-                    if (notify) postInstallNotification(context, file)
+                if (isInsidePrivateUpdatesDir(context, file)) {
+                    if (verifyDownloadedApk(context, file, expectedSha256)) {
+                        _state.value = ApkUpdateState.Ready
+                        if (notify) postInstallNotification(context, file)
+                    } else {
+                        finish(context, file, ApkUpdateState.Rejected)
+                        if (notify) postRejectedNotification(context)
+                    }
+                    return
+                }
+
+                // Verify external download, copy into private filesDir/updates/, delete external immediately,
+                // then re-verify the private copy to close the shared-storage TOCTOU window.
+                val externalOk = verifyDownloadedApk(context, file, expectedSha256)
+                val privateFile = File(privateUpdatesDir(context), file.name)
+                val tempPrivate = File(privateUpdatesDir(context), "${file.name}.tmp")
+                val copied = if (externalOk) {
+                    runCatching {
+                        file.inputStream().use { input ->
+                            tempPrivate.outputStream().use { output -> input.copyTo(output) }
+                        }
+                        if (privateFile.exists()) privateFile.delete()
+                        tempPrivate.renameTo(privateFile)
+                    }.getOrDefault(false)
                 } else {
+                    false
+                }
+                runCatching { tempPrivate.delete() }
+                runCatching { file.delete() }
+
+                if (copied && verifyDownloadedApk(context, privateFile, expectedSha256)) {
+                    saved.edit().putString(KEY_FILE, privateFile.absolutePath).apply()
+                    _state.value = ApkUpdateState.Ready
+                    if (notify) postInstallNotification(context, privateFile)
+                } else {
+                    runCatching { privateFile.delete() }
                     Log.w(TAG, "Rejected update APK: hash, upgrade version, package or signing certificate verification failed.")
-                    finish(context, file, ApkUpdateState.Rejected)
+                    finish(context, privateFile, ApkUpdateState.Rejected)
                     if (notify) postRejectedNotification(context)
                 }
             }
@@ -177,10 +242,16 @@ object ApkUpdater {
         _state.value = next
     }
 
-    /** Opens the system installer for a verified download. Must be called from a visible screen. */
+    /** Opens the system installer for a verified private download. Must be called from a visible screen. */
     fun install(context: Context): Boolean {
-        val file = prefs(context).getString(KEY_FILE, null)?.let(::File) ?: return false
+        val saved = prefs(context)
+        val file = saved.getString(KEY_FILE, null)?.let(::File) ?: return false
+        val expectedSha256 = saved.getString(KEY_SHA256, null)
         if (_state.value != ApkUpdateState.Ready) return false
+        if (!isInsidePrivateUpdatesDir(context, file) || !verifyDownloadedApk(context, file, expectedSha256)) {
+            finish(context, file, ApkUpdateState.Rejected)
+            return false
+        }
         val intent = buildInstallIntent(context, file) ?: return false
         return runCatching { context.startActivity(intent) }.isSuccess
     }

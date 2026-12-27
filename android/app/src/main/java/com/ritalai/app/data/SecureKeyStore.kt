@@ -7,6 +7,9 @@ import androidx.security.crypto.MasterKey
 import com.ritalai.app.core.model.AIProvider
 import com.ritalai.app.core.service.KeyServer
 import com.ritalai.app.core.service.OpenRouterAuth
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -21,14 +24,34 @@ import java.util.concurrent.ConcurrentHashMap
 class SecureKeyStore(private val context: Context) {
     private val memoryFallback = ConcurrentHashMap<String, String>()
 
-    private val prefs: SharedPreferences? by lazy {
-        createEncryptedPrefs(context)?.also { encrypted ->
-            migrateLegacyPlaintextPrefs(encrypted)
+    @Volatile
+    private var cachedPrefs: SharedPreferences? = null
+
+    private val _storageDegraded = MutableStateFlow(false)
+    val storageDegraded: StateFlow<Boolean> = _storageDegraded.asStateFlow()
+
+    @Synchronized
+    private fun getOrOpenPrefs(): SharedPreferences? {
+        cachedPrefs?.let { existing ->
+            if (runCatching { existing.all }.isSuccess) {
+                _storageDegraded.value = false
+                return existing
+            }
+            cachedPrefs = null
         }
+        val opened = createEncryptedPrefs(context)
+        if (opened == null) {
+            _storageDegraded.value = true
+            return null
+        }
+        migrateLegacyPlaintextPrefs(opened)
+        cachedPrefs = opened
+        _storageDegraded.value = false
+        return opened
     }
 
     /** False during a Keystore failure, when a missing key proves nothing. */
-    fun canReadKeys(): Boolean = prefs?.let { runCatching { it.all }.isSuccess } == true
+    fun canReadKeys(): Boolean = getOrOpenPrefs()?.let { runCatching { it.all }.isSuccess } == true
 
     private fun createEncryptedPrefs(ctx: Context): SharedPreferences? = runCatching {
         val masterKey = MasterKey.Builder(ctx)
@@ -58,14 +81,16 @@ class SecureKeyStore(private val context: Context) {
                 editor.putString(key, value)
             }
         }
-        editor.apply()
-        runCatching { legacy.edit().clear().apply() }
+        val committed = runCatching { editor.commit() }.getOrDefault(false)
+        if (committed) {
+            runCatching { legacy.edit().clear().commit() }
+        }
     }
 
     /** The key to use with [baseURL]; blank when it was saved for another server. */
     fun getApiKey(provider: AIProvider, baseURL: String): String {
         val name = keyName(provider)
-        val stored = prefs?.let { p ->
+        val stored = getOrOpenPrefs()?.let { p ->
             runCatching { p.getString(name, "").orEmpty() to p.getString(serverName(provider), "").orEmpty() }.getOrNull()
         }
         // The key and its server always come from the same place.
@@ -78,7 +103,7 @@ class SecureKeyStore(private val context: Context) {
     private fun serverName(provider: AIProvider) = "$SERVER_PREFIX${provider.rawValue}"
 
     private fun getSecret(key: String): String {
-        val stored = prefs?.let { p -> runCatching { p.getString(key, "") }.getOrNull() }.orEmpty()
+        val stored = getOrOpenPrefs()?.let { p -> runCatching { p.getString(key, "") }.getOrNull() }.orEmpty()
         return stored.ifEmpty { memoryFallback[key].orEmpty() }
     }
 
@@ -96,7 +121,7 @@ class SecureKeyStore(private val context: Context) {
      * store can't be used right now, so the caller has to try again at a later start.
      */
     fun bindOlderKey(provider: AIProvider, configuredURL: String): Boolean {
-        val encrypted = prefs ?: return false
+        val encrypted = getOrOpenPrefs() ?: return false
         return runCatching {
             val server = KeyServer.serverForOlderKey(
                 key = encrypted.getString(keyName(provider), "").orEmpty(),
@@ -111,14 +136,20 @@ class SecureKeyStore(private val context: Context) {
 
     private fun putSecrets(secrets: Map<String, String>) {
         val trimmed = secrets.mapValues { it.value.trim() }
-        val isStored = prefs?.let { encrypted ->
+        val isStored = getOrOpenPrefs()?.let { encrypted ->
             runCatching {
                 val editor = encrypted.edit()
                 trimmed.forEach { (name, value) -> editor.putString(name, value) }
-                editor.apply()
-            }.isSuccess
+                editor.commit()
+            }.getOrDefault(false)
         } == true
-        if (isStored) trimmed.keys.forEach { memoryFallback.remove(it) } else memoryFallback.putAll(trimmed)
+        if (isStored) {
+            _storageDegraded.value = false
+            trimmed.keys.forEach { memoryFallback.remove(it) }
+        } else {
+            _storageDegraded.value = true
+            memoryFallback.putAll(trimmed)
+        }
     }
 
     /** Whether a key exists at all, whichever server it is for. */

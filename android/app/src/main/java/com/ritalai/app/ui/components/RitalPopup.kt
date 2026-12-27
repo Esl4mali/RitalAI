@@ -67,11 +67,13 @@ private val BubbleReach = PopupMargin
 /**
  * The one surface every popup and dialog of the app is drawn on.
  * [inline] is for the main screen, which already scrolls and needs no shadow.
+ * [scrollable] can be disabled for dialogs that embed a LazyColumn directly.
  */
 @Composable
 fun RitalPopup(
     modifier: Modifier = Modifier,
     inline: Boolean = false,
+    scrollable: Boolean = !inline,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LocalRitalColors.current
@@ -83,13 +85,12 @@ fun RitalPopup(
             .background(colors.background)
             .background(colors.surface)
             .border(1.dp, colors.cardBorder, shape)
-            // Keeps taps on empty areas from reaching the scrim behind.
             .pointerInput(Unit) { detectTapGestures { } }
             .animateContentSize(RitalTokens.motion()),
     ) {
         Column(
             modifier = Modifier
-                .then(if (inline) Modifier else Modifier.verticalScroll(rememberScrollState()))
+                .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(RitalTokens.SpaceS),
             verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
             content = content,
@@ -106,6 +107,7 @@ fun RitalPopupHost(
     anchor: PopupAnchor?,
     isFullScreen: Boolean,
     isClosing: Boolean = false,
+    payloadId: Long = 0L,
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.(availableWidth: Dp) -> Unit,
 ) {
@@ -114,11 +116,11 @@ fun RitalPopupHost(
     val insets = WindowInsets.safeDrawing
     val motion = RitalTokens.motion<Float>()
     val reduceMotion = LocalReduceMotion.current
-    var dismissRequested by remember(anchor, isClosing) { mutableStateOf(false) }
+    var dismissRequested by remember(payloadId, anchor, isClosing) { mutableStateOf(false) }
     val closing = dismissRequested || isClosing
-    var shown by remember { mutableStateOf(reduceMotion) }
-    LaunchedEffect(Unit) { shown = true }
-    LaunchedEffect(closing) {
+    var shown by remember(payloadId) { mutableStateOf(reduceMotion) }
+    LaunchedEffect(payloadId) { shown = true }
+    LaunchedEffect(closing, payloadId) {
         if (closing) {
             if (!reduceMotion) delay(135L)
             onDismiss()
@@ -134,7 +136,6 @@ fun RitalPopupHost(
         label = "popupMorph",
     )
 
-    // A full-size popup covers the bubble's side too.
     val sideAnchor = anchor.takeUnless { isFullScreen }
     BoxWithConstraints(
         modifier = Modifier
@@ -159,7 +160,11 @@ fun RitalPopupHost(
                     modifier = Modifier.graphicsLayer {
                         val clampedAlpha = progress.coerceIn(0f, 1f)
                         alpha = clampedAlpha
-                        if (sideAnchor != null) {
+                        if (reduceMotion) {
+                            scaleX = 1f
+                            scaleY = 1f
+                            translationX = 0f
+                        } else if (sideAnchor != null) {
                             scaleX = (0.22f + 0.78f * progress).coerceAtLeast(0.01f)
                             scaleY = (0.55f + 0.45f * progress).coerceAtLeast(0.01f)
                             translationX = (1f - clampedAlpha) * with(density) { 10.dp.toPx() } *
@@ -192,7 +197,6 @@ fun RitalPopupHost(
             )
             layout(outer.maxWidth, outer.maxHeight) {
                 val (x, y) = PopupPlacement.place(bounds, sideAnchor, popup.width, popup.height)
-                // Absolute on purpose: the bubble's side doesn't follow the text direction.
                 popup.place(x, y)
             }
         }
@@ -223,6 +227,7 @@ fun RitalPopupDialog(
     onDismiss: () -> Unit,
     confirmLabel: String? = null,
     onConfirm: () -> Unit = {},
+    scrollable: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LocalRitalColors.current
@@ -238,7 +243,10 @@ fun RitalPopupDialog(
                 .padding(RitalTokens.SpaceL),
             contentAlignment = Alignment.Center,
         ) {
-            RitalPopup(Modifier.widthIn(max = RitalTokens.PopupMaxWidth).fillMaxWidth()) {
+            RitalPopup(
+                modifier = Modifier.widthIn(max = RitalTokens.PopupMaxWidth).fillMaxWidth(),
+                scrollable = scrollable,
+            ) {
                 Text(
                     text = title,
                     color = colors.textPrimary,
@@ -249,7 +257,7 @@ fun RitalPopupDialog(
                         .semantics { heading() },
                 )
                 content()
-                Row(modifier = Modifier.align(Alignment.End)) {
+                Row(modifier = Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS)) {
                     TextButton(onClick = onDismiss) {
                         Text(if (confirmLabel == null) l10n.close else l10n.cancel, color = colors.textSecondary)
                     }

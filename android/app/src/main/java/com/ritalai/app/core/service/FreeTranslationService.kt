@@ -50,12 +50,6 @@ class FreeTranslationService(
         val trimmed = text.trim()
         if (trimmed.isEmpty()) throw FreeTranslationException.EmptyInput
 
-        val resolvedTarget = target.resolvedTarget(trimmed)
-        val detectedSource = LanguageDetector.detectSourceISO(trimmed)
-        if (engine != TranslationEngine.AI_MODEL && sameLanguage(detectedSource, resolvedTarget.isoCode)) {
-            return@withContext trimmed
-        }
-
         when (engine) {
             TranslationEngine.GOOGLE_DIRECT,
             TranslationEngine.MLKIT_ON_DEVICE -> translateWithGoogle(trimmed, target)
@@ -67,9 +61,6 @@ class FreeTranslationService(
 
     suspend fun translateWithGoogle(text: String, target: TranslationLanguage): String = withContext(Dispatchers.IO) {
         val resolved = target.resolvedTarget(text)
-        if (sameLanguage(LanguageDetector.detectSourceISO(text), resolved.isoCode)) {
-            return@withContext text.trim()
-        }
         try {
             postGoogleClients5(text, resolved.googleCode)
         } catch (e: CancellationException) {
@@ -164,9 +155,6 @@ class FreeTranslationService(
         baseURL: String,
     ): String = withContext(Dispatchers.IO) {
         val resolved = target.resolvedTarget(text)
-        if (sameLanguage(LanguageDetector.detectSourceISO(text), resolved.isoCode)) {
-            return@withContext text.trim()
-        }
         val normalized = baseURL.trim().trimEnd('/')
         if (normalized.isEmpty()) throw FreeTranslationException.InvalidURL
         val url = "$normalized/translate".toHttpUrlOrNull() ?: throw FreeTranslationException.InvalidURL

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -30,6 +31,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,7 +65,7 @@ fun LanguagePickerDialog(
         filtered.filterNot { it in pinned }
     }
 
-    RitalPopupDialog(title = l10n.pickLanguage, l10n = l10n, onDismiss = onDismiss) {
+    RitalPopupDialog(title = l10n.pickLanguage, l10n = l10n, onDismiss = onDismiss, scrollable = false) {
         PopupField(
             value = query,
             onValueChange = { query = it },
@@ -75,7 +78,7 @@ fun LanguagePickerDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 420.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
         ) {
             if (pinnedMatches.isNotEmpty()) {
                 item {
@@ -84,7 +87,9 @@ fun LanguagePickerDialog(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.accent,
-                        modifier = Modifier.padding(vertical = 4.dp),
+                        modifier = Modifier
+                            .padding(vertical = 4.dp)
+                            .semantics { heading() },
                     )
                 }
                 items(pinnedMatches, key = { "pin_${it.rawValue}" }) { lang ->
@@ -98,7 +103,9 @@ fun LanguagePickerDialog(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.textSecondary,
-                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                        modifier = Modifier
+                            .padding(top = 8.dp, bottom = 4.dp)
+                            .semantics { heading() },
                     )
                 }
                 items(otherMatches, key = { "all_${it.rawValue}" }) { lang ->
@@ -134,6 +141,7 @@ private fun LanguageRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = RitalTokens.TouchTarget)
             .clip(shape)
             .background(if (isSelected) colors.accent.copy(alpha = 0.14f) else colors.surfaceElevated)
             .border(0.8.dp, if (isSelected) colors.accent.copy(alpha = 0.6f) else colors.cardBorder, shape)
@@ -164,7 +172,7 @@ private fun LanguageRow(
                 imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
                 contentDescription = if (isPinned) l10n.unpin else l10n.pin,
                 tint = if (isPinned) colors.accent else colors.textSecondary.copy(alpha = 0.6f),
-                modifier = Modifier.size(17.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
     }

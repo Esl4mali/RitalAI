@@ -51,7 +51,16 @@ class AIContractTest {
     private fun catalogJson(updated: String = "2026-12-23", schema: Int = 1) = """
         {"schema":$schema,"updated":"$updated",
          "auto":[{"source":"kilo","model":"a/free"},{"source":"elsewhere","model":"b/free"},{"source":"kilo","model":"bad id"}],
-         "providers":{"openai":{"default":"gpt-6-luna","suggested":["gpt-6-luna"],"retired":["old-model"]}}}
+         "providers":{
+           "gemini":{"default":"gemini-3.6-flash","suggested":["gemini-3.6-flash"],"retired":["gemini-2.5-flash"]},
+           "openai":{"default":"gpt-6-luna","suggested":["gpt-6-luna"],"retired":["old-model"]},
+           "anthropic":{"default":"claude-haiku-5-5","suggested":["claude-haiku-5-5"],"retired":[]},
+           "openrouter":{"default":"google/gemma-4-31b-it:free","suggested":["google/gemma-4-31b-it:free"],"retired":[]},
+           "deepseek":{"default":"deepseek-flash","suggested":["deepseek-flash"],"retired":[]},
+           "xai":{"default":"grok-4.20-0309-non-reasoning","suggested":["grok-4.20-0309-non-reasoning"],"retired":[]},
+           "groq":{"default":"openai/gpt-oss-20b","suggested":["openai/gpt-oss-20b"],"retired":[]},
+           "mistral":{"default":"mistral-small-latest","suggested":["mistral-small-latest"],"retired":[]}
+         }}
     """.trimIndent()
 
     // region Catalogue
@@ -92,7 +101,32 @@ class AIContractTest {
         assertEquals("2026-12-23", ModelCatalogs.current.updated)
         ModelCatalogs.installRefreshed(ModelCatalog.parse(catalogJson(updated = "2027-01-01"))!!)
         assertEquals("2027-01-01", ModelCatalogs.current.updated)
+        // Rejects downgrade against a newer already-installed remote catalogue.
+        ModelCatalogs.installRefreshed(ModelCatalog.parse(catalogJson(updated = "2026-12-30"))!!)
+        assertEquals("2027-01-01", ModelCatalogs.current.updated)
         ModelCatalogs.installBundled(ModelCatalog())
+    }
+
+    @Test
+    fun catalogue_requiresAllEightProvidersAndValidatesModelIds() {
+        val partial = """
+            {"schema":1,"updated":"2026-12-26",
+             "auto":[{"source":"kilo","model":"a/free"}],
+             "providers":{"openai":{"default":"gpt-6-luna","suggested":["gpt-6-luna"],"retired":[]}}}
+        """.trimIndent()
+        assertNull(ModelCatalog.parse(partial))
+
+        val catalog = ModelCatalog.parse(catalogJson())!!
+        assertTrue(catalog.isRetired(AIProvider.GEMINI, "models/GEMINI-2.5-FLASH"))
+        assertEquals("gemini-3.6-flash", catalog.resolve(AIProvider.GEMINI, "models/GEMINI-2.5-FLASH"))
+        assertTrue(catalog.isRetired(AIProvider.OPENAI, "OLD-MODEL"))
+
+        listOf("nvidia/nemotron-3.5-super-vl:free", "models/gemini-3.6-flash", "gpt-6-luna").forEach {
+            assertTrue(it, ModelCatalog.isValidModelId(it))
+        }
+        listOf("", " ", "../v1/files?x=1", "model?foo=bar", "model#frag", "bad model").forEach {
+            assertFalse(it, ModelCatalog.isValidModelId(it))
+        }
     }
 
     @Test
@@ -256,7 +290,12 @@ class AIContractTest {
         state.recordFailure(second, 503)
         now = Long.MAX_VALUE / 2
         assertEquals(listOf(second), state.candidates(listOf(first, second)))
-        assertFalse(AutoFallback.shouldTryNext(401))
+        assertTrue(AutoFallback.shouldTryNext(401))
+        assertTrue(AutoFallback.shouldTryNext(402))
+        assertTrue(AutoFallback.shouldTryNext(403))
+        assertTrue(AutoFallback.shouldTryNext(404))
+        state.recordFailure(second, 402)
+        assertTrue(state.candidates(listOf(first, second)).isEmpty())
         assertEquals(AIErrorKind.OFFLINE, AutoFallback.summarize(listOf(AIErrorKind.OFFLINE)))
         assertEquals(AIErrorKind.FREE_EXHAUSTED, AutoFallback.summarize(emptyList()))
         assertEquals(
@@ -397,11 +436,35 @@ class AIContractTest {
     }
 
     @Test
-    fun auto_neverReportsAWrongKey() {
+    fun auto_neverReportsAWrongKeyAndFailsOverOn401_402_403() = runBlocking {
         for (status in listOf(401, 402, 403)) {
-            val server = FakeServer(listOf(Triple(status, "{}", null)))
-            assertEquals(AIErrorKind.FREE_UNAVAILABLE, kindOf { service(server).auto(consent = true) })
+            val failAllServer = FakeServer(listOf(Triple(status, "{}", null), Triple(status, "{}", null)))
+            assertEquals(AIErrorKind.FREE_UNAVAILABLE, kindOf { service(failAllServer).auto(consent = true) })
+
+            val failoverServer = FakeServer(listOf(Triple(status, "{}", null), Triple(200, okBody, null)))
+            assertEquals(listOf("OK"), service(failoverServer).auto(consent = true))
+            assertEquals(2, failoverServer.requests.size)
         }
+    }
+
+    @Test
+    fun auto_firstTokenTimeoutRetryAfterHttpDateAndSseErrorCode() = runBlocking {
+        assertEquals(7_000L, AIService.AUTO_FIRST_TOKEN_MS)
+        assertEquals(90L, AutoFallback.TRANSIENT_DEMOTE_S)
+
+        assertEquals(120L, AIService.parseRetryAfterSeconds("120", nowEpochSeconds = 1_445_412_420L))
+        assertEquals(
+            60L,
+            AIService.parseRetryAfterSeconds("Wed, 21 Oct 2015 07:28:00 GMT", nowEpochSeconds = 1_445_412_420L),
+        )
+        assertNull(AIService.parseRetryAfterSeconds("", nowEpochSeconds = 1_445_412_420L))
+        assertNull(AIService.parseRetryAfterSeconds("-5", nowEpochSeconds = 1_445_412_420L))
+        assertNull(AIService.parseRetryAfterSeconds("not-a-date", nowEpochSeconds = 1_445_412_420L))
+
+        val sse429Body = "data: {\"error\":{\"code\":429,\"message\":\"Rate limited\"}}\n\n"
+        val server = FakeServer(listOf(Triple(200, sse429Body, null), Triple(200, okBody, null)))
+        assertEquals(listOf("OK"), service(server).auto(consent = true))
+        assertEquals(2, server.requests.size)
     }
 
     @Test

@@ -7,9 +7,12 @@ import com.ritalai.app.core.model.SmartParagraphExtractor
 import com.ritalai.app.core.model.TranslationLanguage
 import com.ritalai.app.core.service.DictionaryAndReferenceService
 import com.ritalai.app.core.service.GlossaryParser
+import com.ritalai.app.data.GlossaryAndExtensionStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -128,5 +131,70 @@ class Phase2CoreTest {
         assertTrue(SmartParagraphExtractor.isMeaningfulText("مرحبا"))
         assertFalse(SmartParagraphExtractor.isMeaningfulText("•••"))
         assertEquals("", SmartParagraphExtractor.extractParagraph("   \n\n  ", 0.5f))
+    }
+
+    @Test
+    fun glossaryParser_rfc4180MultilineCsvRoundTrip() {
+        val csv = "term,definition,category,example\r\n" +
+            "\"API\",\"Line one\nLine two, with \"\"quotes\"\"\",Tech,\"Example line 1\r\nExample line 2\"\r\n" +
+            "SDK,Single line,Tech,"
+        val parsed = GlossaryParser.parse(csv, "csv")
+        assertEquals(2, parsed.size)
+        assertEquals("API", parsed[0].term)
+        assertEquals("Line one\nLine two, with \"quotes\"", parsed[0].definition)
+        assertEquals("Example line 1\nExample line 2", parsed[0].example)
+
+        val exported = GlossaryParser.exportCsv(parsed)
+        val roundTripped = GlossaryParser.parse(exported, "csv")
+        assertEquals(2, roundTripped.size)
+        assertEquals(parsed[0].definition, roundTripped[0].definition)
+        assertEquals(parsed[0].example, roundTripped[0].example)
+    }
+
+    @Test
+    fun extensionParser_acceptsObjectAndArrayMintsFreshUuidAndRejectsSsrf() {
+        val singleObj = """
+            {
+              "id": "A0100000-0000-0000-0000-000000000001",
+              "name": "Safe API",
+              "kind": "jsonAPI",
+              "endpoint": "https://api.example.com/search?q={text}"
+            }
+        """.trimIndent()
+        val parsedObj = GlossaryAndExtensionStore.parseExtensionFile(singleObj)
+        assertNotNull(parsedObj)
+        assertNotEquals("A0100000-0000-0000-0000-000000000001", parsedObj!!.id)
+
+        val macArray = """
+            [
+              {"id": "A0100000-0000-0000-0000-000000000001", "name": "Ext One", "kind": "jsonAPI", "endpoint": "https://api.example.com/1?q={text}"},
+              {"id": "A0100000-0000-0000-0000-000000000002", "name": "Ext Two", "kind": "urlTemplate", "endpoint": "https://api.example.com/2?q={text}"}
+            ]
+        """.trimIndent()
+        val firstFromArr = GlossaryAndExtensionStore.parseExtensionFile(macArray)
+        assertNotNull(firstFromArr)
+        assertEquals("Ext One", firstFromArr!!.name)
+        assertNotEquals("A0100000-0000-0000-0000-000000000001", firstFromArr.id)
+
+        val allFromArr = GlossaryAndExtensionStore.parseExtensionFiles(macArray)
+        assertEquals(2, allFromArr.size)
+        assertNotEquals(allFromArr[0].id, allFromArr[1].id)
+
+        listOf(
+            "http://evil.example/api?q={text}",
+            "file:///etc/hosts",
+            "https://127.0.0.1:8080/api",
+            "http://127.0.0.1:11434/api",
+            "http://localhost:5000/api",
+            "https://localhost/api",
+            "http://[::1]:11434/api",
+            "https://[::1]/api",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://evil.example?@localhost",
+            "http://evil.example\\@localhost",
+        ).forEach { badUrl ->
+            val badJson = """{"name":"Bad","kind":"jsonAPI","endpoint":"$badUrl"}"""
+            assertNull(badUrl, GlossaryAndExtensionStore.parseExtensionFile(badJson))
+        }
     }
 }

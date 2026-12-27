@@ -9,12 +9,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ritalai.app.MainActivity
+import com.ritalai.app.RitalApplication
 import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.core.popup.PopupAnchor
 import com.ritalai.app.core.popup.PopupEntry
@@ -125,14 +126,13 @@ open class ProcessTextActivity : ComponentActivity() {
 
         setContent {
             val payload = payloadState ?: return@setContent
-            val settings by vm.settings.collectAsState()
-            val settingsReady by vm.settingsReady.collectAsState()
-            val ui by vm.ui.collectAsState()
-            val popup by vm.popup.collectAsState()
-            val isSpeaking by vm.isSpeaking.collectAsState()
+            val settings by vm.settings.collectAsStateWithLifecycle()
+            val settingsReady by vm.settingsReady.collectAsStateWithLifecycle()
+            val ui by vm.ui.collectAsStateWithLifecycle()
+            val popup by vm.popup.collectAsStateWithLifecycle()
+            val isSpeaking by vm.isSpeaking.collectAsStateWithLifecycle()
             val l10n = remember(settings.uiLanguage) { L10n(settings.uiLanguage) }
 
-            // A rotation keeps the same payload id, so the stage, text and result are left alone.
             LaunchedEffect(payload.id, settingsReady) {
                 if (!settingsReady || vm.handledPayloadId == payload.id) return@LaunchedEffect
                 vm.handledPayloadId = payload.id
@@ -143,13 +143,13 @@ open class ProcessTextActivity : ComponentActivity() {
             }
             BackHandler { if (!vm.popupBack()) requestClose() }
 
-            RitalTheme(settings = settings) {
-                // Drawing earlier would flash the default language and an empty row.
+            RitalTheme(settings = settings, isTranslucentPopup = true) {
                 if (vm.handledPayloadId == payload.id) {
                     RitalPopupHost(
                         anchor = payload.anchor,
                         isFullScreen = popup.isFullScreen,
                         isClosing = isClosingState,
+                        payloadId = payload.id,
                         onDismiss = ::finish,
                     ) { availableWidth ->
                         PopupContent(
@@ -207,9 +207,12 @@ open class ProcessTextActivity : ComponentActivity() {
 
     private fun openFullApp(currentText: String) {
         val clean = currentText.trim()
+        val token = (application as RitalApplication).createHandoffToken(
+            openQuick = true,
+            prefillText = clean.ifEmpty { null },
+        )
         val intent = Intent(this, MainActivity::class.java).apply {
-            putExtra(MainActivity.EXTRA_OPEN_QUICK, true)
-            if (clean.isNotEmpty()) putExtra(MainActivity.EXTRA_PREFILL_TEXT, clean)
+            putExtra(RitalApplication.EXTRA_HANDOFF_TOKEN, token)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         runCatching { startActivity(intent) }
@@ -219,9 +222,10 @@ open class ProcessTextActivity : ComponentActivity() {
     /** The code is pasted in settings, so that screen has to be behind the browser. */
     private fun signInWithOpenRouter() {
         vm.startOpenRouterSignIn(beforeOpen = {
+            val token = (application as RitalApplication).createHandoffToken(openProviders = true)
             startActivity(
                 Intent(this, MainActivity::class.java)
-                    .putExtra(MainActivity.EXTRA_OPEN_PROVIDERS, true)
+                    .putExtra(RitalApplication.EXTRA_HANDOFF_TOKEN, token)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             )
         })
@@ -247,6 +251,11 @@ open class ProcessTextActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        vm.onHostStart()
+    }
+
     override fun onResume() {
         super.onResume()
         leftScreen = false
@@ -259,6 +268,7 @@ open class ProcessTextActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         leftScreen = true
+        vm.onHostStop()
         releaseBubbleSuppression()
     }
 

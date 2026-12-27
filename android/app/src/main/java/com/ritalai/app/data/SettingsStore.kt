@@ -113,7 +113,7 @@ data class RitalSettings(
         TranslationEngine.MY_MEMORY,
         TranslationEngine.AI_MODEL,
     ),
-    val libreTranslateURL: String = "https://libretranslate.com",
+    val libreTranslateURL: String = "http://localhost:5000",
     val pinnedTranslationLanguages: List<TranslationLanguage> = TranslationLanguage.defaultPinned,
     val recentTranslationLanguages: List<TranslationLanguage> = emptyList(),
     val serviceOrder: List<WritingAction> = WritingAction.customizableServices,
@@ -236,7 +236,7 @@ class SettingsStore(private val context: Context) {
                     TranslationEngine.AI_MODEL,
                 )
             },
-        libreTranslateURL = p[Keys.libreURL] ?: "https://libretranslate.com",
+        libreTranslateURL = p[Keys.libreURL] ?: "http://localhost:5000",
         pinnedTranslationLanguages = decodeStringList(p[Keys.pinnedLangs])
             .map { TranslationLanguage.fromRaw(it) }
             .distinct()

@@ -6,16 +6,22 @@ import com.ritalai.app.core.model.DictionaryEntry
 import com.ritalai.app.core.model.DictionaryResult
 import com.ritalai.app.core.model.ExternalExtension
 import com.ritalai.app.core.model.LanguageDetector
+import com.ritalai.app.data.GlossaryAndExtensionStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 
 object TranslationCache {
     private const val MAX_ENTRIES = 128
@@ -79,10 +85,9 @@ object GlossaryParser {
     }
 
     private fun parseDelimited(text: String, delimiter: Char): List<CustomGlossaryEntry> {
-        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        val records = parseRecords(text, delimiter)
         val out = mutableListOf<CustomGlossaryEntry>()
-        lines.forEachIndexed { idx, line ->
-            val cols = splitDelimited(line, delimiter)
+        records.forEachIndexed { idx, cols ->
             if (cols.size < 2) return@forEachIndexed
             val term = cols[0].trim()
             val def = cols[1].trim()
@@ -96,6 +101,68 @@ object GlossaryParser {
         }
         if (out.isEmpty()) throw GlossaryParserException("File contains no valid glossary entries.")
         return out
+    }
+
+    /** RFC-4180 record parser supporting quoted fields with embedded newlines and doubled quotes. */
+    private fun parseRecords(text: String, delimiter: Char): List<List<String>> {
+        val records = mutableListOf<List<String>>()
+        var row = mutableListOf<String>()
+        val field = StringBuilder()
+        var inQuotes = false
+        var i = 0
+
+        fun finishField() {
+            row.add(field.toString())
+            field.setLength(0)
+        }
+
+        fun finishRow() {
+            finishField()
+            if (row.any { it.isNotBlank() }) {
+                records.add(row)
+            }
+            row = mutableListOf()
+        }
+
+        while (i < text.length) {
+            val ch = text[i]
+            if (inQuotes) {
+                if (ch == '"') {
+                    if (i + 1 < text.length && text[i + 1] == '"') {
+                        field.append('"')
+                        i += 2
+                        continue
+                    } else {
+                        inQuotes = false
+                    }
+                } else if (ch == '\r') {
+                    if (i + 1 < text.length && text[i + 1] == '\n') {
+                        field.append('\n')
+                        i += 2
+                        continue
+                    }
+                    field.append('\n')
+                } else {
+                    field.append(ch)
+                }
+            } else {
+                when (ch) {
+                    '"' -> if (field.isEmpty()) inQuotes = true else field.append(ch)
+                    delimiter -> finishField()
+                    '\r' -> {
+                        finishRow()
+                        if (i + 1 < text.length && text[i + 1] == '\n') i++
+                    }
+                    '\n' -> finishRow()
+                    else -> field.append(ch)
+                }
+            }
+            i++
+        }
+        if (field.isNotEmpty() || row.isNotEmpty()) {
+            finishRow()
+        }
+        return records
     }
 
     fun splitDelimited(line: String, delimiter: Char): List<String> {
@@ -151,7 +218,7 @@ object GlossaryParser {
     }
 
     private fun csvEscape(value: String): String =
-        if (value.contains(',') || value.contains('"') || value.contains('\n')) {
+        if (value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r')) {
             "\"${value.replace("\"", "\"\"")}\""
         } else value
 
@@ -204,17 +271,32 @@ class DictionaryAndReferenceService(
     fun lookupGlossary(term: String, entries: List<CustomGlossaryEntry>): DictionaryResult? =
         GlossaryParser.lookup(term, entries)
 
-    private fun fetchFreeDictionaryAPI(word: String): DictionaryResult? {
+    private suspend fun <T> executeCancellable(request: Request, handler: (Response) -> T): T {
+        val call = client.newCall(request)
+        val handle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+            if (cause != null) call.cancel()
+        }
+        try {
+            return call.execute().use(handler)
+        } catch (e: IOException) {
+            if (call.isCanceled()) throw CancellationException("Reference request cancelled")
+            throw e
+        } finally {
+            handle.dispose()
+        }
+    }
+
+    private suspend fun fetchFreeDictionaryAPI(word: String): DictionaryResult? {
         val encoded = URLEncoder.encode(word.lowercase(), "UTF-8").replace("+", "%20")
         val req = Request.Builder()
             .url("https://api.dictionaryapi.dev/api/v2/entries/en/$encoded")
             .get()
             .build()
         return try {
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
+            executeCancellable(req) { resp ->
+                if (!resp.isSuccessful) return@executeCancellable null
                 val arr = JSONArray(resp.body?.string().orEmpty())
-                val first = arr.optJSONObject(0) ?: return null
+                val first = arr.optJSONObject(0) ?: return@executeCancellable null
                 val headword = first.optStringOrEmpty("word", word)
                 var phonetic = first.optStringOrEmpty("phonetic").ifEmpty { null }
                 var audioUrl: String? = null
@@ -247,10 +329,12 @@ class DictionaryAndReferenceService(
                         if (defs.isNotEmpty()) entries.add(DictionaryEntry(pos, defs, syns, examples))
                     }
                 }
-                if (entries.isEmpty()) return null
+                if (entries.isEmpty()) return@executeCancellable null
                 val sourceUrl = first.optJSONArray("sourceUrls")?.optStringOrEmpty(0)?.ifEmpty { null }
                 DictionaryResult(headword, phonetic, audioUrl, "Free Dictionary", entries, null, sourceUrl)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -265,7 +349,7 @@ class DictionaryAndReferenceService(
             fetchWikipediaSummary(cleaned, primary) ?: fetchWikipediaSummary(cleaned, fallback)
         }
 
-    private fun fetchWikipediaSummary(term: String, langCode: String): DictionaryResult? {
+    private suspend fun fetchWikipediaSummary(term: String, langCode: String): DictionaryResult? {
         val slug = URLEncoder.encode(term.replace(" ", "_"), "UTF-8").replace("+", "%20")
         val req = Request.Builder()
             .url("https://$langCode.wikipedia.org/api/rest_v1/page/summary/$slug")
@@ -273,11 +357,11 @@ class DictionaryAndReferenceService(
             .get()
             .build()
         return try {
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
+            executeCancellable(req) { resp ->
+                if (!resp.isSuccessful) return@executeCancellable null
                 val obj = JSONObject(resp.body?.string().orEmpty())
                 val extract = obj.optStringOrEmpty("extract").trim()
-                if (extract.isEmpty()) return null
+                if (extract.isEmpty()) return@executeCancellable null
                 val title = obj.optStringOrEmpty("title", term)
                 val desc = obj.optStringOrEmpty("description").ifEmpty { null }
                 val pageUrl = obj.optJSONObject("content_urls")
@@ -292,6 +376,8 @@ class DictionaryAndReferenceService(
                     externalURL = pageUrl,
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -299,10 +385,15 @@ class DictionaryAndReferenceService(
 
     suspend fun executeJSONAPIExtension(ext: ExternalExtension, text: String): String =
         withContext(Dispatchers.IO) {
+            if (!GlossaryAndExtensionStore.isSafeExtensionEndpoint(ext.endpoint)) {
+                throw IllegalArgumentException("Blocked unsafe extension endpoint")
+            }
             val trimmed = text.trim()
             val req = if (ext.endpoint.contains("{text}")) {
-                val encoded = URLEncoder.encode(trimmed, "UTF-8").replace("+", "%20")
-                val url = ext.endpoint.replace("{text}", encoded)
+                val url = formatExtensionUrl(ext, trimmed)
+                if (!GlossaryAndExtensionStore.isSafeExtensionEndpoint(url)) {
+                    throw IllegalArgumentException("Blocked unsafe extension endpoint")
+                }
                 Request.Builder().url(url).get().build()
             } else {
                 val payload = JSONObject().put("text", trimmed).toString()
@@ -313,14 +404,18 @@ class DictionaryAndReferenceService(
                     .build()
             }
 
-            client.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
+            executeCancellable(req) { resp ->
                 if (!resp.isSuccessful) {
                     throw RuntimeException("HTTP ${resp.code}")
                 }
+                val source = resp.body?.source() ?: throw RuntimeException("Empty response")
+                if (source.request(MAX_EXTENSION_RESPONSE_BYTES + 1L)) {
+                    throw RuntimeException("Extension response exceeded 512 KB limit")
+                }
+                val raw = source.readUtf8()
                 val path = ext.jsonResponsePath?.trim().orEmpty()
                 if (path.isNotEmpty()) {
-                    extractJSONPath(path, raw)?.let { return@withContext it }
+                    extractJSONPath(path, raw)?.let { return@executeCancellable it }
                 }
                 try {
                     if (raw.trimStart().startsWith("[")) JSONArray(raw).toString(2)
@@ -332,6 +427,8 @@ class DictionaryAndReferenceService(
         }
 
     companion object {
+        private const val MAX_EXTENSION_RESPONSE_BYTES = 512L * 1024L
+
         fun extractJSONPath(path: String, rawJson: String): String? {
             val trimmed = rawJson.trim()
             var current: Any? = try {

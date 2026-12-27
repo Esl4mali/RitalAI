@@ -3,10 +3,13 @@ package com.ritalai.app.data
 import android.content.Context
 import com.ritalai.app.core.model.HistoryItem
 import com.ritalai.app.core.service.optStringOrEmpty
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -17,22 +20,50 @@ import java.io.File
 class HistoryStore(context: Context) {
     private val file = File(context.filesDir, "rital_history.json")
     private val maxItems = 200
+    private val maxFileBytes = 4L * 1024L * 1024L
     private val mutex = Mutex()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var loaded = false
 
     private val _items = MutableStateFlow<List<HistoryItem>>(emptyList())
     val items: StateFlow<List<HistoryItem>> = _items.asStateFlow()
 
     init {
-        // Load synchronously so an early add() can never overwrite persisted history with [].
-        _items.value = loadSync()
+        scope.launch {
+            mutex.withLock { ensureLoadedLocked() }
+        }
+    }
+
+    private suspend fun ensureLoadedLocked() {
+        if (loaded) return
+        _items.value = withContext(Dispatchers.IO) { loadSync() }
+        loaded = true
+    }
+
+    private fun backupCorrupt(target: File) {
+        val backup = File(target.parentFile, "${target.name}.corrupt")
+        runCatching {
+            if (backup.exists()) backup.delete()
+            if (!target.renameTo(backup)) {
+                target.copyTo(backup, overwrite = true)
+                target.delete()
+            }
+        }
     }
 
     private fun loadSync(): List<HistoryItem> {
         if (!file.exists()) return emptyList()
+        if (file.length() > maxFileBytes) {
+            backupCorrupt(file)
+            return emptyList()
+        }
         return try {
             val arr = JSONArray(file.readText())
             buildList {
-                for (i in 0 until arr.length()) {
+                val limit = minOf(arr.length(), maxItems)
+                for (i in 0 until limit) {
                     val o = arr.optJSONObject(i) ?: continue
                     add(
                         HistoryItem(
@@ -48,6 +79,7 @@ class HistoryStore(context: Context) {
                 }
             }
         } catch (_: Exception) {
+            backupCorrupt(file)
             emptyList()
         }
     }
@@ -77,6 +109,7 @@ class HistoryStore(context: Context) {
     suspend fun add(item: HistoryItem) {
         if (item.inputText.isBlank() || item.outputText.isBlank()) return
         mutex.withLock {
+            ensureLoadedLocked()
             val updated = (listOf(item) + _items.value.filterNot {
                 it.inputText == item.inputText && it.outputText == item.outputText && it.actionRaw == item.actionRaw
             }).take(maxItems)
@@ -87,6 +120,7 @@ class HistoryStore(context: Context) {
 
     suspend fun delete(id: String) {
         mutex.withLock {
+            ensureLoadedLocked()
             val updated = _items.value.filterNot { it.id == id }
             _items.value = updated
             persist(updated)
@@ -95,6 +129,7 @@ class HistoryStore(context: Context) {
 
     suspend fun clear() {
         mutex.withLock {
+            loaded = true
             _items.value = emptyList()
             withContext(Dispatchers.IO) {
                 if (file.exists()) file.delete()

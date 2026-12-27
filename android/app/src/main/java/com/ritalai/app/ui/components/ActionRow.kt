@@ -1,6 +1,7 @@
 package com.ritalai.app.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -79,10 +80,50 @@ fun ActionRow(
     popup: PopupState,
     settings: RitalSettings,
     l10n: L10n,
-    availableWidth: Dp,
+    availableWidth: Dp = Dp.Unspecified,
     modifier: Modifier = Modifier,
     isEditable: Boolean = false,
     /** The main screen has its own converter card and question field. */
+    isPopup: Boolean = true,
+) {
+    if (availableWidth == Dp.Unspecified) {
+        BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+            ActionRowContent(
+                vm = vm,
+                ui = ui,
+                popup = popup,
+                settings = settings,
+                l10n = l10n,
+                availableWidth = maxWidth,
+                isEditable = isEditable,
+                isPopup = isPopup,
+            )
+        }
+    } else {
+        ActionRowContent(
+            vm = vm,
+            ui = ui,
+            popup = popup,
+            settings = settings,
+            l10n = l10n,
+            availableWidth = availableWidth,
+            modifier = modifier,
+            isEditable = isEditable,
+            isPopup = isPopup,
+        )
+    }
+}
+
+@Composable
+private fun ActionRowContent(
+    vm: MainViewModel,
+    ui: WorkbenchUiState,
+    popup: PopupState,
+    settings: RitalSettings,
+    l10n: L10n,
+    availableWidth: Dp,
+    modifier: Modifier = Modifier,
+    isEditable: Boolean = false,
     isPopup: Boolean = true,
 ) {
     val hasResult = popup.result == PopupResult.TEXT
@@ -110,7 +151,7 @@ fun ActionRow(
                         id = action.id,
                         label = l10n.convert,
                         isSelected = popup.result == PopupResult.CONVERSION,
-                        onClick = { vm.pickAction(action) },
+                        onClick = { vm.pickAction(action, isPopup = isPopup) },
                         icon = Icons.Outlined.Calculate,
                     )
                     is SmartAction.Write -> RowOption(
@@ -118,7 +159,7 @@ fun ActionRow(
                         label = settings.customServiceTitles[action.id]?.takeIf { it.isNotBlank() }
                             ?: l10n.actionTitle(action.action),
                         isSelected = hasResult && ui.activeAction == action.action,
-                        onClick = { vm.pickAction(action) },
+                        onClick = { vm.pickAction(action, isPopup = isPopup) },
                         icon = actionIcon(action.action),
                     )
                 }
@@ -171,7 +212,6 @@ fun ActionRow(
         }
 
         PopupPanel.LANGUAGES -> {
-            // Without the recents as a key, so the row doesn't shuffle right after a tap.
             val languages = remember(ui.inputText, settings.defaultTranslateTarget, settings.uiLanguage) {
                 SmartLanguageOrder.targetsFor(
                     inputText = ui.inputText,
@@ -224,7 +264,7 @@ fun ActionRow(
                 id = tone.rawValue,
                 label = l10n.toneTitle(tone),
                 isSelected = tone == selected,
-                onClick = { vm.pickTone(tone) },
+                onClick = { vm.pickTone(tone, isPopup = isPopup) },
             )
             OptionRow(
                 tones.map(::option), shortList(tones, selected).map(::option), vm, popup, l10n, availableWidth, modifier,
@@ -261,7 +301,11 @@ fun ActionRow(
                     hint = l10n.askAboutText,
                     l10n = l10n,
                     maxLines = 3,
-                    onSend = { if (question.isNotBlank()) vm.runAction(WritingAction.ASK_AI, question = question) },
+                    onSend = {
+                        if (question.isNotBlank()) {
+                            vm.runAction(WritingAction.ASK_AI, question = question, isFastTask = isPopup)
+                        }
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .focusRequester(focus),
@@ -296,7 +340,6 @@ private fun OptionRow(
         horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
         verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
     ) {
-        // Keyed by panel, so a new set of options slides in instead of relabelling the old one.
         key(popup.panel) {
             if (!isActions) BackTile(l10n) { vm.updatePopup { it.leavePanel() } }
             shown.forEachIndexed { index, option ->

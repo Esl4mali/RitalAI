@@ -4,17 +4,35 @@ import com.ritalai.app.core.model.AIProvider
 import com.ritalai.app.core.model.ModelCatalogs
 import com.ritalai.app.core.model.ModelInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 
 object ModelCatalogService {
-    private val client = OkHttpClient.Builder()
+    @Volatile
+    private var client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
+
+    fun configureClient(shared: OkHttpClient) {
+        client = shared.newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
+
+    fun ollamaTagsUrl(baseURL: String): String {
+        val cleanBase = baseURL.trim().trimEnd('/').removeSuffix("/v1").trimEnd('/')
+        return "$cleanBase/api/tags"
+    }
 
     fun makeModelsListRequest(
         provider: AIProvider,
@@ -178,6 +196,21 @@ object ModelCatalogService {
         }
     }
 
+    private suspend fun <T> executeCancellable(request: Request, handler: (Response) -> T): T {
+        val call = client.newCall(request)
+        val handle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+            if (cause != null) call.cancel()
+        }
+        try {
+            return call.execute().use(handler)
+        } catch (e: IOException) {
+            if (call.isCanceled()) throw CancellationException("Model catalog fetch cancelled")
+            throw e
+        } finally {
+            handle.dispose()
+        }
+    }
+
     suspend fun fetchLiveModels(
         provider: AIProvider,
         apiKey: String,
@@ -185,7 +218,7 @@ object ModelCatalogService {
     ): List<ModelInfo> = withContext(Dispatchers.IO) {
         val req = makeModelsListRequest(provider, apiKey, baseURL)
         try {
-            client.newCall(req).execute().use { resp ->
+            val parsed = executeCancellable(req) { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     throw AIServiceException(
@@ -194,19 +227,26 @@ object ModelCatalogService {
                         resp.code,
                     )
                 }
-                val parsed = parseModelsResponse(raw, provider)
-                if (parsed.isNotEmpty()) return@withContext parsed
+                parseModelsResponse(raw, provider)
             }
+            if (parsed.isNotEmpty()) return@withContext parsed
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (provider != AIProvider.OLLAMA) throw e
         }
 
         if (provider == AIProvider.OLLAMA) {
-            val cleanBase = baseURL.trim().replace("/v1", "").trimEnd('/')
-            val tagsReq = Request.Builder().url("$cleanBase/api/tags").get().build()
-            client.newCall(tagsReq).execute().use { resp ->
+            val tagsBuilder = Request.Builder().url(ollamaTagsUrl(baseURL)).get()
+            val trimmedKey = apiKey.trim()
+            if (trimmedKey.isNotEmpty()) {
+                tagsBuilder.header("Authorization", "Bearer $trimmedKey")
+            }
+            return@withContext executeCancellable(tagsBuilder.build()) { resp ->
                 if (resp.isSuccessful) {
-                    return@withContext parseModelsResponse(resp.body?.string().orEmpty(), AIProvider.OLLAMA)
+                    parseModelsResponse(resp.body?.string().orEmpty(), AIProvider.OLLAMA)
+                } else {
+                    emptyList()
                 }
             }
         }

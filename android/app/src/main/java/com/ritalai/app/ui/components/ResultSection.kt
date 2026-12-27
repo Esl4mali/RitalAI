@@ -14,9 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Login
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -44,7 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -55,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.core.model.AppLanguage
 import com.ritalai.app.core.model.LanguageDetector
@@ -106,7 +104,6 @@ fun ResultSection(
     val hasText = ui.outputText.isNotEmpty()
     val hasError = ui.errorMessage != null
     val intoView = remember { BringIntoViewRequester() }
-    // The keyboard or a small screen can leave the answer outside the visible part.
     LaunchedEffect(ui.isLoading, hasText, hasError) { intoView.bringIntoView() }
 
     Column(
@@ -115,7 +112,7 @@ fun ResultSection(
             .bringIntoViewRequester(intoView),
         verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
     ) {
-        ResultText(ui, uiLanguage, l10n, isCapped = !popup.isFullScreen)
+        ResultText(vm, ui, uiLanguage, l10n)
 
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
@@ -144,7 +141,6 @@ fun ResultSection(
                             icon = Icons.Outlined.Translate,
                         )
                     }
-                    // A cut-off answer is worth copying, but not worth putting into the user's document.
                     if (onReplace != null && !hasError) {
                         PopupTile(l10n.replaceInApp, onReplace, icon = Icons.Outlined.FindReplace)
                     }
@@ -175,19 +171,27 @@ fun ResultSection(
 }
 
 @Composable
-private fun ResultText(ui: WorkbenchUiState, uiLanguage: AppLanguage, l10n: L10n, isCapped: Boolean) {
+private fun ResultText(
+    vm: MainViewModel,
+    ui: WorkbenchUiState,
+    uiLanguage: AppLanguage,
+    l10n: L10n,
+) {
     val colors = LocalRitalColors.current
-    val maxHeight = minOf(240f, LocalConfiguration.current.screenHeightDp * 0.4f).dp
-    val direction = if (LanguageDetector.writingDirection(ui.outputText, uiLanguage) == TextDirection.RTL) {
-        LayoutDirection.Rtl
-    } else {
-        LayoutDirection.Ltr
+    val streamingText by vm.streamingOutput.collectAsStateWithLifecycle()
+    val displayedText = if (ui.isLoading) streamingText else ui.outputText.ifEmpty { streamingText }
+    val sample = displayedText.take(256)
+    val direction = remember(sample, uiLanguage) {
+        if (LanguageDetector.writingDirection(sample, uiLanguage) == TextDirection.RTL) {
+            LayoutDirection.Rtl
+        } else {
+            LayoutDirection.Ltr
+        }
     }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 8.dp, end = 8.dp, top = 6.dp)
-            // Announced once it is complete, not for every streamed word.
             .semantics { if (!ui.isLoading) liveRegion = LiveRegionMode.Polite },
         verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceXs),
     ) {
@@ -195,24 +199,16 @@ private fun ResultText(ui: WorkbenchUiState, uiLanguage: AppLanguage, l10n: L10n
             Text(ui.infoMessage, color = colors.textSecondary, fontSize = 12.sp)
         }
         when {
-            ui.outputText.isEmpty() && ui.isLoading -> WorkingLine(l10n)
-            ui.outputText.isNotEmpty() -> Box(
-                modifier = if (isCapped) {
-                    Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState())
-                } else {
-                    Modifier
-                },
-            ) {
-                CompositionLocalProvider(LocalLayoutDirection provides direction) {
-                    SelectionContainer {
-                        Text(
-                            text = ui.outputText,
-                            color = colors.textPrimary,
-                            fontSize = 15.sp,
-                            lineHeight = 23.sp,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+            displayedText.isEmpty() && ui.isLoading -> WorkingLine(l10n)
+            displayedText.isNotEmpty() -> CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                SelectionContainer {
+                    Text(
+                        text = displayedText,
+                        color = colors.textPrimary,
+                        fontSize = 15.sp,
+                        lineHeight = 23.sp,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         }
@@ -284,7 +280,7 @@ private fun ResultTools(
             maxLines = 3,
             onSend = {
                 if (followUp.isNotBlank()) {
-                    vm.sendFollowUp(followUp)
+                    vm.sendFollowUp(followUp, isFastTask = true)
                     followUp = ""
                 }
             },
@@ -350,7 +346,8 @@ fun ErrorDetails(details: String, l10n: L10n) {
             modifier = Modifier
                 .heightIn(min = RitalTokens.TouchTarget)
                 .clip(RitalTokens.TileShape)
-                .clickable(role = Role.Button) { expanded = !expanded },
+                .clickable(role = Role.Button) { expanded = !expanded }
+                .padding(horizontal = 8.dp),
         ) {
             Text(
                 text = if (expanded) l10n.hideDetails else l10n.showDetails,

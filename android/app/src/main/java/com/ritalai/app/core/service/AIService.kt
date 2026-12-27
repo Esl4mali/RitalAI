@@ -21,6 +21,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -304,7 +306,7 @@ class AIService(
                         message = SSEParser.extractErrorMessage(raw, response.code),
                         kind = AIErrorClassifier.classifyHttp(response.code, raw, spec.model),
                         statusCode = response.code,
-                        retryAfterSeconds = response.header("Retry-After")?.trim()?.toLongOrNull(),
+                        retryAfterSeconds = parseRetryAfterSeconds(response.header("Retry-After")),
                     )
                 }
                 val source = response.body?.source() ?: throw AIServiceException("Empty response body.")
@@ -324,7 +326,14 @@ class AIService(
                         }
                         SSEParseResult.Done -> false
                         SSEParseResult.Ignore -> true
-                        is SSEParseResult.Error -> throw AIServiceException(parsed.message)
+                        is SSEParseResult.Error -> {
+                            val errKind = if (parsed.code != 0) {
+                                AIErrorClassifier.classifyHttp(parsed.code, parsed.message, spec.model)
+                            } else {
+                                AIErrorKind.UNKNOWN
+                            }
+                            throw AIServiceException(parsed.message, kind = errKind, statusCode = parsed.code)
+                        }
                     }
                     if (!keepGoing) break
                 }
@@ -354,6 +363,22 @@ class AIService(
             val isLocal = provider == AIProvider.OLLAMA ||
                 (provider == AIProvider.CUSTOM && AIRequestBuilder.isLocalDevelopmentHost(host))
             return if (isLocal) LOCAL_FIRST_TOKEN_MS else FIRST_TOKEN_MS
+        }
+
+        /** Parses numeric seconds or RFC-7231 HTTP-date `Retry-After` headers. */
+        fun parseRetryAfterSeconds(
+            header: String?,
+            nowEpochSeconds: Long = System.currentTimeMillis() / 1000L,
+        ): Long? {
+            val trimmed = header?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            trimmed.toLongOrNull()?.let { seconds ->
+                return if (seconds >= 0L) seconds else null
+            }
+            return runCatching {
+                val target = ZonedDateTime.parse(trimmed, DateTimeFormatter.RFC_1123_DATE_TIME).toEpochSecond()
+                (target - nowEpochSeconds).coerceAtLeast(0L)
+            }.getOrNull()
         }
 
         /** Connect 8 s, then at most 30 s of silence; the first token has its own, shorter limit. */

@@ -1,26 +1,34 @@
 package com.ritalai.app.ui.screens
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Login
 import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.Login
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -28,8 +36,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,10 +45,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.core.model.AIProvider
 import com.ritalai.app.core.model.ApiKeyDetector
@@ -52,10 +69,16 @@ import com.ritalai.app.ui.TestOrigin
 import com.ritalai.app.ui.WorkbenchUiState
 import com.ritalai.app.ui.components.ErrorDetails
 import com.ritalai.app.ui.theme.LocalRitalColors
+import com.ritalai.app.ui.theme.RitalTokens
 import kotlinx.coroutines.delay
 
 private const val AUTO_TEST_DELAY_MS = 700L
 private const val MIN_KEY_LENGTH = 16
+
+internal val PASSWORD_KEYBOARD_OPTIONS = KeyboardOptions(
+    keyboardType = KeyboardType.Password,
+    autoCorrectEnabled = false,
+)
 
 /** "In use" when this provider is selected, otherwise a button that selects it. */
 @Composable
@@ -69,6 +92,7 @@ private fun UseProviderButton(provider: AIProvider, settings: RitalSettings, vm:
                 vm.clearModelTestState()
                 vm.updateSettings { it.copy(selectedProvider = provider, activeSavedModelId = null) }
             },
+            modifier = Modifier.defaultMinSize(minHeight = RitalTokens.TouchTarget),
         ) { Text(l10n.use, fontSize = 12.sp) }
     }
 }
@@ -120,13 +144,26 @@ internal fun AutomaticProviderCard(settings: RitalSettings, ui: WorkbenchUiState
 @Composable
 internal fun OpenRouterSignInCard(settings: RitalSettings, vm: MainViewModel, l10n: L10n) {
     val colors = LocalRitalColors.current
-    val keys by vm.providersWithKeys.collectAsState()
-    val signIn by vm.signIn.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val keys by vm.providersWithKeys.collectAsStateWithLifecycle()
+    val signIn by vm.signIn.collectAsStateWithLifecycle()
     var code by remember { mutableStateOf("") }
+    var showCode by remember { mutableStateOf(false) }
     val signedIn = keys?.contains(AIProvider.OPENROUTER) == true
 
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) showCode = false
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(signIn.step) {
-        if (signIn.step == SignInStep.IDLE) code = ""
+        if (signIn.step == SignInStep.IDLE) {
+            code = ""
+            showCode = false
+        }
     }
 
     SettingsSectionCard(l10n.signInOpenRouter) {
@@ -140,6 +177,17 @@ internal fun OpenRouterSignInCard(settings: RitalSettings, vm: MainViewModel, l1
                     label = { Text(l10n.signInCode) },
                     singleLine = true,
                     enabled = !exchanging,
+                    visualTransformation = if (showCode) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = PASSWORD_KEYBOARD_OPTIONS,
+                    trailingIcon = {
+                        IconButton(onClick = { showCode = !showCode }) {
+                            Icon(
+                                imageVector = if (showCode) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = if (showCode) l10n.hideKey else l10n.showKey,
+                                tint = colors.textSecondary,
+                            )
+                        }
+                    },
                     colors = settingsFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -147,7 +195,9 @@ internal fun OpenRouterSignInCard(settings: RitalSettings, vm: MainViewModel, l1
                     onClick = { vm.submitOpenRouterCode(code) },
                     enabled = !exchanging && code.isNotBlank(),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = RitalTokens.TouchTarget),
                 ) {
                     if (exchanging) {
                         CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = colors.onAccent)
@@ -155,11 +205,18 @@ internal fun OpenRouterSignInCard(settings: RitalSettings, vm: MainViewModel, l1
                         Text(l10n.confirm, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { vm.startOpenRouterSignIn() }, enabled = !exchanging) {
+                Row(horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS)) {
+                    TextButton(
+                        onClick = { vm.startOpenRouterSignIn() },
+                        enabled = !exchanging,
+                        modifier = Modifier.defaultMinSize(minHeight = RitalTokens.TouchTarget),
+                    ) {
                         Text(l10n.startOver, color = colors.accent, fontSize = 12.sp)
                     }
-                    TextButton(onClick = vm::cancelOpenRouterSignIn) {
+                    TextButton(
+                        onClick = vm::cancelOpenRouterSignIn,
+                        modifier = Modifier.defaultMinSize(minHeight = RitalTokens.TouchTarget),
+                    ) {
                         Text(l10n.cancel, color = colors.textSecondary, fontSize = 12.sp)
                     }
                 }
@@ -177,7 +234,10 @@ internal fun OpenRouterSignInCard(settings: RitalSettings, vm: MainViewModel, l1
                         modifier = Modifier.weight(1f),
                     )
                     UseProviderButton(AIProvider.OPENROUTER, settings, vm, l10n)
-                    TextButton(onClick = vm::signOutOpenRouter) {
+                    TextButton(
+                        onClick = vm::signOutOpenRouter,
+                        modifier = Modifier.defaultMinSize(minHeight = RitalTokens.TouchTarget),
+                    ) {
                         Text(l10n.signOut, color = colors.danger, fontSize = 12.sp)
                     }
                 }
@@ -186,9 +246,11 @@ internal fun OpenRouterSignInCard(settings: RitalSettings, vm: MainViewModel, l1
                 Button(
                     onClick = { vm.startOpenRouterSignIn() },
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = RitalTokens.TouchTarget),
                 ) {
-                    Icon(Icons.Outlined.Login, null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.AutoMirrored.Outlined.Login, null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(l10n.signInOpenRouter, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                 }
@@ -200,13 +262,25 @@ internal fun OpenRouterSignInCard(settings: RitalSettings, vm: MainViewModel, l1
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun PasteKeyCard(ui: WorkbenchUiState, vm: MainViewModel, l10n: L10n) {
+internal fun PasteKeyCard(settings: RitalSettings, ui: WorkbenchUiState, vm: MainViewModel, l10n: L10n) {
     val colors = LocalRitalColors.current
-    // Kept out of saved state on purpose: that would write the key to disk unencrypted.
+    val lifecycleOwner = LocalLifecycleOwner.current
     var draft by remember { mutableStateOf("") }
+    var showDraft by remember { mutableStateOf(false) }
     var chosen by remember { mutableStateOf<AIProvider?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) showDraft = false
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val key = draft.trim()
-    val target = ApiKeyDetector.detect(key) ?: chosen
+    val detected = ApiKeyDetector.detect(key)
+    val selectedFallback = settings.selectedProvider.takeIf { it != AIProvider.AUTO && key.startsWith("sk-") }
+    val target = detected ?: chosen ?: selectedFallback
     val longEnough = key.length >= MIN_KEY_LENGTH
     val test = ui.connectionTest?.takeIf { it.origin == TestOrigin.PASTED_KEY }
 
@@ -219,6 +293,7 @@ internal fun PasteKeyCard(ui: WorkbenchUiState, vm: MainViewModel, l10n: L10n) {
     LaunchedEffect(test?.isSuccess) {
         if (test?.isSuccess == true) {
             draft = ""
+            showDraft = false
             chosen = null
         }
     }
@@ -237,29 +312,56 @@ internal fun PasteKeyCard(ui: WorkbenchUiState, vm: MainViewModel, l10n: L10n) {
                 supportingText = {
                     Text(target?.displayName ?: l10n.encryptedHint, fontSize = 11.sp, color = colors.textSecondary)
                 },
-                visualTransformation = PasswordVisualTransformation(),
+                visualTransformation = if (showDraft) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = PASSWORD_KEYBOARD_OPTIONS,
+                trailingIcon = {
+                    IconButton(onClick = { showDraft = !showDraft }) {
+                        Icon(
+                            imageVector = if (showDraft) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            contentDescription = if (showDraft) l10n.hideKey else l10n.showKey,
+                            tint = colors.textSecondary,
+                        )
+                    }
+                },
                 singleLine = true,
                 colors = settingsFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (longEnough && target == null) {
+            if (longEnough && detected == null) {
                 Text(l10n.chooseKeyProvider, color = colors.warning, fontSize = 12.sp)
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
+                    verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
                 ) {
-                    AIProvider.entries.filter { it.requiresAPIKey }.forEach { p ->
-                        Text(
-                            text = p.shortName,
-                            color = colors.textPrimary,
-                            fontSize = 12.sp,
+                    AIProvider.entries.filter { it != AIProvider.AUTO }.forEach { p ->
+                        val isChosen = target == p
+                        val interaction = remember { MutableInteractionSource() }
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
+                                .defaultMinSize(minWidth = RitalTokens.TouchTarget, minHeight = RitalTokens.TouchTarget)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(colors.surfaceElevated)
-                                .border(0.8.dp, colors.cardBorder, RoundedCornerShape(10.dp))
-                                .clickable { chosen = p }
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                        )
+                                .background(if (isChosen) colors.accent.copy(alpha = 0.18f) else colors.surfaceElevated)
+                                .border(
+                                    if (isChosen) 1.2.dp else 0.8.dp,
+                                    if (isChosen) colors.accent else colors.cardBorder,
+                                    RoundedCornerShape(10.dp),
+                                )
+                                .clickable(
+                                    interactionSource = interaction,
+                                    indication = LocalIndication.current,
+                                    role = Role.RadioButton,
+                                ) { chosen = p }
+                                .semantics { selected = isChosen }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = p.shortName,
+                                color = colors.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Medium,
+                            )
+                        }
                     }
                 }
             }
@@ -292,7 +394,9 @@ internal fun ConnectionTestSection(
             onClick = if (running) onCancel else onTest,
             enabled = running || enabled,
             colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = RitalTokens.TouchTarget),
         ) {
             if (running) {
                 CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = colors.onAccent)

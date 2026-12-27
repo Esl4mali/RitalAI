@@ -2,11 +2,15 @@ package com.ritalai.app.core.service
 
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 
 object SemVerComparator {
     fun parse(raw: String): List<Int> {
@@ -58,12 +62,23 @@ class UpdateService(
             .get()
             .build()
 
-        client.newCall(req).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw Exception("GitHub returned HTTP ${resp.code}")
-            val preferredAbis = runCatching { Build.SUPPORTED_ABIS?.toList().orEmpty() }
-                .getOrDefault(emptyList())
-            parseReleaseJSON(raw, repository, preferredAbis)
+        val call = client.newCall(req)
+        val handle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+            if (cause != null) call.cancel()
+        }
+        try {
+            call.execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw Exception("GitHub returned HTTP ${resp.code}")
+                val preferredAbis = runCatching { Build.SUPPORTED_ABIS?.toList().orEmpty() }
+                    .getOrDefault(emptyList())
+                parseReleaseJSON(raw, repository, preferredAbis)
+            }
+        } catch (e: IOException) {
+            if (call.isCanceled()) throw CancellationException("Update check cancelled")
+            throw e
+        } finally {
+            handle.dispose()
         }
     }
 

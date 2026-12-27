@@ -8,48 +8,95 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 class ReadAloudManager(private val context: Context) {
+    @Volatile
     private var tts: TextToSpeech? = null
+    @Volatile
     private var isReady = false
+    @Volatile
     private var pendingText: String? = null
-    private var activeChunksRemaining = 0
+    @Volatile
+    private var pendingOwnerId: String? = null
+    @Volatile
+    private var currentOwnerId: String? = null
+
+    private val sessionId = AtomicLong(0L)
+    private val activeChunksRemaining = AtomicInteger(0)
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
-    fun speak(text: String) {
+    private val _activeOwnerId = MutableStateFlow<String?>(null)
+    val activeOwnerId: StateFlow<String?> = _activeOwnerId.asStateFlow()
+
+    @Synchronized
+    fun speak(text: String, ownerId: String = "default") {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return
 
         if (tts == null) {
             pendingText = cleaned
+            pendingOwnerId = ownerId
+            currentOwnerId = ownerId
+            _activeOwnerId.value = ownerId
             tts = TextToSpeech(context.applicationContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     isReady = true
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) { _isSpeaking.value = true }
-                        override fun onDone(utteranceId: String?) {
-                            if (activeChunksRemaining > 0) activeChunksRemaining--
-                            if (activeChunksRemaining <= 0) _isSpeaking.value = false
+                        private fun matchesActiveSession(utteranceId: String?): Boolean {
+                            val activePrefix = "rital_${sessionId.get()}_"
+                            return utteranceId?.startsWith(activePrefix) == true
                         }
+
+                        override fun onStart(utteranceId: String?) {
+                            if (matchesActiveSession(utteranceId)) {
+                                _isSpeaking.value = true
+                            }
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            if (!matchesActiveSession(utteranceId)) return
+                            if (activeChunksRemaining.decrementAndGet() <= 0) {
+                                activeChunksRemaining.set(0)
+                                currentOwnerId = null
+                                _activeOwnerId.value = null
+                                _isSpeaking.value = false
+                            }
+                        }
+
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
-                            activeChunksRemaining = 0
+                            if (!matchesActiveSession(utteranceId)) return
+                            activeChunksRemaining.set(0)
+                            currentOwnerId = null
+                            _activeOwnerId.value = null
                             _isSpeaking.value = false
                         }
+
                         override fun onError(utteranceId: String?, errorCode: Int) {
-                            activeChunksRemaining = 0
+                            if (!matchesActiveSession(utteranceId)) return
+                            activeChunksRemaining.set(0)
+                            currentOwnerId = null
+                            _activeOwnerId.value = null
                             _isSpeaking.value = false
                         }
                     })
-                    pendingText?.let {
-                        pendingText = null
-                        speakNow(it)
+                    val textToSpeak = pendingText
+                    val ownerToSpeak = pendingOwnerId ?: ownerId
+                    pendingText = null
+                    pendingOwnerId = null
+                    if (textToSpeak != null) {
+                        speakNow(textToSpeak, ownerToSpeak)
                     }
                 } else {
                     // Reset failed engine so future speak attempts can retry cleanly.
                     pendingText = null
+                    pendingOwnerId = null
+                    currentOwnerId = null
+                    _activeOwnerId.value = null
                     isReady = false
                     runCatching { tts?.shutdown() }
                     tts = null
@@ -60,30 +107,61 @@ class ReadAloudManager(private val context: Context) {
         }
 
         if (isReady) {
-            speakNow(cleaned)
+            speakNow(cleaned, ownerId)
         } else {
             pendingText = cleaned
+            pendingOwnerId = ownerId
         }
     }
 
-    private fun speakNow(text: String) {
+    private fun localeForIso(iso: String): Locale = when (iso.lowercase()) {
+        "ar" -> Locale("ar")
+        "fr" -> Locale.FRENCH
+        "de" -> Locale.GERMAN
+        "es" -> Locale("es")
+        "tr" -> Locale("tr")
+        "pt" -> Locale("pt")
+        "it" -> Locale.ITALIAN
+        "nl" -> Locale("nl")
+        "id" -> Locale("id")
+        "pl" -> Locale("pl")
+        "sv" -> Locale("sv")
+        "ja" -> Locale.JAPANESE
+        "ko" -> Locale.KOREAN
+        "zh-cn", "zh" -> Locale.SIMPLIFIED_CHINESE
+        "ru" -> Locale("ru")
+        "uk" -> Locale("uk")
+        "he" -> Locale("he")
+        "th" -> Locale("th")
+        "hi" -> Locale("hi")
+        "fa" -> Locale("fa")
+        "ur" -> Locale("ur")
+        else -> Locale.US
+    }
+
+    private fun speakNow(text: String, ownerId: String) {
         val engine = tts ?: return
-        val locale = if (LanguageDetector.containsMostlyArabic(text)) Locale("ar") else Locale.US
+        val detectedIso = LanguageDetector.detectSourceISO(text)
+        val locale = localeForIso(detectedIso)
         engine.language = locale
 
         val chunks = chunkForTts(text, maxLen = 3500)
         if (chunks.isEmpty()) return
-        activeChunksRemaining = chunks.size
+        val sid = sessionId.incrementAndGet()
+        activeChunksRemaining.set(chunks.size)
+        currentOwnerId = ownerId
+        _activeOwnerId.value = ownerId
         _isSpeaking.value = true
-        val ts = System.currentTimeMillis()
         var startedAny = false
         chunks.forEachIndexed { idx, chunk ->
             val mode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            val res = engine.speak(chunk, mode, null, "rital_${ts}_$idx")
+            val res = engine.speak(chunk, mode, null, "rital_${sid}_$idx")
             if (res != TextToSpeech.ERROR) startedAny = true
         }
         if (!startedAny) {
-            activeChunksRemaining = 0
+            activeChunksRemaining.set(0)
+            currentOwnerId = null
+            _activeOwnerId.value = null
             _isSpeaking.value = false
         }
     }
@@ -105,16 +183,29 @@ class ReadAloudManager(private val context: Context) {
         return out
     }
 
-    fun stop() {
-        activeChunksRemaining = 0
+    @Synchronized
+    fun stop(ownerId: String? = null) {
+        if (ownerId != null && currentOwnerId != null && ownerId != currentOwnerId) {
+            return
+        }
+        sessionId.incrementAndGet()
+        activeChunksRemaining.set(0)
         pendingText = null
+        pendingOwnerId = null
+        currentOwnerId = null
+        _activeOwnerId.value = null
         tts?.stop()
         _isSpeaking.value = false
     }
 
+    @Synchronized
     fun shutdown() {
-        activeChunksRemaining = 0
+        sessionId.incrementAndGet()
+        activeChunksRemaining.set(0)
         pendingText = null
+        pendingOwnerId = null
+        currentOwnerId = null
+        _activeOwnerId.value = null
         tts?.stop()
         tts?.shutdown()
         tts = null

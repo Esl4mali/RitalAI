@@ -1,6 +1,7 @@
 package com.ritalai.app.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -111,16 +112,27 @@ fun PopupTile(
     Row(
         modifier = modifier
             .graphicsLayer {
-                val scale = (0.92f + 0.08f * enter) * press
-                scaleX = scale
-                scaleY = scale
-                alpha = enter.coerceIn(0f, 1f)
+                if (reduceMotion) {
+                    scaleX = 1f
+                    scaleY = 1f
+                    alpha = 1f
+                } else {
+                    val scale = (0.92f + 0.08f * enter) * press
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = enter.coerceIn(0f, 1f)
+                }
             }
             .defaultMinSize(minWidth = RitalTokens.TouchTarget, minHeight = RitalTokens.TouchTarget)
             .clip(RitalTokens.TileShape)
             .background(fill)
             .border(1.dp, border, RitalTokens.TileShape)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .semantics {
                 contentDescription = label
                 if (style == TileStyle.SELECTED) selected = true

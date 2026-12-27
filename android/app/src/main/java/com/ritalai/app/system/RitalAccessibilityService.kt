@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.InputType
 import android.text.TextUtils
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -65,6 +66,10 @@ class RitalAccessibilityService : AccessibilityService() {
                 }
                 val source = event.source ?: return
                 try {
+                    if (isSensitiveNode(source)) {
+                        clearSelection()
+                        return
+                    }
                     val full = source.text ?: return
                     val start = event.fromIndex
                     val end = event.toIndex
@@ -191,7 +196,7 @@ class RitalAccessibilityService : AccessibilityService() {
 
         fun visit(node: AccessibilityNodeInfo, curDepth: Int) {
             if (curDepth > MAX_DEPTH || isCancelled()) return
-            if (!node.isVisibleToUser) return
+            if (!node.isVisibleToUser || isSensitiveNode(node)) return
 
             node.getBoundsInScreen(tmpRect)
             val hasBounds = !tmpRect.isEmpty
@@ -421,9 +426,29 @@ class RitalAccessibilityService : AccessibilityService() {
             return false
         }
 
+        /** Never capture or replace text inside password or sensitive fields. */
+        private fun isSensitiveNode(node: AccessibilityNodeInfo): Boolean {
+            if (node.isPassword) return true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && node.isAccessibilityDataSensitive) {
+                return true
+            }
+            val inputType = node.inputType
+            val cls = inputType and InputType.TYPE_MASK_CLASS
+            val variation = inputType and InputType.TYPE_MASK_VARIATION
+            return when (cls) {
+                InputType.TYPE_CLASS_TEXT ->
+                    variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                        variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                        variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+                InputType.TYPE_CLASS_NUMBER ->
+                    variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                else -> false
+            }
+        }
+
         /** Never clobbers the field when the captured text is no longer in it. */
         private fun replaceInNode(node: AccessibilityNodeInfo, original: String, replacement: String): Boolean {
-            if (!node.isEditable) return false
+            if (!node.isEditable || isSensitiveNode(node)) return false
             val updated = TextReplaceMatcher.replace(node.text?.toString().orEmpty(), original, replacement) ?: return false
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)

@@ -1,6 +1,8 @@
 package com.ritalai.app.core.service
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -11,6 +13,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import kotlin.coroutines.cancellation.CancellationException
 
 /** PKCE (RFC 7636) helpers for the OpenRouter sign-in, paste-code variant. */
 object OpenRouterAuth {
@@ -57,8 +60,12 @@ object OpenRouterAuth {
             .url(EXCHANGE_URL)
             .post(exchangeBody(code, verifier).toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
+        val call = client.newCall(request)
+        val handle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+            if (cause != null) call.cancel()
+        }
         try {
-            client.newCall(request).execute().use { response ->
+            call.execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     val kind = when {
@@ -71,7 +78,10 @@ object OpenRouterAuth {
                 parseKey(raw) ?: throw AIServiceException("Unexpected sign-in response.", AIErrorKind.SERVER)
             }
         } catch (e: IOException) {
+            if (call.isCanceled()) throw CancellationException("OpenRouter exchange cancelled")
             throw AIServiceException(e.message ?: "Network error", AIErrorClassifier.classifyNetwork(e))
+        } finally {
+            handle.dispose()
         }
     }
 }

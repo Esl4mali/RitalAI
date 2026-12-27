@@ -3,9 +3,8 @@ package com.ritalai.app.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,15 +17,17 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
@@ -49,7 +50,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,22 +60,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.core.model.LanguageDetector
 import com.ritalai.app.core.model.TextDirection
 import com.ritalai.app.core.model.TranslationLanguage
 import com.ritalai.app.core.model.WritingAction
+import com.ritalai.app.core.popup.PopupResult
 import com.ritalai.app.data.RitalSettings
 import com.ritalai.app.system.SystemHelpers
-import com.ritalai.app.core.popup.PopupResult
 import com.ritalai.app.ui.MainViewModel
 import com.ritalai.app.ui.WorkbenchUiState
 import com.ritalai.app.ui.components.ActionRow
@@ -87,6 +92,7 @@ import com.ritalai.app.ui.components.RitalPopupDialog
 import com.ritalai.app.ui.components.SmartConverterCard
 import com.ritalai.app.ui.components.StatusLine
 import com.ritalai.app.ui.components.TileStyle
+import com.ritalai.app.ui.theme.LocalReduceMotion
 import com.ritalai.app.ui.theme.LocalRitalColors
 import com.ritalai.app.ui.theme.RitalTokens
 
@@ -103,11 +109,15 @@ fun QuickPanelScreen(
 ) {
     val colors = LocalRitalColors.current
     val context = LocalContext.current
-    val popup by vm.popup.collectAsState()
-    val extensions by vm.extensions.collectAsState()
+    val popup by vm.popup.collectAsStateWithLifecycle()
+    val extensions by vm.extensions.collectAsStateWithLifecycle()
     var showLanguagePicker by remember { mutableStateOf(false) }
     var showSwitcher by remember { mutableStateOf(false) }
     var followUpText by remember { mutableStateOf("") }
+
+    LaunchedEffect(ui.inputText) {
+        followUpText = ""
+    }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -115,18 +125,33 @@ fun QuickPanelScreen(
         if (uri != null) vm.processImageForOcr(uri)
     }
 
-    val inputDir = if (LanguageDetector.writingDirection(ui.inputText, settings.uiLanguage) == TextDirection.RTL) {
-        LayoutDirection.Rtl
-    } else {
-        LayoutDirection.Ltr
+    val inputSample = ui.inputText.take(256)
+    val inputDir = remember(inputSample, settings.uiLanguage) {
+        if (LanguageDetector.writingDirection(inputSample, settings.uiLanguage) == TextDirection.RTL) {
+            LayoutDirection.Rtl
+        } else {
+            LayoutDirection.Ltr
+        }
     }
 
-    val storedKeys by vm.providersWithKeys.collectAsState()
+    val storedKeys by vm.providersWithKeys.collectAsStateWithLifecycle()
     val needsKey = settings.selectedProvider.requiresAPIKey &&
         storedKeys?.contains(settings.selectedProvider) == false
     val signIn = {
         vm.startOpenRouterSignIn()
         onOpenSettingsProviders()
+    }
+
+    val submitFollowUpOrAsk = {
+        val q = followUpText.trim()
+        if (q.isNotEmpty()) {
+            if (ui.outputText.isNotEmpty()) {
+                vm.sendFollowUp(q, isFastTask = false)
+            } else {
+                vm.runAction(WritingAction.ASK_AI, question = q, isFastTask = false)
+            }
+            followUpText = ""
+        }
     }
 
     Column(
@@ -136,16 +161,26 @@ fun QuickPanelScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Header with Logo + Active Model Profile Switcher
+        // Header with Logo + dedicated Target Language and optional Saved Models Switcher
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 RitalLogo(size = 38.dp, circular = true, accentColor = colors.accent)
                 Column {
-                    Text("RitalAI", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "RitalAI",
+                        color = colors.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { heading() },
+                    )
                     Text(
                         text = listOf(
                             l10n.providerTitle(settings.selectedProvider),
@@ -159,13 +194,23 @@ fun QuickPanelScreen(
                 }
             }
 
-            PopupTile(
-                label = l10n.pickLanguage,
-                text = null,
-                icon = Icons.Outlined.Language,
-                emoji = ui.targetLanguage.flagEmoji,
-                onClick = { if (settings.savedModels.isEmpty()) showLanguagePicker = true else showSwitcher = true },
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS), verticalAlignment = Alignment.CenterVertically) {
+                if (settings.savedModels.isNotEmpty()) {
+                    PopupTile(
+                        label = l10n.savedModels,
+                        text = null,
+                        icon = Icons.Outlined.Bolt,
+                        onClick = { showSwitcher = true },
+                    )
+                }
+                PopupTile(
+                    label = l10n.pickLanguage,
+                    text = null,
+                    icon = Icons.Outlined.Language,
+                    emoji = ui.targetLanguage.flagEmoji,
+                    onClick = { showLanguagePicker = true },
+                )
+            }
         }
 
         // Missing API key warning banner (only relevant for AI actions)
@@ -173,10 +218,11 @@ fun QuickPanelScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .defaultMinSize(minHeight = RitalTokens.TouchTarget)
                     .clip(RoundedCornerShape(12.dp))
                     .background(colors.warning.copy(alpha = 0.14f))
                     .border(0.8.dp, colors.warning.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                    .clickable(onClick = onOpenSettingsProviders)
+                    .clickable(role = Role.Button, onClick = onOpenSettingsProviders)
                     .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -215,7 +261,11 @@ fun QuickPanelScreen(
             }
 
             if (!ui.pendingImageBase64.isNullOrEmpty()) {
-                Row(modifier = Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.padding(bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
+                ) {
                     PopupTile(
                         label = l10n.visionAnalyze,
                         icon = Icons.Outlined.ImageSearch,
@@ -233,7 +283,7 @@ fun QuickPanelScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS)) {
                     MiniChip(Icons.Outlined.ContentPaste, l10n.paste) {
                         val pasted = SystemHelpers.readFromClipboard(context)
                         if (pasted.isNotBlank()) vm.setInputText(pasted)
@@ -247,7 +297,7 @@ fun QuickPanelScreen(
                 }
                 Text(
                     text = "${ui.inputText.length}",
-                    color = colors.textSecondary.copy(alpha = 0.7f),
+                    color = colors.textSecondary,
                     fontSize = 11.sp,
                 )
             }
@@ -257,18 +307,18 @@ fun QuickPanelScreen(
         ui.smartContext?.let { detection ->
             SmartConverterCard(
                 detection = detection,
+                l10n = l10n,
                 onCopy = { SystemHelpers.copyToClipboard(context, it) },
             )
         }
 
-        // The same row as the popup: three smart actions, then languages or tones in place
+        // Adaptive ActionRow using BoxWithConstraints internally
         ActionRow(
             vm = vm,
             ui = ui,
             popup = popup,
             settings = settings,
             l10n = l10n,
-            availableWidth = (LocalConfiguration.current.screenWidthDp - 32).dp,
             isPopup = false,
         )
 
@@ -277,7 +327,7 @@ fun QuickPanelScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
         ) {
             MiniChip(Icons.Outlined.MenuBook, l10n.dictionary) { vm.lookupDictionary() }
             MiniChip(Icons.Outlined.Public, l10n.wikipedia) { vm.lookupWikipedia() }
@@ -288,7 +338,7 @@ fun QuickPanelScreen(
                 MiniChip(Icons.Outlined.Extension, ext.name) { vm.runExtension(ext) }
             }
             settings.customPrompts.forEach { cp ->
-                MiniChip(Icons.Outlined.AutoAwesome, cp.title) { vm.runCustomPrompt(cp) }
+                MiniChip(Icons.Outlined.AutoAwesome, cp.title) { vm.runCustomPrompt(cp, isFastTask = false) }
             }
         }
 
@@ -309,7 +359,7 @@ fun QuickPanelScreen(
             StatusLine(ui, l10n)
         }
 
-        // Follow-up / Ask AI bar
+        // Follow-up / Ask AI bar (deep mode: isFastTask = false)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -332,6 +382,8 @@ fun QuickPanelScreen(
                     )
                 },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { submitFollowUpOrAsk() }),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = Color.Transparent,
                     unfocusedBorderColor = Color.Transparent,
@@ -341,23 +393,12 @@ fun QuickPanelScreen(
                 modifier = Modifier.weight(1f),
             )
             IconButton(
-                onClick = {
-                    val q = followUpText.trim()
-                    if (q.isNotEmpty()) {
-                        if (ui.outputText.isNotEmpty()) {
-                            vm.sendFollowUp(q)
-                        } else {
-                            vm.runAction(WritingAction.ASK_AI, question = q)
-                        }
-                        followUpText = ""
-                    }
-                },
+                onClick = submitFollowUpOrAsk,
+                enabled = followUpText.isNotBlank(),
             ) {
                 Icon(Icons.AutoMirrored.Outlined.Send, l10n.send, tint = colors.accent)
             }
         }
-
-        Spacer(Modifier.height(84.dp))
     }
 
     if (showLanguagePicker) {
@@ -421,26 +462,32 @@ private fun MiniChip(
     onClick: () -> Unit,
 ) {
     val colors = LocalRitalColors.current
+    val reduceMotion = LocalReduceMotion.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.93f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        targetValue = if (pressed && !reduceMotion) 0.93f else 1f,
+        animationSpec = RitalTokens.press(),
         label = "miniChipScale",
     )
     Row(
         modifier = Modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
+            .defaultMinSize(minWidth = RitalTokens.TouchTarget, minHeight = RitalTokens.TouchTarget)
             .clip(RoundedCornerShape(10.dp))
             .background(colors.surfaceElevated)
             .border(0.7.dp, colors.cardBorder, RoundedCornerShape(10.dp))
-            .heightIn(min = RitalTokens.TouchTarget)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = colors.accent, modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(5.dp))
-        Text(label, color = colors.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Icon(icon, null, tint = colors.accent, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }

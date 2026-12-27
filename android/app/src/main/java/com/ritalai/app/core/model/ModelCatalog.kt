@@ -39,8 +39,10 @@ data class ModelCatalog(
     fun suggestedModels(provider: AIProvider): List<String> =
         providers[provider.rawValue]?.suggested?.takeIf { it.isNotEmpty() } ?: provider.localModels
 
-    fun isRetired(provider: AIProvider, model: String): Boolean =
-        providers[provider.rawValue]?.retired?.contains(model.trim().removePrefix("models/")) == true
+    fun isRetired(provider: AIProvider, model: String): Boolean {
+        val normalized = model.trim().removePrefix("models/")
+        return providers[provider.rawValue]?.retired?.any { it.equals(normalized, ignoreCase = true) } == true
+    }
 
     /** Blank or retired models become the provider default; any other choice is respected. */
     fun resolve(provider: AIProvider, savedModel: String?): String {
@@ -58,6 +60,13 @@ data class ModelCatalog(
         private const val SUPPORTED_SCHEMA = 1
         private val MODEL_ID = Regex("^[A-Za-z0-9~][A-Za-z0-9._:/~@-]{0,159}$")
         private val EFFORTS = setOf("none", "minimal", "low", "medium", "high")
+        val REQUIRED_PROVIDERS = setOf(
+            "gemini", "openai", "anthropic", "openrouter",
+            "deepseek", "xai", "groq", "mistral",
+        )
+
+        fun isValidModelId(id: String): Boolean =
+            MODEL_ID.matches(id) && !id.contains("..")
 
         /** Returns null for anything that isn't a usable schema 1 catalogue. */
         fun parse(raw: String): ModelCatalog? {
@@ -74,7 +83,7 @@ data class ModelCatalog(
                 val item = autoArray.optJSONObject(i) ?: continue
                 val source = AutoSource.fromRaw(item.optStringOrEmpty("source")) ?: continue
                 val model = item.optStringOrEmpty("model")
-                if (!MODEL_ID.matches(model)) continue
+                if (!isValidModelId(model)) continue
                 auto.add(AutoEntry(source, model, item.optStringOrEmpty("reasoningEffort").takeIf { it in EFFORTS }))
             }
 
@@ -84,16 +93,17 @@ data class ModelCatalog(
                 val item = providersObject.optJSONObject(key) ?: continue
                 val default = item.optStringOrEmpty("default")
                 val retired = modelIds(item.optJSONArray("retired")).toSet()
-                if (!MODEL_ID.matches(default) || default in retired) continue
+                if (!isValidModelId(default) || retired.any { it.equals(default, ignoreCase = true) }) continue
                 providers[key] = ProviderModels(default, modelIds(item.optJSONArray("suggested")), retired)
             }
+            if (!REQUIRED_PROVIDERS.all { it in providers }) return null
             if (auto.isEmpty() && providers.isEmpty()) return null
             return ModelCatalog(root.optStringOrEmpty("updated"), auto, providers)
         }
 
         private fun modelIds(arr: JSONArray?): List<String> {
             if (arr == null) return emptyList()
-            return List(arr.length()) { arr.optStringOrEmpty(it) }.filter { MODEL_ID.matches(it) }.distinct()
+            return List(arr.length()) { arr.optStringOrEmpty(it) }.filter { isValidModelId(it) }.distinct()
         }
     }
 }
@@ -112,9 +122,16 @@ object ModelCatalogs {
         current = catalog
     }
 
-    /** Ignores a cached or remote copy older than the one shipped in this version. */
-    fun installRefreshed(catalog: ModelCatalog) {
-        if (catalog.updated < bundled.updated) return
+    fun canInstallRefreshed(catalog: ModelCatalog): Boolean =
+        catalog.updated.isNotEmpty() &&
+            catalog.updated >= bundled.updated &&
+            catalog.updated >= current.updated
+
+    /** Ignores a cached or remote copy older than the bundled or already-installed catalogue. */
+    @Synchronized
+    fun installRefreshed(catalog: ModelCatalog): Boolean {
+        if (!canInstallRefreshed(catalog)) return false
         current = catalog.mergedOver(bundled)
+        return true
     }
 }

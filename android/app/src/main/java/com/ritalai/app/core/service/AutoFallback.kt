@@ -28,7 +28,7 @@ class AutoFallback(private val nowMs: () -> Long = { System.nanoTime() / 1_000_0
                 coolingUntil[entry.key] = nowMs() + seconds * 1000L
             }
             // A 400 can be the text's fault, so it only counts once another entry took the same request.
-            401, 403, 404 -> skippedForSession[entry.key] = true
+            401, 402, 403, 404 -> skippedForSession[entry.key] = true
             0, 408 -> demotedUntil[entry.key] = nowMs() + TRANSIENT_DEMOTE_S * 1000L
             else -> if (statusCode >= 500) demotedUntil[entry.key] = nowMs() + TRANSIENT_DEMOTE_S * 1000L
         }
@@ -49,7 +49,7 @@ class AutoFallback(private val nowMs: () -> Long = { System.nanoTime() / 1_000_0
 
         /** Status 0 stands for a network error, a timeout or an error sent inside the stream. */
         fun shouldTryNext(statusCode: Int): Boolean =
-            statusCode == 0 || statusCode in setOf(400, 404, 408, 429) || statusCode >= 500
+            statusCode == 0 || statusCode in setOf(400, 401, 402, 403, 404, 408, 429) || statusCode >= 500
 
         /** Being offline or timing out everywhere isn't a used-up free limit, so say what really happened. */
         fun summarize(failures: List<AIErrorKind>): AIErrorKind = when {

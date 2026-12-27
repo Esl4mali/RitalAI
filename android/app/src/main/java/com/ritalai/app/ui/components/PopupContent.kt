@@ -3,7 +3,9 @@ package com.ritalai.app.ui.components
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,9 +79,8 @@ fun PopupContent(
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) vm.processImageForOcr(uri)
     }
-    val ask = { if (ui.inputText.isNotBlank()) vm.runAction(WritingAction.ASK_AI) }
+    val ask = { if (ui.inputText.isNotBlank()) vm.runAction(WritingAction.ASK_AI, isFastTask = true) }
 
-    // Together with the row these are one visual line on a phone, so they share the spacing of the tiles.
     Column(verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS)) {
         if (!hasText && dropProblem != DropProblem.NONE) DropHint(dropProblem, l10n)
 
@@ -87,7 +88,7 @@ fun PopupContent(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceXs),
+                horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
             ) {
                 PopupField(
                     value = ui.inputText,
@@ -110,7 +111,7 @@ fun PopupContent(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceXs),
+                horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
             ) {
                 TextPreview(ui.inputText, l10n, Modifier.weight(1f)) { vm.updatePopup { it.edit() } }
                 HeaderIconButton(Icons.Outlined.Apps, l10n.openFullApp, onOpenFullApp)
@@ -119,7 +120,7 @@ fun PopupContent(
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 HeaderIconButton(Icons.Outlined.Apps, l10n.openFullApp, onOpenFullApp)
@@ -132,13 +133,14 @@ fun PopupContent(
                 label = l10n.visionAnalyze,
                 icon = Icons.Outlined.ImageSearch,
                 onClick = vm::analyzePendingImage,
-                style = if (hasText) TileStyle.NORMAL else TileStyle.SUGGESTED,
+                style = if (hasText && !ui.ocrLowConfidence) TileStyle.NORMAL else TileStyle.SUGGESTED,
             )
         }
 
         when {
             popup.isAsking && popup.result == PopupResult.NONE -> FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
+                verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
             ) {
                 BackTile(l10n) { vm.popupBack() }
                 PopupTile(
@@ -157,6 +159,7 @@ fun PopupContent(
                 l10n = l10n,
                 availableWidth = availableWidth,
                 isEditable = onReplace != null,
+                isPopup = true,
             )
             else -> FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
@@ -192,7 +195,7 @@ fun PopupContent(
                 StatusLine(ui, l10n, Modifier.padding(horizontal = 8.dp))
             }
             PopupResult.CONVERSION -> ui.smartContext?.let { detection ->
-                SmartConverterCard(detection, onCopy = { SystemHelpers.copyToClipboard(context, it) })
+                SmartConverterCard(detection, l10n = l10n, onCopy = { SystemHelpers.copyToClipboard(context, it) })
             }
             PopupResult.TEXT -> ResultSection(
                 vm = vm,
@@ -203,6 +206,7 @@ fun PopupContent(
                 l10n = l10n,
                 onSignIn = onSignIn,
                 onReplace = onReplace,
+                isPopup = true,
             )
         }
     }
@@ -210,18 +214,25 @@ fun PopupContent(
 
 @Composable
 private fun HeaderIconButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(34.dp)
+            .size(RitalTokens.TouchTarget)
             .clip(RitalTokens.TileShape)
-            .clickable(onClickLabel = label, role = Role.Button, onClick = onClick),
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClickLabel = label,
+                role = Role.Button,
+                onClick = onClick,
+            ),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = LocalRitalColors.current.textSecondary,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(19.dp),
         )
     }
 }
@@ -229,7 +240,7 @@ private fun HeaderIconButton(icon: ImageVector, label: String, onClick: () -> Un
 /** One line of what the actions below will work on, so nothing is ever sent unseen. */
 @Composable
 private fun TextPreview(text: String, l10n: L10n, modifier: Modifier = Modifier, onEdit: () -> Unit) {
-    val line = remember(text) { text.trim().take(300).replace(Regex("\\s+"), " ") }
+    val line = remember(text) { text.trim().take(300).replace(Regex("\s+"), " ") }
     Box(
         contentAlignment = Alignment.CenterStart,
         modifier = modifier

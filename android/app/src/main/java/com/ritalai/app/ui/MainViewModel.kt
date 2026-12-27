@@ -3,6 +3,8 @@ package com.ritalai.app.ui
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
@@ -12,6 +14,7 @@ import com.ritalai.app.BuildConfig
 import com.ritalai.app.RitalApplication
 import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.core.model.AIProvider
+import com.ritalai.app.core.model.AppLanguage
 import com.ritalai.app.core.model.ChatMessage
 import com.ritalai.app.core.model.CustomGlossaryEntry
 import com.ritalai.app.core.model.CustomPrompt
@@ -55,25 +58,42 @@ import com.ritalai.app.system.SystemHelpers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 
 sealed interface LastExecutedTask {
-    data class Action(val action: WritingAction, val tone: WritingTone?, val question: String?) : LastExecutedTask
-    data class FollowUp(val question: String, val messages: List<ChatMessage>) : LastExecutedTask
+    data class Action(
+        val action: WritingAction,
+        val tone: WritingTone?,
+        val question: String?,
+        val isFastTask: Boolean = true,
+    ) : LastExecutedTask
+
+    data class FollowUp(
+        val question: String,
+        val messages: List<ChatMessage>,
+        val isFastTask: Boolean = true,
+    ) : LastExecutedTask
+
     data object Dictionary : LastExecutedTask
     data object Wikipedia : LastExecutedTask
-    data class CustomPromptTask(val prompt: CustomPrompt) : LastExecutedTask
+    data class CustomPromptTask(val prompt: CustomPrompt, val isFastTask: Boolean = true) : LastExecutedTask
     data class ExtensionTask(val extension: ExternalExtension) : LastExecutedTask
 }
 
+@Immutable
 data class WorkbenchUiState(
     val inputText: String = "",
     val outputText: String = "",
@@ -93,6 +113,7 @@ data class WorkbenchUiState(
     val conversation: List<ChatMessage> = emptyList(),
     val pendingImageBase64: String? = null,
     val pendingImageMimeType: String? = null,
+    val ocrLowConfidence: Boolean = false,
     val isFetchingModels: Boolean = false,
     val modelsStatus: String? = null,
     val connectionTest: ConnectionTestState? = null,
@@ -100,19 +121,23 @@ data class WorkbenchUiState(
     val latestRelease: GitHubReleaseInfo? = null,
     val updateStatus: String? = null,
     val downloadedMlKitCodes: Set<String> = emptySet(),
-    val downloadingMlKitCode: String? = null,
+    val downloadingMlKitCodes: Set<String> = emptySet(),
+    val mlKitError: String? = null,
     val glossaryStatus: String? = null,
+    val extensionStatus: String? = null,
 ) {
     /** Null once another message (or none) has replaced the AI error. */
     val shownAiError: AiErrorInfo?
         get() = aiError?.takeIf { it.message == errorMessage }
 }
 
+@Immutable
 data class AiErrorInfo(val kind: AIErrorKind, val message: String, val details: String?)
 
 /** Which settings card started the test, so only that card shows the result. */
 enum class TestOrigin { AUTOMATIC, PASTED_KEY, ADVANCED }
 
+@Immutable
 data class ConnectionTestState(
     val origin: TestOrigin,
     val provider: AIProvider,
@@ -129,6 +154,7 @@ data class ConnectionTestState(
 
 enum class SignInStep { IDLE, WAITING_CODE, EXCHANGING }
 
+@Immutable
 data class SignInState(val step: SignInStep = SignInStep.IDLE, val errorKind: AIErrorKind? = null)
 
 private data class AiRequest(
@@ -140,8 +166,11 @@ private data class AiRequest(
     val targetRaw: String?,
 )
 
+private class SafFileTooLargeException : IOException()
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as RitalApplication
+    private val ttsOwnerId = "vm_${UUID.randomUUID()}"
 
     private val _settings = MutableStateFlow(RitalSettings())
     val settings: StateFlow<RitalSettings> = _settings.asStateFlow()
@@ -155,10 +184,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val history: StateFlow<List<HistoryItem>> = app.historyStore.items
     val glossaries: StateFlow<List<CustomGlossaryEntry>> = app.glossaryStore.glossaries
     val extensions: StateFlow<List<ExternalExtension>> = app.glossaryStore.extensions
-    val isSpeaking: StateFlow<Boolean> = app.readAloudManager.isSpeaking
+    val storageDegraded: StateFlow<Boolean> = app.secureKeyStore.storageDegraded
+
+    val isSpeaking: StateFlow<Boolean> = combine(
+        app.readAloudManager.isSpeaking,
+        app.readAloudManager.activeOwnerId,
+    ) { speaking, owner ->
+        speaking && owner == ttsOwnerId
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     private val _ui = MutableStateFlow(WorkbenchUiState())
     val ui: StateFlow<WorkbenchUiState> = _ui.asStateFlow()
+
+    /** Isolated high-frequency (~32ms) streaming text flow collected only inside ResultText. */
+    private val _streamingOutput = MutableStateFlow("")
+    val streamingOutput: StateFlow<String> = _streamingOutput.asStateFlow()
 
     private val _popup = MutableStateFlow(PopupState())
     val popup: StateFlow<PopupState> = _popup.asStateFlow()
@@ -167,10 +207,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var fetchModelsJob: Job? = null
     private var testModelJob: Job? = null
     private var signInJob: Job? = null
+    private var updateJob: Job? = null
     private var lastTask: LastExecutedTask? = null
     private var pendingAiRequest: AiRequest? = null
     private var accountStateJob: Job? = null
-    private var startedSpeech = false
+    private var isHostVisible = false
+    private var awaitingSignInReturn = false
+    private var signInSeqAtStart = 0
 
     /** The popup launch that was already handled, so a rotation doesn't start it again. */
     var handledPayloadId by mutableLongStateOf(0L)
@@ -187,7 +230,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             app.settingsStore.settings.collect { s ->
                 val old = _settings.value.takeIf { _settingsReady.value }
                 _settings.value = s
-                // Only when the setting itself changes, so other changes don't undo a choice made in the row.
                 if (s.translationEngine != old?.translationEngine) {
                     _ui.update { it.copy(activeEngine = s.translationEngine) }
                 }
@@ -195,20 +237,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _ui.update { it.copy(targetLanguage = s.defaultTranslateTarget) }
                 }
                 _settingsReady.value = true
-                // A key counts only for the server it was saved for.
                 if (old != null && (s.customBaseURL != old.customBaseURL || s.ollamaBaseURL != old.ollamaBaseURL)) {
                     refreshAccountState()
                 }
-                // Selecting another provider is not an answer to the question, so it doesn't send anything.
-                if (s.freeSourceConsent) resumePendingRequest()
+                if (s.freeSourceConsent && isHostVisible) resumePendingRequest()
             }
         }
         viewModelScope.launch {
-            app.completedSignIns.drop(1).collect { resumePendingRequest() }
+            app.completedSignIns.drop(1).collect {
+                if (isHostVisible) resumePendingRequest()
+            }
         }
         refreshMlKitModels()
         refreshAccountState()
         app.catalogStore.refreshIfStale()
+    }
+
+    fun onHostStart() {
+        isHostVisible = true
+        if (awaitingSignInReturn && app.completedSignIns.value > signInSeqAtStart) {
+            resumePendingRequest()
+        }
+    }
+
+    fun onHostStop() {
+        isHostVisible = false
+        if (!awaitingSignInReturn) {
+            pendingAiRequest = null
+            _ui.update { it.copy(awaitingFreeConsent = false) }
+        }
     }
 
     /** Picks up keys and a pending sign-in that another screen of the app may have changed. */
@@ -231,12 +288,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setInputText(text: String) {
-        val detected = SmartContextDetector.detect(text, settings.value.uiLanguage)
         val current = _ui.value
-        // The waiting request holds the old text, which must not be sent any more.
-        if (current.awaitingFreeConsent && text != current.inputText) dismissResult()
-        // An error or a conversion describes the old text, so it goes away with it. A cut-off answer stays,
-        // together with the error that marks it as incomplete.
+        val changed = text != current.inputText
+        val detected = SmartContextDetector.detect(text, settings.value.uiLanguage)
+        if (changed) {
+            pendingAiRequest = null
+            awaitingSignInReturn = false
+            if (current.awaitingFreeConsent) dismissResult()
+        }
         val isCutOff = current.outputText.isNotEmpty() && _popup.value.result == PopupResult.TEXT
         if ((current.errorMessage != null && !isCutOff) || _popup.value.result == PopupResult.CONVERSION) {
             _popup.update { it.copy(result = PopupResult.NONE) }
@@ -248,6 +307,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 inputText = text,
                 smartContext = detected,
+                conversation = if (changed) emptyList() else it.conversation,
+                ocrLowConfidence = if (changed) false else it.ocrLowConfidence,
                 errorMessage = it.errorMessage.takeIf { isCutOff },
                 infoMessage = null,
             )
@@ -264,7 +325,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _popup.value = PopupState(hasInput = text.isBlank())
         if (translateNow && text.isNotBlank()) {
             _popup.update { it.open(PopupPanel.LANGUAGES) }
-            runAction(WritingAction.TRANSLATE)
+            runAction(WritingAction.TRANSLATE, isFastTask = true)
         }
     }
 
@@ -279,6 +340,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun dismissResult() {
         cancelActive()
+        _streamingOutput.value = ""
         _popup.update { it.copy(result = PopupResult.NONE, showsTools = false) }
         _ui.update {
             it.copy(
@@ -293,11 +355,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** The Stop button. Whatever has arrived stays; with nothing to show, the row is enough. */
     fun stopActive() {
-        if (_ui.value.outputText.isEmpty()) dismissResult() else cancelActive()
+        val partial = _streamingOutput.value.ifEmpty { _ui.value.outputText }
+        if (partial.isEmpty()) {
+            dismissResult()
+        } else {
+            cancelActive()
+            _streamingOutput.value = partial
+            _ui.update { it.copy(outputText = partial) }
+        }
     }
 
     /** A tap on a tool. Translate and Tone ask for a language or tone in the same row first. */
-    fun pickAction(action: SmartAction) {
+    fun pickAction(action: SmartAction, isPopup: Boolean = true) {
         if (_ui.value.inputText.isBlank()) {
             showEmptyInputHint()
             return
@@ -312,7 +381,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 WritingAction.TRANSLATE -> _popup.update { it.open(PopupPanel.LANGUAGES) }
                 WritingAction.TONE -> _popup.update { it.open(PopupPanel.TONES) }
                 else -> {
-                    runAction(action.action)
+                    val fast = if (isPopup) {
+                        action.action != WritingAction.VISION_SEARCH
+                    } else {
+                        action.action !in DEEP_QUICK_PANEL_ACTIONS
+                    }
+                    runAction(action.action, isFastTask = fast)
                     recordUse(action)
                 }
             }
@@ -320,20 +394,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun pickLanguage(language: TranslationLanguage) {
-        runAction(WritingAction.TRANSLATE, languageOverride = language)
+        runAction(WritingAction.TRANSLATE, languageOverride = language, isFastTask = true)
         recordUse(SmartAction.Write(WritingAction.TRANSLATE))
         updateSettings {
             it.copy(recentTranslationLanguages = SmartLanguageOrder.recordRecent(it.recentTranslationLanguages, language))
         }
     }
 
-    fun pickTone(tone: WritingTone) {
-        runAction(WritingAction.TONE, tone = tone)
+    fun pickTone(tone: WritingTone, isPopup: Boolean = true) {
+        runAction(WritingAction.TONE, tone = tone, isFastTask = isPopup)
         recordUse(SmartAction.Write(WritingAction.TONE))
     }
 
     fun pickEngine(engine: TranslationEngine) {
-        runAction(WritingAction.TRANSLATE, engineOverride = engine)
+        runAction(WritingAction.TRANSLATE, engineOverride = engine, isFastTask = true)
         updateSettings { it.copy(translationEngine = engine) }
     }
 
@@ -358,7 +432,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _popup.update { it.open(PopupPanel.LANGUAGES) }
         recordUse(SmartAction.Write(WritingAction.TRANSLATE))
-        runAction(WritingAction.TRANSLATE, languageOverride = smartTarget)
+        runAction(WritingAction.TRANSLATE, languageOverride = smartTarget, isFastTask = true)
     }
 
     private fun recordUse(action: SmartAction) =
@@ -371,6 +445,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Every request starts here: one at a time, with a clean result area. */
     private fun beginTask(change: (WorkbenchUiState) -> WorkbenchUiState) {
         cancelActive()
+        _streamingOutput.value = ""
         _popup.update { it.showResult() }
         _ui.update {
             change(
@@ -386,17 +461,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearPendingImage() {
-        _ui.update { it.copy(pendingImageBase64 = null, pendingImageMimeType = null) }
+        _ui.update { it.copy(pendingImageBase64 = null, pendingImageMimeType = null, ocrLowConfidence = false) }
     }
 
     fun clearWorkspace() {
         cancelActive()
+        _streamingOutput.value = ""
         _popup.value = PopupState()
         _ui.update {
             WorkbenchUiState(
                 activeEngine = settings.value.translationEngine,
                 targetLanguage = settings.value.defaultTranslateTarget,
                 downloadedMlKitCodes = it.downloadedMlKitCodes,
+                downloadingMlKitCodes = it.downloadingMlKitCodes,
             )
         }
     }
@@ -405,6 +482,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         activeJob?.cancel()
         activeJob = null
         pendingAiRequest = null
+        awaitingSignInReturn = false
         _ui.update { it.copy(isLoading = false, awaitingFreeConsent = false) }
     }
 
@@ -413,9 +491,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             is LastExecutedTask.FollowUp -> runFollowUp(task)
             is LastExecutedTask.Dictionary -> lookupDictionary()
             is LastExecutedTask.Wikipedia -> lookupWikipedia()
-            is LastExecutedTask.CustomPromptTask -> runCustomPrompt(task.prompt)
+            is LastExecutedTask.CustomPromptTask -> runCustomPrompt(task.prompt, isFastTask = task.isFastTask)
             is LastExecutedTask.ExtensionTask -> runExtension(task.extension)
-            is LastExecutedTask.Action -> runAction(task.action, tone = task.tone, question = task.question)
+            is LastExecutedTask.Action -> runAction(
+                task.action,
+                tone = task.tone,
+                question = task.question,
+                isFastTask = task.isFastTask,
+            )
             null -> runAction(_ui.value.activeAction ?: WritingAction.TRANSLATE, tone = _ui.value.activeTone)
         }
     }
@@ -426,6 +509,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         engineOverride: TranslationEngine? = null,
         languageOverride: TranslationLanguage? = null,
         question: String? = null,
+        isFastTask: Boolean = action != WritingAction.VISION_SEARCH,
     ) {
         val s = settings.value
         val text = _ui.value.inputText.trim()
@@ -438,7 +522,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        lastTask = LastExecutedTask.Action(action, tone, promptQuestion)
+        lastTask = LastExecutedTask.Action(action, tone, promptQuestion, isFastTask)
         val engine = engineOverride ?: _ui.value.activeEngine
         val target = languageOverride ?: _ui.value.targetLanguage
 
@@ -475,7 +559,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             userQuestion = promptQuestion,
             customInstruction = customInstruction,
         )
-        // Text already read from the image is enough for the writing tools, and the free source takes text only.
         val image = attachedImg?.takeIf {
             it.isNotEmpty() && (text.isEmpty() || action == WritingAction.VISION_SEARCH || action == WritingAction.ASK_AI)
         }
@@ -490,13 +573,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             inputForHistory = text.ifEmpty { promptQuestion ?: "Image" },
             systemPrompt = built.systemPrompt,
             messages = listOf(userMsg),
-            isFastTask = action != WritingAction.VISION_SEARCH,
+            isFastTask = isFastTask && action != WritingAction.VISION_SEARCH,
             targetRaw = if (action == WritingAction.TRANSLATE) target.rawValue else null,
         )
     }
 
-    fun runCustomPrompt(prompt: CustomPrompt) {
-        lastTask = LastExecutedTask.CustomPromptTask(prompt)
+    fun runCustomPrompt(prompt: CustomPrompt, isFastTask: Boolean = true) {
+        lastTask = LastExecutedTask.CustomPromptTask(prompt, isFastTask)
         val text = _ui.value.inputText.trim()
         val built = PromptBuilder.buildCustom(prompt.instruction, text)
         beginTask { it.copy(activeAction = WritingAction.ASK_AI) }
@@ -505,12 +588,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             inputForHistory = text.ifEmpty { prompt.title },
             systemPrompt = built.systemPrompt,
             messages = listOf(ChatMessage(role = ChatMessage.Role.USER, text = built.userPrompt)),
-            isFastTask = true,
+            isFastTask = isFastTask,
             targetRaw = null,
         )
     }
 
-    fun sendFollowUp(followUp: String) {
+    fun sendFollowUp(followUp: String, isFastTask: Boolean = true) {
         val q = followUp.trim()
         if (q.isEmpty()) return
         val cur = _ui.value
@@ -523,7 +606,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             add(ChatMessage(role = ChatMessage.Role.USER, text = q))
         }
-        runFollowUp(LastExecutedTask.FollowUp(q, msgs))
+        runFollowUp(LastExecutedTask.FollowUp(q, msgs, isFastTask))
     }
 
     private fun runFollowUp(task: LastExecutedTask.FollowUp) {
@@ -535,7 +618,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             inputForHistory = task.question,
             systemPrompt = "You are RitalAI, a helpful Android AI assistant refining the previous response. $langNote",
             messages = task.messages,
-            isFastTask = true,
+            isFastTask = task.isFastTask,
             targetRaw = null,
         )
     }
@@ -553,40 +636,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (_ui.value.inputText.isNotBlank()) {
             _popup.update { it.open(PopupPanel.LANGUAGES) }
-            runAction(WritingAction.TRANSLATE, languageOverride = language)
+            runAction(WritingAction.TRANSLATE, languageOverride = language, isFastTask = true)
         }
     }
 
     // OCR & Vision AI
     fun processImageForOcr(uri: Uri) {
         dismissResult()
-        _ui.update { it.copy(isLoading = true) }
+        _ui.update { it.copy(isLoading = true, ocrLowConfidence = false) }
         activeJob = viewModelScope.launch {
             var encoded: EncodedImage? = null
             try {
                 encoded = OcrService.encodeUriToResizedBase64(app, uri)
-                val text = OcrService.recognizeTextFromUri(app, uri)
+                val ocrResult = OcrService.recognizeTextDetailedFromUri(app, uri)
+                val hasUsableText = ocrResult.text.isNotBlank() && !ocrResult.lowConfidence
+                val hint = when {
+                    ocrResult.needsVisionFallback && encoded != null -> {
+                        if (ocrResult.lowConfidence && ocrResult.text.isNotBlank()) {
+                            localized(
+                                "قد يكون النص عربياً أو غير واضح لـ OCR المحلي — اضغط «تحليل الصورة بالذكاء» لقراءته بدقة.",
+                                "Local OCR had low confidence (e.g. non-Latin script). Tap Analyze Image (AI) for accurate reading.",
+                            )
+                        } else {
+                            l10n.imageWithoutText
+                        }
+                    }
+                    ocrResult.text.isBlank() -> l10n.imageWithoutText
+                    else -> null
+                }
                 _ui.update {
                     it.copy(
                         isLoading = false,
                         pendingImageBase64 = encoded?.base64,
                         pendingImageMimeType = encoded?.mimeType ?: it.pendingImageMimeType,
-                        inputText = if (text.isNotBlank()) text else it.inputText,
-                        smartContext = if (text.isNotBlank()) SmartContextDetector.detect(text, settings.value.uiLanguage) else it.smartContext,
-                        infoMessage = if (text.isBlank()) {
-                            l10n.imageWithoutText
-                        } else null,
+                        ocrLowConfidence = ocrResult.needsVisionFallback && encoded != null,
+                        inputText = if (hasUsableText) ocrResult.text else it.inputText,
+                        smartContext = if (hasUsableText) {
+                            SmartContextDetector.detect(ocrResult.text, settings.value.uiLanguage)
+                        } else {
+                            it.smartContext
+                        },
+                        infoMessage = hint,
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                // Preserve already-encoded image so Vision AI still works even if local OCR fails.
+            } catch (_: Exception) {
                 _ui.update {
                     it.copy(
                         isLoading = false,
                         pendingImageBase64 = encoded?.base64 ?: it.pendingImageBase64,
                         pendingImageMimeType = encoded?.mimeType ?: it.pendingImageMimeType,
+                        ocrLowConfidence = encoded != null,
                         errorMessage = if (encoded != null) null else l10n.imageUnreadable,
                         infoMessage = if (encoded != null) l10n.imageWithoutText else null,
                     )
@@ -597,8 +698,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun analyzePendingImage() {
         if (_ui.value.pendingImageBase64.isNullOrEmpty()) return
-        // PromptBuilder.build already reads inputText, so do not duplicate it inside question.
-        runAction(WritingAction.VISION_SEARCH, question = null)
+        runAction(WritingAction.VISION_SEARCH, question = null, isFastTask = false)
     }
 
     // Reference & Extensions
@@ -613,14 +713,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         activeJob = viewModelScope.launch {
             val result = app.dictionaryService.lookupDictionary(text, glossaries.value, settings.value.uiLanguage)
             if (result != null) {
-                _ui.update { it.copy(isLoading = false, dictionaryResult = result, outputText = formatDictionary(result)) }
+                val formatted = formatDictionary(result)
+                _streamingOutput.value = formatted
+                _ui.update { it.copy(isLoading = false, dictionaryResult = result, outputText = formatted) }
             } else {
-                _ui.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = l10n.noDefinition,
-                    )
-                }
+                _ui.update { it.copy(isLoading = false, errorMessage = l10n.noDefinition) }
             }
         }
     }
@@ -636,14 +733,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         activeJob = viewModelScope.launch {
             val result = app.dictionaryService.lookupWikipedia(text, settings.value.uiLanguage)
             if (result != null) {
-                _ui.update { it.copy(isLoading = false, dictionaryResult = result, outputText = result.summaryText.orEmpty()) }
+                val summary = result.summaryText.orEmpty()
+                _streamingOutput.value = summary
+                _ui.update { it.copy(isLoading = false, dictionaryResult = result, outputText = summary) }
             } else {
-                _ui.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = l10n.noArticle,
-                    )
-                }
+                _ui.update { it.copy(isLoading = false, errorMessage = l10n.noArticle) }
             }
         }
     }
@@ -663,6 +757,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         activeJob = viewModelScope.launch {
             try {
                 val out = app.dictionaryService.executeJSONAPIExtension(ext, text)
+                _streamingOutput.value = out
                 _ui.update { it.copy(isLoading = false, outputText = out, infoMessage = ext.name) }
             } catch (e: CancellationException) {
                 throw e
@@ -672,7 +767,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Glossary & Extensions management
+    // Glossary & Extensions management (all SAF I/O off main thread with 2 MB cap)
     fun addGlossaryEntry(term: String, definition: String, category: String? = null) {
         if (term.isBlank() || definition.isBlank()) return
         viewModelScope.launch {
@@ -682,19 +777,134 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun importGlossaryFromContent(content: String, extension: String) {
+    fun importGlossaryFromUri(uri: Uri) {
         viewModelScope.launch {
             try {
-                val parsed = GlossaryParser.parse(content, extension)
+                val (ext, content) = withContext(Dispatchers.IO) {
+                    val name = queryDisplayName(uri) ?: "glossary.csv"
+                    val extension = name.substringAfterLast('.', "csv")
+                    extension to readSafTextWithLimit(uri)
+                }
+                val parsed = GlossaryParser.parse(content, ext)
                 app.glossaryStore.importGlossaryEntries(parsed)
                 _ui.update { it.copy(glossaryStatus = "+${parsed.size}") }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SafFileTooLargeException) {
+                _ui.update {
+                    it.copy(
+                        glossaryStatus = localized(
+                            "حجم الملف يتجاوز الحد الأقصى (2 ميجابايت).",
+                            "File exceeds the 2 MB size limit.",
+                        )
+                    )
+                }
             } catch (e: Exception) {
-                _ui.update { it.copy(glossaryStatus = e.message) }
+                _ui.update {
+                    it.copy(
+                        glossaryStatus = e.message?.takeIf { m -> m.isNotBlank() }
+                            ?: localized("تعذّر استيراد ملف القاموس.", "Couldn't import glossary file.")
+                    )
+                }
             }
         }
     }
 
-    fun exportGlossaryCsv(): String = GlossaryParser.exportCsv(glossaries.value)
+    fun exportGlossaryToUri(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val csv = GlossaryParser.exportCsv(glossaries.value)
+                withContext(Dispatchers.IO) {
+                    val out = app.contentResolver.openOutputStream(uri)
+                        ?: throw IOException("Unable to open output stream")
+                    out.use { it.write(csv.toByteArray(Charsets.UTF_8)) }
+                }
+                _ui.update {
+                    it.copy(glossaryStatus = localized("تم تصدير القاموس بنجاح.", "Glossary exported."))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _ui.update {
+                    it.copy(glossaryStatus = localized("تعذّر تصدير القاموس.", "Couldn't export glossary."))
+                }
+            }
+        }
+    }
+
+    fun importExtensionFromUri(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val raw = withContext(Dispatchers.IO) { readSafTextWithLimit(uri) }
+                val parsed = app.glossaryStore.parseExtensionFiles(raw)
+                if (parsed.isEmpty()) {
+                    _ui.update {
+                        it.copy(
+                            extensionStatus = localized(
+                                "لم يُعثر على إضافات صالحة (تأكّد من استخدام HTTPS الآمن).",
+                                "No valid extensions found (HTTPS endpoints required).",
+                            )
+                        )
+                    }
+                    return@launch
+                }
+                parsed.forEach { app.glossaryStore.addExtension(it) }
+                _ui.update { it.copy(extensionStatus = "+${parsed.size}") }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SafFileTooLargeException) {
+                _ui.update {
+                    it.copy(
+                        extensionStatus = localized(
+                            "حجم ملف الإضافة يتجاوز 2 ميجابايت.",
+                            "Extension file exceeds the 2 MB size limit.",
+                        )
+                    )
+                }
+            } catch (_: Exception) {
+                _ui.update {
+                    it.copy(
+                        extensionStatus = localized("تعذّر قراءة ملف الإضافة.", "Couldn't read extension file.")
+                    )
+                }
+            }
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? = runCatching {
+        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
+
+    private fun readSafTextWithLimit(uri: Uri, maxBytes: Int = MAX_SAF_BYTES): String {
+        runCatching {
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (idx >= 0 && !c.isNull(idx) && c.getLong(idx) > maxBytes) {
+                        throw SafFileTooLargeException()
+                    }
+                }
+            }
+        }.onFailure { if (it is SafFileTooLargeException) throw it }
+
+        val input = app.contentResolver.openInputStream(uri) ?: throw IOException("Unable to open file")
+        return input.use { stream ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val n = stream.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) throw SafFileTooLargeException()
+                out.write(buf, 0, n)
+            }
+            out.toString(Charsets.UTF_8.name())
+        }
+    }
+
     fun deleteGlossaryEntry(id: String) = viewModelScope.launch { app.glossaryStore.deleteGlossaryEntry(id) }
     fun clearGlossaries() = viewModelScope.launch { app.glossaryStore.clearGlossaries() }
 
@@ -703,11 +913,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             app.glossaryStore.addExtension(ExternalExtension(name = name.trim(), subtitle = subtitle.trim(), endpoint = endpoint.trim()))
         }
-    }
-
-    fun importExtensionJson(raw: String) {
-        val ext = app.glossaryStore.parseExtensionFile(raw) ?: return
-        viewModelScope.launch { app.glossaryStore.addExtension(ext) }
     }
 
     fun toggleExtension(id: String, enabled: Boolean) = viewModelScope.launch { app.glossaryStore.toggleExtension(id, enabled) }
@@ -723,12 +928,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadMlKitModel(lang: TranslationLanguage) {
-        _ui.update { it.copy(downloadingMlKitCode = lang.isoCode) }
+        val code = lang.isoCode
+        if (code in _ui.value.downloadingMlKitCodes) return
+        _ui.update { it.copy(downloadingMlKitCodes = it.downloadingMlKitCodes + code, mlKitError = null) }
         viewModelScope.launch {
-            runCatching { app.mlKitTranslationService.downloadModel(lang) }
-                .onFailure { e -> if (e is Exception && e !is CancellationException) showTaskError(e) }
-            refreshMlKitModels()
-            _ui.update { it.copy(downloadingMlKitCode = null) }
+            try {
+                app.mlKitTranslationService.downloadModel(lang)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = when (e) {
+                    is OfflineTranslationException -> l10n.offlineError(e.problem, e.detail)
+                    is IOException -> l10n.aiError(AIErrorClassifier.classifyNetwork(e))
+                    else -> e.message?.takeIf { it.isNotBlank() } ?: l10n.aiError(AIErrorKind.UNKNOWN)
+                }
+                _ui.update { it.copy(mlKitError = msg) }
+            } finally {
+                refreshMlKitModels()
+                _ui.update { it.copy(downloadingMlKitCodes = it.downloadingMlKitCodes - code) }
+            }
         }
     }
 
@@ -743,6 +961,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         activeJob = viewModelScope.launch {
             try {
                 val translated = app.mlKitTranslationService.translate(text, target)
+                _streamingOutput.value = translated
                 _ui.update { it.copy(isLoading = false, outputText = translated) }
                 refreshMlKitModels()
                 app.historyStore.add(
@@ -784,6 +1003,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     libreBaseURL = s.libreTranslateURL,
                 ).also { TranslationCache.put(key, it) }
 
+                _streamingOutput.value = translated
                 _ui.update { it.copy(isLoading = false, outputText = translated) }
                 app.historyStore.add(
                     HistoryItem(
@@ -815,11 +1035,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun runAi(request: AiRequest) {
-        // Read from the store, not the cached state: the first request can start before that is loaded.
         val s = app.settingsStore.settings.first()
         val provider = s.selectedProvider
         if (provider == AIProvider.AUTO) {
             if (request.messages.any { !it.imageBase64.isNullOrEmpty() }) {
+                pendingAiRequest = request
                 showAiError(AIErrorKind.IMAGE_UNSUPPORTED, details = null)
                 return
             }
@@ -832,6 +1052,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         var usedModel = s.activeModelFor(provider)
         val sb = StringBuilder()
+        var lastEmitMs = 0L
         try {
             val baseURL = s.baseUrlFor(provider)
             val apiKey = withContext(Dispatchers.IO) { app.secureKeyStore.getApiKey(provider, baseURL) }
@@ -847,9 +1068,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onModelResolved = { usedModel = it },
             ).collect { delta ->
                 sb.append(delta)
-                _ui.update { it.copy(outputText = sb.toString()) }
+                val nowMs = System.nanoTime() / 1_000_000L
+                if (nowMs - lastEmitMs >= STREAM_COALESCE_MS) {
+                    _streamingOutput.value = sb.toString()
+                    lastEmitMs = nowMs
+                }
             }
             val finalOut = sb.toString().trim()
+            _streamingOutput.value = finalOut
             val newConv = request.messages + ChatMessage(role = ChatMessage.Role.ASSISTANT, text = finalOut)
             _ui.update { it.copy(isLoading = false, outputText = finalOut, conversation = newConv) }
             if (finalOut.isNotEmpty()) {
@@ -866,6 +1092,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: AIServiceException) {
+            if (e.kind in RESUMABLE_ERROR_KINDS) {
+                pendingAiRequest = request
+            }
             showAiError(e.kind, e.message)
         } catch (e: Exception) {
             showAiError(AIErrorKind.UNKNOWN, e.message)
@@ -877,7 +1106,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(isLoading = false, errorMessage = info.message, aiError = info) }
     }
 
-    /** Translation, offline and extension errors, in the interface language. */
     private fun showTaskError(e: Exception) {
         when (e) {
             is OfflineTranslationException -> showPlainError(l10n.offlineError(e.problem, e.detail))
@@ -886,7 +1114,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             is FreeTranslationException.HttpError ->
                 showAiError(if (e.code >= 500) AIErrorKind.SERVER else AIErrorKind.UNKNOWN, e.message)
             is IOException -> showAiError(AIErrorClassifier.classifyNetwork(e), e.message)
-            // OkHttp can quote a whole URL or header here, including a key.
             is IllegalArgumentException -> showAiError(AIErrorKind.UNKNOWN, details = null)
             else -> showAiError(AIErrorKind.UNKNOWN, e.message)
         }
@@ -903,9 +1130,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun resumePendingRequest() {
+        if (!isHostVisible) return
         val request = pendingAiRequest ?: return
         pendingAiRequest = null
-        _ui.update { it.copy(awaitingFreeConsent = false, isLoading = true, errorMessage = null) }
+        awaitingSignInReturn = false
+        _streamingOutput.value = ""
+        _ui.update { it.copy(awaitingFreeConsent = false, isLoading = true, errorMessage = null, outputText = "") }
         activeJob = viewModelScope.launch { runAi(request) }
     }
 
@@ -913,42 +1143,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val sb = StringBuilder()
         sb.append(res.word)
         if (!res.phonetic.isNullOrBlank()) sb.append("  •  ${res.phonetic}")
-        sb.append("\n")
+        sb.append("
+")
         if (!res.summaryText.isNullOrBlank()) {
             sb.append(res.summaryText)
         } else {
             for (e in res.entries) {
-                if (e.partOfSpeech.isNotBlank()) sb.append("\n[${e.partOfSpeech}]\n")
-                for (d in e.definitions) sb.append("• $d\n")
-                if (e.examples.isNotEmpty()) sb.append("  \"${e.examples.first()}\"\n")
+                if (e.partOfSpeech.isNotBlank()) sb.append("
+[${e.partOfSpeech}]
+")
+                for (d in e.definitions) sb.append("• $d
+")
+                if (e.examples.isNotEmpty()) sb.append("  "${e.examples.first()}"
+")
             }
         }
         return sb.toString().trim()
     }
 
-    // TTS
+    // TTS with explicit ownerId ownership
     fun toggleSpeak(text: String) {
-        startedSpeech = !isSpeaking.value
-        if (startedSpeech) app.readAloudManager.speak(text) else app.readAloudManager.stop()
+        if (isSpeaking.value) {
+            app.readAloudManager.stop(ttsOwnerId)
+        } else {
+            app.readAloudManager.speak(text, ttsOwnerId)
+        }
     }
 
     override fun onCleared() {
-        // The reader is shared by the whole app, so only stop what this screen started.
-        if (startedSpeech) app.readAloudManager.stop()
+        app.readAloudManager.stop(ttsOwnerId)
         super.onCleared()
     }
 
-    // API Keys
-    fun getApiKey(provider: AIProvider, baseURL: String): String = app.secureKeyStore.getApiKey(provider, baseURL)
+    // API Keys (off main thread)
+    suspend fun loadApiKey(provider: AIProvider, baseURL: String): String =
+        withContext(Dispatchers.IO) { app.secureKeyStore.getApiKey(provider, baseURL) }
+
     fun setApiKey(provider: AIProvider, key: String, baseURL: String = provider.defaultBaseURL) {
-        app.secureKeyStore.setApiKey(provider, key, baseURL)
-        _providersWithKeys.update { cur -> if (key.isBlank()) cur.orEmpty() - provider else cur.orEmpty() + provider }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { app.secureKeyStore.setApiKey(provider, key, baseURL) }
+            _providersWithKeys.update { cur -> if (key.isBlank()) cur.orEmpty() - provider else cur.orEmpty() + provider }
+        }
     }
 
     // OpenRouter sign-in (PKCE, paste-code)
-    /** [beforeOpen] lets the popup put the settings screen behind the browser. */
     fun startOpenRouterSignIn(beforeOpen: () -> Unit = {}) {
         signInJob?.cancel()
+        awaitingSignInReturn = true
+        signInSeqAtStart = app.completedSignIns.value
         signInJob = viewModelScope.launch {
             val verifier = OpenRouterAuth.newVerifier()
             withContext(Dispatchers.IO) { app.secureKeyStore.savePendingSignIn(verifier) }
@@ -970,8 +1212,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 val key = OpenRouterAuth.exchange(app.sharedHttpClient, code, verifier)
-                setApiKey(AIProvider.OPENROUTER, key)
-                app.secureKeyStore.clearPendingSignIn()
+                withContext(Dispatchers.IO) {
+                    app.secureKeyStore.setApiKey(AIProvider.OPENROUTER, key, AIProvider.OPENROUTER.defaultBaseURL)
+                    app.secureKeyStore.clearPendingSignIn()
+                }
+                _providersWithKeys.update { cur -> cur.orEmpty() + AIProvider.OPENROUTER }
                 _signIn.value = SignInState()
                 app.settingsStore.update { it.copy(selectedProvider = AIProvider.OPENROUTER, activeSavedModelId = null) }
                 app.completedSignIns.update { it + 1 }
@@ -988,7 +1233,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelOpenRouterSignIn() {
         signInJob?.cancel()
-        app.secureKeyStore.clearPendingSignIn()
+        awaitingSignInReturn = false
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { app.secureKeyStore.clearPendingSignIn() }
+        }
         _signIn.value = SignInState()
     }
 
@@ -1018,7 +1266,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (provider == AIProvider.AUTO) return
         if (silent && _ui.value.isFetchingModels) return
         fetchModelsJob?.cancel()
-        _ui.update { it.copy(isFetchingModels = !silent, modelsStatus = null) }
+        _ui.update {
+            it.copy(
+                isFetchingModels = !silent,
+                modelsStatus = if (silent) it.modelsStatus else null,
+            )
+        }
         fetchModelsJob = viewModelScope.launch {
             try {
                 val base = app.settingsStore.settings.first().baseUrlFor(provider)
@@ -1036,7 +1289,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _ui.update { it.copy(isFetchingModels = false) }
                     }
                 } else {
-                    _ui.update { it.copy(isFetchingModels = false, modelsStatus = if (silent) null else l10n.noModelsReturned) }
+                    _ui.update {
+                        it.copy(
+                            isFetchingModels = false,
+                            modelsStatus = if (silent) it.modelsStatus else l10n.noModelsReturned,
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1045,7 +1303,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val message = when (e) {
                         is AIServiceException -> l10n.aiError(e.kind)
                         is IOException -> l10n.aiError(AIErrorClassifier.classifyNetwork(e))
-                        // A malformed key makes OkHttp quote it in the message, so never show that text.
                         is IllegalArgumentException -> l10n.aiError(AIErrorKind.BAD_KEY)
                         else -> e.message
                     }
@@ -1114,22 +1371,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 running.copy(isRunning = false, errorKind = AIErrorKind.UNKNOWN, details = e.message)
             }
 
-            // Being offline or out of quota says nothing against the key, so only a refused one is dropped.
-            if (origin == TestOrigin.PASTED_KEY && finished.errorKind != AIErrorKind.BAD_KEY) {
-                setApiKey(provider, pastedKey, baseURL)
-                app.settingsStore.update { cur ->
-                    val next = cur.copy(selectedProvider = provider, activeSavedModelId = null)
-                    if (provider != AIProvider.CUSTOM) next
-                    else next.copy(
-                        customBaseURL = baseURLDraft,
-                        modelByProvider = cur.modelByProvider + (provider.rawValue to rawModelInput),
-                    )
+            // Stage keys locally before test; persist once verified (or if failure isn't BAD_KEY).
+            if ((origin == TestOrigin.PASTED_KEY || origin == TestOrigin.ADVANCED) &&
+                pastedKey.isNotEmpty() &&
+                finished.errorKind != AIErrorKind.BAD_KEY
+            ) {
+                withContext(Dispatchers.IO) { app.secureKeyStore.setApiKey(provider, pastedKey, baseURL) }
+                _providersWithKeys.update { cur -> cur.orEmpty() + provider }
+                if (origin == TestOrigin.PASTED_KEY) {
+                    app.settingsStore.update { cur ->
+                        val next = cur.copy(selectedProvider = provider, activeSavedModelId = null)
+                        if (provider != AIProvider.CUSTOM) next
+                        else next.copy(
+                            customBaseURL = baseURLDraft,
+                            modelByProvider = cur.modelByProvider + (provider.rawValue to rawModelInput),
+                        )
+                    }
                 }
             }
             if (finished.unavailableModel != null) {
                 val before = s.modelByProvider[provider.rawValue]
                 app.settingsStore.update { cur ->
-                    // Another model picked while the test ran is the newer choice.
                     if (cur.modelByProvider[provider.rawValue] == before) cur.withDefaultModel(provider) else cur
                 }
             }
@@ -1190,8 +1452,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (!app.settingsStore.settings.first().autoCheckUpdates) return@launch
             if (_ui.value.isCheckingUpdate || _ui.value.latestRelease != null) return@launch
-            val age = System.currentTimeMillis() - updatePrefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
-            val known = updatePrefs.getString(KEY_KNOWN_VERSION, null)
+            val (age, known) = withContext(Dispatchers.IO) {
+                val a = System.currentTimeMillis() - updatePrefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
+                val k = updatePrefs.getString(KEY_KNOWN_VERSION, null)
+                a to k
+            }
             val knownIsNewer = known != null && SemVerComparator.isNewer(known, BuildConfig.VERSION_NAME)
             if (age in 0 until UPDATE_CHECK_INTERVAL_MS && !knownIsNewer) return@launch
             checkForUpdates(BuildConfig.VERSION_NAME)
@@ -1201,15 +1466,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val updatePrefs by lazy { app.getSharedPreferences("rital_update_check", Context.MODE_PRIVATE) }
 
     fun checkForUpdates(currentVersion: String) {
+        updateJob?.cancel()
         _ui.update { it.copy(isCheckingUpdate = true, updateStatus = null) }
-        viewModelScope.launch {
+        updateJob = viewModelScope.launch {
             try {
                 val release = app.updateService.fetchLatestRelease()
                 val newer = SemVerComparator.isNewer(release.version, currentVersion)
-                updatePrefs.edit()
-                    .putLong(KEY_LAST_UPDATE_CHECK, System.currentTimeMillis())
-                    .putString(KEY_KNOWN_VERSION, release.version)
-                    .apply()
+                withContext(Dispatchers.IO) {
+                    updatePrefs.edit()
+                        .putLong(KEY_LAST_UPDATE_CHECK, System.currentTimeMillis())
+                        .putString(KEY_KNOWN_VERSION, release.version)
+                        .apply()
+                }
                 _ui.update {
                     it.copy(
                         isCheckingUpdate = false,
@@ -1228,9 +1496,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteHistory(id: String) = viewModelScope.launch { app.historyStore.delete(id) }
     fun clearHistory() = viewModelScope.launch { app.historyStore.clear() }
 
+    private fun localized(ar: String, en: String): String =
+        if (settings.value.uiLanguage == AppLanguage.ARABIC) ar else en
+
     private companion object {
         const val KEY_LAST_UPDATE_CHECK = "last_check"
         const val KEY_KNOWN_VERSION = "known_version"
         const val UPDATE_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
+        const val STREAM_COALESCE_MS = 32L
+        const val MAX_SAF_BYTES = 2 * 1024 * 1024
+        val DEEP_QUICK_PANEL_ACTIONS = setOf(
+            WritingAction.ASK_AI,
+            WritingAction.EXPLAIN,
+            WritingAction.EXPAND,
+            WritingAction.TONE,
+            WritingAction.VISION_SEARCH,
+        )
+        val RESUMABLE_ERROR_KINDS = setOf(
+            AIErrorKind.FREE_EXHAUSTED,
+            AIErrorKind.FREE_UNAVAILABLE,
+            AIErrorKind.IMAGE_UNSUPPORTED,
+            AIErrorKind.MISSING_KEY,
+        )
     }
 }

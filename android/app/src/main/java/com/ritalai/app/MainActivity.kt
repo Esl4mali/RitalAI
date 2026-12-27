@@ -1,12 +1,15 @@
 package com.ritalai.app
 
 import android.Manifest
+import android.app.LocaleManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.LocaleList
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,16 +17,9 @@ import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,17 +27,20 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -49,10 +48,13 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -65,11 +67,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.system.ApkUpdater
@@ -78,8 +84,10 @@ import com.ritalai.app.ui.MainViewModel
 import com.ritalai.app.ui.screens.HistoryScreen
 import com.ritalai.app.ui.screens.QuickPanelScreen
 import com.ritalai.app.ui.screens.SettingsScreen
+import com.ritalai.app.ui.theme.LocalReduceMotion
 import com.ritalai.app.ui.theme.LocalRitalColors
 import com.ritalai.app.ui.theme.RitalTheme
+import com.ritalai.app.ui.theme.RitalTokens
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -97,15 +105,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null) {
             handleIncomingImage(intent)
-            handleOpenProviders(intent)
-            handleOpenQuick(intent)
+            handleHandoffToken(intent)
         }
 
         setContent {
-            val settings by vm.settings.collectAsState()
-            val ui by vm.ui.collectAsState()
-            val history by vm.history.collectAsState()
-            val isSpeaking by vm.isSpeaking.collectAsState()
+            val settings by vm.settings.collectAsStateWithLifecycle()
+            val settingsReady by vm.settingsReady.collectAsStateWithLifecycle()
+            val ui by vm.ui.collectAsStateWithLifecycle()
+            val history by vm.history.collectAsStateWithLifecycle()
+            val isSpeaking by vm.isSpeaking.collectAsStateWithLifecycle()
             val l10n = remember(settings.uiLanguage) { L10n(settings.uiLanguage) }
 
             var navIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -121,9 +129,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // Keep platform app locale (API 33+) aligned with the user's UI language preference.
+            LaunchedEffect(settingsReady, settings.uiLanguage) {
+                if (settingsReady && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val lm = getSystemService(LocaleManager::class.java)
+                    val targetTag = settings.uiLanguage.rawValue
+                    val currentTag = lm?.applicationLocales?.toLanguageTags().orEmpty()
+                    if (!currentTag.startsWith(targetTag)) {
+                        lm?.applicationLocales = LocaleList.forLanguageTags(targetTag)
+                    }
+                }
+            }
+
             // Politely ask for POST_NOTIFICATIONS once on Android 13+ when floating bubble is enabled.
-            LaunchedEffect(settings.showFloatingBubble) {
-                if (settings.showFloatingBubble && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            LaunchedEffect(settingsReady, settings.showFloatingBubble) {
+                if (settingsReady && settings.showFloatingBubble && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     val granted = ContextCompat.checkSelfPermission(
                         this@MainActivity,
                         Manifest.permission.POST_NOTIFICATIONS,
@@ -134,92 +154,140 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            RitalTheme(settings = settings) {
+            BackHandler(enabled = navIndex != 0) {
+                navIndex = 0
+            }
+
+            // Guard on settingsReady so initial cold-start never flashes wrong direction/theme defaults.
+            if (!settingsReady) {
+                Box(Modifier.fillMaxSize())
+            } else RitalTheme(settings = settings) {
                 val colors = LocalRitalColors.current
                 val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
                 val imeVisible = WindowInsets.isImeVisible
+                run {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val useRail = maxWidth >= RitalTokens.ExpandedWidthBreakpoint
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(colors.background)
-                        .windowInsetsPadding(WindowInsets.statusBars),
-                ) {
-                    AnimatedContent(
-                        targetState = navIndex,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .navigationBarsPadding()
-                            .imePadding(),
-                        transitionSpec = {
-                            val baseDir = if (targetState > initialState) 1 else -1
-                            val dir = if (isRtl) -baseDir else baseDir
-                            (slideInHorizontally(
-                                initialOffsetX = { it / 12 * dir },
-                                animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
-                            ) + fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMedium))) togetherWith
-                                (slideOutHorizontally(
-                                    targetOffsetX = { -it / 16 * dir },
-                                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
-                                ) + fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMedium)))
-                        },
-                        label = "mainNav",
-                    ) { tab ->
-                        when (tab) {
-                            0 -> QuickPanelScreen(
-                                settings = settings,
-                                ui = ui,
-                                isSpeaking = isSpeaking,
-                                vm = vm,
-                                l10n = l10n,
-                                onOpenSettingsProviders = {
-                                    settingsTab = 0
-                                    navIndex = 2
-                                },
-                            )
-                            1 -> HistoryScreen(
-                                items = history,
-                                l10n = l10n,
-                                onSelect = { item ->
-                                    vm.setInputText(item.inputText)
-                                    navIndex = 0
-                                },
-                                onDelete = vm::deleteHistory,
-                                onClearAll = vm::clearHistory,
-                            )
-                            else -> SettingsScreen(
-                                settings = settings,
-                                ui = ui,
-                                vm = vm,
-                                l10n = l10n,
-                                initialTab = settingsTab,
-                                openRequest = openProvidersCounter,
-                            )
-                        }
-                    }
+                        Scaffold(
+                            containerColor = colors.background,
+                            contentWindowInsets = WindowInsets.safeDrawing,
+                            bottomBar = {
+                                if (!useRail) {
+                                    AnimatedVisibility(
+                                        visible = !imeVisible,
+                                        enter = RitalTokens.verticalBarEnter(),
+                                        exit = RitalTokens.verticalBarExit(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .windowInsetsPadding(
+                                                    WindowInsets.safeDrawing.only(
+                                                        WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+                                                    )
+                                                )
+                                                .padding(horizontal = 24.dp, vertical = 10.dp)
+                                                .clip(RoundedCornerShape(24.dp))
+                                                .background(colors.surface.copy(alpha = 0.94f))
+                                                .border(1.dp, colors.cardBorder, RoundedCornerShape(24.dp))
+                                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                                .fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS, Alignment.CenterHorizontally),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            NavPill(Icons.Outlined.AutoAwesome, l10n.navQuick, navIndex == 0, Modifier.weight(1f)) { navIndex = 0 }
+                                            NavPill(Icons.Outlined.History, l10n.navHistory, navIndex == 1, Modifier.weight(1f)) { navIndex = 1 }
+                                            NavPill(Icons.Outlined.Settings, l10n.navSettings, navIndex == 2, Modifier.weight(1f)) { navIndex = 2 }
+                                        }
+                                    }
+                                }
+                            },
+                        ) { innerPadding ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding)
+                                    .imePadding(),
+                            ) {
+                                if (useRail) {
+                                    NavigationRail(
+                                        containerColor = colors.surface,
+                                        contentColor = colors.textPrimary,
+                                    ) {
+                                        val railColors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = colors.accent,
+                                            selectedTextColor = colors.textPrimary,
+                                            indicatorColor = colors.accent.copy(alpha = 0.18f),
+                                            unselectedIconColor = colors.textSecondary,
+                                            unselectedTextColor = colors.textSecondary,
+                                        )
+                                        NavigationRailItem(
+                                            selected = navIndex == 0,
+                                            onClick = { navIndex = 0 },
+                                            icon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
+                                            label = { Text(l10n.navQuick) },
+                                            colors = railColors,
+                                        )
+                                        NavigationRailItem(
+                                            selected = navIndex == 1,
+                                            onClick = { navIndex = 1 },
+                                            icon = { Icon(Icons.Outlined.History, contentDescription = null) },
+                                            label = { Text(l10n.navHistory) },
+                                            colors = railColors,
+                                        )
+                                        NavigationRailItem(
+                                            selected = navIndex == 2,
+                                            onClick = { navIndex = 2 },
+                                            icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
+                                            label = { Text(l10n.navSettings) },
+                                            colors = railColors,
+                                        )
+                                    }
+                                }
 
-                    // Floating OLED Glass Bottom Bar (hides cleanly when soft keyboard is open)
-                    AnimatedVisibility(
-                        visible = !imeVisible,
-                        enter = slideInVertically { it } + fadeIn(),
-                        exit = slideOutVertically { it } + fadeOut(),
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .padding(horizontal = 24.dp, vertical = 10.dp)
-                                .navigationBarsPadding()
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(colors.surface.copy(alpha = 0.94f))
-                                .border(1.dp, colors.cardBorder, RoundedCornerShape(24.dp))
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                                .fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            NavPill(Icons.Outlined.AutoAwesome, l10n.navQuick, navIndex == 0) { navIndex = 0 }
-                            NavPill(Icons.Outlined.History, l10n.navHistory, navIndex == 1) { navIndex = 1 }
-                            NavPill(Icons.Outlined.Settings, l10n.navSettings, navIndex == 2) { navIndex = 2 }
+                                AnimatedContent(
+                                    targetState = navIndex,
+                                    modifier = Modifier.weight(1f).fillMaxSize(),
+                                    transitionSpec = {
+                                        val baseDir = if (targetState > initialState) 1 else -1
+                                        val dir = if (isRtl) -baseDir else baseDir
+                                        RitalTokens.horizontalTabEnter(dir) togetherWith RitalTokens.horizontalTabExit(dir)
+                                    },
+                                    label = "mainNav",
+                                ) { tab ->
+                                    when (tab) {
+                                        0 -> QuickPanelScreen(
+                                            settings = settings,
+                                            ui = ui,
+                                            isSpeaking = isSpeaking,
+                                            vm = vm,
+                                            l10n = l10n,
+                                            onOpenSettingsProviders = {
+                                                settingsTab = 0
+                                                navIndex = 2
+                                            },
+                                        )
+                                        1 -> HistoryScreen(
+                                            items = history,
+                                            l10n = l10n,
+                                            onSelect = { item ->
+                                                vm.setInputText(item.inputText)
+                                                navIndex = 0
+                                            },
+                                            onDelete = vm::deleteHistory,
+                                            onClearAll = vm::clearHistory,
+                                        )
+                                        else -> SettingsScreen(
+                                            settings = settings,
+                                            ui = ui,
+                                            vm = vm,
+                                            l10n = l10n,
+                                            activeTab = settingsTab,
+                                            onTabChange = { settingsTab = it },
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -229,6 +297,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        vm.onHostStart()
         vm.refreshAccountState()
         vm.maybeAutoCheckUpdates()
         lifecycleScope.launch {
@@ -237,22 +306,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        vm.onHostStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingImage(intent)
-        handleOpenProviders(intent)
-        handleOpenQuick(intent)
+        handleHandoffToken(intent)
     }
 
-    /** Only navigates: this activity is exported, so an extra must never start a sign-in by itself. */
-    private fun handleOpenProviders(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_OPEN_PROVIDERS, false) == true) openProvidersCounter++
-    }
-
-    private fun handleOpenQuick(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_OPEN_QUICK, false) == true) openQuickCounter++
-        val prefill = intent?.getStringExtra(EXTRA_PREFILL_TEXT)?.trim()?.take(12_000)
+    /** Only accepts process-local single-use tokens generated by internal RitalAI activities. */
+    private fun handleHandoffToken(intent: Intent?) {
+        val token = intent?.getStringExtra(RitalApplication.EXTRA_HANDOFF_TOKEN) ?: return
+        val handoff = (application as RitalApplication).consumeHandoffToken(token) ?: return
+        if (handoff.openProviders) openProvidersCounter++
+        if (handoff.openQuick) openQuickCounter++
+        val prefill = handoff.prefillText?.trim()?.take(12_000)
         if (!prefill.isNullOrEmpty()) {
             openQuickCounter++
             vm.setInputText(prefill)
@@ -273,12 +345,6 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-
-    companion object {
-        const val EXTRA_OPEN_PROVIDERS = "extra_open_providers"
-        const val EXTRA_OPEN_QUICK = "extra_open_quick"
-        const val EXTRA_PREFILL_TEXT = "extra_prefill_text"
-    }
 }
 
 @Composable
@@ -286,40 +352,49 @@ private fun NavPill(
     icon: ImageVector,
     label: String,
     active: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val colors = LocalRitalColors.current
+    val reduceMotion = LocalReduceMotion.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.93f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        targetValue = if (pressed && !reduceMotion) 0.93f else 1f,
+        animationSpec = RitalTokens.press(),
         label = "navPillScale",
     )
     val bg by animateColorAsState(
         targetValue = if (active) colors.accent.copy(alpha = 0.18f) else Color.Transparent,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = RitalTokens.motion(),
         label = "navPillBg",
     )
     val tint by animateColorAsState(
         targetValue = if (active) colors.accent else colors.textSecondary,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = RitalTokens.motion(),
         label = "navPillTint",
     )
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
+            .defaultMinSize(minWidth = RitalTokens.TouchTarget, minHeight = RitalTokens.TouchTarget)
             .clip(RoundedCornerShape(18.dp))
             .background(bg)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                role = Role.Tab,
+                onClick = onClick,
+            )
+            .semantics { selected = active }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = label,
+            contentDescription = null,
             tint = tint,
             modifier = Modifier.size(19.dp),
         )
@@ -328,6 +403,7 @@ private fun NavPill(
             color = if (active) colors.textPrimary else colors.textSecondary,
             fontSize = 12.5.sp,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
         )
     }
 }

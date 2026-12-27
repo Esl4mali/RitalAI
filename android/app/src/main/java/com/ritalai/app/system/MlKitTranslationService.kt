@@ -38,6 +38,9 @@ class MlKitTranslationService {
             .addOnFailureListener { e ->
                 if (cont.isActive) cont.resumeWithException(e)
             }
+            .addOnCanceledListener {
+                if (cont.isActive) cont.cancel()
+            }
     }
 
     suspend fun downloadModel(lang: TranslationLanguage): Unit = suspendCancellableCoroutine { cont ->
@@ -50,6 +53,7 @@ class MlKitTranslationService {
         modelManager.download(model, conditions)
             .addOnSuccessListener { if (cont.isActive) cont.resume(Unit) }
             .addOnFailureListener { e -> if (cont.isActive) cont.resumeWithException(e) }
+            .addOnCanceledListener { if (cont.isActive) cont.cancel() }
     }
 
     suspend fun deleteModel(lang: TranslationLanguage): Unit = suspendCancellableCoroutine { cont ->
@@ -59,6 +63,7 @@ class MlKitTranslationService {
         modelManager.deleteDownloadedModel(model)
             .addOnSuccessListener { if (cont.isActive) cont.resume(Unit) }
             .addOnFailureListener { e -> if (cont.isActive) cont.resumeWithException(e) }
+            .addOnCanceledListener { if (cont.isActive) cont.cancel() }
     }
 
     suspend fun translate(text: String, target: TranslationLanguage): String {
@@ -102,6 +107,7 @@ class MlKitTranslationService {
         modelManager.isModelDownloaded(TranslateRemoteModel.Builder(code).build())
             .addOnSuccessListener { downloaded -> if (cont.isActive) cont.resume(downloaded) }
             .addOnFailureListener { e -> if (cont.isActive) cont.resumeWithException(e) }
+            .addOnCanceledListener { if (cont.isActive) cont.cancel() }
     }
 
     private suspend fun translateWithClient(
@@ -111,5 +117,6 @@ class MlKitTranslationService {
         translator.translate(text)
             .addOnSuccessListener { out -> if (cont.isActive) cont.resume(out.trim()) }
             .addOnFailureListener { e -> if (cont.isActive) cont.resumeWithException(e) }
+            .addOnCanceledListener { if (cont.isActive) cont.cancel() }
     }
 }

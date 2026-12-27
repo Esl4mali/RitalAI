@@ -23,10 +23,12 @@ class BootReceiver : BroadcastReceiver() {
                 val app = context.applicationContext as RitalApplication
                 val s = app.settingsStore.settings.first()
                 val wanted = s.showFloatingBubble && (afterUpdate || s.startBubbleOnBoot)
-                if (wanted && Settings.canDrawOverlays(context) && !FloatingBubbleService.start(context)) {
-                    FloatingBubbleService.postRestoreNotification(context)
+                if (wanted && Settings.canDrawOverlays(context)) {
+                    if (!FloatingBubbleService.start(context)) {
+                        FloatingBubbleService.postRestoreNotification(context)
+                    }
                 }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 // Android 15/16 may block background specialUse FGS at boot; fail gracefully.
                 runCatching { FloatingBubbleService.postRestoreNotification(context) }
             } finally {

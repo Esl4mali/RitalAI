@@ -7,6 +7,7 @@ import com.ritalai.app.core.model.LanguageDetector
 import com.ritalai.app.core.model.SSEStyle
 import com.ritalai.app.core.model.SmartContextKind
 import com.ritalai.app.core.model.TextDirection
+import com.ritalai.app.core.model.TranslationEngine
 import com.ritalai.app.core.model.TranslationLanguage
 import com.ritalai.app.core.model.WritingAction
 import com.ritalai.app.core.service.AIRequestBuilder
@@ -19,6 +20,14 @@ import com.ritalai.app.core.service.SSEParser
 import com.ritalai.app.core.service.SemVerComparator
 import com.ritalai.app.core.service.SmartContextDetector
 import com.ritalai.app.core.service.UpdateService
+import kotlinx.coroutines.runBlocking
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -339,6 +348,72 @@ class CoreServicesTest {
         assertEquals(
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
             info.apkSha256,
+        )
+    }
+
+    @Test
+    fun freeTranslation_doesNotShortCircuitShortForeignWordsOnGoogleDirect() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                requests.add(chain.request())
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""[["Hello","auto"]]""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+        val service = FreeTranslationService(client)
+
+        val out = service.translate("Bonjour", TranslationEngine.GOOGLE_DIRECT, TranslationLanguage.ENGLISH, "")
+        assertEquals("Hello", out)
+        assertEquals(1, requests.size)
+        assertEquals("clients5.google.com", requests.first().url.host)
+        assertEquals("auto", requests.first().url.queryParameter("sl"))
+        assertEquals("en", requests.first().url.queryParameter("tl"))
+
+        val persianOut = service.translate("سلام دنیا", TranslationEngine.GOOGLE_DIRECT, TranslationLanguage.ARABIC, "")
+        assertEquals("Hello", persianOut)
+        assertEquals(2, requests.size)
+    }
+
+    @Test
+    fun sseParser_preservesErrorCodeAndHandlesGeminiMaxTokens() {
+        val err = SSEParser.parseLine(
+            """data: {"error":{"code":429,"message":"Too many requests"}}""",
+            SSEStyle.OPENAI_COMPATIBLE,
+        )
+        assertEquals(SSEParseResult.Error("Too many requests", code = 429), err)
+
+        assertEquals(
+            SSEParseResult.Done,
+            SSEParser.parseLine("""data: {"candidates":[{"finishReason":"MAX_TOKENS"}]}""", SSEStyle.GEMINI),
+        )
+        assertEquals(
+            SSEParseResult.Done,
+            SSEParser.parseLine(
+                """data: {"candidates":[{"content":{"parts":[]},"finishReason":"MAX_TOKENS"}]}""",
+                SSEStyle.GEMINI,
+            ),
+        )
+    }
+
+    @Test
+    fun modelCatalogService_ollamaTagsUrlPreservesV10Prefix() {
+        assertEquals(
+            "http://localhost:11434/v10/api/tags",
+            ModelCatalogService.ollamaTagsUrl("http://localhost:11434/v10/v1"),
+        )
+        assertEquals(
+            "http://localhost:11434/api/tags",
+            ModelCatalogService.ollamaTagsUrl("http://localhost:11434/v1/"),
+        )
+        assertEquals(
+            "http://localhost:11434/api/tags",
+            ModelCatalogService.ollamaTagsUrl("http://localhost:11434"),
         )
     }
 }

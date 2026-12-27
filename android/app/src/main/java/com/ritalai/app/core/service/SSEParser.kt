@@ -9,7 +9,7 @@ sealed interface SSEParseResult {
     data object Reasoning : SSEParseResult
     data object Done : SSEParseResult
     data object Ignore : SSEParseResult
-    data class Error(val message: String) : SSEParseResult
+    data class Error(val message: String, val code: Int = 0) : SSEParseResult
 }
 
 object SSEParser {
@@ -41,8 +41,17 @@ object SSEParser {
             return SSEParseResult.Ignore
         }
 
-        json.optJSONObject("error")?.optStringOrEmpty("message")?.takeIf { it.isNotEmpty() }?.let {
-            return SSEParseResult.Error(it)
+        json.optJSONObject("error")?.let { errObj ->
+            val msg = errObj.optStringOrEmpty("message")
+            if (msg.isNotEmpty()) {
+                val rawCode = errObj.opt("code")
+                val code = when (rawCode) {
+                    is Number -> rawCode.toInt()
+                    is String -> rawCode.trim().toIntOrNull() ?: 0
+                    else -> 0
+                }
+                return SSEParseResult.Error(msg, code)
+            }
         }
 
         return when (style) {
@@ -72,10 +81,11 @@ object SSEParser {
                 }
                 val content = first.optJSONObject("content")
                 if (content == null) {
-                    return if (finishReason.isNotEmpty() && finishReason != "STOP") {
-                        SSEParseResult.Error("Gemini stopped generating: $finishReason")
-                    } else {
-                        SSEParseResult.Ignore
+                    return when {
+                        finishReason == "MAX_TOKENS" -> SSEParseResult.Done
+                        finishReason.isNotEmpty() && finishReason != "STOP" ->
+                            SSEParseResult.Error("Gemini stopped generating: $finishReason")
+                        else -> SSEParseResult.Ignore
                     }
                 }
                 val parts = content.optJSONArray("parts") ?: return SSEParseResult.Ignore
@@ -92,6 +102,7 @@ object SSEParser {
                 }
                 when {
                     sb.isNotEmpty() -> SSEParseResult.Delta(sb.toString())
+                    finishReason == "MAX_TOKENS" -> SSEParseResult.Done
                     finishReason.isNotEmpty() && finishReason != "STOP" ->
                         SSEParseResult.Error("Gemini stopped generating: $finishReason")
                     sawThought -> SSEParseResult.Reasoning

@@ -5,8 +5,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,15 +36,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ritalai.app.core.localization.L10n
+import com.ritalai.app.core.model.AppLanguage
 import com.ritalai.app.core.model.HistoryItem
 import com.ritalai.app.core.model.WritingAction
 import com.ritalai.app.system.SystemHelpers
+import com.ritalai.app.ui.components.RitalPopupDialog
+import com.ritalai.app.ui.theme.LocalReduceMotion
 import com.ritalai.app.ui.theme.LocalRitalColors
+import com.ritalai.app.ui.theme.RitalTokens
 
 @Composable
 fun HistoryScreen(
@@ -54,8 +62,10 @@ fun HistoryScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRitalColors.current
+    val reduceMotion = LocalReduceMotion.current
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
+    var showClearConfirm by remember { mutableStateOf(false) }
 
     val filtered = remember(items, query) {
         val q = query.trim().lowercase()
@@ -73,9 +83,18 @@ fun HistoryScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(l10n.navHistory, color = colors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = l10n.navHistory,
+                color = colors.textPrimary,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() },
+            )
             if (items.isNotEmpty()) {
-                TextButton(onClick = onClearAll) {
+                TextButton(
+                    onClick = { showClearConfirm = true },
+                    modifier = Modifier.defaultMinSize(minHeight = RitalTokens.TouchTarget),
+                ) {
                     Text(l10n.clearHistory, color = colors.danger, fontSize = 12.5.sp)
                 }
             }
@@ -102,16 +121,26 @@ fun HistoryScreen(
         if (filtered.isEmpty()) {
             Text(l10n.noHistoryYet, color = colors.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(top = 24.dp))
         } else {
+            val motionSpec = RitalTokens.motion<Float>()
+            val placementSpec = RitalTokens.motion<androidx.compose.ui.unit.IntOffset>()
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
+                contentPadding = PaddingValues(bottom = 16.dp),
             ) {
                 items(filtered, key = { it.id }) { item ->
                     val action = WritingAction.fromRaw(item.actionRaw)
                     val label = action?.let { l10n.actionTitle(it) } ?: item.actionRaw
                     Column(
                         modifier = Modifier
-                            .animateItem()
+                            .then(
+                                if (reduceMotion) Modifier
+                                else Modifier.animateItem(
+                                    fadeInSpec = motionSpec,
+                                    placementSpec = placementSpec,
+                                    fadeOutSpec = motionSpec,
+                                )
+                            )
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .background(colors.surface)
@@ -125,12 +154,12 @@ fun HistoryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(label, color = colors.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                            Row {
+                            Row(horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS)) {
                                 IconButton(onClick = { SystemHelpers.copyToClipboard(context, item.outputText) }) {
-                                    Icon(Icons.Outlined.ContentCopy, l10n.copy, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Outlined.ContentCopy, l10n.copy, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
                                 }
                                 IconButton(onClick = { onDelete(item.id) }) {
-                                    Icon(Icons.Outlined.DeleteOutline, l10n.delete, tint = colors.danger.copy(alpha = 0.8f), modifier = Modifier.size(17.dp))
+                                    Icon(Icons.Outlined.DeleteOutline, l10n.delete, tint = colors.danger, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -151,8 +180,32 @@ fun HistoryScreen(
                         )
                     }
                 }
-                item { Spacer(Modifier.height(84.dp)) }
             }
+        }
+    }
+
+    if (showClearConfirm) {
+        val promptText = if (l10n.lang == AppLanguage.ARABIC) {
+            "سيتم حذف جميع عناصر السجل نهائياً من هذا الجهاز. هل تريد المتابعة؟"
+        } else {
+            "All saved history items on this device will be permanently removed. Continue?"
+        }
+        RitalPopupDialog(
+            title = l10n.clearHistory,
+            l10n = l10n,
+            onDismiss = { showClearConfirm = false },
+            confirmLabel = l10n.clearHistory,
+            onConfirm = {
+                showClearConfirm = false
+                onClearAll()
+            },
+        ) {
+            Text(
+                text = promptText,
+                color = colors.textPrimary,
+                fontSize = 14.sp,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
         }
     }
 }
