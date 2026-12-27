@@ -114,7 +114,8 @@ public final class TextSelectionMonitor {
             }.value
             guard !Task.isCancelled, !snap.isSensitive, let raw = snap.text else { return }
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed.count >= 2 && trimmed.count <= 4000 else { return }
+            // A lone letter, a number or symbols are never worth a popup on their own.
+            guard SelectionTextPolicy.isMeaningful(trimmed) else { return }
 
             // Require an actual selection change on drag (prevents triggering on scrollbar/titlebar drags).
             if clickCount < 2, let initialSelection, trimmed == initialSelection {

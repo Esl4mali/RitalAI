@@ -75,7 +75,8 @@ class RitalAccessibilityService : AccessibilityService() {
                     val end = event.toIndex
                     if (start in 0 until end && end <= full.length) {
                         val selected = full.subSequence(start, end).toString().trim()
-                        if (selected.isNotEmpty()) {
+                        // Single letters, numbers and symbols must not arm the bubble's selection.
+                        if (PopupEntry.isMeaningfulSelection(selected)) {
                             _lastSelectedText.value = selected
                             lastSelectedAtMs = SystemClock.uptimeMillis()
                             lastSelectedPackage = evtPkg

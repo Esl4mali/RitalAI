@@ -92,8 +92,9 @@ class FloatingBubbleService : Service() {
 
     private val fadeRunnable = Runnable {
         if (!isDragging && !suppressedByPopup) {
+            // Collapse to a compact mini-orb that still shows the Rital mark, never a blank sliver.
             bubbleView?.setCollapsed(true, animated = true)
-            val targetAlpha = minOf(idleOpacity, 0.58f)
+            val targetAlpha = minOf(idleOpacity, 0.68f)
             if (ValueAnimator.areAnimatorsEnabled()) {
                 bubbleView?.animate()?.alpha(targetAlpha)?.setDuration(260L)?.start()
             } else {
@@ -558,10 +559,10 @@ class FloatingBubbleService : Service() {
             } else {
                 view.animate()
                     .alpha(0f)
-                    .scaleX(0.35f)
-                    .scaleY(0.35f)
+                    .scaleX(0.55f)
+                    .scaleY(0.55f)
                     .translationX(edgeShiftPx)
-                    .setDuration(110L)
+                    .setDuration(140L)
                     .setInterpolator(DecelerateInterpolator(1.5f))
                     .withEndAction {
                         if (suppressGeneration == gen && suppressedByPopup) {
@@ -574,7 +575,8 @@ class FloatingBubbleService : Service() {
         } else {
             view.animate().cancel()
             view.isEnabled = true
-            view.setCollapsed(false, animated = false)
+            // Unfold the full orb again while it springs back (no jump from a stale collapsed state).
+            view.setCollapsed(false, animated = !reduceMotion)
             view.visibility = View.VISIBLE
             if (reduceMotion) {
                 view.alpha = 1f
@@ -584,16 +586,16 @@ class FloatingBubbleService : Service() {
                 scheduleFade()
             } else {
                 view.alpha = 0f
-                view.scaleX = 0.45f
-                view.scaleY = 0.45f
-                view.translationX = edgeShiftPx
+                view.scaleX = 0.6f
+                view.scaleY = 0.6f
+                view.translationX = edgeShiftPx * 0.6f
                 view.animate()
                     .alpha(1f)
                     .scaleX(1f)
                     .scaleY(1f)
                     .translationX(0f)
-                    .setDuration(210L)
-                    .setInterpolator(OvershootInterpolator(1.25f))
+                    .setDuration(230L)
+                    .setInterpolator(OvershootInterpolator(1.15f))
                     .withEndAction {
                         if (suppressGeneration == gen && !suppressedByPopup) {
                             scheduleFade()
@@ -606,7 +608,8 @@ class FloatingBubbleService : Service() {
 
     private fun scheduleFade() {
         handler.removeCallbacks(fadeRunnable)
-        handler.postDelayed(fadeRunnable, 2200L)
+        // Give the user a little longer before folding; the bubble returns to a compact mini-orb.
+        handler.postDelayed(fadeRunnable, 3200L)
     }
 
     private fun openQuickPopup(
@@ -785,8 +788,9 @@ class FloatingBubbleService : Service() {
         private var collapsedProgress: Float = 0f
         private var collapseAnimator: ValueAnimator? = null
 
-        private val pillW = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 5f, resources.displayMetrics)
-        private val pillH = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 38f, resources.displayMetrics)
+        // Collapsed state: a compact 30dp mini-orb docked on the edge that keeps the logo visible.
+        private val pillW = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 30f, resources.displayMetrics)
+        private val pillH = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 30f, resources.displayMetrics)
         private val pillInset = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1f, resources.displayMetrics)
         private val orbInset = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 4f, resources.displayMetrics)
 
@@ -941,40 +945,38 @@ class FloatingBubbleService : Service() {
             shaderMatrix.postTranslate(pillRect.left, pillRect.top)
             cachedBgShader.setLocalMatrix(shaderMatrix)
             bgPaint.shader = cachedBgShader
-            bgPaint.alpha = ((1f - t * 0.65f).coerceIn(0f, 1f) * 255).toInt()
+            bgPaint.alpha = ((1f - t * 0.28f).coerceIn(0f, 1f) * 255).toInt()
             canvas.drawRoundRect(pillRect, cornerR, cornerR, bgPaint)
 
             if (t > 0.01f) {
-                pillBgPaint.color = Color.argb((125 * t).toInt(), 148, 163, 184)
+                pillBgPaint.color = Color.argb((70 * t).toInt(), 56, 189, 248)
                 canvas.drawRoundRect(pillRect, cornerR, cornerR, pillBgPaint)
-                pillBorderPaint.color = Color.argb((120 * t).toInt(), 34, 211, 238)
+                pillBorderPaint.color = Color.argb((170 * t).toInt(), 34, 211, 238)
                 canvas.drawRoundRect(pillRect, cornerR, cornerR, pillBorderPaint)
             }
 
-            borderPaint.alpha = ((1f - t) * 145).toInt().coerceIn(0, 145)
-            if (borderPaint.alpha > 2) {
-                canvas.drawRoundRect(pillRect, cornerR, cornerR, borderPaint)
-            }
+            val borderAlpha = ((1f - 0.35f * t) * 165).toInt().coerceIn(0, 255)
+            borderPaint.alpha = borderAlpha
+            canvas.drawRoundRect(pillRect, cornerR, cornerR, borderPaint)
 
-            val logoAlpha = ((1f - t / 0.55f).coerceIn(0f, 1f) * 255).toInt()
-            if (logoAlpha > 2) {
-                val logoScale = 1f - 0.35f * t
-                canvas.save()
-                canvas.translate(curCx, cy)
-                canvas.scale(logoScale, logoScale)
+            // Keep the Rital mark legible at every size: it scales with the orb instead of fading out.
+            val logoAlpha = 255
+            val logoScale = (curH / fullD).coerceIn(0.45f, 1f)
+            canvas.save()
+            canvas.translate(curCx, cy)
+            canvas.scale(logoScale, logoScale)
 
-                letterPaint.alpha = logoAlpha
-                letterPaint.strokeWidth = r * 0.16f
-                canvas.drawPath(rPath, letterPaint)
+            letterPaint.alpha = logoAlpha
+            letterPaint.strokeWidth = r * 0.16f
+            canvas.drawPath(rPath, letterPaint)
 
-                wavePaint.alpha = logoAlpha
-                wavePaint.strokeWidth = r * 0.15f
-                canvas.drawPath(wPath, wavePaint)
+            wavePaint.alpha = logoAlpha
+            wavePaint.strokeWidth = r * 0.15f
+            canvas.drawPath(wPath, wavePaint)
 
-                sparkPaint.color = Color.argb(logoAlpha, 34, 211, 238)
-                canvas.drawCircle(r * 0.38f, -r * 0.36f, r * 0.10f, sparkPaint)
-                canvas.restore()
-            }
+            sparkPaint.color = Color.argb(logoAlpha, 34, 211, 238)
+            canvas.drawCircle(r * 0.38f, -r * 0.36f, r * 0.10f, sparkPaint)
+            canvas.restore()
         }
     }
 

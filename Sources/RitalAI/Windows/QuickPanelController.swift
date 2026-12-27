@@ -693,9 +693,10 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                 panel.orderFrontRegardless()
             }
         } else if let edge = morphFromEdge {
+            // The compact bar takes the bubble's place first, then eases out into the toolbar.
             state.morphEdge = edge
             state.morphExpanded = false
-            panel.alphaValue = 0
+            panel.alphaValue = 1.0
             panel.setFrame(targetFrame, display: true)
             if takesFocus {
                 panel.makeKeyAndOrderFront(nil)
@@ -703,12 +704,12 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             } else {
                 panel.orderFrontRegardless()
             }
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.12
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().alphaValue = 1.0
-            }
-            DispatchQueue.main.async { [weak self] in
+            // Commit one frame in the compact state: flipping in the same runloop turn coalesces
+            // both states and the popup would appear fully grown with no visible motion.
+            panel.contentView?.layoutSubtreeIfNeeded()
+            panel.contentView?.displayIfNeeded()
+            CATransaction.flush()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
                 guard let self, self.visibilityGeneration == gen else { return }
                 self.state.morphExpanded = true
             }

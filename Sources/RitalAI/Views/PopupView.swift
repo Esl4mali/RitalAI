@@ -390,7 +390,6 @@ struct PopupView: View {
             anchor: morphAnchor
         )
         .offset(x: reduceMotion ? 0 : morphOffsetX)
-        .opacity((state.morphExpanded || state.morphEdge == nil) ? 1.0 : 0.0)
         .animation(
             reduceMotion
                 ? PopupTokens.reducedFade

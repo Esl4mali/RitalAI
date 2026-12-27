@@ -15,12 +15,35 @@ object PopupEntry {
         else -> Relaunch.KEEP
     }
 
-    /** A selection is only offered while it is recent and its app is still the one in front. */
+    /**
+     * Only real words or sentences are worth opening the popup for: a lone letter, a number,
+     * punctuation, symbols or an emoji never qualify. Mirrors the macOS `SelectionTextPolicy`
+     * and the Windows `selection_text::is_meaningful_selection`.
+     */
+    fun isMeaningfulSelection(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.length !in 2..4000) return false
+        var letters = 0
+        var index = 0
+        while (index < trimmed.length) {
+            val codePoint = trimmed.codePointAt(index)
+            if (Character.isLetter(codePoint) && ++letters >= 2) return true
+            index += Character.charCount(codePoint)
+        }
+        return false
+    }
+
+    /** A selection is only offered while it is recent, meaningful and its app is still in front. */
     fun usableSelection(
         text: String,
         selectedIn: String,
         foreground: String?,
         ageMs: Long,
         maxAgeMs: Long,
-    ): String = if (ageMs in 0..maxAgeMs && selectedIn.isNotEmpty() && selectedIn == foreground) text else ""
+    ): String = if (
+        ageMs in 0..maxAgeMs &&
+        selectedIn.isNotEmpty() &&
+        selectedIn == foreground &&
+        isMeaningfulSelection(text)
+    ) text else ""
 }

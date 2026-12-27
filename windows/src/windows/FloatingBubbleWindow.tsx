@@ -10,7 +10,6 @@ import { beginBubbleDrag, onEvent, resizeBubbleWindow, setBubbleDraggingState } 
 export const FloatingBubbleWindow: React.FC = () => {
   const { settings } = useSyncedSettings();
   const [hovered, setHovered] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [targeting, setTargeting] = useState(false);
   const [hasTarget, setHasTarget] = useState(false);
@@ -33,33 +32,14 @@ export const FloatingBubbleWindow: React.FC = () => {
     };
   }, []);
 
-  useEffect(() => {
-    if (hovered || dragging) {
-      setCollapsed(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setCollapsed(true), 2200);
-    return () => window.clearTimeout(timer);
-  }, [hovered, dragging]);
-
-  const isIdlePill = collapsed && !hovered && !dragging;
-
-  // Shrink idle window hitbox to 24x48 so it stops blocking underlying scrollbars;
-  // expand to 56x56 on hover when not dragging (Rust owns 96x96 sizing & positioning during drag).
+  // The bubble stays a full circle while idle: no collapse to a pill, no shrinking hitbox.
+  // Rust owns 96x96 sizing & positioning during drag; between drags the window is 56x56.
   useEffect(() => {
     if (dragging) {
       return;
     }
-    if (!isIdlePill) {
-      void resizeBubbleWindow(56, 56, settings.bubbleEdge, settings.bubbleVerticalRatio);
-      return;
-    }
-    const delay = reducedMotion ? 0 : 220;
-    const timer = window.setTimeout(() => {
-      void resizeBubbleWindow(24, 48, settings.bubbleEdge, settings.bubbleVerticalRatio);
-    }, delay);
-    return () => window.clearTimeout(timer);
-  }, [dragging, isIdlePill, settings.bubbleEdge, settings.bubbleVerticalRatio, reducedMotion]);
+    void resizeBubbleWindow(56, 56, settings.bubbleEdge, settings.bubbleVerticalRatio);
+  }, [dragging, settings.bubbleEdge, settings.bubbleVerticalRatio]);
 
   const accent = rgbToHex(resolveAccentColors(settings).primary);
   const isRight = settings.bubbleEdge === "right";
@@ -83,16 +63,11 @@ export const FloatingBubbleWindow: React.FC = () => {
         onPointerDown={handlePointerDown}
         initial={false}
         animate={{
-          width: isIdlePill ? 5 : targeting ? 44 : 42,
-          height: isIdlePill ? 38 : targeting ? 44 : 42,
-          x: dragging ? 0 : isIdlePill ? (isRight ? 7 : -7) : isRight ? 3 : -3,
+          width: targeting ? 44 : 42,
+          height: targeting ? 44 : 42,
+          x: dragging ? 0 : isRight ? 3 : -3,
           scale: targeting && hasTarget ? 1.05 : 1,
-          opacity:
-            hovered || dragging
-              ? 1
-              : isIdlePill
-              ? Math.min(settings.bubbleIdleOpacity, 0.62)
-              : settings.bubbleIdleOpacity,
+          opacity: hovered || dragging ? 1 : settings.bubbleIdleOpacity,
         }}
         transition={
           reducedMotion
@@ -103,16 +78,8 @@ export const FloatingBubbleWindow: React.FC = () => {
           dragging ? "edge-pulse motion-reduce:animate-none" : ""
         }`}
         style={{
-          background: isIdlePill
-            ? "rgba(15, 23, 42, 0.56)"
-            : targeting
-            ? hasTarget
-              ? "#0A1E1A"
-              : "#0E1420"
-            : "#0E1420",
-          boxShadow: isIdlePill
-            ? `0 2px 6px rgba(0,0,0,0.22), inset 0 0 0 1px ${accent}66`
-            : targeting
+          background: targeting && hasTarget ? "#0A1E1A" : "#0E1420",
+          boxShadow: targeting
             ? hasTarget
               ? "0 0 16px rgba(16,185,129,0.5), inset 0 0 0 2px #10B981"
               : `0 4px 14px rgba(0,0,0,0.34), inset 0 0 0 2px ${accent}`
@@ -123,8 +90,7 @@ export const FloatingBubbleWindow: React.FC = () => {
           <Crosshair size={20} style={{ color: hasTarget ? "#10B981" : accent }} />
         ) : (
           <div
-            className="w-[42px] h-[42px] rounded-full overflow-hidden flex items-center justify-center transition-opacity duration-150 motion-reduce:transition-none"
-            style={{ opacity: isIdlePill ? 0 : 1 }}
+            className="w-[42px] h-[42px] rounded-full overflow-hidden flex items-center justify-center"
           >
             <RitalLogo size={42} circular frameless accentColor={accent} />
           </div>

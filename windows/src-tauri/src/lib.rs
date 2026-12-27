@@ -8,6 +8,7 @@ pub mod extensions;
 pub mod models;
 pub mod oauth;
 mod popup;
+pub mod selection_text;
 pub mod settings;
 pub mod translate;
 pub mod update;
@@ -75,6 +76,11 @@ struct PopupSession {
     shown: bool,
     from_bubble: bool,
     anchor: Option<popup::Anchor>,
+    /// The bubble rectangle the popup grows out of (physical pixels).
+    morph_from: Option<popup::Rect>,
+    /// Where the popup is heading while the grow animation is still running.
+    target: Option<popup::Rect>,
+    morphing: bool,
 }
 
 struct TrayLabels {
@@ -252,6 +258,10 @@ fn capture_selected_text_safely(allow_clipboard: bool) -> String {
         || win_system::is_focused_password_field()
         || win_system::is_foreground_terminal_app()
         || win_system::is_focus_in_embedded_terminal()
+        || win_system::foreground_is_creative_app()
+        // Never send Ctrl+C unless the focused element is a real text control: in render
+        // programs Ctrl+C copies scene objects (a camera) into the app's own buffer.
+        || !win_system::focused_element_is_text_control()
     {
         return String::new();
     }
@@ -305,6 +315,9 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
         session.shown = false;
         session.from_bubble = origin == Origin::Bubble;
         session.anchor = Some(anchor);
+        session.morph_from = bubble;
+        session.target = None;
+        session.morphing = false;
         session.generation
     };
     let edge = if origin == Origin::Bubble {
@@ -352,34 +365,57 @@ fn layout_popup(app: &AppHandle, generation: u64, width: f64, height: f64) {
     let (Some(state), Some(radial)) = (app.try_state::<AppState>(), app.get_webview_window("radial")) else {
         return;
     };
-    let (anchor, first, from_bubble) = {
+    let (anchor, first, from_bubble, morph_from, rect) = {
         let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
         let Some(anchor) = session.anchor.filter(|_| session.generation == generation) else {
             return;
         };
-        let first = !session.shown;
-        session.shown = true;
-        (anchor, first, session.from_bubble)
+        let rect = popup::place(&anchor, width, height);
+        if session.shown {
+            // While the window is still growing out of the bubble, only move the destination:
+            // the animation thread settles on the latest target.
+            if session.morphing {
+                session.target = Some(rect);
+                return;
+            }
+            (anchor, false, false, None, rect)
+        } else {
+            let morph_from = if session.from_bubble { session.morph_from } else { None };
+            if morph_from.is_some() {
+                session.morphing = true;
+                session.target = Some(rect);
+            }
+            session.shown = true;
+            (anchor, true, session.from_bubble, morph_from, rect)
+        }
     };
-    let rect = popup::place(&anchor, width, height);
-    let position = PhysicalPosition::new(rect.x, rect.y);
-    let _ = radial.set_position(position);
-    let _ = radial.set_size(PhysicalSize::new(rect.w as u32, rect.h as u32));
-    // Re-clamp in case a mixed-DPI resize adjusted outer dimensions.
-    let actual_size = radial.outer_size().unwrap_or(PhysicalSize {
-        width: rect.w as u32,
-        height: rect.h as u32,
-    });
-    let margin = (8.0 * anchor.scale).round() as i32;
-    let clamped_x = rect.x.clamp(
-        anchor.work.x + margin,
-        (anchor.work.x + anchor.work.w - actual_size.width as i32 - margin).max(anchor.work.x + margin),
-    );
-    let clamped_y = rect.y.clamp(
-        anchor.work.y + margin,
-        (anchor.work.y + anchor.work.h - actual_size.height as i32 - margin).max(anchor.work.y + margin),
-    );
-    let _ = radial.set_position(PhysicalPosition::new(clamped_x, clamped_y));
+
+    let (mx, my) = (anchor.work.x, anchor.work.y);
+    let (mw, mh) = (anchor.work.w, anchor.work.h);
+    let (clamped_x, clamped_y);
+
+    if let Some(from) = morph_from {
+        // Show the window over the bubble first so the page can play its morph from frame one.
+        let _ = radial.set_position(PhysicalPosition::new(from.x, from.y));
+        let _ = radial.set_size(PhysicalSize::new(from.w.max(1) as u32, from.h.max(1) as u32));
+        let margin = (8.0 * anchor.scale).round() as i32;
+        clamped_x = rect.x.clamp(mx + margin, (mx + mw - rect.w - margin).max(mx + margin));
+        clamped_y = rect.y.clamp(my + margin, (my + mh - rect.h - margin).max(my + margin));
+    } else {
+        let position = PhysicalPosition::new(rect.x, rect.y);
+        let _ = radial.set_position(position);
+        let _ = radial.set_size(PhysicalSize::new(rect.w as u32, rect.h as u32));
+        // Re-clamp in case a mixed-DPI resize adjusted outer dimensions.
+        let actual_size = radial.outer_size().unwrap_or(PhysicalSize {
+            width: rect.w as u32,
+            height: rect.h as u32,
+        });
+        let margin = (8.0 * anchor.scale).round() as i32;
+        clamped_x = rect.x.clamp(mx + margin, (mx + mw - actual_size.width as i32 - margin).max(mx + margin));
+        clamped_y = rect.y.clamp(my + margin, (my + mh - actual_size.height as i32 - margin).max(my + margin));
+        let _ = radial.set_position(PhysicalPosition::new(clamped_x, clamped_y));
+    }
+
     if first {
         state.hooks.radial_pinned.store(false, Ordering::Relaxed);
         state.hooks.radial_typing.store(false, Ordering::Relaxed);
@@ -388,12 +424,82 @@ fn layout_popup(app: &AppHandle, generation: u64, width: f64, height: f64) {
             .radial_shown_ms
             .store(win_system::now_epoch_ms(), Ordering::Relaxed);
         state.hooks.radial_visible.store(true, Ordering::Relaxed);
-        if from_bubble {
-            if let Some(b) = app.get_webview_window("bubble") {
-                let _ = b.hide();
-            }
-        }
         let _ = radial.show();
+        // Tell the page the window is really on screen now: CSS morph animations started
+        // before `show()` finish unseen and the popup then appears fully grown.
+        let _ = app.emit_to("radial", "rital://popup-shown", generation);
+        if from_bubble {
+            // Keep the bubble for a few frames while the popup paints its first frame in place,
+            // then take it away so the two never show side by side.
+            let app_clone = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(70));
+                let still_showing = app_clone
+                    .try_state::<AppState>()
+                    .map(|s| {
+                        let session = s.popup.lock().unwrap_or_else(|e| e.into_inner());
+                        session.generation == generation
+                            && session.shown
+                            && s.hooks.radial_visible.load(Ordering::Relaxed)
+                    })
+                    .unwrap_or(false);
+                if still_showing {
+                    if let Some(b) = app_clone.get_webview_window("bubble") {
+                        let _ = b.hide();
+                    }
+                }
+            });
+        }
+        if let Some(from) = morph_from {
+            let target = popup::Rect { x: clamped_x, y: clamped_y, w: rect.w, h: rect.h };
+            let app_clone = app.clone();
+            std::thread::spawn(move || animate_popup_growth(&app_clone, generation, from, target));
+        }
+    }
+}
+
+/// Eases the popup window from the bubble rectangle to its final rectangle.
+fn animate_popup_growth(app: &AppHandle, generation: u64, from: popup::Rect, fallback: popup::Rect) {
+    const DURATION_MS: f64 = 280.0;
+    const STEP_MS: u64 = 14;
+    let started = std::time::Instant::now();
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(STEP_MS));
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        let (target, done) = {
+            let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
+            if session.generation != generation || !session.morphing {
+                return;
+            }
+            let target = session.target.unwrap_or(fallback);
+            let progress = started.elapsed().as_millis() as f64 / DURATION_MS;
+            if progress >= 1.0 {
+                session.morphing = false;
+                session.target = None;
+                (target, true)
+            } else {
+                (target, false)
+            }
+        };
+        let Some(radial) = app.get_webview_window("radial") else {
+            return;
+        };
+        if done {
+            let _ = radial.set_position(PhysicalPosition::new(target.x, target.y));
+            let _ = radial.set_size(PhysicalSize::new(target.w.max(1) as u32, target.h.max(1) as u32));
+            return;
+        }
+        let progress = (started.elapsed().as_millis() as f64 / DURATION_MS).min(1.0);
+        // Ease-out cubic: quick departure from the bubble, gentle landing on the toolbar.
+        let eased = 1.0 - (1.0 - progress).powi(3);
+        let lerp = |a: i32, b: i32| (a as f64 + (b - a) as f64 * eased).round() as i32;
+        let _ = radial.set_position(PhysicalPosition::new(lerp(from.x, target.x), lerp(from.y, target.y)));
+        let _ = radial.set_size(PhysicalSize::new(
+            lerp(from.w, target.w).max(1) as u32,
+            lerp(from.h, target.h).max(1) as u32,
+        ));
     }
 }
 
@@ -412,6 +518,9 @@ fn hide_radial_internal(app: &AppHandle, animate: bool, restore_focus: bool) {
         session.shown = false;
         session.from_bubble = false;
         session.anchor = None;
+        session.morph_from = None;
+        session.target = None;
+        session.morphing = false;
         (session.generation, was_from_bubble)
     };
     let hwnd_raw = state.hooks.radial_hwnd.load(Ordering::Relaxed);
@@ -1382,7 +1491,11 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
             && !win_system::is_point_terminal_app(rx, ry)
             && !win_system::is_point_embedded_terminal(rx, ry)
             && !win_system::is_foreground_terminal_app()
-            && !win_system::is_focus_in_embedded_terminal();
+            && !win_system::is_focus_in_embedded_terminal()
+            && !win_system::point_is_creative_app(rx, ry)
+            && !win_system::foreground_is_creative_app()
+            // Triple-click + Ctrl+C is only safe over a real text control.
+            && win_system::point_is_text_control(rx, ry);
 
         if safe_to_triple_click {
             captured = win_system::copy_selection_preserving_clipboard(|| {
@@ -1433,6 +1546,9 @@ async fn capture_paragraph_at_cursor(app: AppHandle, x: i32, y: i32) -> Result<(
 #[tauri::command]
 async fn replace_selected_text(app: AppHandle, state: State<'_, AppState>, text: String) -> Result<(), String> {
     let prev_hwnd = state.hooks.prev_foreground_hwnd.load(Ordering::Relaxed);
+    if win_system::window_is_creative_app(prev_hwnd) {
+        return Err("Replace is not available in this program.".into());
+    }
     tokio::task::spawn_blocking(move || {
         win_system::paste_text_preserving_clipboard(&text, || {
             hide_radial_internal(&app, false, false);
@@ -1563,8 +1679,7 @@ pub fn run() {
                         }
                     }
                     let text = capture_selected_text_safely(false);
-                    let len = text.chars().count();
-                    if (2..=4000).contains(&len) {
+                    if selection_text::is_meaningful_selection(&text) {
                         let editable = win_system::focused_is_editable();
                         show_popup(&app_work, text, Origin::Cursor(x, y), editable);
                     }

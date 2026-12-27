@@ -161,6 +161,8 @@ export const PopupWindow: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [visible, setVisible] = useState(false);
   const [morphEdge, setMorphEdge] = useState<"left" | "right" | null>(null);
+  // True once Rust has actually shown the window; morph-in animations wait for it.
+  const [revealed, setRevealed] = useState(false);
   const [closing, setClosing] = useState(false);
   const [openKey, setOpenKey] = useState(0);
   const [popup, setPopup] = useState<PopupState>(() => initialState(false));
@@ -659,6 +661,7 @@ export const PopupWindow: React.FC = () => {
         sessionRef.current = payload.session;
         lastSizeRef.current = { w: 0, h: 0 };
         setMorphEdge(payload.edge ?? null);
+        setRevealed(false);
         setClosing(false);
         setOpenKey(payload.session);
         setMaxBounds({ width: payload.maxWidth || MAX_POPUP_WIDTH + SHADOW_PAD, height: payload.maxHeight || 600 });
@@ -698,6 +701,9 @@ export const PopupWindow: React.FC = () => {
           setPopup(openPanel(initialState(false), "languages"));
           void runTranslateRef.current(settingsRef.current.defaultTranslateTarget || "auto", undefined, text);
         }
+      }),
+      onEvent<number>("rital://popup-shown", (session) => {
+        if (session === sessionRef.current) setRevealed(true);
       }),
       onEvent("rital://radial-hidden", () => {
         if (hideTimerRef.current !== null) {
@@ -1295,6 +1301,8 @@ export const PopupWindow: React.FC = () => {
       : morphEdge === "left"
       ? "popup-morph-out-left"
       : "popup-morph-out-center"
+    : !revealed
+    ? "popup-morph-pending"
     : morphEdge === "right"
     ? "popup-morph-in-right"
     : morphEdge === "left"

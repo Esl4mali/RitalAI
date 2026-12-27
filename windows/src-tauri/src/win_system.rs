@@ -27,6 +27,57 @@ pub fn now_epoch_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Render, 3D, VFX and image-editing programs. In these apps Ctrl+C copies scene objects
+/// (for example a camera) and Ctrl+V inserts them, so RitalAI must never send synthetic
+/// copy/paste keys or triple-clicks while one of them is involved.
+pub fn is_creative_app_exe(exe_name: &str) -> bool {
+    let lower = exe_name.to_ascii_lowercase();
+    let exe = lower.rsplit(['\\', '/']).next().unwrap_or("").trim();
+    // Windows process image names always carry `.exe`; anything else is not a running program.
+    if exe.is_empty() || !exe.ends_with(".exe") {
+        return false;
+    }
+    const PREFIXES: &[&str] = &[
+        "blender",
+        "gimp",
+        "houdini",
+        "substance",
+        "unreal",
+        "ue4editor",
+        "ue5editor",
+        "natron",
+        "adobe premiere",
+        "adobe after",
+        "adobe media encoder",
+        "davinci",
+        "cinema 4d",
+        "3dsmax",
+        "nuke",
+        "nukex",
+        "nukestudio",
+        "topaz video",
+    ];
+    const EXACT: &[&str] = &[
+        "afterfx.exe",
+        "photoshop.exe",
+        "illustrator.exe",
+        "lightroom.exe",
+        "indesign.exe",
+        "resolve.exe",
+        "fusion.exe",
+        "fusionstudio.exe",
+        "maya.exe",
+        "zbrush.exe",
+        "krita.exe",
+        "inkscape.exe",
+        "obs64.exe",
+        "obs32.exe",
+        "unity.exe",
+        "c4d.exe",
+    ];
+    PREFIXES.iter().any(|prefix| exe.starts_with(prefix)) || EXACT.contains(&exe)
+}
+
 #[cfg(target_os = "windows")]
 mod platform {
     use super::*;
@@ -67,8 +118,8 @@ mod platform {
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern,
         IUIAutomationValuePattern, TextUnit_Paragraph, UIA_ButtonControlTypeId,
-        UIA_EditControlTypeId, UIA_HyperlinkControlTypeId, UIA_MenuItemControlTypeId,
-        UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ValuePatternId,
+        UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_HyperlinkControlTypeId,
+        UIA_MenuItemControlTypeId, UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ValuePatternId,
     };
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -225,18 +276,11 @@ mod platform {
         )
     }
 
-    unsafe fn is_hwnd_terminal_app(hwnd: HWND) -> bool {
-        if hwnd.0.is_null() {
-            return false;
-        }
-        let mut pid: u32 = 0;
-        let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    unsafe fn pid_exe_name(pid: u32) -> Option<String> {
         if pid == 0 {
-            return false;
+            return None;
         }
-        let Ok(proc_handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return false;
-        };
+        let proc_handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 512];
         let mut len = buf.len() as u32;
         let ok = QueryFullProcessImageNameW(
@@ -248,15 +292,61 @@ mod platform {
         .is_ok();
         let _ = CloseHandle(proc_handle);
         if !ok || len == 0 {
-            return false;
+            return None;
         }
         let path = String::from_utf16_lossy(&buf[..len as usize]).to_lowercase();
-        let exe = path.rsplit(['\\', '/']).next().unwrap_or("");
-        is_terminal_exe_name(exe)
+        Some(path.rsplit(['\\', '/']).next().unwrap_or("").to_string())
+    }
+
+    unsafe fn hwnd_exe_name(hwnd: HWND) -> Option<String> {
+        if hwnd.0.is_null() {
+            return None;
+        }
+        let mut pid: u32 = 0;
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        pid_exe_name(pid)
+    }
+
+    unsafe fn is_hwnd_terminal_app(hwnd: HWND) -> bool {
+        hwnd_exe_name(hwnd)
+            .map(|exe| is_terminal_exe_name(&exe))
+            .unwrap_or(false)
+    }
+
+    unsafe fn is_hwnd_creative_app(hwnd: HWND) -> bool {
+        hwnd_exe_name(hwnd)
+            .map(|exe| is_creative_app_exe(&exe))
+            .unwrap_or(false)
     }
 
     pub fn is_foreground_terminal_app() -> bool {
         unsafe { is_hwnd_terminal_app(GetForegroundWindow()) }
+    }
+
+    /// True when the foreground program is a render / 3D / VFX / image editor.
+    pub fn foreground_is_creative_app() -> bool {
+        unsafe { is_hwnd_creative_app(GetForegroundWindow()) }
+    }
+
+    pub fn window_is_creative_app(hwnd_raw: isize) -> bool {
+        if hwnd_raw == 0 {
+            return false;
+        }
+        unsafe { is_hwnd_creative_app(HWND(hwnd_raw as *mut core::ffi::c_void)) }
+    }
+
+    /// Looks at the window under `(x, y)` so a bubble dropped over a render viewport never
+    /// injects triple-clicks or Ctrl+C into that program.
+    pub fn point_is_creative_app(x: i32, y: i32) -> bool {
+        unsafe {
+            let hwnd = WindowFromPoint(POINT { x, y });
+            if hwnd.0.is_null() {
+                return false;
+            }
+            let root = GetAncestor(hwnd, GA_ROOT);
+            let target = if root.0.is_null() { hwnd } else { root };
+            is_hwnd_creative_app(target)
+        }
     }
 
     /// Inspects the top-level window at `(x, y)` (`WindowFromPoint` -> `GetAncestor(GA_ROOT)` -> PID)
@@ -606,6 +696,12 @@ mod platform {
         let ours = clipboard_sequence();
         focus_target();
         thread::sleep(Duration::from_millis(95));
+        if foreground_is_creative_app() {
+            if let Some(before) = before {
+                write_clipboard(&before.0, Some(ours));
+            }
+            return Err("Replace is not available in this program.".into());
+        }
         trigger_paste_shortcut();
         thread::sleep(Duration::from_millis(450));
         if let Some(before) = before {
@@ -794,7 +890,69 @@ mod platform {
         }
     }
 
-    /// Whether the focused element takes typed text. None when UI Automation does not tell.
+    /// An element that actually holds text (edit box, document, or something exposing a text
+    /// pattern). Canvases, viewports, buttons and plain windows are not text controls.
+    unsafe fn element_is_text_control(elem: &IUIAutomationElement) -> bool {
+        if is_password_element(elem) {
+            return false;
+        }
+        if let Ok(ctrl_type) = elem.CurrentControlType() {
+            if ctrl_type == UIA_EditControlTypeId || ctrl_type == UIA_DocumentControlTypeId {
+                return true;
+            }
+        }
+        if elem
+            .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+            .is_ok()
+        {
+            return true;
+        }
+        if let Ok(value) =
+            elem.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+        {
+            if let Ok(read_only) = value.CurrentIsReadOnly() {
+                return !read_only.as_bool();
+            }
+        }
+        false
+    }
+
+    /// Whether the focused element is a real text control. Used before sending any synthetic
+    /// Ctrl+C so render programs (where Ctrl+C copies scene objects) are never touched.
+    pub fn focused_element_is_text_control() -> bool {
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let _com = ComGuard(hr.is_ok());
+            let Ok(automation) =
+                CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+            else {
+                return false;
+            };
+            let Ok(focused) = automation.GetFocusedElement() else {
+                return false;
+            };
+            element_is_text_control(&focused)
+        }
+    }
+
+    pub fn point_is_text_control(x: i32, y: i32) -> bool {
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let _com = ComGuard(hr.is_ok());
+            let Ok(automation) =
+                CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+            else {
+                return false;
+            };
+            let Ok(elem) = automation.ElementFromPoint(POINT { x, y }) else {
+                return false;
+            };
+            element_is_text_control(&elem)
+        }
+    }
+
+    /// Whether the focused element takes typed text. None when UI Automation cannot tell
+    /// (for example a browser document); `Some(false)` for viewports, canvases and buttons.
     pub fn focused_is_editable() -> Option<bool> {
         unsafe {
             let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -812,7 +970,17 @@ mod platform {
                     return Some(!read_only.as_bool());
                 }
             }
-            (elem.CurrentControlType().ok()? == UIA_EditControlTypeId).then_some(true)
+            let ctrl_type = elem.CurrentControlType().ok();
+            if ctrl_type == Some(UIA_EditControlTypeId) {
+                return Some(true);
+            }
+            let has_text_pattern = elem
+                .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+                .is_ok();
+            if ctrl_type == Some(UIA_DocumentControlTypeId) || has_text_pattern {
+                return None;
+            }
+            Some(false)
         }
     }
 
@@ -1141,13 +1309,16 @@ mod platform {
 #[cfg(target_os = "windows")]
 pub use platform::{
     apply_overlay_styles, capture_paragraph_at_point, copy_selection_preserving_clipboard,
-    focused_is_editable, get_cursor_pos, get_dpi_scale_for_point, get_foreground_hwnd,
-    get_launch_at_login, get_monitor_work_area_for_point, get_window_rect,
-    is_focus_in_embedded_terminal, is_focused_password_field, is_foreground_terminal_app,
-    is_left_mouse_down, is_point_embedded_terminal, is_point_interactive_control,
-    is_point_password_field, is_point_terminal_app, paste_text_preserving_clipboard,
-    probe_hover_target_at_point, read_selected_text_via_uia, restore_foreground_hwnd,
-    send_triple_click_at, set_launch_at_login, set_window_no_activate, start_global_hooks,
+    focused_element_is_text_control, focused_is_editable, foreground_is_creative_app,
+    get_cursor_pos, get_dpi_scale_for_point, get_foreground_hwnd, get_launch_at_login,
+    get_monitor_work_area_for_point, get_window_rect, is_focus_in_embedded_terminal,
+    is_focused_password_field, is_foreground_terminal_app, is_left_mouse_down,
+    is_point_embedded_terminal, is_point_interactive_control,
+    is_point_password_field, is_point_terminal_app, is_point_text_control,
+    paste_text_preserving_clipboard, point_is_creative_app, point_is_text_control,
+    probe_hover_target_at_point,
+    read_selected_text_via_uia, restore_foreground_hwnd, send_triple_click_at,
+    set_launch_at_login, set_window_no_activate, start_global_hooks, window_is_creative_app,
 };
 
 #[cfg(not(target_os = "windows"))]
@@ -1243,4 +1414,77 @@ pub fn get_launch_at_login() -> bool {
 #[cfg(not(target_os = "windows"))]
 pub fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
     Ok(enabled)
+}
+#[cfg(not(target_os = "windows"))]
+pub fn focused_element_is_text_control() -> bool {
+    false
+}
+#[cfg(not(target_os = "windows"))]
+pub fn foreground_is_creative_app() -> bool {
+    false
+}
+#[cfg(not(target_os = "windows"))]
+pub fn window_is_creative_app(_hwnd_raw: isize) -> bool {
+    false
+}
+#[cfg(not(target_os = "windows"))]
+pub fn point_is_creative_app(_x: i32, _y: i32) -> bool {
+    false
+}
+#[cfg(not(target_os = "windows"))]
+pub fn point_is_text_control(_x: i32, _y: i32) -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_creative_app_exe;
+
+    #[test]
+    fn recognises_render_and_creative_apps_case_insensitively() {
+        for exe in [
+            "blender.exe",
+            "BLENDER.EXE",
+            "C:\\Program Files\\Blender Foundation\\Blender 4.2\\blender.exe",
+            "unrealeditor.exe",
+            "UE4Editor.exe",
+            "AfterFX.exe",
+            "Adobe Premiere Pro.exe",
+            "Photoshop.exe",
+            "Illustrator.exe",
+            "Resolve.exe",
+            "Cinema 4D.exe",
+            "maya.exe",
+            "3dsmax.exe",
+            "houdinifx.exe",
+            "substance 3d painter.exe",
+            "Unity.exe",
+            "NukeX.exe",
+            "krita.exe",
+            "gimp-2.10.exe",
+            "obs64.exe",
+            "Natron.exe",
+            "zbrush.exe",
+        ] {
+            assert!(is_creative_app_exe(exe), "expected creative app: {exe}");
+        }
+    }
+
+    #[test]
+    fn leaves_regular_text_apps_alone() {
+        for exe in [
+            "",
+            "notepad.exe",
+            "Code.exe",
+            "WINWORD.EXE",
+            "chrome.exe",
+            "firefox.exe",
+            "msedge.exe",
+            "Telegram.exe",
+            "explorer.exe",
+            "blender_notes.txt",
+        ] {
+            assert!(!is_creative_app_exe(exe), "expected regular app: {exe}");
+        }
+    }
 }

@@ -26,7 +26,6 @@ public final class FloatingBubbleController {
     private var currentHoveredTarget: HoveredTextTarget?
     private var suppressedByPopup = false
     private var suppressGeneration = 0
-    private var idleCollapseTask: Task<Void, Never>?
     private var dockedDisplayID: CGDirectDisplayID?
 
     public var onBubbleClicked: ((NSRect) -> Void)?
@@ -77,16 +76,10 @@ public final class FloatingBubbleController {
             onHoverChanged: { [weak self] hovering in
                 guard let self, self.viewModel.isHovering != hovering else { return }
                 self.viewModel.isHovering = hovering
-                if hovering {
-                    self.idleCollapseTask?.cancel()
-                    self.viewModel.isCollapsedToEdge = false
-                } else {
-                    self.scheduleIdleCollapse()
-                }
             },
             isExpandedProvider: { [weak self] in
                 guard let self else { return false }
-                return self.viewModel.isHovering || self.viewModel.isTargetingText || !self.viewModel.isCollapsedToEdge
+                return self.viewModel.isHovering || self.viewModel.isTargetingText
             },
             edgeProvider: { [weak self] in
                 self?.settings.bubbleEdge ?? .right
@@ -114,27 +107,13 @@ public final class FloatingBubbleController {
 
         panel.contentView = container
         positionAtSavedEdge(animated: false)
-        scheduleIdleCollapse()
-    }
-
-    private func scheduleIdleCollapse() {
-        idleCollapseTask?.cancel()
-        idleCollapseTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 2_200_000_000)
-            guard let self, !Task.isCancelled else { return }
-            if !self.viewModel.isHovering && !self.viewModel.isTargetingText && !self.suppressedByPopup {
-                self.viewModel.isCollapsedToEdge = true
-            }
-        }
     }
 
     public func restoreAfterDrop() {
         positionAtSavedEdge(animated: false)
         if settings.showFloatingBubble && !suppressedByPopup {
-            viewModel.isCollapsedToEdge = false
             panel.alphaValue = 1.0
             panel.orderFrontRegardless()
-            scheduleIdleCollapse()
         }
         panel.ignoresMouseEvents = suppressedByPopup
     }
@@ -145,13 +124,10 @@ public final class FloatingBubbleController {
         if visible {
             guard !suppressedByPopup else { return }
             positionAtSavedEdge(animated: false)
-            viewModel.isCollapsedToEdge = false
             panel.alphaValue = 1.0
             panel.ignoresMouseEvents = false
             panel.orderFrontRegardless()
-            scheduleIdleCollapse()
         } else {
-            idleCollapseTask?.cancel()
             suppressGeneration += 1
             panel.orderOut(nil)
             panel.alphaValue = 1.0
@@ -166,9 +142,7 @@ public final class FloatingBubbleController {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
         if suppressed {
-            idleCollapseTask?.cancel()
             viewModel.isHovering = false
-            viewModel.isCollapsedToEdge = false
             panel.ignoresMouseEvents = true
             if reduceMotion || !panel.isVisible {
                 panel.orderOut(nil)
@@ -188,12 +162,10 @@ public final class FloatingBubbleController {
             }
         } else if settings.showFloatingBubble {
             positionAtSavedEdge(animated: false)
-            viewModel.isCollapsedToEdge = false
             panel.ignoresMouseEvents = false
             if reduceMotion {
                 panel.alphaValue = 1.0
                 panel.orderFrontRegardless()
-                scheduleIdleCollapse()
             } else {
                 panel.alphaValue = 0
                 panel.orderFrontRegardless()
@@ -201,11 +173,6 @@ public final class FloatingBubbleController {
                     ctx.duration = 0.16
                     ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                     panel.animator().alphaValue = 1.0
-                }, completionHandler: { [weak self] in
-                    Task { @MainActor in
-                        guard let self, self.suppressGeneration == gen, !self.suppressedByPopup else { return }
-                        self.scheduleIdleCollapse()
-                    }
                 })
             }
         }
@@ -255,8 +222,6 @@ public final class FloatingBubbleController {
     }
 
     private func capturePreDragContext() {
-        idleCollapseTask?.cancel()
-        viewModel.isCollapsedToEdge = false
         let frontApp = NSWorkspace.shared.frontmostApplication
         preDragApp = (frontApp?.bundleIdentifier == Bundle.main.bundleIdentifier) ? nil : frontApp
         preDragSelection = TextSelectionService.readSelectedTextViaAccessibility()
@@ -359,8 +324,6 @@ public final class FloatingBubbleController {
     }
 
     private func moveBubble(by delta: CGSize) {
-        idleCollapseTask?.cancel()
-        viewModel.isCollapsedToEdge = false
         let mouseLoc = NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { $0.frame.contains(mouseLoc) }) ?? NSScreen.main ?? NSScreen.screens.first
         let isTargeting: Bool
@@ -426,7 +389,6 @@ public final class FloatingBubbleController {
             preDragSelection = nil
             preDragApp = nil
             snapToNearestEdge(animated: true)
-            scheduleIdleCollapse()
         }
     }
 

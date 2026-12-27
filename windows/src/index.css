@@ -235,19 +235,24 @@ body,
   }
 }
 
+.popup-morph-pending {
+  opacity: 0;
+  animation: none !important;
+}
+
 .popup-morph-in-right {
   transform-origin: 100% 28%;
-  animation: popup-morph-in-right 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: popup-morph-in-right 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .popup-morph-in-left {
   transform-origin: 0% 28%;
-  animation: popup-morph-in-left 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: popup-morph-in-left 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .popup-morph-in-center {
   transform-origin: 50% 0%;
-  animation: popup-morph-in-center 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: popup-morph-in-center 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .popup-morph-out-right {

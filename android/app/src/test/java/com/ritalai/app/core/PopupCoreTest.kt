@@ -200,6 +200,20 @@ class PopupCoreTest {
         assertEquals("", offered("app.a", age = 45_001))
     }
 
+    @Test
+    fun onlyMeaningfulSelectionsAreOffered() {
+        for (text in listOf("hello", "AI", "  مرحبا  ", "في", "Hello world", "أرسلت لك الملف صباح اليوم", "H2O", "日本語")) {
+            assertTrue("expected meaningful: $text", PopupEntry.isMeaningfulSelection(text))
+        }
+        for (text in listOf("", "   ", "a", "A", "أ", "7", "42", "3.14", "1,000", "-50%", "a1", "...", "؟!", "😀😀")) {
+            assertFalse("expected rejected: $text", PopupEntry.isMeaningfulSelection(text))
+        }
+        assertTrue(PopupEntry.isMeaningfulSelection("a".repeat(4000)))
+        assertFalse(PopupEntry.isMeaningfulSelection("a".repeat(4001)))
+        assertEquals("", PopupEntry.usableSelection("7", "app.a", "app.a", 1_000, maxAgeMs = 45_000))
+        assertEquals("", PopupEntry.usableSelection("a", "app.a", "app.a", 1_000, maxAgeMs = 45_000))
+    }
+
     // Placement
     private val screen = PopupBounds(
         width = 1000, height = 2000, left = 0, top = 100, right = 0, bottom = 100, margin = 20, bubbleReach = 150,
