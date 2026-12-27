@@ -17,7 +17,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var quickPanelController: QuickPanelController!
     private var settingsController: SettingsWindowController!
     private var cancellables: Set<AnyCancellable> = []
-    private var screenObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var screenObserver: NSObjectProtocol?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         terminateDuplicateInstances()
@@ -44,6 +44,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         selectionMonitor.isSuppressed = { [weak self] in
             (self?.bubbleController.isActivelyDragging ?? false) || (self?.quickPanelController.isVisible ?? false)
+        }
+        selectionMonitor.isSmartConverterEnabled = { [weak self] in
+            self?.settings.isBuiltInExtensionEnabled(.smartConverter) ?? false
         }
         selectionMonitor.onTextSelected = { [weak self] point, text, app, isEditable in
             guard let self else { return }
@@ -113,6 +116,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
         return true
+    }
+
+    deinit {
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+        }
     }
 
     private func terminateDuplicateInstances() {
@@ -299,24 +308,40 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func registerHotKeys() {
-        hotKeyManager.register(
+        let result = hotKeyManager.register(
             quickPanel: settings.quickPanelHotKey,
             screenCapture: settings.captureHotKey
         )
+        settingsController?.applyHotKeyRegistrationResult(result)
+        if !result.allSucceeded {
+            NSLog("RitalAI: HotKey registration conflict (quickPanel=%@, screenCapture=%@)",
+                  result.quickPanelRegistered ? "ok" : "conflict",
+                  result.screenCaptureRegistered ? "ok" : "conflict")
+        }
     }
 
     private func openQuickPanelAtCursor() {
         let cursor = NSEvent.mouseLocation
         let frontApp = NSWorkspace.shared.frontmostApplication
         let targetApp = (frontApp?.bundleIdentifier == Bundle.main.bundleIdentifier) ? nil : frontApp
+        let axSnapshot = TextSelectionService.captureSelectedTextAXOnly(for: targetApp)
+        if let axText = axSnapshot.text {
+            quickPanelController.showPopupNearPoint(
+                at: cursor,
+                selectedText: axText,
+                targetApp: targetApp,
+                isReplaceable: axSnapshot.isEditable,
+                takesFocus: false
+            )
+            return
+        }
         Task { @MainActor in
             let selected = await TextSelectionService.captureSelectedText()
-            let hasText = !(selected ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             self.quickPanelController.showPopupNearPoint(
                 at: cursor,
                 selectedText: selected,
                 targetApp: targetApp,
-                isReplaceable: hasText,
+                isReplaceable: axSnapshot.isEditable,
                 takesFocus: false
             )
         }
@@ -415,15 +440,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func openQuickPanelBesideBubble(bubbleFrame: NSRect) {
         let frontApp = NSWorkspace.shared.frontmostApplication
         let targetApp = (frontApp?.bundleIdentifier == Bundle.main.bundleIdentifier) ? nil : frontApp
-        Task { @MainActor in
-            let selected = await TextSelectionService.captureSelectedText()
-            self.quickPanelController.showPopupBesideBubble(
-                bubbleFrame: bubbleFrame,
-                selectedText: selected,
-                targetApp: targetApp,
-                isBubbleClick: true
-            )
-        }
+        let snapshot = TextSelectionService.captureSelectedTextAXOnly(for: targetApp)
+        quickPanelController.showPopupBesideBubble(
+            bubbleFrame: bubbleFrame,
+            selectedText: snapshot.text,
+            targetApp: targetApp,
+            isBubbleClick: true,
+            isReplaceable: snapshot.isEditable
+        )
     }
 
     private func startCircleToSearch() {

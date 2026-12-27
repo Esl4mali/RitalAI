@@ -60,11 +60,13 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
                 onHotKeysChanged: onHotKeysChanged
             )
             let win = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 760, height: 580),
-                styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                contentRect: NSRect(x: 0, y: 0, width: 780, height: 600),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
             )
+            win.minSize = NSSize(width: 720, height: 540)
+            win.contentMinSize = NSSize(width: 720, height: 540)
             win.title = "RitalAI — \(settings.l10n.settings)"
             win.titlebarAppearsTransparent = true
             win.titleVisibility = .hidden
@@ -80,9 +82,23 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
             window?.title = "RitalAI — \(settings.l10n.settings)"
         }
         window?.appearance = settings.appearanceMode.nsAppearance
+        if viewModel.selectedTab == 3 {
+            permissions.startPolling()
+        }
         window?.orderFrontRegardless()
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    public func applyHotKeyRegistrationResult(_ result: HotKeyManager.RegistrationResult) {
+        viewModel.quickPanelHotKeyVM.registrationConflict = !result.quickPanelRegistered
+        if result.quickPanelRegistered {
+            viewModel.quickPanelHotKeyVM.conflictDisplayString = nil
+        }
+        viewModel.captureHotKeyVM.registrationConflict = !result.screenCaptureRegistered
+        if result.screenCaptureRegistered {
+            viewModel.captureHotKeyVM.conflictDisplayString = nil
+        }
     }
 
     public func windowWillClose(_ notification: Notification) {

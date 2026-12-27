@@ -17,6 +17,7 @@ public final class TextSelectionMonitor {
     private var lastTriggeredTime: CFAbsoluteTime = 0
 
     public var isSuppressed: (() -> Bool)?
+    public var isSmartConverterEnabled: (() -> Bool)?
     public var onTextSelected: ((CGPoint, String, NSRunningApplication?, Bool) -> Void)?
 
     public init() {}
@@ -115,8 +116,9 @@ public final class TextSelectionMonitor {
             }.value
             guard !Task.isCancelled, !snap.isSensitive, let raw = snap.text else { return }
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            // A lone letter, a number or symbols are never worth a popup on their own.
-            guard SelectionTextPolicy.isMeaningful(trimmed) else { return }
+            // Allow meaningful text or Smart Converter patterns (when enabled) while rejecting bare numbers/dates/phones.
+            let smartEnabled = self.isSmartConverterEnabled?() ?? false
+            guard SelectionTextPolicy.shouldTriggerAutoPopup(trimmed, smartConverterEnabled: smartEnabled) else { return }
 
             // Require an actual selection change on drag (prevents triggering on scrollbar/titlebar drags).
             if clickCount < 2, let initialSelection, trimmed == initialSelection {

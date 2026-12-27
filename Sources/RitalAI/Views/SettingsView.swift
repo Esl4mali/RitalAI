@@ -66,10 +66,20 @@ public struct SettingsView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var settingsNS
+    @State private var tabTransitionForward = true
+    @State private var lastObservedTab = 0
 
     private var l10n: L10n { settings.l10n }
+    private var isRTL: Bool { settings.uiLanguage == .arabic }
     private var themePrimary: Color { settings.readableAccent(for: colorScheme) }
     private var themeSecondary: Color { settings.readableSecondaryAccent(for: colorScheme) }
+    private var prominentButtonTint: Color {
+        if settings.accentTheme == .pureWhite && colorScheme == .dark {
+            return Color(red: 0.72, green: 0.77, blue: 0.85)
+        }
+        return themePrimary
+    }
 
     public init(
         settings: SettingsStore,
@@ -86,22 +96,32 @@ public struct SettingsView: View {
     }
 
     public var body: some View {
+        let isDark = colorScheme == .dark
         HStack(spacing: 0) {
             sidebarView
-                .frame(width: 215)
+                .frame(width: 220)
 
             Rectangle()
-                .fill(Color.primary.opacity(0.08))
+                .fill(isDark ? Color.white.opacity(0.08) : Color.primary.opacity(0.10))
                 .frame(width: 1)
 
             detailPaneView
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 760, height: 580)
-        .background(VisualEffectView(material: .underWindowBackground, blendingMode: .behindWindow))
-        .environment(\.layoutDirection, settings.uiLanguage == .arabic ? .rightToLeft : .leftToRight)
+        .frame(minWidth: 720, idealWidth: 780, maxWidth: .infinity, minHeight: 540, idealHeight: 600, maxHeight: .infinity)
+        .background(
+            ZStack {
+                VisualEffectView(material: .underWindowBackground, blendingMode: .behindWindow)
+                (isDark
+                    ? Color(red: 0.048, green: 0.058, blue: 0.086).opacity(0.88)
+                    : Color(red: 0.968, green: 0.974, blue: 0.986).opacity(0.86))
+            }
+        )
+        .tint(prominentButtonTint)
+        .environment(\.layoutDirection, isRTL ? .rightToLeft : .leftToRight)
         .preferredColorScheme(settings.appearanceMode.colorScheme)
         .onAppear {
+            lastObservedTab = vm.selectedTab
             vm.isSyncingModelDraft = true
             if vm.apiKeyDraft.isEmpty {
                 vm.apiKeyDraft = settings.activeAPIKey
@@ -109,6 +129,9 @@ public struct SettingsView: View {
             vm.modelInputDraft = settings.rawModelDraftForSelectedProvider
             vm.isSyncingModelDraft = false
             permissions.refresh()
+            if vm.selectedTab == 3 {
+                permissions.startPolling()
+            }
             if settings.shouldAutoRefreshModels(for: settings.selectedProvider) {
                 refreshModels(silent: true)
             }
@@ -137,6 +160,8 @@ public struct SettingsView: View {
             }
         }
         .onChange(of: vm.selectedTab) { _, newTab in
+            tabTransitionForward = newTab >= lastObservedTab
+            lastObservedTab = newTab
             if newTab == 3 {
                 permissions.refresh()
                 permissions.startPolling()
@@ -151,23 +176,27 @@ public struct SettingsView: View {
 
     // MARK: - Frosted Sidebar
     private var sidebarView: some View {
-        ZStack {
+        let isDark = colorScheme == .dark
+        return ZStack {
             VisualEffectView(material: .sidebar, blendingMode: .behindWindow)
+            (isDark
+                ? Color(red: 0.036, green: 0.044, blue: 0.068).opacity(0.86)
+                : Color(red: 0.942, green: 0.952, blue: 0.974).opacity(0.82))
 
             VStack(alignment: .leading, spacing: 14) {
-                // Brand header with generous clearance for macOS traffic lights
+                // Brand header clears top-left traffic lights in LTR; stays balanced in RTL
                 HStack(spacing: 10) {
                     AuraOrbLogo(size: 32, accentTheme: settings.accentTheme, primaryColorOverride: themePrimary)
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 1.5) {
                         Text("RitalAI")
                             .font(.system(size: 15, weight: .bold))
-                        Text("macOS Native")
-                            .font(.system(size: 10, weight: .medium))
+                        Text(isRTL ? "تطبيق macOS أصلي" : "macOS Native")
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
                 }
-                .padding(.top, 38)
+                .padding(.top, isRTL ? 28 : 40)
                 .padding(.horizontal, 14)
 
                 VStack(spacing: 4) {
@@ -217,21 +246,21 @@ public struct SettingsView: View {
 
                 // Compact live status badge
                 HStack(spacing: 8) {
-                    TranslationEngineIconView(engine: settings.translationEngine, size: 18, accentTheme: settings.accentTheme)
-                    VStack(alignment: .leading, spacing: 1) {
+                    TranslationEngineIconView(engine: settings.translationEngine, size: 19, accentTheme: settings.accentTheme)
+                    VStack(alignment: .leading, spacing: 1.5) {
                         Text(l10n.shortTitle(for: settings.translationEngine))
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 11.5, weight: .semibold))
                             .lineLimit(1)
                         Text(settings.activeModelLabel)
-                            .font(.system(size: 9.5, design: .monospaced))
+                            .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }
                 .padding(10)
-                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.05)))
-                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.14), lineWidth: 0.7))
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(isDark ? Color(red: 0.072, green: 0.084, blue: 0.120).opacity(0.88) : Color.primary.opacity(0.05)))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(isDark ? Color.white.opacity(0.11) : Color.primary.opacity(0.14), lineWidth: 0.75))
                 .padding(.horizontal, 12)
                 .padding(.bottom, 14)
             }
@@ -239,46 +268,84 @@ public struct SettingsView: View {
     }
 
     private func sidebarRow(tab: Int, title: String, icon: String, colors: [Color]) -> some View {
-        LuxurySidebarItem(
-            title: title,
-            icon: icon,
-            iconGradient: LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
-            isSelected: vm.selectedTab == tab,
-            isHovered: vm.hoveredTab == tab,
-            accentColor: themePrimary,
-            onSelect: {
-                withAnimation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.fluid) {
-                    vm.selectedTab = tab
+        let isSelected = vm.selectedTab == tab
+        let isHovered = vm.hoveredTab == tab
+        let isDark = colorScheme == .dark
+
+        return Button {
+            guard vm.selectedTab != tab else { return }
+            tabTransitionForward = tab > vm.selectedTab
+            withAnimation(AuraMotion.morph(AuraMotion.surface, reduceMotion: reduceMotion)) {
+                vm.selectedTab = tab
+            }
+        } label: {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 24, height: 24)
+                        .shadow(color: isSelected ? themePrimary.opacity(0.32) : Color.black.opacity(0.10), radius: 3, y: 1)
+                    Image(systemName: icon)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
                 }
-            },
-            onHover: { hovering in
-                if hovering {
-                    vm.hoveredTab = tab
-                } else if vm.hoveredTab == tab {
-                    vm.hoveredTab = nil
+
+                Text(title)
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(Color.primary.opacity(isSelected ? 1.0 : 0.84))
+                    .lineLimit(1)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6.5)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(themePrimary.opacity(isDark ? 0.18 : 0.14))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(themePrimary.opacity(isDark ? 0.38 : 0.32), lineWidth: 0.9)
+                        )
+                        .morphMatchedGeometry(id: "sidebarPill", in: settingsNS, reduceMotion: reduceMotion)
+                } else if isHovered {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
                 }
             }
-        )
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering {
+                vm.hoveredTab = tab
+            } else if vm.hoveredTab == tab {
+                vm.hoveredTab = nil
+            }
+        }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     // MARK: - Detail Content Area
     private var detailPaneView: some View {
         VStack(spacing: 0) {
-            // Page Header
+            // Page Header: clear top-left macOS traffic lights when detail pane is on the left (RTL)
             VStack(alignment: .leading, spacing: 3) {
                 Text(currentPageTitle)
                     .font(.system(size: 20, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
                 Text(l10n.settingsSubtitle(for: vm.selectedTab))
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 28)
+            .padding(.top, isRTL ? 40 : 28)
             .padding(.horizontal, 24)
             .padding(.bottom, 14)
 
             Rectangle()
-                .fill(Color.primary.opacity(0.07))
+                .fill(colorScheme == .dark ? Color.white.opacity(0.07) : Color.primary.opacity(0.09))
                 .frame(height: 1)
 
             ScrollView {
@@ -295,9 +362,17 @@ public struct SettingsView: View {
                 }
                 .padding(20)
                 .id(vm.selectedTab)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .opacity.combined(with: .offset(y: tabTransitionForward ? 10 : -10)),
+                            removal: .opacity.combined(with: .offset(y: tabTransitionForward ? -8 : 8))
+                        )
+                )
             }
-            .animation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.fluid, value: vm.selectedTab)
+            .clipped()
+            .animation(AuraMotion.morph(AuraMotion.surface, reduceMotion: reduceMotion), value: vm.selectedTab)
         }
     }
 
@@ -353,11 +428,8 @@ public struct SettingsView: View {
                 }
             }
 
-            LuxurySettingsCard(title: l10n.tabShortcuts, icon: "command", iconColor: Color.blue) {
+            LuxurySettingsCard(title: isRTL ? "اختصارات لوحة المفاتيح" : "Keyboard Shortcuts", icon: "command", iconColor: Color.blue) {
                 let duplicateHotKeys = settings.quickPanelHotKey == settings.captureHotKey
-                let hasHotKeyConflict = duplicateHotKeys
-                    || vm.quickPanelHotKeyVM.registrationConflict
-                    || vm.captureHotKeyVM.registrationConflict
 
                 HStack {
                     Text(l10n.quickPanelShortcutLabel)
@@ -394,16 +466,16 @@ public struct SettingsView: View {
                         accessibilityTitle: l10n.captureShortcutLabel
                     )
                 }
-                if hasHotKeyConflict {
+                if duplicateHotKeys {
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 11))
                         Text(
-                            settings.uiLanguage == .arabic
-                                ? "هذا الاختصار مكرر أو محجوز من النظام — اختر اختصاراً آخر"
-                                : "This shortcut conflicts with another shortcut or system key — pick another"
+                            isRTL
+                                ? "الاختصاران متطابقان — اختر اختصاراً مختلفاً لكل إجراء"
+                                : "Both shortcuts match — choose a different shortcut for each action"
                         )
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                     }
                     .foregroundStyle(.orange)
                 }
@@ -411,12 +483,13 @@ public struct SettingsView: View {
                     Spacer()
                     Button(l10n.resetDefaults) {
                         vm.quickPanelHotKeyVM.registrationConflict = false
+                        vm.quickPanelHotKeyVM.conflictDisplayString = nil
                         vm.captureHotKeyVM.registrationConflict = false
+                        vm.captureHotKeyVM.conflictDisplayString = nil
                         settings.resetHotKeysToDefault()
                         onHotKeysChanged()
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(LiftedSecondaryButtonStyle(accent: themePrimary, reduceMotion: reduceMotion))
                 }
             }
 
@@ -445,23 +518,22 @@ public struct SettingsView: View {
                             Text(l10n.title(for: engine))
                                 .font(.system(size: 12.5, weight: .semibold))
                             Text(l10n.subtitle(for: engine, activeModel: settings.activeModelLabel))
-                                .font(.system(size: 10.5))
+                                .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
                         if isDefault {
                             Text(l10n.defaultBadge)
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(themePrimary)
-                                .padding(.horizontal, 8)
+                                .padding(.horizontal, 9)
                                 .padding(.vertical, 3)
                                 .background(Capsule().fill(themePrimary.opacity(0.16)))
                         } else {
                             Button(l10n.setAsDefault) {
                                 settings.selectDefaultTranslationEngine(engine)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .buttonStyle(LiftedSecondaryButtonStyle(accent: themePrimary, reduceMotion: reduceMotion))
                         }
                         Toggle(
                             isOn: Binding(
@@ -499,7 +571,7 @@ public struct SettingsView: View {
                         Text(l10n.launchAtLoginTitle)
                             .font(.system(size: 12.5, weight: .semibold))
                         Text(l10n.launchAtLoginDesc)
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -618,16 +690,16 @@ public struct SettingsView: View {
                             .foregroundStyle(isEnabled ? Color.primary : Color.secondary)
                         if isCustomized {
                             Text(l10n.customizedBadge)
-                                .font(.system(size: 9, weight: .bold))
+                                .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(themePrimary)
-                                .padding(.horizontal, 5.5)
+                                .padding(.horizontal, 6.5)
                                 .padding(.vertical, 1.5)
                                 .background(Capsule().fill(themePrimary.opacity(0.14)))
                         }
                     }
                     if let overridePrompt = settings.customPromptOverride(for: action) {
                         Text(overridePrompt)
-                            .font(.system(size: 10))
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -636,9 +708,9 @@ public struct SettingsView: View {
                 Spacer()
 
                 Button {
-                    withAnimation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy) { settings.moveService(action, offset: -1) }
+                    withAnimation(AuraMotion.morph(AuraMotion.snappy, reduceMotion: reduceMotion)) { settings.moveService(action, offset: -1) }
                 } label: {
-                    Image(systemName: "chevron.up").font(.system(size: 10, weight: .bold))
+                    Image(systemName: "chevron.up").font(.system(size: 11, weight: .bold))
                 }
                 .buttonStyle(.borderless)
                 .disabled(index == 0)
@@ -646,9 +718,9 @@ public struct SettingsView: View {
                 .accessibilityLabel(l10n.moveUp)
 
                 Button {
-                    withAnimation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy) { settings.moveService(action, offset: 1) }
+                    withAnimation(AuraMotion.morph(AuraMotion.snappy, reduceMotion: reduceMotion)) { settings.moveService(action, offset: 1) }
                 } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold))
                 }
                 .buttonStyle(.borderless)
                 .disabled(index == totalCount - 1)
@@ -656,7 +728,7 @@ public struct SettingsView: View {
                 .accessibilityLabel(l10n.moveDown)
 
                 Button {
-                    withAnimation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy) {
+                    withAnimation(AuraMotion.morph(AuraMotion.expand, reduceMotion: reduceMotion)) {
                         if isEditing {
                             vm.editingService = nil
                         } else {
@@ -669,6 +741,7 @@ public struct SettingsView: View {
                     Image(systemName: isEditing ? "xmark.circle.fill" : "pencil")
                         .font(.system(size: 12))
                         .foregroundStyle(isEditing ? Color.secondary : themePrimary)
+                        .contentTransition(reduceMotion ? ContentTransition.identity : .symbolEffect(.replace))
                 }
                 .buttonStyle(.borderless)
                 .help(l10n.editService)
@@ -721,6 +794,9 @@ public struct SettingsView: View {
                 }
                 .padding(9)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
+                .clipped()
+                .geometryGroup()
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(.vertical, 3)
@@ -738,6 +814,7 @@ public struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .accessibilityLabel(l10n.uiLanguageLabel)
             }
 
             LuxurySettingsCard(title: l10n.accessibilityTitle, icon: "hand.raised.fill", iconColor: permissions.accessibilityGranted ? .green : .orange) {
@@ -774,7 +851,7 @@ public struct SettingsView: View {
                         .controlSize(.small)
                 }
                 Text(Bundle.main.bundlePath)
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
@@ -829,7 +906,7 @@ public struct SettingsView: View {
                     .foregroundStyle(themePrimary)
                 if !release.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text(String(release.body.prefix(180)))
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(3)
                 }
@@ -898,7 +975,7 @@ public struct SettingsView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Text(granted ? l10n.granted : l10n.notGranted)
-                    .font(.system(size: 10.5, weight: .bold))
+                    .font(.system(size: 11, weight: .bold))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 3)
                     .background(Capsule().fill((granted ? Color.green : Color.orange).opacity(0.18)))
@@ -906,7 +983,7 @@ public struct SettingsView: View {
             }
             if !granted {
                 Text(hint)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(.orange)
             }
             HStack(spacing: 8) {
@@ -932,6 +1009,7 @@ public struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .accessibilityLabel(l10n.appearanceModeLabel)
 
                 Divider().opacity(0.4)
 
@@ -939,7 +1017,7 @@ public struct SettingsView: View {
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.secondary)
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 60), spacing: 8)], spacing: 10) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 12) {
                     ForEach(AccentTheme.allCases) { theme in
                         let isSelected = settings.accentTheme == theme
                         let fillStyle: AnyShapeStyle = theme == .custom
@@ -951,37 +1029,58 @@ public struct SettingsView: View {
                             )
                             : AnyShapeStyle(theme.gradient)
                         let checkColor: Color = theme == .pureWhite ? .black : .white
+                        let swatchColor = theme == .custom ? settings.resolvedPrimaryColor : theme.primaryColor
                         Button {
-                            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy) {
+                            withAnimation(AuraMotion.morph(AuraMotion.snappy, reduceMotion: reduceMotion)) {
                                 settings.accentTheme = theme
                             }
                         } label: {
-                            VStack(spacing: 4) {
+                            VStack(spacing: 6) {
                                 ZStack {
+                                    if isSelected {
+                                        Circle()
+                                            .strokeBorder(
+                                                theme == .pureBlack && colorScheme == .dark
+                                                    ? Color.white.opacity(0.88)
+                                                    : (theme == .pureWhite && colorScheme == .light ? Color.black.opacity(0.60) : swatchColor.opacity(0.92)),
+                                                lineWidth: 2
+                                            )
+                                            .frame(width: 40, height: 40)
+                                            .morphMatchedGeometry(id: "accentRing", in: settingsNS, reduceMotion: reduceMotion)
+                                    }
                                     Circle()
                                         .fill(fillStyle)
                                         .frame(width: 30, height: 30)
                                         .overlay(
                                             Circle().strokeBorder(
                                                 theme == .pureBlack
-                                                    ? Color.white.opacity(isSelected ? 0.90 : 0.35)
-                                                    : (theme == .pureWhite ? Color.black.opacity(isSelected ? 0.45 : 0.18) : Color.white.opacity(isSelected ? 0.92 : 0.25)),
-                                                lineWidth: isSelected ? 2.2 : 1
+                                                    ? Color.white.opacity(0.32)
+                                                    : (theme == .pureWhite ? Color.black.opacity(0.22) : Color.white.opacity(0.25)),
+                                                lineWidth: 1
                                             )
                                         )
-                                        .shadow(color: (theme == .custom ? settings.resolvedPrimaryColor : theme.primaryColor).opacity(isSelected ? 0.50 : 0.12), radius: isSelected ? 6 : 2, y: 1)
+                                        .shadow(color: swatchColor.opacity(isSelected ? 0.42 : 0.12), radius: isSelected ? 6 : 2, y: 2)
                                     if isSelected {
                                         Image(systemName: "checkmark")
-                                            .font(.system(size: 11, weight: .bold))
+                                            .font(.system(size: 11.5, weight: .bold))
                                             .foregroundStyle(checkColor)
+                                            .contentTransition(reduceMotion ? ContentTransition.identity : .symbolEffect(.replace))
                                     }
                                 }
+                                .frame(height: 40)
+
                                 Text(l10n.title(for: theme))
-                                    .font(.system(size: 9.5, weight: isSelected ? .semibold : .regular))
+                                    .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
                                     .foregroundStyle(isSelected ? .primary : .secondary)
                                     .lineLimit(1)
                             }
                             .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(isSelected ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.05) : Color.clear)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(l10n.title(for: theme))
@@ -1032,6 +1131,7 @@ public struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .accessibilityLabel(l10n.glassStyleLabel)
             }
 
             // Live preview of the unified single-row popup
@@ -1086,7 +1186,7 @@ public struct SettingsView: View {
                             .font(.system(size: 12, weight: .semibold))
                         Spacer()
                         Text(l10n.title(for: .translate))
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(settings.contrastOnAccent)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
@@ -1134,7 +1234,7 @@ public struct SettingsView: View {
                             Text(l10n.title(for: extID))
                                 .font(.system(size: 12.5, weight: .semibold))
                             Text(l10n.subtitle(for: extID))
-                                .font(.system(size: 10.5))
+                                .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -1166,13 +1266,13 @@ public struct SettingsView: View {
                                 Text(ext.name)
                                     .font(.system(size: 12, weight: .semibold))
                                 Text(l10n.extKindTitle(for: ext.kind))
-                                    .font(.system(size: 9, weight: .medium))
-                                    .padding(.horizontal, 5)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .padding(.horizontal, 6)
                                     .padding(.vertical, 1)
                                     .background(Capsule().fill(Color.primary.opacity(0.08)))
                             }
                             Text(ext.endpoint)
-                                .font(.system(size: 10))
+                                .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
@@ -1311,7 +1411,7 @@ public struct SettingsView: View {
 
                 if let note = vm.extensionNotice {
                     Text(note)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(themePrimary)
                 }
             }
@@ -1361,7 +1461,9 @@ public struct SettingsView: View {
             } else if let single = try? JSONDecoder().decode(ExternalExtension.self, from: data) {
                 decoded = [single]
             } else {
-                vm.extensionNotice = "Invalid .auraext JSON format."
+                vm.extensionNotice = isRTL
+                    ? "صيغة ملف .auraext غير صالحة."
+                    : "Invalid .auraext JSON format."
                 return
             }
             var importedCount = 0
@@ -1376,9 +1478,13 @@ public struct SettingsView: View {
                 importedCount += 1
             }
             if skippedCount > 0 {
-                vm.extensionNotice = "Imported \(importedCount) extension(s); skipped \(skippedCount) unsafe endpoint(s)."
+                vm.extensionNotice = isRTL
+                    ? "تم استيراد \(importedCount) إضافة وتخطّي \(skippedCount) رابط غير آمن."
+                    : "Imported \(importedCount) extension(s); skipped \(skippedCount) unsafe endpoint(s)."
             } else {
-                vm.extensionNotice = "Imported \(importedCount) extension(s)."
+                vm.extensionNotice = isRTL
+                    ? "تم استيراد \(importedCount) إضافة."
+                    : "Imported \(importedCount) extension(s)."
             }
         }
     }
@@ -1397,7 +1503,9 @@ public struct SettingsView: View {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             if let data = try? encoder.encode(settings.externalExtensions) {
                 try? data.write(to: url)
-                vm.extensionNotice = "Exported \(settings.externalExtensions.count) extension(s)."
+                vm.extensionNotice = isRTL
+                    ? "تم تصدير \(settings.externalExtensions.count) إضافة."
+                    : "Exported \(settings.externalExtensions.count) extension(s)."
             }
         }
     }
@@ -1434,5 +1542,16 @@ public struct SettingsView: View {
             baseURL: settings.baseURL(for: provider),
             silent: silent
         )
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func morphMatchedGeometry(id: String, in namespace: Namespace.ID, reduceMotion: Bool) -> some View {
+        if reduceMotion {
+            self
+        } else {
+            matchedGeometryEffect(id: id, in: namespace)
+        }
     }
 }

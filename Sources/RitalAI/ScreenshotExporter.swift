@@ -73,6 +73,8 @@ enum ScreenshotExporter {
             outputText: "هذا النص يحتاج إلى مراجعة نحوية سريعة."
         )
 
+        let uiDirection: LayoutDirection = settings.uiLanguage == .arabic ? .rightToLeft : .leftToRight
+
         // 1. Unified Compact Popup + Edge-Peek Floating Bubble
         let radialState = QuickPanelState()
         radialState.presentationStyle = .popup
@@ -105,6 +107,7 @@ enum ScreenshotExporter {
                                 )
                         )
                 }
+                .environment(\.layoutDirection, .leftToRight)
                 .frame(maxWidth: 420, alignment: .leading)
                 .padding(16)
                 .background(
@@ -117,20 +120,23 @@ enum ScreenshotExporter {
                 )
 
                 PopupView(state: radialState, settings: settings, actions: PopupActions())
+                    .environment(\.layoutDirection, uiDirection)
             }
 
             HStack {
                 Spacer()
                 FloatingBubbleView(settings: settings, viewModel: bubbleVM)
-                    .frame(width: 72, height: 72)
+                    .frame(width: 76, height: 76)
                     .padding(.trailing, -8)
             }
+            .environment(\.layoutDirection, .leftToRight)
         }
         try renderShowcasePNG(
             radialCanvas,
             contentSize: CGSize(width: 620, height: 390),
             padding: 28,
             wrapInWindowCard: false,
+            layoutDirection: uiDirection,
             outputURL: outputDir.appendingPathComponent("radial-menu.png")
         )
 
@@ -149,12 +155,14 @@ enum ScreenshotExporter {
         resultState.refreshDerivedCache(settings: settings)
 
         let resultView = PopupView(state: resultState, settings: settings, actions: PopupActions())
+            .environment(\.layoutDirection, uiDirection)
 
         try renderShowcasePNG(
             resultView,
             contentSize: CGSize(width: 480, height: 280),
             padding: 28,
             wrapInWindowCard: false,
+            layoutDirection: uiDirection,
             outputURL: outputDir.appendingPathComponent("translation-result.png")
         )
 
@@ -175,6 +183,7 @@ enum ScreenshotExporter {
             history: history,
             actions: PanelActions()
         )
+        .environment(\.layoutDirection, uiDirection)
         .frame(width: 460, height: 580)
 
         try renderShowcasePNG(
@@ -182,6 +191,7 @@ enum ScreenshotExporter {
             contentSize: CGSize(width: 460, height: 580),
             padding: 30,
             wrapInWindowCard: true,
+            layoutDirection: uiDirection,
             outputURL: outputDir.appendingPathComponent("quick-panel.png")
         )
 
@@ -242,12 +252,14 @@ enum ScreenshotExporter {
         moreState.refreshDerivedCache(settings: settings)
 
         let moreView = PopupView(state: moreState, settings: settings, actions: PopupActions())
+            .environment(\.layoutDirection, uiDirection)
 
         try renderShowcasePNG(
             moreView,
-            contentSize: CGSize(width: 464, height: 326),
+            contentSize: CGSize(width: 464, height: 348),
             padding: 28,
             wrapInWindowCard: false,
+            layoutDirection: uiDirection,
             outputURL: outputDir.appendingPathComponent("more-tools-panel.png")
         )
 
@@ -262,14 +274,17 @@ enum ScreenshotExporter {
         smartState.lastActionTitle = "تحويل ذكي"
         smartState.activeActionIcon = "wand.and.rays"
         smartState.outputText = smartState.smartContextDetection?.formattedResult ?? "$250"
+        smartState.refreshDerivedCache(settings: settings)
 
         let smartView = PopupView(state: smartState, settings: settings, actions: PopupActions())
+            .environment(\.layoutDirection, uiDirection)
 
         try renderShowcasePNG(
             smartView,
-            contentSize: CGSize(width: 440, height: 246),
+            contentSize: CGSize(width: 440, height: 268),
             padding: 28,
             wrapInWindowCard: false,
+            layoutDirection: uiDirection,
             outputURL: outputDir.appendingPathComponent("smart-converter-card.png")
         )
 
@@ -298,6 +313,7 @@ enum ScreenshotExporter {
         contentSize: CGSize,
         padding: CGFloat,
         wrapInWindowCard: Bool,
+        layoutDirection: LayoutDirection = .rightToLeft,
         outputURL: URL
     ) throws {
         let totalSize = CGSize(width: contentSize.width + padding * 2, height: contentSize.height + padding * 2)
@@ -353,6 +369,7 @@ enum ScreenshotExporter {
         }
         .frame(width: totalSize.width, height: totalSize.height)
         .environment(\.colorScheme, .dark)
+        .environment(\.layoutDirection, layoutDirection)
 
         let hostingView = NSHostingView(rootView: rootView)
         hostingView.appearance = NSAppearance(named: .darkAqua)

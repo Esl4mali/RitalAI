@@ -336,6 +336,12 @@ public enum PopupPlacement {
         return clamped(CGRect(x: x, y: y, width: size.width, height: size.height), visibleFrame)
     }
 
+    /// Converts a bubble vertical midpoint (Cocoa bottom-up) to SwiftUI's normalized top-down Y anchor (`0.12...0.88`).
+    public static func morphAnchorY(bubbleMidY: CGFloat, popupFrame: CGRect) -> CGFloat {
+        let normalized = 1.0 - (bubbleMidY - popupFrame.minY) / max(popupFrame.height, 1)
+        return min(max(normalized, 0.12), 0.88)
+    }
+
     private static func clamped(_ frame: CGRect, _ visibleFrame: CGRect) -> CGRect {
         let origin = GeometryMath.clampPanelOrigin(
             preferred: frame.origin,

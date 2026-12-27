@@ -177,4 +177,20 @@ struct PopupCoreTests {
         )
         #expect(grown.minY == CGFloat(8))
     }
+
+    @Test func morphAnchorYMapsCocoaBubbleMidYToClampedSwiftUIAnchor() {
+        let popup = CGRect(x: 1000, y: 200, width: 320, height: 400)
+        // Exact center -> 0.5
+        #expect(abs(PopupPlacement.morphAnchorY(bubbleMidY: 400, popupFrame: popup) - 0.5) < 0.001)
+        // Quarter down from top (Cocoa y = 500 = 200 + 300) -> 0.25
+        #expect(abs(PopupPlacement.morphAnchorY(bubbleMidY: 500, popupFrame: popup) - 0.25) < 0.001)
+        // Above top edge -> clamped to 0.12
+        #expect(PopupPlacement.morphAnchorY(bubbleMidY: 700, popupFrame: popup) == 0.12)
+        // Below bottom edge -> clamped to 0.88
+        #expect(PopupPlacement.morphAnchorY(bubbleMidY: 100, popupFrame: popup) == 0.88)
+        // Zero height does not produce NaN/Inf
+        let zeroPopup = CGRect(x: 0, y: 100, width: 200, height: 0)
+        let safe = PopupPlacement.morphAnchorY(bubbleMidY: 100, popupFrame: zeroPopup)
+        #expect(safe.isFinite && safe == 0.88)
+    }
 }

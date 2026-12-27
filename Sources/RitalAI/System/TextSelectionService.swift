@@ -515,19 +515,78 @@ public enum TextSelectionService {
     }
 
     public static func applySelection(for target: HoveredTextTarget) {
-        guard !isSecureInputActive(), !isSensitiveElement(target.element) else { return }
+        guard !isSecureInputActive() else { return }
         if let app = target.app, !app.isTerminated {
             app.activate(options: [])
         }
-        if target.isEditable {
-            configureTimeout(target.element, seconds: 0.25)
-            AXUIElementSetAttributeValue(target.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        let element = target.element
+        let isEditable = target.isEditable
+        let characterRange = target.characterRange
+        let textLength = target.text.utf16.count
+        Task.detached(priority: .userInitiated) {
+            guard !isSensitiveElement(element) else { return }
+            if isEditable {
+                configureTimeout(element, seconds: 0.25)
+                AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            }
+            var range = characterRange ?? CFRange(location: 0, length: textLength)
+            if range.length > 0, let axVal = AXValueCreate(.cfRange, &range) {
+                configureTimeout(element, seconds: 0.25)
+                AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, axVal)
+            }
         }
-        var range = target.characterRange ?? CFRange(location: 0, length: target.text.utf16.count)
-        if range.length > 0, let axVal = AXValueCreate(.cfRange, &range) {
-            configureTimeout(target.element, seconds: 0.25)
-            AXUIElementSetAttributeValue(target.element, kAXSelectedTextRangeAttribute as CFString, axVal)
+    }
+
+    /// Synchronous AX-only selection read (`<2ms` typical, tight timeout, zero synthetic `Cmd+C`, zero pasteboard polling).
+    public static func captureSelectedTextAXOnly(for app: NSRunningApplication?) -> (text: String?, isEditable: Bool) {
+        guard AXIsProcessTrusted(), !isSecureInputActive() else {
+            return (nil, false)
         }
+        let timeout: Float = 0.06
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        let targetPID = app.flatMap { $0.isTerminated ? nil : $0.processIdentifier }
+        var focusedObj: CFTypeRef?
+
+        if let pid = targetPID {
+            let appEl = AXUIElementCreateApplication(pid)
+            configureTimeout(appEl, seconds: timeout)
+            if AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &focusedObj) != .success {
+                focusedObj = nil
+            }
+        }
+
+        if focusedObj == nil {
+            let systemWide = AXUIElementCreateSystemWide()
+            configureTimeout(systemWide, seconds: timeout)
+            if AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedObj) != .success {
+                return (nil, false)
+            }
+        }
+
+        guard let focusedObj,
+              let focusedElement = asAXUIElementNonisolated(focusedObj) else {
+            return (nil, false)
+        }
+
+        var elementPID: pid_t = 0
+        if AXUIElementGetPid(focusedElement, &elementPID) == .success {
+            if elementPID == selfPID {
+                return (nil, false)
+            }
+            if let targetPID, elementPID != targetPID {
+                return (nil, false)
+            }
+        }
+
+        configureTimeout(focusedElement, seconds: timeout)
+        if isSensitiveElement(focusedElement) {
+            return (nil, false)
+        }
+
+        let selected = readStringAttrNonisolated(kAXSelectedTextAttribute, from: focusedElement)
+        let editable = isEditableNonisolated(focusedElement)
+        let clean = (selected?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? selected : nil
+        return (clean, editable)
     }
 
     public nonisolated static func readFocusedSelectionSnapshotBackground() -> FocusedSelectionSnapshot {
@@ -612,6 +671,10 @@ public enum TextSelectionService {
         }
 
         guard AXIsProcessTrusted() else {
+            return nil
+        }
+
+        if ProtectedAppsPolicy.shouldAvoidSyntheticInput(bundleIdentifier: NSWorkspace.shared.frontmostApplication?.bundleIdentifier) {
             return nil
         }
 
@@ -823,7 +886,7 @@ public enum TextSelectionService {
                     status: .found
                 )
             }
-            if verifiedSelection == nil {
+            if verifiedSelection == nil && !ProtectedAppsPolicy.shouldAvoidSyntheticInput(bundleIdentifier: app?.bundleIdentifier) {
                 // ContentEditable / Electron fallback: only click + Cmd+A when not inside a non-text interactive control.
                 if let app, !app.isTerminated {
                     app.activate(options: [])
@@ -872,7 +935,7 @@ public enum TextSelectionService {
                 }
             }
 
-            if canSendClicks {
+            if canSendClicks && !ProtectedAppsPolicy.shouldAvoidSyntheticInput(bundleIdentifier: app?.bundleIdentifier) {
                 if let app, !app.isTerminated {
                     app.activate(options: [])
                     try? await Task.sleep(nanoseconds: 80_000_000)
@@ -1022,6 +1085,15 @@ public enum TextSelectionService {
         }.value
         if wroteDirectly {
             return true
+        }
+
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        if let targetApp, frontApp?.processIdentifier != targetApp.processIdentifier {
+            return false
+        }
+        let effectiveBundleID = targetApp?.bundleIdentifier ?? frontApp?.bundleIdentifier
+        if ProtectedAppsPolicy.shouldAvoidSyntheticInput(bundleIdentifier: effectiveBundleID) {
+            return false
         }
 
         if hasSensitivePasteboardTypes(pb) {

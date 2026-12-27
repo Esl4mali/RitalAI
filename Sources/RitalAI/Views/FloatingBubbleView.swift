@@ -31,14 +31,15 @@ public struct FloatingBubbleView: View {
     public var body: some View {
         let isLight = colorScheme == .light
         let reticleFill = isLight ? Color.white : Color(red: 14.0 / 255.0, green: 20.0 / 255.0, blue: 32.0 / 255.0)
+        let orbRingOpacity: Double = viewModel.isHovering ? (isLight ? 0.95 : 0.92) : (isLight ? 0.55 : 0.44)
 
         ZStack {
             if viewModel.isTargetingText && viewModel.hasLockedTarget {
                 Circle()
-                    .strokeBorder(readableAccent.opacity(0.72), lineWidth: 2.0)
+                    .strokeBorder(readableAccent.opacity(0.76), lineWidth: 2.0)
                     .frame(width: 50, height: 50)
                     .scaleEffect(reduceMotion ? 1.0 : 1.06)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.85)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.86)))
             }
 
             if viewModel.isTargetingText {
@@ -46,43 +47,62 @@ public struct FloatingBubbleView: View {
                     .fill(reticleFill)
                     .overlay(
                         Circle()
-                            .strokeBorder(readableAccent, lineWidth: viewModel.hasLockedTarget ? 2.6 : 2.0)
+                            .strokeBorder(readableAccent, lineWidth: viewModel.hasLockedTarget ? 2.5 : 1.8)
                     )
-                    .shadow(color: readableAccent.opacity(viewModel.hasLockedTarget ? 0.45 : 0.25), radius: 6, y: 1)
+                    .shadow(
+                        color: isLight
+                            ? Color.black.opacity(viewModel.hasLockedTarget ? 0.22 : 0.14)
+                            : readableAccent.opacity(viewModel.hasLockedTarget ? 0.42 : 0.22),
+                        radius: 7,
+                        y: 2
+                    )
 
                 Image(systemName: "scope")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(readableAccent)
             } else {
                 ZStack {
-                    Capsule(style: .continuous)
+                    Circle()
                         .fill(Color(red: 14.0 / 255.0, green: 20.0 / 255.0, blue: 32.0 / 255.0))
                         .overlay(
-                            Capsule(style: .continuous)
+                            Circle()
                                 .strokeBorder(
-                                    readableAccent.opacity(viewModel.isHovering ? 0.92 : 0.42),
-                                    lineWidth: viewModel.isHovering ? 1.8 : 1.1
+                                    isLight && !viewModel.isHovering
+                                        ? Color.white.opacity(0.82)
+                                        : readableAccent.opacity(orbRingOpacity),
+                                    lineWidth: viewModel.isHovering ? 1.8 : 1.25
+                                )
+                        )
+                        .overlay(
+                            Circle()
+                                .strokeBorder(
+                                    Color.black.opacity(isLight ? 0.16 : 0.0),
+                                    lineWidth: isLight ? 0.6 : 0
                                 )
                         )
                         .shadow(
-                            color: Color.black.opacity(viewModel.isHovering ? 0.30 : 0.20),
-                            radius: viewModel.isHovering ? 6 : 3.5,
-                            y: 1.5
+                            color: Color.black.opacity(
+                                isLight
+                                    ? (viewModel.isHovering ? 0.28 : 0.20)
+                                    : (viewModel.isHovering ? 0.36 : 0.24)
+                            ),
+                            radius: viewModel.isHovering ? 8 : 5,
+                            y: 2.5
                         )
 
-                    RitalLogoMark(size: 40, accentTheme: settings.accentTheme, primaryColorOverride: themePrimary, circular: true)
+                    RitalLogoMark(size: 38, accentTheme: settings.accentTheme, primaryColorOverride: themePrimary, circular: true)
                 }
                 .frame(width: 40, height: 40)
             }
         }
         .frame(width: 40, height: 40)
-        .scaleEffect(reduceMotion ? 1.0 : (viewModel.hasLockedTarget ? 1.12 : (viewModel.isTargetingText ? 1.08 : (viewModel.isHovering ? 1.04 : 1.0))))
+        .scaleEffect(reduceMotion ? 1.0 : (viewModel.hasLockedTarget ? 1.10 : (viewModel.isTargetingText ? 1.06 : (viewModel.isHovering ? 1.04 : 1.0))))
         .offset(x: horizontalOffset)
         .opacity((viewModel.isHovering || viewModel.isTargetingText) ? 1.0 : settings.bubbleIdleOpacity)
-        .animation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy, value: viewModel.isHovering)
-        .animation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy, value: viewModel.isTargetingText)
-        .animation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy, value: viewModel.hasLockedTarget)
-        .animation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy, value: settings.bubbleEdge)
+        .animation(AuraMotion.morph(AuraMotion.press, reduceMotion: reduceMotion), value: viewModel.isHovering)
+        .animation(AuraMotion.morph(AuraMotion.snappy, reduceMotion: reduceMotion), value: viewModel.isTargetingText)
+        .animation(AuraMotion.morph(AuraMotion.press, reduceMotion: reduceMotion), value: viewModel.hasLockedTarget)
+        .animation(AuraMotion.morph(AuraMotion.surface, reduceMotion: reduceMotion), value: settings.bubbleEdge)
         .frame(width: 76, height: 76)
         .background(Color.clear)
         .preferredColorScheme(settings.appearanceMode.colorScheme)

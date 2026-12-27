@@ -5,6 +5,15 @@ public enum AuraMotion {
     public static let snappy = Animation.spring(response: 0.22, dampingFraction: 0.88)
     public static let fluid = Animation.spring(response: 0.26, dampingFraction: 0.88)
     public static let gentle = Animation.spring(response: 0.32, dampingFraction: 0.90)
+    public static let press = Animation.spring(duration: 0.16, bounce: 0.12)
+    public static let surface = Animation.spring(duration: 0.28, bounce: 0.10)
+    public static let expand = Animation.spring(duration: 0.32, bounce: 0.06)
+    public static let exit = Animation.easeIn(duration: 0.14)
+    public static let reduced = Animation.easeOut(duration: 0.11)
+
+    public static func morph(_ animation: Animation, reduceMotion: Bool) -> Animation {
+        reduceMotion ? reduced : animation
+    }
 }
 
 public struct RitalLogoMark: View {
@@ -12,6 +21,7 @@ public struct RitalLogoMark: View {
     public let accentTheme: AccentTheme
     public let primaryColorOverride: Color?
     public let circular: Bool
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(size: CGFloat = 24, accentTheme: AccentTheme = .aura, primaryColorOverride: Color? = nil, circular: Bool = false) {
         self.size = size
@@ -26,12 +36,25 @@ public struct RitalLogoMark: View {
 
     public var body: some View {
         let shapeCorner = circular ? size * 0.5 : size * 0.24
+        let isLight = colorScheme == .light
         ZStack {
             RoundedRectangle(cornerRadius: shapeCorner, style: .continuous)
-                .fill(Color(red: 14.0 / 255.0, green: 20.0 / 255.0, blue: 32.0 / 255.0))
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 18.0 / 255.0, green: 25.0 / 255.0, blue: 40.0 / 255.0),
+                            Color(red: 12.0 / 255.0, green: 17.0 / 255.0, blue: 28.0 / 255.0)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: shapeCorner, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.12), lineWidth: max(0.6, size * 0.025))
+                        .strokeBorder(
+                            isLight ? Color.black.opacity(0.20) : Color.white.opacity(0.14),
+                            lineWidth: max(0.75, size * 0.025)
+                        )
                 )
 
             Canvas { context, canvasSize in
@@ -278,6 +301,7 @@ public struct LuxurySidebarItem: View {
         }
         .buttonStyle(.plain)
         .onHover(perform: onHover)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -300,7 +324,7 @@ public struct LuxuryToggleRow: View {
                     .foregroundStyle(.primary)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

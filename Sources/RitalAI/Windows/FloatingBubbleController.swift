@@ -20,13 +20,16 @@ public final class FloatingBubbleController {
     private var lastProbeTimestamp: TimeInterval = 0
     private var lastValidHoverTime: CFAbsoluteTime = 0
     private var activeDragScope: TextScope = .paragraph
-    private var hoverProbeTask: Task<Void, Never>?
-    private var dwellOCRTask: Task<Void, Never>?
+    nonisolated(unsafe) private var hoverProbeTask: Task<Void, Never>?
+    nonisolated(unsafe) private var dwellOCRTask: Task<Void, Never>?
     private var lastDwellPoint: CGPoint = .zero
     private var currentHoveredTarget: HoveredTextTarget?
     private var suppressedByPopup = false
     private var suppressGeneration = 0
     private var dockedDisplayID: CGDirectDisplayID?
+    private weak var interactionView: BubbleInteractionView?
+    nonisolated(unsafe) private var resignActiveObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var screenParametersObserver: NSObjectProtocol?
 
     public var onBubbleClicked: ((NSRect) -> Void)?
     public var onBubbleDroppedOnText: ((CGPoint, String?, NSRunningApplication?, HoveredTextTarget?) -> Void)?
@@ -106,7 +109,58 @@ public final class FloatingBubbleController {
         container.addSubview(hosting)
 
         panel.contentView = container
+        self.interactionView = container
         positionAtSavedEdge(animated: false)
+
+        resignActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.cancelActiveDragIfNeeded()
+            }
+        }
+        screenParametersObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.cancelActiveDragIfNeeded()
+            }
+        }
+    }
+
+    deinit {
+        hoverProbeTask?.cancel()
+        dwellOCRTask?.cancel()
+        if let resignActiveObserver {
+            NotificationCenter.default.removeObserver(resignActiveObserver)
+        }
+        if let screenParametersObserver {
+            NotificationCenter.default.removeObserver(screenParametersObserver)
+        }
+    }
+
+    public func cancelActiveDragIfNeeded() {
+        let wasDragging = viewModel.isTargetingText || viewModel.hasLockedTarget || currentHoveredTarget != nil || (interactionView?.isDragging ?? false)
+        hoverProbeTask?.cancel()
+        hoverProbeTask = nil
+        dwellOCRTask?.cancel()
+        dwellOCRTask = nil
+        interactionView?.resetDragState()
+        viewModel.isTargetingText = false
+        viewModel.hasLockedTarget = false
+        viewModel.isHovering = false
+        activeDragScope = .paragraph
+        currentHoveredTarget = nil
+        preDragSelection = nil
+        preDragApp = nil
+        hoverHighlight.hide()
+        if wasDragging && settings.showFloatingBubble && !suppressedByPopup {
+            positionAtSavedEdge(animated: false)
+        }
     }
 
     public func restoreAfterDrop() {
@@ -210,6 +264,9 @@ public final class FloatingBubbleController {
 
         let target = NSRect(origin: CGPoint(x: x, y: y), size: panelSize)
         let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if animated {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+        }
         if shouldAnimate {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.22
@@ -276,9 +333,13 @@ public final class FloatingBubbleController {
             if let target {
                 self.dwellOCRTask?.cancel()
                 self.dwellOCRTask = nil
+                let wasLocked = self.viewModel.hasLockedTarget
                 self.currentHoveredTarget = target
                 self.lastValidHoverTime = resolvedNow
                 self.viewModel.hasLockedTarget = true
+                if !wasLocked {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                }
                 self.hoverHighlight.show(
                     cocoaRect: target.cocoaFrame,
                     previewText: target.text,
@@ -308,9 +369,13 @@ public final class FloatingBubbleController {
                     guard hypot(pointNow.x - mouseLoc.x, pointNow.y - mouseLoc.y) <= 8 else { return }
                     if let ocrTarget = await TextSelectionService.probeTextViaLiveOCR(at: pointNow) {
                         guard !Task.isCancelled, self.viewModel.isTargetingText else { return }
+                        let wasLocked = self.viewModel.hasLockedTarget
                         self.currentHoveredTarget = ocrTarget
                         self.lastValidHoverTime = CFAbsoluteTimeGetCurrent()
                         self.viewModel.hasLockedTarget = true
+                        if !wasLocked {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                        }
                         self.hoverHighlight.show(
                             cocoaRect: ocrTarget.cocoaFrame,
                             previewText: ocrTarget.text,
@@ -412,6 +477,9 @@ public final class FloatingBubbleController {
         let target = NSRect(origin: CGPoint(x: targetX, y: clampedY), size: panelSize)
 
         let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if animated {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+        }
         if shouldAnimate {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.24
@@ -500,6 +568,12 @@ private final class BubbleInteractionView: NSView {
     private var didDrag = false
     private var trackingArea: NSTrackingArea?
 
+    var isDragging: Bool { didDrag }
+
+    func resetDragState() {
+        didDrag = false
+    }
+
     init(
         frame: NSRect,
         onDragBegan: @escaping () -> Void,
@@ -560,7 +634,7 @@ private final class BubbleInteractionView: NSView {
         if isExpandedProvider() {
             return (edge == .right) ? (local.x >= 14) : (local.x <= bounds.width - 14)
         }
-        return (edge == .right) ? (local.x >= bounds.width - 24) : (local.x <= 24)
+        return (edge == .right) ? (local.x >= 22) : (local.x <= bounds.width - 22)
     }
 
     override func mouseEntered(with event: NSEvent) {

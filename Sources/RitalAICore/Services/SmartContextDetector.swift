@@ -16,7 +16,7 @@ public enum SmartContextDetector {
     private static let hyphenDateRegex = try! NSRegularExpression(pattern: "^\\d{2,4}-\\d{1,2}-\\d{2,4}$")
     private static let slashDateRegex = try! NSRegularExpression(pattern: "^\\d{1,4}/\\d{1,2}/\\d{1,4}$")
     private static let bareRatioRegex = try! NSRegularExpression(pattern: "^\\d{1,4}/\\d{1,4}$")
-    private static let phoneRegex = try! NSRegularExpression(pattern: "^\\+?\\d{2,4}(?:-\\d{2,5}){2,}$")
+    private static let phoneRegex = try! NSRegularExpression(pattern: "^(?:\\+\\d{1,4}|\\d{2,4})(?:-\\d{2,5}){2,}$")
 
     /// Baseline USD-referenced exchange rates for instant offline conversion.
     public static let defaultUSDRates: [String: Double] = [
@@ -414,14 +414,40 @@ public enum SmartContextDetector {
     }
 
     private static func formatNumber(_ value: Double) -> String {
-        if abs(value.rounded() - value) < 0.005 {
-            return String(format: "%.0f", value.rounded())
-        }
+        let rounded = abs(value.rounded() - value) < 0.005 ? value.rounded() : value
+        let normalized = abs(rounded) < 0.0001 ? 0.0 : rounded
         let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = true
+        formatter.groupingSeparator = ","
+        formatter.decimalSeparator = "."
         formatter.maximumFractionDigits = 2
         formatter.minimumFractionDigits = 0
-        formatter.numberStyle = .decimal
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.2f", value)
+        return formatter.string(from: NSNumber(value: normalized)) ?? String(format: "%.2f", normalized)
+    }
+}
+
+public extension SmartContextDetection {
+    /// Concise single-line answer suitable for inline action chips (no emoji; pair with `symbolName`).
+    var inlineChipPreview: String {
+        switch kind {
+        case .hexColor(let hex, let r, let g, let b, _):
+            let rInt = Int((r * 255.0).rounded())
+            let gInt = Int((g * 255.0).rounded())
+            let bInt = Int((b * 255.0).rounded())
+            return "\(hex) · rgb(\(rInt),\(gInt),\(bInt))"
+        case .currency(let sourceFormatted, let conversions):
+            if let primary = conversions.first {
+                return "\(sourceFormatted) ≈ \(primary.formatted)"
+            }
+            return sourceFormatted
+        case .unitConversion(let sourceFormatted, let targetFormatted):
+            return "\(sourceFormatted) = \(targetFormatted)"
+        case .mathResult(_, let result):
+            return "= \(result)"
+        case .formattedJSON:
+            return title
+        }
     }
 }

@@ -7,6 +7,7 @@ import Translation
 
 public enum AppleTranslateAttempt: Sendable {
     case translated(String)
+    case installed(sourceCode: String, targetCode: String)
     case needsDownload(sourceCode: String, targetCode: String)
     case unsupported(String)
 }
@@ -68,7 +69,7 @@ public enum AppleTranslationService {
                     }
                 }
                 #endif
-                return .needsDownload(sourceCode: sourceISO, targetCode: targetAppleCode)
+                return .installed(sourceCode: sourceISO, targetCode: targetAppleCode)
 
             case .supported:
                 return .needsDownload(sourceCode: sourceISO, targetCode: targetAppleCode)

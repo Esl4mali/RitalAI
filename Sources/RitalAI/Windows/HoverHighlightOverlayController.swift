@@ -39,26 +39,40 @@ public final class HoverHighlightOverlayController {
         let padBottom: CGFloat = placeBelow ? 40 : 12
         let padTop: CGFloat = placeBelow ? 12 : 40
 
-        let expanded = CGRect(
-            x: cocoaRect.minX - padX,
-            y: cocoaRect.minY - padBottom,
-            width: cocoaRect.width + padX * 2,
-            height: cocoaRect.height + padBottom + padTop
-        )
-
-        let localRect = CGRect(
-            x: padX,
-            y: padBottom,
-            width: cocoaRect.width,
-            height: cocoaRect.height
-        )
-
         let cleanPreview = previewText
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let snippet = cleanPreview.count > 44
             ? String(cleanPreview.prefix(44)) + "…"
             : cleanPreview
+
+        let measuredPillWidth = HoverHighlightView.measurePillWidth(
+            badgeText: snippet,
+            scopeLabel: scopeLabel
+        )
+        let panelWidth = max(cocoaRect.width, measuredPillWidth) + padX * 2
+        let panelHeight = cocoaRect.height + padBottom + padTop
+        let desiredX = cocoaRect.minX - padX
+        let clampedX: CGFloat
+        if let visible = screen?.visibleFrame {
+            clampedX = min(max(desiredX, visible.minX + 4), max(visible.minX + 4, visible.maxX - panelWidth - 4))
+        } else {
+            clampedX = desiredX
+        }
+
+        let expanded = CGRect(
+            x: clampedX,
+            y: cocoaRect.minY - padBottom,
+            width: panelWidth,
+            height: panelHeight
+        )
+
+        let localRect = CGRect(
+            x: cocoaRect.minX - clampedX,
+            y: padBottom,
+            width: cocoaRect.width,
+            height: cocoaRect.height
+        )
 
         highlightView.update(
             targetRect: localRect,
@@ -111,6 +125,42 @@ private final class HoverHighlightView: NSView {
     private var placeBelow: Bool = false
     private var accentColor: NSColor = .systemCyan
 
+    private static let maxPillWidth: CGFloat = 340
+
+    private static let badgeFont = NSFont.systemFont(ofSize: 11, weight: .medium)
+    private static let scopeFont = NSFont.systemFont(ofSize: 10.5, weight: .bold)
+
+    static func measurePillWidth(badgeText: String, scopeLabel: String) -> CGFloat {
+        guard !badgeText.isEmpty || !scopeLabel.isEmpty else { return 0 }
+        let style = NSMutableParagraphStyle()
+        style.baseWritingDirection = .natural
+        style.lineBreakMode = .byTruncatingTail
+        let textSize = NSAttributedString(
+            string: badgeText,
+            attributes: [.font: badgeFont, .paragraphStyle: style]
+        ).size()
+        let hasScope = !scopeLabel.isEmpty
+        let scopeSize = hasScope
+            ? NSAttributedString(string: scopeLabel, attributes: [.font: scopeFont]).size()
+            : .zero
+        let scopeChipW = hasScope ? (scopeSize.width + 12) : 0
+        let scopeGap: CGFloat = hasScope ? 6 : 0
+        return min(max(scopeChipW + scopeGap + textSize.width + 18, 66), maxPillWidth)
+    }
+
+    private static func contrastingForeground(for color: NSColor) -> NSColor {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return .white }
+        func linearize(_ channel: CGFloat) -> CGFloat {
+            channel <= 0.04045 ? (channel / 12.92) : pow((channel + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linearize(rgb.redComponent)
+            + 0.7152 * linearize(rgb.greenComponent)
+            + 0.0722 * linearize(rgb.blueComponent)
+        return luminance > 0.45
+            ? NSColor(calibratedRed: 0.06, green: 0.09, blue: 0.16, alpha: 1.0)
+            : .white
+    }
+
     func update(
         targetRect: CGRect,
         badgeText: String,
@@ -159,13 +209,13 @@ private final class HoverHighlightView: NSView {
         style.lineBreakMode = .byTruncatingTail
 
         let textAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
+            .font: Self.badgeFont,
             .foregroundColor: NSColor.white,
             .paragraphStyle: style
         ]
         let scopeAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 9.5, weight: .bold),
-            .foregroundColor: NSColor.white
+            .font: Self.scopeFont,
+            .foregroundColor: Self.contrastingForeground(for: accentColor)
         ]
 
         let attrText = NSAttributedString(string: badgeText, attributes: textAttrs)
@@ -177,7 +227,7 @@ private final class HoverHighlightView: NSView {
         let scopeChipW = hasScope ? (scopeSize.width + 12) : 0
         let scopeGap: CGFloat = hasScope ? 6 : 0
 
-        let pillW = min(max(scopeChipW + scopeGap + textSize.width + 18, 66), max(bounds.width - 8, 240))
+        let pillW = min(max(scopeChipW + scopeGap + textSize.width + 18, 66), max(bounds.width - 8, 66))
         let pillH: CGFloat = 23
         let pillX = min(max(targetRect.minX, 4), max(4, bounds.width - pillW - 4))
         let pillY = placeBelow ? (targetRect.minY - pillH - 7) : (targetRect.maxY + 7)

@@ -26,4 +26,19 @@ public enum SelectionTextPolicy {
         }
         return false
     }
+
+    /// Returns true for normal meaningful text, or for Smart Converter patterns when enabled.
+    public static func shouldTriggerAutoPopup(_ raw: String, smartConverterEnabled: Bool) -> Bool {
+        if isMeaningful(raw) {
+            return true
+        }
+        guard smartConverterEnabled else {
+            return false
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= maximumCharacters else {
+            return false
+        }
+        return SmartContextDetector.detect(in: trimmed, uiLanguage: .english) != nil
+    }
 }
