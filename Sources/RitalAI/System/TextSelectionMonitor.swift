@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import RitalAICore
 
 @MainActor
 public final class TextSelectionMonitor {

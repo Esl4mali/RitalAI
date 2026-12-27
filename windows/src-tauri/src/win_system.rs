@@ -1314,7 +1314,7 @@ pub use platform::{
     get_monitor_work_area_for_point, get_window_rect, is_focus_in_embedded_terminal,
     is_focused_password_field, is_foreground_terminal_app, is_left_mouse_down,
     is_point_embedded_terminal, is_point_interactive_control,
-    is_point_password_field, is_point_terminal_app, is_point_text_control,
+    is_point_password_field, is_point_terminal_app,
     paste_text_preserving_clipboard, point_is_creative_app, point_is_text_control,
     probe_hover_target_at_point,
     read_selected_text_via_uia, restore_foreground_hwnd, send_triple_click_at,
