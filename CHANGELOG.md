@@ -1,5 +1,23 @@
 # Changelog — سجل التحديثات
 
+## [1.4.0] — 2026-12-28
+
+### نظام Morph Motion الموحّد وتجديد UI/UX وإصلاحات P0/P1 (المنصات الثلاث) / Unified Morph Motion System, UI/UX Upgrade & P0/P1 Fixes
+- **macOS (`ce58d05`, `d49081f`):**
+  - فتح فوري للفقاعة بقراءة AX فقط دون تجميد `240ms` أو `Cmd+C` وهمي، وتوسيع منطقة لمس الفقاعة وإلغاء السحب العالق وإضافة لمسات Haptics.
+  - إضافة `ProtectedAppsPolicy` لحماية برامج الرندر والطرفيات، وتفعيل المحوّل الذكي تلقائياً بتنسيق الآلاف و`inlineChipPreview`.
+  - إصلاح اتجاه العربية `RTL` وتصدير `radial-menu.png`، وفصل بحث الموديل عن `activeModel`، وكشف تعارض الاختصارات الحي، وتباين `HoverHighlight`.
+  - نظام `AuraMotion` الموحد بمساحة ظل شفافة `18pt` و`matchedGeometryEffect` و`Reduce Motion` كامل، وشبكة `4×3`، واختصارات `1–4` و`⌘C` و`⌘↵` و`⌘E`، ونافذة إعدادات قابلة للتحجيم (`720×540+`).
+- **Windows (`1f2b689`):**
+  - منع المناطق الميتة للنوافذ المخفية عبر `IsWindowVisible`، وإصلاح `quick_panel_hotkey`، وإظهار `paraphrase` مع هجرة الإعدادات.
+  - استبدال `animate_popup_growth` بـ Single-Shot HWND ومصافحة الفريم (`popup_painted` / `popup_closed` / `quick_painted`)، مع **Win32 DWM Acrylic/Mica** حقيقي عبر `dwmapi`.
+  - إصلاح `WH_KEYBOARD_LL` للتنقل بالكيبورد، وعامل UIA STA منفصل، وحماية الحافظة/اللصق وقائمة التطبيقات الموسّعة، وتحجيم DPI، وإصلاح تسريب `StreamRegistry`.
+  - نظام حركة `motion.ts`، متغيرات Light/Dark الدلالية، تباين WCAG AA، `PopupWindow` بـ GPU morph وشريحة Smart Preview وزر المحرك النشط، و`QuickPanelWindow` بشبكة `4×3` و`SettingsWindow` بـ `layoutId` وشبكة `3×3` و`sr-only`.
+- **Android (`4d80009`):**
+  - ترقية Compose BOM إلى `2025.06.00` (Compose `1.8.2`)، وإضافة `SharedTransitionLayout` و`PredictiveBackHandler` حي وتحديث `enableOnBackInvokedCallback="true"`.
+  - إصلاح حشو الكيبورد المزدوج في `MainActivity`، وتحويل `LocalRitalColors` إلى `compositionLocalOf`، وتفعيل زجاج API 31+ (`setBackgroundBlurRadius`) وMaterial You (`useDynamicColor`) وHaptics.
+  - شاشة تابلت ثنائية اللوحة (`>= 840.dp`)، `SnackbarHost` مع Undo، تنزيل حزمة ML Kit مباشرة من بطاقة الخطأ، إصلاح إلغاء الكوروتينات و`goAsync()`، وتحسين تباين WCAG AA وTalkBack وRTL.
+
 ## [1.3.1] — 2026-12-27
 
 ### تحوّل الأيقونة السلس وسياسة التحديد الذكية وحماية برامج الرندر / Smooth Bubble Morph, Meaningful Selection & Render-App Safety

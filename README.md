@@ -4,7 +4,7 @@
   <p><strong>مساعد ترجمة وكتابة ذكي فائق السرعة لأنظمة macOS و Windows و Android</strong></p>
 
   <p>
-    <a href="https://github.com/Esl4mali/RitalAI/releases/latest"><img src="https://img.shields.io/badge/Download-v1.3.1-22D3EE?style=for-the-badge&logo=github" alt="Download v1.3.1" /></a>
+    <a href="https://github.com/Esl4mali/RitalAI/releases/latest"><img src="https://img.shields.io/badge/Download-v1.4.0-22D3EE?style=for-the-badge&logo=github" alt="Download v1.4.0" /></a>
     <a href="https://github.com/Esl4mali/RitalAI/releases"><img src="https://img.shields.io/github/downloads/Esl4mali/RitalAI/total?style=for-the-badge&color=10B981&label=Downloads" alt="Total Downloads" /></a>
     <a href="#english"><img src="https://img.shields.io/badge/%F0%9F%8C%90-English-1E293B?style=for-the-badge" alt="English Translation" /></a>
   </p>
@@ -24,11 +24,11 @@
 
 | النظام | الملف | التثبيت |
 | :--- | :--- | :--- |
-| **macOS** (Apple و Intel) | [**RitalAI-1.3.1.dmg**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.1/RitalAI-1.3.1.dmg) | اسحب التطبيق إلى مجلد التطبيقات. على **macOS 15 Sequoia والأحدث**: افتح التطبيق أولاً، ثم من **إعدادات النظام ← الخصوصية والأمان** اضغط **الفتح على أي حال (Open Anyway)** (أو نفّذ `xattr -cr /Applications/RitalAI.app`)، ثم فعّل صلاحيتي إمكانية الوصول وتسجيل الشاشة. |
-| **Windows 10 / 11** (مثبّت) | [**RitalAI_1.3.1_x64-setup.exe**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.1/RitalAI_1.3.1_x64-setup.exe) | شغّل المثبّت واتبع الخطوات، وسيعمل البرنامج مباشرةً في شريط المهام مع اختصار `Ctrl + Shift + Space`. |
-| **Windows 10 / 11** (MSI) | [**RitalAI_1.3.1_x64_en-US.msi**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.1/RitalAI_1.3.1_x64_en-US.msi) | حزمة التثبيت القياسية لأجهزة ويندوز. |
-| **Android 10+** (`arm64-v8a` ~8.5 MB) | [**RitalAI-1.3.1-arm64-v8a.apk**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.1/RitalAI-1.3.1-arm64-v8a.apk) | لمعظم هواتف أندرويد الحديثة. فعّل **الظهور فوق التطبيقات** و**إمكانية الوصول** لتفعيل السحب والإفلات الذكي للفقرة. |
-| **Android 10+** (`armeabi-v7a` ~7.8 MB) | [**RitalAI-1.3.1-armeabi-v7a.apk**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.1/RitalAI-1.3.1-armeabi-v7a.apk) | للأجهزة الأقدم بمعمارية `32-bit`. |
+| **macOS** (Apple و Intel) | [**RitalAI-1.4.0.dmg**](https://github.com/Esl4mali/RitalAI/releases/download/v1.4.0/RitalAI-1.4.0.dmg) | اسحب التطبيق إلى مجلد التطبيقات. على **macOS 15 Sequoia والأحدث**: افتح التطبيق أولاً، ثم من **إعدادات النظام ← الخصوصية والأمان** اضغط **الفتح على أي حال (Open Anyway)** (أو نفّذ `xattr -cr /Applications/RitalAI.app`)، ثم فعّل صلاحيتي إمكانية الوصول وتسجيل الشاشة. |
+| **Windows 10 / 11** (مثبّت) | [**RitalAI_1.4.0_x64-setup.exe**](https://github.com/Esl4mali/RitalAI/releases/download/v1.4.0/RitalAI_1.4.0_x64-setup.exe) | شغّل المثبّت واتبع الخطوات، وسيعمل البرنامج مباشرةً في شريط المهام مع اختصار `Ctrl + Shift + Space`. |
+| **Windows 10 / 11** (MSI) | [**RitalAI_1.4.0_x64_en-US.msi**](https://github.com/Esl4mali/RitalAI/releases/download/v1.4.0/RitalAI_1.4.0_x64_en-US.msi) | حزمة التثبيت القياسية لأجهزة ويندوز. |
+| **Android 10+** (`arm64-v8a` ~8.5 MB) | [**RitalAI-1.4.0-arm64-v8a.apk**](https://github.com/Esl4mali/RitalAI/releases/download/v1.4.0/RitalAI-1.4.0-arm64-v8a.apk) | لمعظم هواتف أندرويد الحديثة. فعّل **الظهور فوق التطبيقات** و**إمكانية الوصول** لتفعيل السحب والإفلات الذكي للفقرة. |
+| **Android 10+** (`armeabi-v7a` ~7.8 MB) | [**RitalAI-1.4.0-armeabi-v7a.apk**](https://github.com/Esl4mali/RitalAI/releases/download/v1.4.0/RitalAI-1.4.0-armeabi-v7a.apk) | للأجهزة الأقدم بمعمارية `32-bit`. |
 
 > **ملاحظة:** الترجمة المجانية عبر **Google** و**MyMemory** و**ترجمة Apple المحلية** (macOS 15+) و**ML Kit المحلية** (Android)، إضافةً إلى الوضع التلقائي المجاني **Automatic (`auto`)** بعد الموافقة المسبقة، تعمل **دون الحاجة إلى مفتاح API**. الإصدارات السابقة: [v1.3.0](https://github.com/Esl4mali/RitalAI/releases/tag/v1.3.0) • [v1.2.2](https://github.com/Esl4mali/RitalAI/releases/tag/v1.2.2) • [v1.2.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.2.1) • [v1.2.0](https://github.com/Esl4mali/RitalAI/releases/tag/v1.2.0) • [v1.1.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.1.1) • [v1.0.4](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.4) • [v1.0.3](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.3) • [v1.0.2](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.2) • [v1.0.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.1) • [v1.0.0](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.0).
 >
@@ -36,7 +36,7 @@
 
 ---
 
-## أبرز المزايا (إصدار `v1.3.1`)
+## أبرز المزايا (إصدار `v1.4.0`)
 
 - **بوب أب مدمج موحّد + لوحة كاملة متكاملة (`Quick Panel`):** بطاقة فورية مدمجة تنبثق من حافة الأيقونة مع ترتيب ذكي للخدمات، ولوحة كاملة أوسع للأسئلة العميقة والشرح والتوسيع والنبرة والأوامر المخصّصة ومتابعة الحوار بوضع إبداعي كامل (`isFastTask = false`) مع تجميع بث سلس بسرعة `60/120Hz`.
 - **أيقونة عائمة وسحب وإفلات ذكي للفقرة:** تبقى الأيقونة ظاهرة دائرية بالكامل عند الخمول على macOS وWindows، وتنكمش على Android إلى كرة مصغّرة تحتفظ بالشعار، وتتحوّل عند السحب لمؤشر تصويب يبرز **الفقرة كاملةً** ويلتقطها تلقائياً عند الإفلات.
@@ -124,17 +124,17 @@ A fast, security-hardened AI translation and writing assistant for **macOS**, **
 #### Direct Download
 | Platform | Installer | Quick Install |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon & Intel) | [**RitalAI-1.3.1.dmg**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.1/RitalAI-1.3.1.dmg) | Drag to `Applications`. **macOS 15 Sequoia+**: open the app once, then go to **System Settings → Privacy & Security → Open Anyway** (or run `xattr -cr /Applications/RitalAI.app`), then grant Accessibility & Screen Recording permissions. |
-| **Windows 10 / 11** (Setup) | [**RitalAI_1.3.1_x64-setup.exe**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.1/RitalAI_1.3.1_x64-setup.exe) | Run the setup wizard; **RitalAI** stays in your system tray with `Ctrl + Shift + Space`. |
-| **Windows 10 / 11** (MSI) | [**RitalAI_1.3.1_x64_en-US.msi**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.1/RitalAI_1.3.1_x64_en-US.msi) | Standard Windows Installer package. |
-| **Android 10+** (`arm64-v8a` ~8.5 MB) | [**RitalAI-1.3.1-arm64-v8a.apk**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.1/RitalAI-1.3.1-arm64-v8a.apk) | Modern 64-bit phones. Grant **Overlay** & **Accessibility** for smart drag-to-select paragraphs. |
-| **Android 10+** (`armeabi-v7a` ~7.8 MB) | [**RitalAI-1.3.1-armeabi-v7a.apk**](https://github.com/Esl4mali/RitalAI/releases/download/v1.3.1/RitalAI-1.3.1-armeabi-v7a.apk) | Older 32-bit ARM devices. |
+| **macOS** (Apple Silicon & Intel) | [**RitalAI-1.4.0.dmg**](https://github.com/Esl4mali/RitalAI/releases/download/v1.4.0/RitalAI-1.4.0.dmg) | Drag to `Applications`. **macOS 15 Sequoia+**: open the app once, then go to **System Settings → Privacy & Security → Open Anyway** (or run `xattr -cr /Applications/RitalAI.app`), then grant Accessibility & Screen Recording permissions. |
+| **Windows 10 / 11** (Setup) | [**RitalAI_1.4.0_x64-setup.exe**](https://github.com/Esl4mali/RitalAI/releases/download/v1.4.0/RitalAI_1.4.0_x64-setup.exe) | Run the setup wizard; **RitalAI** stays in your system tray with `Ctrl + Shift + Space`. |
+| **Windows 10 / 11** (MSI) | [**RitalAI_1.4.0_x64_en-US.msi**](https://github.com/Esl4mali/RitalAI/releases/download/v1.4.0/RitalAI_1.4.0_x64_en-US.msi) | Standard Windows Installer package. |
+| **Android 10+** (`arm64-v8a` ~8.5 MB) | [**RitalAI-1.4.0-arm64-v8a.apk**](https://github.com/Esl4mali/RitalAI/releases/download/v1.4.0/RitalAI-1.4.0-arm64-v8a.apk) | Modern 64-bit phones. Grant **Overlay** & **Accessibility** for smart drag-to-select paragraphs. |
+| **Android 10+** (`armeabi-v7a` ~7.8 MB) | [**RitalAI-1.4.0-armeabi-v7a.apk**](https://github.com/Esl4mali/RitalAI/releases/download/v1.4.0/RitalAI-1.4.0-armeabi-v7a.apk) | Older 32-bit ARM devices. |
 
 > Free translation works immediately **with no API key required** via Google, MyMemory, Apple On-Device (macOS 15+), ML Kit On-Device (Android), and the keyless **Automatic (`auto`)** mode (after explicit inline consent). Previous releases: [v1.3.0](https://github.com/Esl4mali/RitalAI/releases/tag/v1.3.0) • [v1.2.2](https://github.com/Esl4mali/RitalAI/releases/tag/v1.2.2) • [v1.2.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.2.1) • [v1.2.0](https://github.com/Esl4mali/RitalAI/releases/tag/v1.2.0) • [v1.1.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.1.1) • [v1.0.4](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.4) • [v1.0.3](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.3) • [v1.0.2](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.2) • [v1.0.1](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.1) • [v1.0.0](https://github.com/Esl4mali/RitalAI/releases/tag/v1.0.0).
 >
 > **Android updates:** New APKs install directly over the old version while keeping your data — no need to uninstall. CI releases are signed with one stable key via repository secrets. Old builds signed with different ephemeral keys need a one-time manual reinstall.
 
-#### Key Features (`v1.3.1`)
+#### Key Features (`v1.4.0`)
 - **Unified Compact Popup + Full Quick Panel:** Edge-anchored compact action popup with smart action ranking, paired with a full Quick Panel that runs `Ask AI`, `Explain`, `Expand`, `Tone`, `Custom Prompts`, and `Follow-up` in full-depth mode (`isFastTask = false`) and streams smoothly at `60/120Hz` via 30ms coalescing.
 - **Always-Visible Bubble & Smart Paragraph Capture:** Stays a full circle while idle on macOS and Windows, folds into a compact logo mini-orb on Android, turns into a crosshair on drag, highlights the paragraph, and captures/translates on drop.
 - **11 AI Providers + Upgraded `auto` Free Stack:** Keyless `Automatic (Free)` via Kilo powered by benchmarked fast models (`nvidia/nemotron-3.5-super-vl:free`, `upstage/solar-mini-4-5-free`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`, `nvidia/nemotron-3.5-lightning:free`, `kilo-auto/free`) with a 7s first-visible-token timeout and 90s demotion, plus `Gemini`, `OpenAI`, `Anthropic`, `OpenRouter` (PKCE sign-in or API key), `DeepSeek`, `xAI`, `Groq`, `Mistral`, local `Ollama`, and `Custom`.
