@@ -140,20 +140,27 @@ public final class DictionaryAndReferenceService: Sendable {
         }
     }
 
-    private let session: URLSession
+    let session: URLSession
+    private let extensionSession: URLSession
     private let redirectDelegate: RedirectBlockerDelegate?
 
     public init(session: URLSession? = nil) {
         if let session {
             self.session = session
+            self.extensionSession = session
             self.redirectDelegate = nil
         } else {
             let config = URLSessionConfiguration.default
             config.timeoutIntervalForRequest = 8
             config.waitsForConnectivity = false
+            self.session = URLSession(configuration: config)
+
+            let extConfig = URLSessionConfiguration.default
+            extConfig.timeoutIntervalForRequest = 8
+            extConfig.waitsForConnectivity = false
             let delegate = RedirectBlockerDelegate()
             self.redirectDelegate = delegate
-            self.session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+            self.extensionSession = URLSession(configuration: extConfig, delegate: delegate, delegateQueue: nil)
         }
     }
 
@@ -330,7 +337,7 @@ public final class DictionaryAndReferenceService: Sendable {
         }
         req.timeoutInterval = 12
 
-        let (bytes, response) = try await session.bytes(for: req)
+        let (bytes, response) = try await extensionSession.bytes(for: req)
         if let finalURL = response.url, !AIRequestBuilder.isAllowedServerURL(finalURL) {
             bytes.task.cancel()
             throw URLError(.badURL)

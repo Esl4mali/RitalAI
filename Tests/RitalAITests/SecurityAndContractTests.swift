@@ -490,6 +490,7 @@ struct SecurityAndContractTests {
         }
 
         let service = DictionaryAndReferenceService()
+        #expect(service.session.delegate == nil, "Hardcoded Wikipedia/Dictionary session must still allow normal redirects")
         let ext = ExternalExtension(
             name: "Redirector",
             kind: .jsonAPI,
