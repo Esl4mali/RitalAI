@@ -1,6 +1,23 @@
 import Foundation
 
 public enum SmartContextDetector {
+    private static let hexRegex = try! NSRegularExpression(pattern: "^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$")
+    private static let tempRegex = try! NSRegularExpression(pattern: "^(-?\\d+(?:\\.\\d+)?)\\s*°?\\s*([CFcf])$")
+    private static let unitRegex = try! NSRegularExpression(
+        pattern: "^(\\d+(?:\\.\\d+)?)\\s*(miles|mile|mi|km|ft|feet|inch|inches|in|cm|lbs|lb|kg|oz|g)$",
+        options: [.caseInsensitive]
+    )
+    private static let currencySymbolRegex = try! NSRegularExpression(pattern: "^([$€£])\\s*(\\d+(?:,\\d{3})*(?:\\.\\d+)?)$")
+    private static let currencyCodeRegex = try! NSRegularExpression(
+        pattern: "^(\\d+(?:,\\d{3})*(?:\\.\\d+)?)\\s*(USD|EUR|GBP|SAR|AED|EGP|KWD|TRY)$",
+        options: [.caseInsensitive]
+    )
+    private static let singleNegRegex = try! NSRegularExpression(pattern: "^-\\d+(?:\\.\\d+)?$")
+    private static let hyphenDateRegex = try! NSRegularExpression(pattern: "^\\d{2,4}-\\d{1,2}-\\d{2,4}$")
+    private static let slashDateRegex = try! NSRegularExpression(pattern: "^\\d{1,4}/\\d{1,2}/\\d{1,4}$")
+    private static let bareRatioRegex = try! NSRegularExpression(pattern: "^\\d{1,4}/\\d{1,4}$")
+    private static let phoneRegex = try! NSRegularExpression(pattern: "^\\+?\\d{2,4}(?:-\\d{2,5}){2,}$")
+
     /// Baseline USD-referenced exchange rates for instant offline conversion.
     public static let defaultUSDRates: [String: Double] = [
         "USD": 1.0,
@@ -44,8 +61,7 @@ public enum SmartContextDetector {
 
     // MARK: - Hex Color (#RGB / #RRGGBB)
     private static func detectHexColor(_ text: String, uiLanguage: AppLanguage) -> SmartContextDetection? {
-        guard let regex = try? NSRegularExpression(pattern: "^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$"),
-              let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) else {
+        guard let match = hexRegex.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) else {
             return nil
         }
         let rawHex = (text as NSString).substring(with: match.range(at: 1)).uppercased()
@@ -119,8 +135,7 @@ public enum SmartContextDetector {
 
     // MARK: - Temperature (°F ↔ °C)
     private static func detectTemperature(_ text: String, uiLanguage: AppLanguage) -> SmartContextDetection? {
-        guard let regex = try? NSRegularExpression(pattern: "^(-?\\d+(?:\\.\\d+)?)\\s*°?\\s*([CFcf])$"),
-              let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) else {
+        guard let match = tempRegex.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) else {
             return nil
         }
         let ns = text as NSString
@@ -148,9 +163,7 @@ public enum SmartContextDetector {
 
     // MARK: - Length & Weight Units
     private static func detectUnitConversion(_ text: String, uiLanguage: AppLanguage) -> SmartContextDetection? {
-        let pattern = "^(\\d+(?:\\.\\d+)?)\\s*(miles|mile|mi|km|ft|feet|inch|inches|in|cm|lbs|lb|kg|oz|g)$"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
-              let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) else {
+        guard let match = unitRegex.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) else {
             return nil
         }
         let ns = text as NSString
@@ -210,8 +223,7 @@ public enum SmartContextDetector {
         var amount: Double?
 
         // Pattern A: $49.99 / €120 / £50
-        if let regA = try? NSRegularExpression(pattern: "^([$€£])\\s*(\\d+(?:,\\d{3})*(?:\\.\\d+)?)$"),
-           let m = regA.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) {
+        if let m = currencySymbolRegex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) {
             let sym = ns.substring(with: m.range(at: 1))
             let numStr = ns.substring(with: m.range(at: 2)).replacingOccurrences(of: ",", with: "")
             amount = Double(numStr)
@@ -220,8 +232,7 @@ public enum SmartContextDetector {
 
         // Pattern B: 100 USD / 49.99 SAR
         if sourceCode == nil,
-           let regB = try? NSRegularExpression(pattern: "^(\\d+(?:,\\d{3})*(?:\\.\\d+)?)\\s*(USD|EUR|GBP|SAR|AED|EGP|KWD|TRY)$", options: [.caseInsensitive]),
-           let m = regB.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) {
+           let m = currencyCodeRegex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) {
             let numStr = ns.substring(with: m.range(at: 1)).replacingOccurrences(of: ",", with: "")
             amount = Double(numStr)
             sourceCode = ns.substring(with: m.range(at: 2)).uppercased()
@@ -242,8 +253,8 @@ public enum SmartContextDetector {
 
         let sourceFormatted = "\(formatNumber(value)) \(code)"
         return SmartContextDetection(
-            title: uiLanguage == .arabic ? "تحويل العملة" : "Currency",
-            subtitle: sourceFormatted,
+            title: uiLanguage == .arabic ? "تحويل العملة (تقريبي)" : "Currency (Approx.)",
+            subtitle: uiLanguage == .arabic ? "\(sourceFormatted) · أسعار تقريبية" : "\(sourceFormatted) · approx. rates",
             formattedResult: "\(sourceFormatted)\n\(items.map { $0.formatted }.joined(separator: "\n"))",
             symbolName: "banknote",
             kind: .currency(sourceFormatted: sourceFormatted, conversions: items)
@@ -266,15 +277,16 @@ public enum SmartContextDetector {
               normalized.unicodeScalars.contains(where: { ops.contains($0) }) else {
             return nil
         }
-        // Avoid matching single negative numbers like "-5", dates like "2026-12-19" / "19-12-2026", or phone numbers like "010-1234-5678"
-        if normalized.range(of: "^-\\d+(?:\\.\\d+)?$", options: .regularExpression) != nil {
+        // Avoid matching single negative numbers, dates (2026-12-26 / 2026/12/26), ratios (24/7, 120/80), or phone numbers
+        let trimmedRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        if slashDateRegex.firstMatch(in: text, options: [], range: trimmedRange) != nil
+            || bareRatioRegex.firstMatch(in: text, options: [], range: trimmedRange) != nil
+            || hyphenDateRegex.firstMatch(in: text, options: [], range: trimmedRange) != nil
+            || phoneRegex.firstMatch(in: text, options: [], range: trimmedRange) != nil {
             return nil
         }
-        if normalized.range(of: "^\\d{2,4}-\\d{1,2}-\\d{2,4}$", options: .regularExpression) != nil {
-            return nil
-        }
-        let compact = normalized.replacingOccurrences(of: " ", with: "")
-        if compact.range(of: "^\\+?\\d{2,4}(?:-\\d{2,5}){2,}$", options: .regularExpression) != nil {
+        let normRange = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
+        if singleNegRegex.firstMatch(in: normalized, options: [], range: normRange) != nil {
             return nil
         }
 

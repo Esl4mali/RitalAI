@@ -45,13 +45,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         selectionMonitor.isSuppressed = { [weak self] in
             (self?.bubbleController.isActivelyDragging ?? false) || (self?.quickPanelController.isVisible ?? false)
         }
-        selectionMonitor.onTextSelected = { [weak self] point, text, app in
+        selectionMonitor.onTextSelected = { [weak self] point, text, app, isEditable in
             guard let self else { return }
             self.quickPanelController.showPopupNearPoint(
                 at: point,
                 selectedText: text,
                 targetApp: app,
-                isReplaceable: true,
+                isReplaceable: isEditable,
                 scopes: CapturedTextScopes(sentence: text, activeScope: .sentence),
                 takesFocus: false
             )
@@ -240,6 +240,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             .store(in: &cancellables)
 
         settings.$uiLanguage
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.setupMainMenu()
+                self?.statusBarController.rebuildMenu()
+            }
+            .store(in: &cancellables)
+
+        settings.$launchAtLogin
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.statusBarController.rebuildMenu()

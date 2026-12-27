@@ -76,10 +76,6 @@ public final class FreeTranslationService: Sendable {
     // MARK: - Google Direct (clients5 primary + gtx fallback)
     public func translateWithGoogle(text: String, target: TranslationLanguage) async throws -> String {
         let resolved = target.resolvedTarget(for: text)
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if Self.sameLanguage(LanguageDetector.detectSourceISO(for: trimmed), resolved.isoCode) {
-            return trimmed
-        }
 
         do {
             return try await postGoogleClients5(text: text, targetCode: resolved.googleCode)
@@ -200,14 +196,11 @@ public final class FreeTranslationService: Sendable {
     ) async throws -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolved = target.resolvedTarget(for: trimmed)
-        if Self.sameLanguage(LanguageDetector.detectSourceISO(for: trimmed), resolved.isoCode) {
-            return trimmed
-        }
         let normalized = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard !normalized.isEmpty,
-              let url = URL(string: "\(normalized)/translate"),
-              Self.isAllowedServerURL(url) else {
+              AIRequestBuilder.isAllowedServerURLString("\(normalized)/translate"),
+              let url = URL(string: "\(normalized)/translate") else {
             throw FreeTranslationError.invalidURL
         }
 
@@ -327,10 +320,7 @@ public final class FreeTranslationService: Sendable {
 
     /// Remote LibreTranslate servers must use HTTPS; plain HTTP is only tolerated for loopback.
     public static func isAllowedServerURL(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased() else { return false }
-        if scheme == "https" { return true }
-        guard scheme == "http", let host = url.host?.lowercased() else { return false }
-        return host == "localhost" || host == "127.0.0.1" || host == "::1"
+        AIRequestBuilder.isAllowedServerURL(url)
     }
 
     private static func splitWordByBytes(_ word: String, maxBytes: Int) -> [String] {
@@ -407,57 +397,6 @@ public final class FreeTranslationService: Sendable {
         if !chunks.isEmpty {
             let last = chunks.removeLast()
             chunks.append(TranslationTextChunk(text: last.text, separatorAfter: ""))
-        }
-        return chunks
-    }
-
-    public static func chunkText(_ text: String, maxLength: Int = 450) -> [String] {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count > maxLength else {
-            return trimmed.isEmpty ? [] : [trimmed]
-        }
-
-        var chunks: [String] = []
-        var current = ""
-
-        for paragraph in trimmed.components(separatedBy: "\n") {
-            let candidate = current.isEmpty ? paragraph : "\(current)\n\(paragraph)"
-            if candidate.count <= maxLength {
-                current = candidate
-                continue
-            }
-            if !current.isEmpty {
-                chunks.append(current)
-                current = ""
-            }
-            if paragraph.count <= maxLength {
-                current = paragraph
-            } else {
-                // Split long paragraph by words
-                for word in paragraph.split(separator: " ", omittingEmptySubsequences: false) {
-                    let wordStr = String(word)
-                    let next = current.isEmpty ? wordStr : "\(current) \(wordStr)"
-                    if next.count <= maxLength {
-                        current = next
-                    } else {
-                        if !current.isEmpty { chunks.append(current) }
-                        if wordStr.count > maxLength {
-                            var start = wordStr.startIndex
-                            while start < wordStr.endIndex {
-                                let end = wordStr.index(start, offsetBy: maxLength, limitedBy: wordStr.endIndex) ?? wordStr.endIndex
-                                chunks.append(String(wordStr[start..<end]))
-                                start = end
-                            }
-                            current = ""
-                        } else {
-                            current = wordStr
-                        }
-                    }
-                }
-            }
-        }
-        if !current.isEmpty {
-            chunks.append(current)
         }
         return chunks
     }

@@ -15,37 +15,104 @@ enum PopupTokens {
     static let rowLimit: CGFloat = 408
     static let minWidth: CGFloat = 200
     static let resultMaxHeight: CGFloat = 240
-    static let spring = Animation.spring(response: 0.3, dampingFraction: 0.82)
+    static let spring = Animation.spring(response: 0.26, dampingFraction: 0.88)
+    static let exit = Animation.easeIn(duration: 0.13)
+    static let reducedFade = Animation.easeOut(duration: 0.12)
 }
 
-/// What the popup asks the controller to do.
-struct PopupActions {
-    var run: (WritingAction, WritingTone?, TranslationLanguage?) -> Void = { _, _, _ in }
-    var runCustom: (CustomPrompt) -> Void = { _ in }
-    var ask: () -> Void = {}
-    var followUp: () -> Void = {}
-    var stop: () -> Void = {}
-    var replace: () -> Void = {}
-    var copy: () -> Void = {}
-    var copyInput: () -> Void = {}
-    var translateOutput: () -> Void = {}
-    var regenerate: () -> Void = {}
-    var switchEngine: (TranslationEngine) -> Void = { _ in }
-    var convert: () -> Void = {}
-    var dictionary: () -> Void = {}
-    var wikipedia: () -> Void = {}
-    var external: (ExternalExtension) -> Void = { _ in }
-    var circleToSearch: () -> Void = {}
-    var switchScope: (TextScope) -> Void = { _ in }
-    var speak: (String) -> Void = { _ in }
-    var back: () -> Void = {}
-    var expand: () -> Void = {}
-    var close: () -> Void = {}
-    var requestKeyboard: () -> Void = {}
-    var requestAccessibility: () -> Void = {}
-    var openSettings: () -> Void = {}
-    var sizeChanged: (CGSize) -> Void = { _ in }
+/// Shared actions between Quick Popup and Full Quick Panel.
+public struct PanelActions {
+    public var run: (WritingAction, WritingTone?, TranslationLanguage?) -> Void = { _, _, _ in }
+    public var runCustom: (CustomPrompt) -> Void = { _ in }
+    public var ask: () -> Void = {}
+    public var followUp: () -> Void = {}
+    public var stop: () -> Void = {}
+    public var replace: () -> Void = {}
+    public var copy: () -> Void = {}
+    public var copyInput: () -> Void = {}
+    public var copyOCR: () -> Void = {}
+    public var translateOutput: () -> Void = {}
+    public var regenerate: () -> Void = {}
+    public var switchEngine: (TranslationEngine) -> Void = { _ in }
+    public var switchLanguage: (TranslationLanguage) -> Void = { _ in }
+    public var completeAppleTranslation: (UUID, Result<String, Error>) -> Void = { _, _ in }
+    public var convert: () -> Void = {}
+    public var dictionary: () -> Void = {}
+    public var wikipedia: () -> Void = {}
+    public var external: (ExternalExtension) -> Void = { _ in }
+    public var circleToSearch: () -> Void = {}
+    public var switchScope: (TextScope) -> Void = { _ in }
+    public var speak: (String) -> Void = { _ in }
+    public var back: () -> Void = {}
+    public var expand: () -> Void = {}
+    public var close: () -> Void = {}
+    public var requestKeyboard: () -> Void = {}
+    public var requestAccessibility: () -> Void = {}
+    public var openSettings: () -> Void = {}
+    public var sizeChanged: (CGSize) -> Void = { _ in }
+
+    public init(
+        run: @escaping (WritingAction, WritingTone?, TranslationLanguage?) -> Void = { _, _, _ in },
+        runCustom: @escaping (CustomPrompt) -> Void = { _ in },
+        ask: @escaping () -> Void = {},
+        followUp: @escaping () -> Void = {},
+        stop: @escaping () -> Void = {},
+        replace: @escaping () -> Void = {},
+        copy: @escaping () -> Void = {},
+        copyInput: @escaping () -> Void = {},
+        copyOCR: @escaping () -> Void = {},
+        translateOutput: @escaping () -> Void = {},
+        regenerate: @escaping () -> Void = {},
+        switchEngine: @escaping (TranslationEngine) -> Void = { _ in },
+        switchLanguage: @escaping (TranslationLanguage) -> Void = { _ in },
+        completeAppleTranslation: @escaping (UUID, Result<String, Error>) -> Void = { _, _ in },
+        convert: @escaping () -> Void = {},
+        dictionary: @escaping () -> Void = {},
+        wikipedia: @escaping () -> Void = {},
+        external: @escaping (ExternalExtension) -> Void = { _ in },
+        circleToSearch: @escaping () -> Void = {},
+        switchScope: @escaping (TextScope) -> Void = { _ in },
+        speak: @escaping (String) -> Void = { _ in },
+        back: @escaping () -> Void = {},
+        expand: @escaping () -> Void = {},
+        close: @escaping () -> Void = {},
+        requestKeyboard: @escaping () -> Void = {},
+        requestAccessibility: @escaping () -> Void = {},
+        openSettings: @escaping () -> Void = {},
+        sizeChanged: @escaping (CGSize) -> Void = { _ in }
+    ) {
+        self.run = run
+        self.runCustom = runCustom
+        self.ask = ask
+        self.followUp = followUp
+        self.stop = stop
+        self.replace = replace
+        self.copy = copy
+        self.copyInput = copyInput
+        self.copyOCR = copyOCR
+        self.translateOutput = translateOutput
+        self.regenerate = regenerate
+        self.switchEngine = switchEngine
+        self.switchLanguage = switchLanguage
+        self.completeAppleTranslation = completeAppleTranslation
+        self.convert = convert
+        self.dictionary = dictionary
+        self.wikipedia = wikipedia
+        self.external = external
+        self.circleToSearch = circleToSearch
+        self.switchScope = switchScope
+        self.speak = speak
+        self.back = back
+        self.expand = expand
+        self.close = close
+        self.requestKeyboard = requestKeyboard
+        self.requestAccessibility = requestAccessibility
+        self.openSettings = openSettings
+        self.sizeChanged = sizeChanged
+    }
 }
+
+typealias PopupActions = PanelActions
 
 /// Lays tiles in one line and wraps to the next only when they don't fit. Mirrored by SwiftUI in RTL.
 private struct PopupFlowLayout: Layout {
@@ -107,14 +174,27 @@ private struct PopupTile: View {
     @State private var hasAppeared = false
     @State private var isHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     private var fill: Color {
+        let isDark = colorScheme == .dark
         switch style {
-        case .selected: return accent.opacity(0.28)
-        case .suggested: return accent.opacity(isHovered ? 0.22 : 0.15)
+        case .selected: return accent.opacity(isDark ? 0.28 : 0.20)
+        case .suggested: return accent.opacity(isHovered ? (isDark ? 0.22 : 0.18) : (isDark ? 0.15 : 0.12))
         case .danger: return Color.red.opacity(isHovered ? 0.22 : 0.14)
-        case .quiet: return Color.primary.opacity(isHovered ? 0.08 : 0.0)
-        case .normal: return Color.primary.opacity(isHovered ? 0.11 : 0.06)
+        case .quiet: return Color.primary.opacity(isHovered ? 0.09 : 0.0)
+        case .normal: return Color.primary.opacity(isHovered ? 0.12 : (isDark ? 0.06 : 0.07))
+        }
+    }
+
+    private var foreground: Color {
+        switch style {
+        case .danger:
+            return colorScheme == .dark ? Color(red: 1.0, green: 0.50, blue: 0.50) : Color(red: 0.72, green: 0.10, blue: 0.12)
+        case .selected, .suggested:
+            return .primary
+        case .quiet, .normal:
+            return .primary
         }
     }
 
@@ -124,13 +204,17 @@ private struct PopupTile: View {
                 if let emoji {
                     Text(emoji).font(.system(size: 12))
                 } else if let writingAction {
-                    ExpressiveServiceIconView(action: writingAction, size: 13, color: .primary)
+                    ExpressiveServiceIconView(action: writingAction, size: 13, color: foreground)
                 } else if let icon {
-                    Image(systemName: icon).font(.system(size: 11.5, weight: .medium))
+                    Image(systemName: icon)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(foreground)
+                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 }
                 if !iconOnly {
                     Text(label)
                         .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(foreground)
                         .lineLimit(1)
                 }
             }
@@ -139,20 +223,30 @@ private struct PopupTile: View {
             .background(RoundedRectangle(cornerRadius: PopupTokens.tileRadius, style: .continuous).fill(fill))
             .overlay(
                 RoundedRectangle(cornerRadius: PopupTokens.tileRadius, style: .continuous)
-                    .strokeBorder(style == .selected ? accent.opacity(0.7) : Color.clear, lineWidth: 1)
+                    .strokeBorder(style == .selected ? accent.opacity(0.75) : Color.clear, lineWidth: 1)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(AuraTileButtonStyle())
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            withAnimation(reduceMotion ? PopupTokens.reducedFade : AuraMotion.snappy) {
+                isHovered = hovering
+            }
+        }
         .help(label)
         .accessibilityLabel(label)
         .accessibilityAddTraits(style == .selected ? .isSelected : [])
-        .opacity(hasAppeared || reduceMotion ? 1 : 0)
-        .offset(y: hasAppeared || reduceMotion ? 0 : 5)
+        .opacity(hasAppeared ? 1 : 0)
+        .offset(y: (hasAppeared || reduceMotion) ? 0 : 4)
         .onAppear {
-            withAnimation(reduceMotion ? nil : PopupTokens.spring.delay(Double(min(order, 10)) * 0.03)) {
-                hasAppeared = true
+            if reduceMotion {
+                withAnimation(PopupTokens.reducedFade) {
+                    hasAppeared = true
+                }
+            } else {
+                withAnimation(PopupTokens.spring.delay(Double(min(order, 10)) * 0.025)) {
+                    hasAppeared = true
+                }
             }
         }
     }
@@ -168,16 +262,45 @@ private struct PopupOption: Identifiable {
     let action: () -> Void
 }
 
+/// Isolated observer for streaming output deltas so `PopupView` doesn't re-evaluate on every 30ms chunk.
+private struct PopupStreamingOutputView: View {
+    @ObservedObject var streamingOutput: StreamingOutputStore
+    let direction: LayoutDirection
+    @State private var resultHeight: CGFloat = 0
+
+    var body: some View {
+        ScrollView {
+            Text(streamingOutput.text)
+                .font(.system(size: 13.5))
+                .lineSpacing(4)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(
+                    GeometryReader { geometry in
+                        Color.clear
+                            .onAppear { resultHeight = geometry.size.height }
+                            .onChange(of: geometry.size.height) { _, height in resultHeight = height }
+                    }
+                )
+        }
+        .frame(height: min(max(resultHeight, 28), PopupTokens.resultMaxHeight))
+        .environment(\.layoutDirection, direction)
+    }
+}
+
 /// The one popup: a preview or input, one row, and the result below it.
 struct PopupView: View {
     @ObservedObject var state: QuickPanelState
     @ObservedObject var settings: SettingsStore
-    let actions: PopupActions
+    let actions: PanelActions
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var focusedField: Field?
-    @State private var resultHeight: CGFloat = 0
 
     private enum Field { case input, question, followUp, search }
 
@@ -195,6 +318,8 @@ struct PopupView: View {
 
     private var l10n: L10n { settings.l10n }
     private var accent: Color { settings.resolvedPrimaryColor }
+    private var readableAccent: Color { settings.readableAccent(for: colorScheme) }
+    private var readableSecondary: Color { settings.readableSecondaryAccent(for: colorScheme) }
     private var popup: PopupState { state.popup }
 
     private var hasText: Bool {
@@ -213,8 +338,12 @@ struct PopupView: View {
             || state.capturedScopes.availableScopes.count > 1
     }
 
+    private func layoutDir(_ dir: TextDirection) -> LayoutDirection {
+        dir == .rtl ? .rightToLeft : .leftToRight
+    }
+
     private func direction(for text: String) -> LayoutDirection {
-        LanguageDetector.writingDirection(for: text, fallback: settings.uiLanguage) == .rtl ? .rightToLeft : .leftToRight
+        LanguageDetector.writingDirection(for: String(text.prefix(400)), fallback: settings.uiLanguage) == .rtl ? .rightToLeft : .leftToRight
     }
 
     var body: some View {
@@ -245,7 +374,7 @@ struct PopupView: View {
             )
         )
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.9))
+        .overlay(shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.16), lineWidth: 0.9))
         .fixedSize()
         .background(
             GeometryReader { geometry in
@@ -254,16 +383,18 @@ struct PopupView: View {
                     .onChange(of: geometry.size) { _, size in actions.sizeChanged(size) }
             }
         )
-        .animation(reduceMotion ? nil : PopupTokens.spring, value: popup)
+        .animation(reduceMotion ? PopupTokens.reducedFade : PopupTokens.spring, value: popup)
         .scaleEffect(
             x: (state.morphExpanded || reduceMotion || state.morphEdge == nil) ? 1.0 : 0.28,
             y: (state.morphExpanded || reduceMotion || state.morphEdge == nil) ? 1.0 : 0.62,
             anchor: morphAnchor
         )
         .offset(x: reduceMotion ? 0 : morphOffsetX)
-        .opacity((state.morphExpanded || reduceMotion || state.morphEdge == nil) ? 1.0 : 0.0)
+        .opacity((state.morphExpanded || state.morphEdge == nil) ? 1.0 : 0.0)
         .animation(
-            reduceMotion ? nil : (state.morphExpanded ? PopupTokens.spring : .easeIn(duration: 0.14)),
+            reduceMotion
+                ? PopupTokens.reducedFade
+                : (state.morphExpanded ? PopupTokens.spring : PopupTokens.exit),
             value: state.morphExpanded
         )
     }
@@ -293,6 +424,7 @@ struct PopupView: View {
                         }
                         .buttonStyle(.plain)
                         .help(l10n.edit)
+                        .accessibilityLabel(l10n.edit)
                         .accessibilityHint(l10n.edit)
                     } else {
                         Spacer(minLength: 0)
@@ -312,7 +444,7 @@ struct PopupView: View {
             Image(systemName: symbol)
                 .font(.system(size: 9.5, weight: .semibold))
                 .foregroundStyle(.secondary)
-                .frame(width: 20, height: 20)
+                .frame(width: 22, height: 22)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -326,16 +458,19 @@ struct PopupView: View {
         return field(
             asking ? l10n.askQuestion : l10n.selectedTextPlaceholder,
             text: asking ? $state.askInput : $state.inputText,
-            focus: .input
+            focus: .input,
+            direction: asking ? direction(for: state.askInput) : layoutDir(state.inputWritingDirection)
         ) {
             if asking { actions.ask() }
         }
+        .simultaneousGesture(TapGesture().onEnded { focus(.input) })
     }
 
     private func field(
         _ placeholder: String,
         text: Binding<String>,
         focus: Field,
+        direction: LayoutDirection,
         onSubmit: @escaping () -> Void
     ) -> some View {
         TextField(placeholder, text: text, axis: .vertical)
@@ -343,7 +478,7 @@ struct PopupView: View {
             .font(.system(size: 12.5))
             .lineLimit(1...4)
             .focused($focusedField, equals: focus)
-            .environment(\.layoutDirection, direction(for: text.wrappedValue))
+            .environment(\.layoutDirection, direction)
             .onSubmit(onSubmit)
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
@@ -365,7 +500,7 @@ struct PopupView: View {
                 PopupTile(
                     label: l10n.title(for: scope),
                     style: state.capturedScopes.activeScope == scope ? .selected : .quiet,
-                    accent: accent
+                    accent: readableAccent
                 ) {
                     actions.switchScope(scope)
                 }
@@ -393,16 +528,16 @@ struct PopupView: View {
             PopupFlowLayout(limit: PopupTokens.rowLimit) {
                 backTile { actions.back() }
                 if popup.result == .none {
-                    PopupTile(label: l10n.title(for: .askAI), icon: "sparkles", style: .suggested, accent: accent, action: actions.ask)
+                    PopupTile(label: l10n.title(for: .askAI), icon: "sparkles", style: .suggested, accent: readableAccent, action: actions.ask)
                 }
             }
         } else if !hasText {
             HStack(spacing: PopupTokens.space) {
-                PopupTile(label: l10n.paste, icon: "doc.on.clipboard", style: .suggested, accent: accent) {
+                PopupTile(label: l10n.paste, icon: "doc.on.clipboard", style: .suggested, accent: readableAccent) {
                     if let clip = NSPasteboard.general.string(forType: .string) { state.inputText = clip }
                 }
-                PopupTile(label: l10n.title(for: .visionSearch), icon: WritingAction.visionSearch.symbolName, order: 1, accent: accent, action: actions.circleToSearch)
-                PopupTile(label: l10n.title(for: .askAI), icon: "sparkles", order: 2, accent: accent) {
+                PopupTile(label: l10n.title(for: .visionSearch), icon: WritingAction.visionSearch.symbolName, order: 1, accent: readableAccent, action: actions.circleToSearch)
+                PopupTile(label: l10n.title(for: .askAI), icon: "sparkles", order: 2, accent: readableAccent) {
                     state.popup = popup.asking()
                     focus(.input)
                 }
@@ -427,7 +562,7 @@ struct PopupView: View {
     }
 
     private func backTile(_ action: @escaping () -> Void) -> some View {
-        PopupTile(label: l10n.back, icon: "chevron.backward", iconOnly: true, style: .quiet, accent: accent, action: action)
+        PopupTile(label: l10n.back, icon: "chevron.backward", iconOnly: true, style: .quiet, accent: readableAccent, action: action)
     }
 
     private func optionRow(all: [PopupOption], best: [PopupOption]) -> some View {
@@ -445,7 +580,7 @@ struct PopupView: View {
                     emoji: option.emoji,
                     style: option.isSelected ? .selected : (index == 0 && !hasSelection ? .suggested : .normal),
                     order: index,
-                    accent: accent,
+                    accent: readableAccent,
                     action: option.action
                 )
             }
@@ -456,7 +591,7 @@ struct PopupView: View {
                     iconOnly: !popup.isExpanded && popup.panel != .actions,
                     style: .quiet,
                     order: shown.count,
-                    accent: accent
+                    accent: readableAccent
                 ) {
                     state.popup = popup.toggledExpanded()
                 }
@@ -467,15 +602,16 @@ struct PopupView: View {
     }
 
     private var actionRow: some View {
-        let hasConversion = state.smartContextDetection != nil
-        let ranked = SmartActionRanker.rank(
-            text: state.inputText,
-            uiLanguage: settings.uiLanguage,
-            enabled: settings.orderedEnabledServices,
-            isEditable: state.hasSelectionContext,
-            hasConversion: hasConversion,
-            useCounts: settings.actionUseCounts
-        )
+        let ranked = state.rankedActions.isEmpty
+            ? SmartActionRanker.rank(
+                text: state.inputText,
+                uiLanguage: settings.uiLanguage,
+                enabled: settings.orderedEnabledServices,
+                isEditable: state.hasSelectionContext,
+                hasConversion: state.smartContextDetection != nil,
+                useCounts: settings.actionUseCounts
+            )
+            : state.rankedActions
         let options: [PopupOption] = ranked.map { item in
             switch item {
             case .convert:
@@ -502,12 +638,23 @@ struct PopupView: View {
             icon: state.didCopyInput ? "checkmark" : "doc.on.doc",
             action: actions.copyInput
         )
+        let dockExtOptions: [PopupOption] = settings.activeDockExternalExtensions.map { ext in
+            PopupOption(
+                id: "dock.\(ext.id.uuidString)",
+                label: ext.name,
+                icon: ext.symbolName,
+                isSelected: state.activeExtensionID == ext.id.uuidString,
+                action: { actions.external(ext) }
+            )
+        }
         var bestOptions = Array(options.prefix(SmartActionRanker.visibleCount))
         if let tIdx = bestOptions.firstIndex(where: { $0.id == WritingAction.translate.rawValue }) {
             bestOptions.insert(copyOption, at: tIdx + 1)
         } else {
             bestOptions.append(copyOption)
         }
+        bestOptions.append(contentsOf: dockExtOptions)
+
         var allOptions = options
         if let tIdx = allOptions.firstIndex(where: { $0.id == WritingAction.translate.rawValue }) {
             allOptions.insert(copyOption, at: tIdx + 1)
@@ -560,13 +707,15 @@ struct PopupView: View {
     }
 
     private var languageRow: some View {
-        let languages = SmartLanguageOrder.targets(
-            for: state.inputText,
-            defaultTarget: settings.defaultTranslateTarget,
-            uiLanguage: settings.uiLanguage,
-            recent: settings.recentTranslationLanguages,
-            pinned: settings.pinnedTranslationLanguages
-        )
+        let languages = state.orderedTargetLanguages.isEmpty
+            ? SmartLanguageOrder.targets(
+                for: state.inputText,
+                defaultTarget: settings.defaultTranslateTarget,
+                uiLanguage: settings.uiLanguage,
+                recent: settings.recentTranslationLanguages,
+                pinned: settings.pinnedTranslationLanguages
+            )
+            : state.orderedTargetLanguages
         let selected: TranslationLanguage? = popup.result == .text && state.lastActionWasTranslate
             ? state.lastTranslateTarget.resolvedTarget(for: state.inputText)
             : nil
@@ -586,10 +735,15 @@ struct PopupView: View {
         let matches = languages.filter { $0.matchesSearch(state.languageSearchQuery) }
         return VStack(alignment: .leading, spacing: PopupTokens.space) {
             if popup.isExpanded {
-                field(l10n.searchLanguagesPlaceholder, text: $state.languageSearchQuery, focus: .search) {
+                field(
+                    l10n.searchLanguagesPlaceholder,
+                    text: $state.languageSearchQuery,
+                    focus: .search,
+                    direction: direction(for: state.languageSearchQuery)
+                ) {
                     if let first = matches.first { option(first).action() }
                 }
-                .onTapGesture { focus(.search) }
+                .simultaneousGesture(TapGesture().onEnded { focus(.search) })
             }
             optionRow(
                 all: (popup.isExpanded ? matches : languages).map(option),
@@ -630,8 +784,14 @@ struct PopupView: View {
     private var askRow: some View {
         HStack(alignment: .center, spacing: PopupTokens.space) {
             backTile { state.popup = popup.leavingPanel() }
-            field(l10n.askAboutText, text: $state.askInput, focus: .question, onSubmit: actions.ask)
-                .onTapGesture { focus(.question) }
+            field(
+                l10n.askAboutText,
+                text: $state.askInput,
+                focus: .question,
+                direction: direction(for: state.askInput),
+                onSubmit: actions.ask
+            )
+            .simultaneousGesture(TapGesture().onEnded { focus(.question) })
         }
     }
 
@@ -644,7 +804,7 @@ struct PopupView: View {
             EmptyView()
         case .conversion:
             if let detection = state.smartContextDetection {
-                PopupConversionCard(detection: detection, accent: accent)
+                PopupConversionCard(detection: detection, accent: readableAccent)
                 PopupFlowLayout(limit: PopupTokens.rowLimit) {
                     copyTile
                     expandTile
@@ -658,18 +818,21 @@ struct PopupView: View {
     @ViewBuilder
     private var textResult: some View {
         if state.isChoosingSource {
-            SourceChoiceCard(state: state, settings: settings)
+            SourceChoiceCard(state: state, settings: settings, onRequestKeyboard: actions.requestKeyboard)
         }
         if let dictionary = state.dictionaryResult {
             PopupDictionaryCard(
                 result: dictionary,
                 l10n: l10n,
-                accent: accent,
-                secondary: settings.resolvedSecondaryColor,
+                accent: readableAccent,
+                secondary: readableSecondary,
                 direction: direction(for:)
             )
-        } else if !state.outputText.isEmpty {
-            outputText
+        } else if state.hasOutput {
+            PopupStreamingOutputView(
+                streamingOutput: state.streamingOutput,
+                direction: layoutDir(state.outputWritingDirection)
+            )
         } else if state.isStreaming {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
@@ -684,7 +847,7 @@ struct PopupView: View {
                 state: state,
                 settings: settings,
                 message: error,
-                showsSettingsButton: state.errorKind == .missingKey || state.errorKind == .badKey,
+                showsSettingsButton: state.errorKind == .missingKey || state.errorKind == .badKey || state.errorKind == .freeTextOnly,
                 onOpenSettings: actions.openSettings
             )
         }
@@ -694,72 +857,50 @@ struct PopupView: View {
         }
     }
 
-    private var outputText: some View {
-        ScrollView {
-            Text(state.outputText)
-                .font(.system(size: 13.5))
-                .lineSpacing(4)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .background(
-                    GeometryReader { geometry in
-                        Color.clear
-                            .onAppear { resultHeight = geometry.size.height }
-                            .onChange(of: geometry.size.height) { _, height in resultHeight = height }
-                    }
-                )
-        }
-        .frame(height: min(max(resultHeight, 28), PopupTokens.resultMaxHeight))
-        .environment(\.layoutDirection, direction(for: state.outputText))
-    }
-
     private var copyTile: some View {
         PopupTile(
             label: state.didCopyOutput ? l10n.copied : l10n.copy,
             icon: state.didCopyOutput ? "checkmark" : "doc.on.doc",
             style: .suggested,
-            accent: accent,
+            accent: readableAccent,
             action: actions.copy
         )
     }
 
     private var expandTile: some View {
-        PopupTile(label: l10n.expandFullPanel, icon: "arrow.up.left.and.arrow.down.right", iconOnly: true, accent: accent, action: actions.expand)
+        PopupTile(label: l10n.expandFullPanel, icon: "arrow.up.left.and.arrow.down.right", iconOnly: true, accent: readableAccent, action: actions.expand)
     }
 
     private var resultTiles: some View {
         PopupFlowLayout(limit: PopupTokens.rowLimit) {
             if state.isStreaming {
-                PopupTile(label: l10n.stop, icon: "stop.fill", style: .danger, accent: accent, action: actions.stop)
+                PopupTile(label: l10n.stop, icon: "stop.fill", style: .danger, accent: readableAccent, action: actions.stop)
             } else {
-                if !state.outputText.isEmpty {
+                if state.hasOutput {
                     copyTile
                     if !state.lastActionWasTranslate {
                         PopupTile(
                             label: l10n.title(for: .translate),
                             icon: WritingAction.translate.symbolName,
-                            accent: accent,
+                            accent: readableAccent,
                             action: actions.translateOutput
                         )
                     }
                     // A cut-off answer is worth copying, but not worth putting into the user's document.
                     if state.hasSelectionContext && state.errorMessage == nil && state.dictionaryResult == nil {
-                        PopupTile(label: l10n.replaceInApp, icon: "arrow.left.arrow.right", accent: accent, action: actions.replace)
+                        PopupTile(label: l10n.replaceInApp, icon: "arrow.left.arrow.right", accent: readableAccent, action: actions.replace)
                     }
                     expandTile
                 }
                 if state.errorMessage != nil && canRegenerate {
-                    PopupTile(label: l10n.regenerate, icon: "arrow.clockwise", accent: accent, action: actions.regenerate)
+                    PopupTile(label: l10n.regenerate, icon: "arrow.clockwise", accent: readableAccent, action: actions.regenerate)
                 }
                 PopupTile(
                     label: popup.showsTools ? l10n.lessActions : l10n.moreActions,
                     icon: "ellipsis",
                     iconOnly: true,
                     style: popup.showsTools ? .selected : .quiet,
-                    accent: accent
+                    accent: readableAccent
                 ) {
                     state.popup = popup.toggledTools()
                 }
@@ -776,37 +917,43 @@ struct PopupView: View {
         PopupFlowLayout(limit: PopupTokens.rowLimit) {
             if state.lastActionWasTranslate {
                 let engine = state.activeTranslationEngineUsed ?? settings.translationEngine
-                PopupTile(label: l10n.shortTitle(for: engine), icon: engine.symbolName, accent: accent) {
+                PopupTile(label: l10n.shortTitle(for: engine), icon: engine.symbolName, accent: readableAccent) {
                     state.popup = popup.opening(.engines)
                 }
             }
             if canRegenerate && state.errorMessage == nil {
-                PopupTile(label: l10n.regenerate, icon: "arrow.clockwise", accent: accent, action: actions.regenerate)
+                PopupTile(label: l10n.regenerate, icon: "arrow.clockwise", accent: readableAccent, action: actions.regenerate)
             }
             if settings.isBuiltInExtensionEnabled(.readAloud) {
                 let spoken = state.dictionaryResult?.word ?? (state.outputText.isEmpty ? state.inputText : state.outputText)
                 PopupTile(
                     label: state.isSpeaking ? l10n.stopSpeaking : l10n.speakAloud,
                     icon: state.isSpeaking ? "stop.circle" : "speaker.wave.2",
-                    accent: accent
+                    accent: readableAccent
                 ) {
                     actions.speak(spoken)
                 }
             }
             if settings.isBuiltInExtensionEnabled(.wikipedia) && state.activeExtensionID == "dictionary" {
-                PopupTile(label: l10n.title(for: .wikipedia), icon: BuiltInExtensionID.wikipedia.symbolName, accent: accent, action: actions.wikipedia)
+                PopupTile(label: l10n.title(for: .wikipedia), icon: BuiltInExtensionID.wikipedia.symbolName, accent: readableAccent, action: actions.wikipedia)
             }
             if let link = state.dictionaryResult?.externalURL,
                let url = URL(string: link),
                ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                PopupTile(label: l10n.openInBrowser, icon: "safari", accent: accent) {
+                PopupTile(label: l10n.openInBrowser, icon: "safari", accent: readableAccent) {
                     NSWorkspace.shared.open(url)
                 }
             }
         }
-        if state.dictionaryResult == nil && !state.outputText.isEmpty {
-            field(l10n.followUpPlaceholder, text: $state.followUpInput, focus: .followUp, onSubmit: actions.followUp)
-                .onTapGesture { focus(.followUp) }
+        if state.dictionaryResult == nil && state.hasOutput {
+            field(
+                l10n.followUpPlaceholder,
+                text: $state.followUpInput,
+                focus: .followUp,
+                direction: direction(for: state.followUpInput),
+                onSubmit: actions.followUp
+            )
+            .simultaneousGesture(TapGesture().onEnded { focus(.followUp) })
         }
     }
 }

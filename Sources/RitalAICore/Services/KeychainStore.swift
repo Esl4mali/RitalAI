@@ -5,18 +5,15 @@ public enum KeychainStore {
     private static let service = "com.ritalai.macos.apikeys"
     private static let legacyServices = ["com.dabtai.macos.apikeys", "com.auraai.macos.apikeys"]
 
-    private static var fallbackFileURL: URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-        let dir = appSupport.appendingPathComponent("RitalAI", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("credentials.json")
-    }
+    private static let lock = NSLock()
+    /// Session-only RAM fallback when Keychain is unavailable (never written in plaintext to disk).
+    private static var sessionMemoryFallback: [String: String] = [:]
+    private static var didScrubLegacyFiles = false
 
     private static var legacyFallbackFileURLs: [URL] {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-        return ["DabtAI", "AuraAI"].map {
+        return ["RitalAI", "DabtAI", "AuraAI"].map {
             appSupport.appendingPathComponent($0, isDirectory: true).appendingPathComponent("credentials.json")
         }
     }
@@ -25,12 +22,63 @@ public enum KeychainStore {
         "provider.\(provider.rawValue)"
     }
 
+    private static func profileAccount(for id: UUID) -> String {
+        "profile.\(id.uuidString)"
+    }
+
+    /// Migrates any legacy plaintext `credentials.json` files (`RitalAI`, `DabtAI`, `AuraAI`) into Keychain/RAM and deletes them from disk.
+    private static func migrateAndDeleteLegacyFilesLocked() {
+        guard !didScrubLegacyFiles else { return }
+        didScrubLegacyFiles = true
+
+        let fm = FileManager.default
+        for url in legacyFallbackFileURLs where fm.fileExists(atPath: url.path) {
+            if let data = try? Data(contentsOf: url),
+               let dict = try? JSONDecoder().decode([String: String].self, from: data) {
+                for (key, value) in dict {
+                    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty, let keyData = trimmed.data(using: .utf8) else { continue }
+                    let accountName = key.hasPrefix("profile.") ? key : "provider.\(key)"
+                    if !storeInKeychainLocked(account: accountName, data: keyData) {
+                        sessionMemoryFallback[accountName] = trimmed
+                    }
+                }
+            }
+            if let existing = try? Data(contentsOf: url), !existing.isEmpty {
+                try? Data(repeating: 0, count: existing.count).write(to: url, options: .atomic)
+            }
+            try? fm.removeItem(at: url)
+        }
+    }
+
     public static func loadKey(for provider: AIProvider) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        migrateAndDeleteLegacyFilesLocked()
+        return loadLocked(account: account(for: provider))
+    }
+
+    /// True only when every store answers "no such key". A locked or failing Keychain is not "missing".
+    static func isKeyMissing(for provider: AIProvider) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        migrateAndDeleteLegacyFilesLocked()
+        return isMissingLocked(account: account(for: provider))
+    }
+
+    static func isProfileKeyMissing(id: UUID) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        migrateAndDeleteLegacyFilesLocked()
+        return isMissingLocked(account: profileAccount(for: id))
+    }
+
+    private static func loadLocked(account: String) -> String {
         for svc in [service] + legacyServices {
             let query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: svc,
-                kSecAttrAccount as String: account(for: provider),
+                kSecAttrAccount as String: account,
                 kSecReturnData as String: true,
                 kSecMatchLimit as String: kSecMatchLimitOne
             ]
@@ -43,37 +91,10 @@ public enum KeychainStore {
                 return key
             }
         }
-        let currentMap = loadFallbackMap()
-        if let val = currentMap[provider.rawValue], !val.isEmpty {
-            // Opportunistic migration: move legacy plaintext keys into Keychain and scrub the file.
-            if let data = val.data(using: .utf8),
-               storeInKeychain(account: account(for: provider), data: data) {
-                var scrubbed = currentMap
-                scrubbed.removeValue(forKey: provider.rawValue)
-                saveFallbackMap(scrubbed)
-                removeFromLegacyFallbackMaps(key: provider.rawValue)
-            }
-            return val
-        }
-        for url in legacyFallbackFileURLs {
-            if let val = loadFallbackMap(from: url)[provider.rawValue], !val.isEmpty {
-                return val
-            }
-        }
-        return ""
+        return sessionMemoryFallback[account] ?? ""
     }
 
-    /// True only when every store answers "no such key". A locked or failing Keychain is not "missing".
-    static func isKeyMissing(for provider: AIProvider) -> Bool {
-        isMissing(account: account(for: provider), fallbackKey: provider.rawValue)
-    }
-
-    static func isProfileKeyMissing(id: UUID) -> Bool {
-        let account = "profile.\(id.uuidString)"
-        return isMissing(account: account, fallbackKey: account)
-    }
-
-    private static func isMissing(account: String, fallbackKey: String) -> Bool {
+    private static func isMissingLocked(account: String) -> Bool {
         for svc in [service] + legacyServices {
             let query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
@@ -82,8 +103,7 @@ public enum KeychainStore {
             ]
             guard SecItemCopyMatching(query as CFDictionary, nil) == errSecItemNotFound else { return false }
         }
-        let maps = [loadFallbackMap()] + legacyFallbackFileURLs.map { loadFallbackMap(from: $0) }
-        return maps.allSatisfy { ($0[fallbackKey] ?? "").isEmpty }
+        return (sessionMemoryFallback[account] ?? "").isEmpty
     }
 
     @discardableResult
@@ -94,73 +114,32 @@ public enum KeychainStore {
         }
         guard let data = trimmed.data(using: .utf8) else { return false }
 
-        // Keychain is the only persistent secure store. Plaintext fallback is written ONLY when
-        // Keychain fails (e.g. an ad-hoc unsigned build without keychain entitlements).
-        if storeInKeychain(account: account(for: provider), data: data) {
-            var map = loadFallbackMap()
-            if map.removeValue(forKey: provider.rawValue) != nil {
-                saveFallbackMap(map)
-            }
-            removeFromLegacyFallbackMaps(key: provider.rawValue)
+        lock.lock()
+        defer { lock.unlock() }
+        migrateAndDeleteLegacyFilesLocked()
+
+        let acct = account(for: provider)
+        if storeInKeychainLocked(account: acct, data: data) {
+            sessionMemoryFallback.removeValue(forKey: acct)
             return true
         }
-
-        var map = loadFallbackMap()
-        map[provider.rawValue] = trimmed
-        saveFallbackMap(map)
+        sessionMemoryFallback[acct] = trimmed
         return false
     }
 
     @discardableResult
     public static func deleteKey(for provider: AIProvider) -> Bool {
-        var map = loadFallbackMap()
-        map.removeValue(forKey: provider.rawValue)
-        saveFallbackMap(map)
-        removeFromLegacyFallbackMaps(key: provider.rawValue)
-
-        var ok = true
-        for svc in [service] + legacyServices {
-            let query: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: svc,
-                kSecAttrAccount as String: account(for: provider)
-            ]
-            let status = SecItemDelete(query as CFDictionary)
-            if status != errSecSuccess && status != errSecItemNotFound {
-                ok = false
-            }
-        }
-        return ok
+        lock.lock()
+        defer { lock.unlock() }
+        migrateAndDeleteLegacyFilesLocked()
+        return deleteLocked(account: account(for: provider))
     }
 
     public static func loadProfileKey(id: UUID) -> String {
-        let acct = "profile.\(id.uuidString)"
-        for svc in [service] + legacyServices {
-            let query: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: svc,
-                kSecAttrAccount as String: acct,
-                kSecReturnData as String: true,
-                kSecMatchLimit as String: kSecMatchLimitOne
-            ]
-            var item: CFTypeRef?
-            let status = SecItemCopyMatching(query as CFDictionary, &item)
-            if status == errSecSuccess,
-               let data = item as? Data,
-               let key = String(data: data, encoding: .utf8),
-               !key.isEmpty {
-                return key
-            }
-        }
-        let map = loadFallbackMap()
-        guard let val = map[acct], !val.isEmpty else { return "" }
-        if let data = val.data(using: .utf8),
-           storeInKeychain(account: acct, data: data) {
-            var scrubbed = map
-            scrubbed.removeValue(forKey: acct)
-            saveFallbackMap(scrubbed)
-        }
-        return val
+        lock.lock()
+        defer { lock.unlock() }
+        migrateAndDeleteLegacyFilesLocked()
+        return loadLocked(account: profileAccount(for: id))
     }
 
     @discardableResult
@@ -170,37 +149,36 @@ public enum KeychainStore {
             return deleteProfileKey(id: id)
         }
         guard let data = trimmed.data(using: .utf8) else { return false }
-        let acct = "profile.\(id.uuidString)"
 
-        if storeInKeychain(account: acct, data: data) {
-            var map = loadFallbackMap()
-            if map.removeValue(forKey: acct) != nil {
-                saveFallbackMap(map)
-            }
-            removeFromLegacyFallbackMaps(key: acct)
+        lock.lock()
+        defer { lock.unlock() }
+        migrateAndDeleteLegacyFilesLocked()
+
+        let acct = profileAccount(for: id)
+        if storeInKeychainLocked(account: acct, data: data) {
+            sessionMemoryFallback.removeValue(forKey: acct)
             return true
         }
-
-        var map = loadFallbackMap()
-        map[acct] = trimmed
-        saveFallbackMap(map)
+        sessionMemoryFallback[acct] = trimmed
         return false
     }
 
     @discardableResult
     public static func deleteProfileKey(id: UUID) -> Bool {
-        let acct = "profile.\(id.uuidString)"
-        var map = loadFallbackMap()
-        map.removeValue(forKey: acct)
-        saveFallbackMap(map)
-        removeFromLegacyFallbackMaps(key: acct)
+        lock.lock()
+        defer { lock.unlock() }
+        migrateAndDeleteLegacyFilesLocked()
+        return deleteLocked(account: profileAccount(for: id))
+    }
 
+    private static func deleteLocked(account: String) -> Bool {
+        sessionMemoryFallback.removeValue(forKey: account)
         var ok = true
         for svc in [service] + legacyServices {
             let query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: svc,
-                kSecAttrAccount as String: acct
+                kSecAttrAccount as String: account
             ]
             let status = SecItemDelete(query as CFDictionary)
             if status != errSecSuccess && status != errSecItemNotFound {
@@ -210,59 +188,30 @@ public enum KeychainStore {
         return ok
     }
 
-    /// Stores or updates a generic password in the app Keychain. Returns false on any Keychain error.
-    private static func storeInKeychain(account: String, data: Data) -> Bool {
+    /// Stores or updates a generic password in the app Keychain without deleting existing items on transient errors.
+    private static func storeInKeychainLocked(account: String, data: Data) -> Bool {
         let baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        if SecItemCopyMatching(baseQuery as CFDictionary, nil) == errSecSuccess {
+        let existingStatus = SecItemCopyMatching(baseQuery as CFDictionary, nil)
+        if existingStatus == errSecSuccess {
             let attributes: [String: Any] = [kSecValueData as String: data]
-            if SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary) == errSecSuccess {
+            let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
+            if updateStatus == errSecSuccess {
                 return true
             }
-            SecItemDelete(baseQuery as CFDictionary)
+            if updateStatus != errSecItemNotFound {
+                return false
+            }
+        } else if existingStatus != errSecItemNotFound {
+            return false
         }
+
         var addQuery = baseQuery
         addQuery[kSecValueData as String] = data
         addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
         return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
-    }
-
-    private static func removeFromLegacyFallbackMaps(key: String) {
-        let fm = FileManager.default
-        for url in legacyFallbackFileURLs where fm.fileExists(atPath: url.path) {
-            var map = loadFallbackMap(from: url)
-            if map.removeValue(forKey: key) != nil {
-                writePrivateJSON(map, to: url)
-            }
-        }
-    }
-
-    private static func loadFallbackMap(from url: URL? = nil) -> [String: String] {
-        let target = url ?? fallbackFileURL
-        guard let data = try? Data(contentsOf: target),
-              let dict = try? JSONDecoder().decode([String: String].self, from: data) else {
-            return [:]
-        }
-        return dict
-    }
-
-    private static func saveFallbackMap(_ map: [String: String]) {
-        writePrivateJSON(map, to: fallbackFileURL)
-    }
-
-    private static func writePrivateJSON(_ map: [String: String], to url: URL) {
-        guard let data = try? JSONEncoder().encode(map) else { return }
-        let fm = FileManager.default
-        let tmp = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
-        fm.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: 0o600])
-        if fm.fileExists(atPath: url.path) {
-            _ = try? fm.replaceItemAt(url, withItemAt: tmp)
-        } else {
-            try? fm.moveItem(at: tmp, to: url)
-        }
-        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 }

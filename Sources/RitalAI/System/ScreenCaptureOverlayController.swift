@@ -5,9 +5,19 @@ import Foundation
 @MainActor
 public final class ScreenCaptureOverlayController {
     private var overlayWindows: [OverlayWindow] = []
-    private var keyMonitor: Any?
+    nonisolated(unsafe) private var keyMonitor: Any?
+    nonisolated(unsafe) private var resignObserver: NSObjectProtocol?
 
     public init() {}
+
+    deinit {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+        }
+        if let resignObserver {
+            NotificationCenter.default.removeObserver(resignObserver)
+        }
+    }
 
     public func beginCapture(
         instructionText: String,
@@ -15,6 +25,10 @@ public final class ScreenCaptureOverlayController {
         onError: @escaping (String) -> Void
     ) {
         dismissOverlays()
+        guard !TextSelectionService.isSecureInputActive() else {
+            onError("Screen capture is disabled while secure input is active.")
+            return
+        }
 
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return }
@@ -57,12 +71,26 @@ public final class ScreenCaptureOverlayController {
             }
             return event
         }
+
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.dismissOverlays()
+            }
+        }
     }
 
     public func dismissOverlays() {
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
+        }
+        if let resignObserver {
+            NotificationCenter.default.removeObserver(resignObserver)
+            self.resignObserver = nil
         }
         for win in overlayWindows {
             win.orderOut(nil)

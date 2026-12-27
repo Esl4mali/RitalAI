@@ -8,6 +8,7 @@ struct PopupDictionaryCard: View {
     let accent: Color
     let secondary: Color
     let direction: (String) -> LayoutDirection
+    @Environment(\.colorScheme) private var colorScheme
 
     // MARK: - Rich Dictionary / Wikipedia Card
     var body: some View {
@@ -32,7 +33,7 @@ struct PopupDictionaryCard: View {
         }
         .frame(height: 210)
         .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.045)))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.9))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.14), lineWidth: 0.9))
     }
 
     private func dictionaryHeader(_ dict: DictionaryResult) -> some View {
@@ -107,6 +108,7 @@ struct PopupDictionaryCard: View {
 struct PopupConversionCard: View {
     let detection: SmartContextDetection
     let accent: Color
+    @Environment(\.colorScheme) private var colorScheme
 
     // MARK: - Smart Context Detection Card
     var body: some View {
@@ -118,7 +120,7 @@ struct PopupConversionCard: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(Color(red: r, green: g, blue: b))
                         .frame(width: 52, height: 52)
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.28 : 0.20), lineWidth: 1))
                     VStack(alignment: .leading, spacing: 2.5) {
                         Text(hex).font(.system(size: 14, weight: .bold).monospaced()).textSelection(.enabled)
                         Text(smart.subtitle).font(.system(size: 11).monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
@@ -126,6 +128,7 @@ struct PopupConversionCard: View {
                     }
                     Spacer()
                 }
+                .environment(\.layoutDirection, .leftToRight)
             case .currency(let source, let conversions):
                 VStack(alignment: .leading, spacing: 5) {
                     Text(source).font(.system(size: 13.5, weight: .bold).monospacedDigit())
@@ -143,7 +146,7 @@ struct PopupConversionCard: View {
             case .unitConversion(let src, let dst):
                 HStack(spacing: 9) {
                     Text(src).font(.system(size: 13.5, weight: .medium)).foregroundStyle(.secondary)
-                    Image(systemName: "arrow.right").font(.system(size: 11.5, weight: .bold)).foregroundStyle(accent)
+                    Image(systemName: "arrow.forward").font(.system(size: 11.5, weight: .bold)).foregroundStyle(accent)
                     Text(dst).font(.system(size: 15.5, weight: .bold)).textSelection(.enabled)
                     Spacer()
                 }
@@ -152,6 +155,7 @@ struct PopupConversionCard: View {
                     Text(expr).font(.system(size: 11).monospaced()).foregroundStyle(.secondary)
                     Text("= \(result)").font(.system(size: 19, weight: .bold).monospacedDigit()).textSelection(.enabled)
                 }
+                .environment(\.layoutDirection, .leftToRight)
             case .formattedJSON(let pretty):
                 ScrollView {
                     Text(pretty)
@@ -160,11 +164,12 @@ struct PopupConversionCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 104)
+                .environment(\.layoutDirection, .leftToRight)
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(accent.opacity(0.24), lineWidth: 0.9))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(accent.opacity(colorScheme == .dark ? 0.28 : 0.35), lineWidth: 0.9))
     }
 }

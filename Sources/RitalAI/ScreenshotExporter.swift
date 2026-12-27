@@ -26,24 +26,37 @@ enum ScreenshotExporter {
         settings.translationEngine = .googleDirect
         settings.enabledTranslationEngines = TranslationEngine.allCases
 
+        // Isolate demo settings from real Keychain and live network refreshes during export.
+        let now = Date()
+        var seededCache: [String: [ModelInfo]] = [:]
+        var seededTimestamps: [String: Date] = [:]
+        for provider in AIProvider.allCases {
+            seededCache[provider.rawValue] = provider.suggestedModels.map { ModelInfo(id: $0, displayName: $0) }
+            seededTimestamps[provider.rawValue] = now
+        }
+        settings.cachedModelsByProvider = seededCache
+        settings.modelsLastUpdatedByProvider = seededTimestamps
+
+        let geminiModel = AIProvider.gemini.defaultModel
+        let openaiModel = AIProvider.openai.defaultModel
         let geminiProfile = SavedModelProfile(
             name: "Gemini Flash المجاني",
             provider: .gemini,
-            modelID: "gemini-3.6-flash",
+            modelID: geminiModel,
             isAutoFree: true
         )
         let openaiProfile = SavedModelProfile(
-            name: "OpenAI GPT-6 Luna",
+            name: "OpenAI \(openaiModel)",
             provider: .openai,
-            modelID: "gpt-6-luna",
+            modelID: openaiModel,
             isAutoFree: false
         )
         settings.savedModels = [geminiProfile, openaiProfile]
         settings.activeSavedModelID = geminiProfile.id
         settings.selectedProvider = .gemini
         settings.modelByProvider = [
-            AIProvider.gemini.rawValue: "gemini-3.6-flash",
-            AIProvider.openai.rawValue: "gpt-6-luna"
+            AIProvider.gemini.rawValue: geminiModel,
+            AIProvider.openai.rawValue: openaiModel
         ]
 
         let tempHistoryURL = FileManager.default.temporaryDirectory.appendingPathComponent("ritalai-demo-history-\(UUID().uuidString).json")
@@ -66,6 +79,7 @@ enum ScreenshotExporter {
         radialState.popup = PopupState(panel: .actions)
         radialState.hasSelectionContext = true
         radialState.inputText = "Precision in language makes complex ideas effortless to understand."
+        radialState.refreshDerivedCache(settings: settings)
 
         let bubbleVM = FloatingBubbleViewModel()
         bubbleVM.isHovering = true
@@ -132,6 +146,7 @@ enum ScreenshotExporter {
         resultState.activeTranslationEngineUsed = .googleDirect
         resultState.inputText = "RitalAI brings instant translation and refined writing to every app on your desktop."
         resultState.outputText = "يقدّم RitalAI ترجمة فورية وكتابة متقنة في كل تطبيق على جهازك."
+        resultState.refreshDerivedCache(settings: settings)
 
         let resultView = PopupView(state: resultState, settings: settings, actions: PopupActions())
 
@@ -152,33 +167,13 @@ enum ScreenshotExporter {
         quickState.activeTranslationEngineUsed = .googleDirect
         quickState.inputText = "Clear writing is clear thinking made visible."
         quickState.outputText = "الكتابة الواضحة هي تفكير واضح أصبح مرئياً."
+        quickState.refreshDerivedCache(settings: settings)
 
         let quickView = QuickPanelView(
             state: quickState,
             settings: settings,
             history: history,
-            onRunAction: { _, _, _ in },
-            onRunCustomPrompt: { _ in },
-            onSendAsk: {},
-            onSendFollowUp: {},
-            onStopStreaming: {},
-            onReplaceInApp: {},
-            onCopyOutput: {},
-            onCopyOCR: {},
-            onRegenerate: {},
-            onCircleToSearch: {},
-            onOpenSettings: {},
-            onRequestAccessibility: {},
-            onSwitchTranslationEngine: { _ in },
-            onSwitchTranslationLanguage: { _ in },
-            onCompleteAppleTranslation: { _, _ in },
-            onRunDictionary: {},
-            onRunWikipedia: {},
-            onShowSmartCard: {},
-            onRunExternalExtension: { _ in },
-            onSwitchScope: { _ in },
-            onToggleSpeak: { _ in },
-            onClose: {}
+            actions: PanelActions()
         )
         .frame(width: 460, height: 580)
 
@@ -195,11 +190,12 @@ enum ScreenshotExporter {
         let demoUpdater = AppUpdaterManager()
         let providersVM = SettingsViewModel()
         providersVM.selectedTab = 0
+        providersVM.showAdvanced = true
         providersVM.apiKeyDraft = "AIzaSyDemoKeyForShowcaseScreenshot0000"
-        providersVM.modelInputDraft = "gemini-3.6-flash"
+        providersVM.modelInputDraft = geminiModel
         providersVM.lastTestedSuccess = true
-        providersVM.lastTestedResolvedModel = "gemini-3.6-flash"
-        providersVM.testStatusMessage = "تم الاتصال بنجاح ✓ (gemini-3.6-flash)"
+        providersVM.lastTestedResolvedModel = geminiModel
+        providersVM.testStatusMessage = "تم الاتصال بنجاح ✓ (\(geminiModel))"
         providersVM.testStatusIsError = false
         providersVM.showModelDropdown = false
 
@@ -221,6 +217,7 @@ enum ScreenshotExporter {
         // 5. Settings — Appearance Studio (tab index 4)
         let appearanceVM = SettingsViewModel()
         appearanceVM.selectedTab = 4
+        appearanceVM.apiKeyDraft = "demo-isolated"
         let appearanceSettingsView = SettingsView(
             settings: settings,
             permissions: permissions,
@@ -242,6 +239,7 @@ enum ScreenshotExporter {
         moreState.popup = PopupState(panel: .actions, isExpanded: true)
         moreState.hasSelectionContext = true
         moreState.inputText = "RitalAI makes translating and refining paragraphs effortless."
+        moreState.refreshDerivedCache(settings: settings)
 
         let moreView = PopupView(state: moreState, settings: settings, actions: PopupActions())
 
@@ -278,6 +276,7 @@ enum ScreenshotExporter {
         // 8. Settings — Shortcuts, Auto-Popup & 5 Translation Engines (tab index 1)
         let shortcutsVM = SettingsViewModel()
         shortcutsVM.selectedTab = 1
+        shortcutsVM.apiKeyDraft = "demo-isolated"
         let shortcutsSettingsView = SettingsView(
             settings: settings,
             permissions: permissions,

@@ -14,13 +14,18 @@ public final class HistoryStore: ObservableObject {
             let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
                 ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
             let dir = appSupport.appendingPathComponent("RitalAI", isDirectory: true)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? FileManager.default.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
             let newURL = dir.appendingPathComponent("history.json")
             if !FileManager.default.fileExists(atPath: newURL.path) {
                 for folder in ["DabtAI", "AuraAI"] {
                     let legacyURL = appSupport.appendingPathComponent(folder, isDirectory: true).appendingPathComponent("history.json")
                     if FileManager.default.fileExists(atPath: legacyURL.path) {
                         try? FileManager.default.copyItem(at: legacyURL, to: newURL)
+                        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: newURL.path)
                         break
                     }
                 }
@@ -63,6 +68,16 @@ public final class HistoryStore: ObservableObject {
 
     private func save() {
         guard let data = try? JSONEncoder().encode(items) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        let fm = FileManager.default
+        let dir = fileURL.deletingLastPathComponent()
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let tmp = dir.appendingPathComponent(".\(fileURL.lastPathComponent).\(UUID().uuidString).tmp")
+        fm.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: 0o600])
+        if fm.fileExists(atPath: fileURL.path) {
+            _ = try? fm.replaceItemAt(fileURL, withItemAt: tmp)
+        } else {
+            try? fm.moveItem(at: tmp, to: fileURL)
+        }
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
     }
 }

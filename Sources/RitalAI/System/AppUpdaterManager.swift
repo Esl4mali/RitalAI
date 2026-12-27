@@ -1,6 +1,7 @@
 import AppKit
-import RitalAICore
+import CryptoKit
 import Foundation
+import RitalAICore
 
 @MainActor
 public final class AppUpdaterManager: ObservableObject {
@@ -59,7 +60,12 @@ public final class AppUpdaterManager: ObservableObject {
     }
 
     public func openReleasePage(_ release: GitHubReleaseInfo? = nil) {
-        let url = release?.htmlURL ?? URL(string: "https://github.com/Esl4mali/RitalAI/releases/latest")!
+        let fallback = URL(string: "https://github.com/Esl4mali/RitalAI/releases/latest")!
+        let url = release?.htmlURL ?? fallback
+        guard UpdateService.isAllowedHTMLURL(url) else {
+            NSWorkspace.shared.open(fallback)
+            return
+        }
         NSWorkspace.shared.open(url)
     }
 
@@ -75,22 +81,51 @@ public final class AppUpdaterManager: ObservableObject {
         let destApp = Self.installedAppURL()
         downloadTask = Task { @MainActor in
             do {
-                let tempDMG = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("RitalAI-update-\(release.version).dmg")
-                try? FileManager.default.removeItem(at: tempDMG)
+                let tempDir = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("RitalAI-update-\(UUID().uuidString)", isDirectory: true)
+                try FileManager.default.createDirectory(
+                    at: tempDir,
+                    withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o700]
+                )
+                defer { try? FileManager.default.removeItem(at: tempDir) }
 
-                // Download off @MainActor using URLSession.download so the UI stays 100% responsive.
+                let tempDMG = tempDir.appendingPathComponent("RitalAI-update.dmg")
+
                 self.status = .downloading(0.25)
-                try await Task.detached(priority: .userInitiated) {
-                    var req = URLRequest(url: dmgURL)
-                    req.setValue("RitalAI", forHTTPHeaderField: "User-Agent")
-                    let (downloadedURL, response) = try await URLSession.shared.download(for: req)
-                    if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                        throw NSError(domain: "AppUpdater", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Download failed (HTTP \(http.statusCode))."])
+                let computedDigest: Data = try await Task.detached(priority: .userInitiated) {
+                    let downloader = StreamingUpdaterDownloader()
+                    let digest = try await downloader.downloadDMG(
+                        from: dmgURL,
+                        to: tempDMG,
+                        maxBytes: UpdateService.maxInstallerBytes
+                    )
+
+                    if let expectedHex = release.dmgSHA256Digest {
+                        let actualHex = UpdateService.hexString(from: digest)
+                        guard actualHex == expectedHex else {
+                            throw UpdateError.digestMismatch
+                        }
                     }
-                    try? FileManager.default.removeItem(at: tempDMG)
-                    try FileManager.default.moveItem(at: downloadedURL, to: tempDMG)
+
+                    // Strict abort rule: if the release publishes a .sig asset, Ed25519 verification is mandatory.
+                    if let sigURL = release.dmgSignatureURL {
+                        guard UpdateService.isAllowedDownloadURL(sigURL) else {
+                            throw UpdateError.untrustedSignature
+                        }
+                        let sigData = try await downloader.downloadSmallData(
+                            from: sigURL,
+                            maxBytes: UpdateService.maxSignatureBytes
+                        )
+                        guard UpdateService.verifyEd25519Signature(signatureData: sigData, overDigest32: digest) else {
+                            throw UpdateError.untrustedSignature
+                        }
+                    }
+
+                    return digest
                 }.value
+
+                _ = computedDigest
                 try Task.checkCancellation()
                 self.status = .downloading(0.95)
 
@@ -103,7 +138,7 @@ public final class AppUpdaterManager: ObservableObject {
                 relaunch.executableURL = URL(fileURLWithPath: "/usr/bin/open")
                 relaunch.arguments = ["-n", destApp.path]
                 try? relaunch.run()
-                try? FileManager.default.removeItem(at: tempDMG)
+                try? FileManager.default.removeItem(at: tempDir)
                 NSApp.terminate(nil)
             } catch is CancellationError {
                 self.status = .available(release)
@@ -113,8 +148,6 @@ public final class AppUpdaterManager: ObservableObject {
         }
     }
 
-    /// Where the running app is installed. Updating in place works for /Applications and for
-    /// custom locations (e.g. ~/Applications) instead of always forcing /Applications.
     private nonisolated static func installedAppURL() -> URL {
         let running = Bundle.main.bundleURL
         if running.pathExtension.lowercased() == "app" {
@@ -125,10 +158,8 @@ public final class AppUpdaterManager: ObservableObject {
 
     private nonisolated static func verifyMountAndInstall(dmgPath: String, destAppPath: String) throws {
         let expectedBundleID = "com.ritalai.macos"
-        // 1. Verify DMG integrity
         try runProcess("/usr/bin/hdiutil", args: ["verify", dmgPath])
 
-        // 2. Attach DMG silently and parse mount point from plist output
         let plistData = try runProcessOutput("/usr/bin/hdiutil", args: ["attach", dmgPath, "-nobrowse", "-readonly", "-plist"])
         guard let plist = try PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
               let entities = plist["system-entities"] as? [[String: Any]] else {
@@ -153,13 +184,8 @@ public final class AppUpdaterManager: ObservableObject {
 
         try? fm.removeItem(at: stagedApp)
         try? fm.removeItem(at: backupApp)
-        // Copy to staging first so the installed app is never deleted if ditto fails
         try runProcess("/usr/bin/ditto", args: [sourceApp.path, stagedApp.path])
 
-        // Never install a tampered/unsigned app: always verify the code signature and bundle id.
-        // Gatekeeper/notarization is additionally required when the installed build itself is
-        // notarized; official builds are distributed ad-hoc signed, which spctl always rejects,
-        // so requiring spctl unconditionally would make every in-app update fail.
         do {
             try runProcess("/usr/bin/codesign", args: ["--verify", "--deep", "--strict", "--verbose=2", stagedApp.path])
             guard let stagedBundleID = Bundle(url: stagedApp)?.bundleIdentifier,
@@ -212,7 +238,6 @@ public final class AppUpdaterManager: ObservableObject {
         proc.standardOutput = out
         proc.standardError = err
         try proc.run()
-        // Drain stdout & stderr concurrently to prevent pipe deadlocks when output exceeds 64KB.
         let lock = NSLock()
         var outData = Data()
         var errData = Data()
@@ -236,5 +261,164 @@ public final class AppUpdaterManager: ObservableObject {
             throw NSError(domain: "AppUpdater", code: Int(proc.terminationStatus), userInfo: [NSLocalizedDescriptionKey: errText])
         }
         return outData
+    }
+}
+
+private final class StreamingUpdaterDownloader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var maxBytes: Int = 0
+    private var receivedBytes: Int = 0
+    private var fileHandle: FileHandle?
+    private var hasher = SHA256()
+    private var memoryBuffer = Data()
+    private var writeToFile = false
+    private var continuation: CheckedContinuation<Data, Error>?
+    private var completed = false
+
+    func downloadDMG(from url: URL, to destination: URL, maxBytes: Int) async throws -> Data {
+        FileManager.default.createFile(atPath: destination.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        let fh = try FileHandle(forWritingTo: destination)
+        lock.withLock {
+            self.maxBytes = maxBytes
+            self.receivedBytes = 0
+            self.fileHandle = fh
+            self.hasher = SHA256()
+            self.memoryBuffer = Data()
+            self.writeToFile = true
+            self.completed = false
+        }
+
+        defer { try? fh.close() }
+        return try await runRequest(url: url)
+    }
+
+    func downloadSmallData(from url: URL, maxBytes: Int) async throws -> Data {
+        lock.withLock {
+            self.maxBytes = maxBytes
+            self.receivedBytes = 0
+            self.fileHandle = nil
+            self.memoryBuffer = Data()
+            self.writeToFile = false
+            self.completed = false
+        }
+
+        return try await runRequest(url: url)
+    }
+
+    private func runRequest(url: URL) async throws -> Data {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 300
+        let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        var req = URLRequest(url: url)
+        req.setValue("RitalAI", forHTTPHeaderField: "User-Agent")
+        let task = session.dataTask(with: req)
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                lock.withLock {
+                    self.continuation = cont
+                }
+                task.resume()
+            }
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    private func finish(with result: Result<Data, Error>) {
+        lock.lock()
+        guard !completed, let cont = continuation else {
+            lock.unlock()
+            return
+        }
+        completed = true
+        continuation = nil
+        lock.unlock()
+        cont.resume(with: result)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        if let redirectURL = request.url, UpdateService.isAllowedRedirectURL(redirectURL) {
+            completionHandler(request)
+        } else {
+            completionHandler(nil)
+            task.cancel()
+            finish(with: .failure(UpdateError.insecureURL))
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard let http = response as? HTTPURLResponse else {
+            completionHandler(.cancel)
+            finish(with: .failure(UpdateError.invalidResponse))
+            return
+        }
+        guard (200...299).contains(http.statusCode) else {
+            completionHandler(.cancel)
+            finish(with: .failure(UpdateError.httpError(http.statusCode)))
+            return
+        }
+        if http.expectedContentLength > Int64(maxBytes) {
+            completionHandler(.cancel)
+            finish(with: .failure(UpdateError.fileTooLarge))
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock()
+        receivedBytes += data.count
+        let exceeded = receivedBytes > maxBytes
+        let isFile = writeToFile
+        let fh = fileHandle
+        if !exceeded {
+            if isFile {
+                hasher.update(data: data)
+            } else {
+                memoryBuffer.append(data)
+            }
+        }
+        lock.unlock()
+
+        if exceeded {
+            dataTask.cancel()
+            finish(with: .failure(UpdateError.fileTooLarge))
+            return
+        }
+
+        if isFile, let fh {
+            do {
+                try fh.write(contentsOf: data)
+            } catch {
+                dataTask.cancel()
+                finish(with: .failure(error))
+            }
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error {
+            finish(with: .failure(error))
+            return
+        }
+        lock.lock()
+        let resultData = writeToFile ? Data(hasher.finalize()) : memoryBuffer
+        lock.unlock()
+        finish(with: .success(resultData))
     }
 }

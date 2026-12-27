@@ -48,11 +48,8 @@ public actor AutoFreeRouter {
         if let last = failures.last, kinds.allSatisfy({ $0 == .offline }) { return last }
         if limitActive || kinds.contains(.limitReached) { return AIServiceError.freeLimitReached(details: details) }
         if !kinds.isEmpty && kinds.allSatisfy({ $0 == .timeout }) { return AIServiceError.timedOut }
-        // 401, 402 or 403, or nothing left to try this session.
-        if kinds.isEmpty || kinds.contains(.badKey) || kinds.contains(.noCredit) {
-            return AIServiceError.freeSourceUnavailable(details: details)
-        }
-        return AIServiceError.freeLimitReached(details: details)
+        // 400, 401, 402, 403, 5xx, or nothing left to try this session is never reported as a free limit.
+        return AIServiceError.freeSourceUnavailable(details: details)
     }
 
     /// Whether `auto` may move on to the next entry after `error` (only before any visible text).

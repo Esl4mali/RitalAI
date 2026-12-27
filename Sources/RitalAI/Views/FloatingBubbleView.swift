@@ -14,6 +14,7 @@ public struct FloatingBubbleView: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var viewModel: FloatingBubbleViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(settings: SettingsStore, viewModel: FloatingBubbleViewModel) {
         self.settings = settings
@@ -21,6 +22,7 @@ public struct FloatingBubbleView: View {
     }
 
     private var themePrimary: Color { settings.resolvedPrimaryColor }
+    private var readableAccent: Color { settings.readableAccent(for: colorScheme) }
     private var isCollapsed: Bool {
         viewModel.isCollapsedToEdge && !viewModel.isHovering && !viewModel.isTargetingText
     }
@@ -37,42 +39,48 @@ public struct FloatingBubbleView: View {
     }
 
     public var body: some View {
+        let isLight = colorScheme == .light
+        let reticleFill = isLight ? Color.white : Color(red: 14.0 / 255.0, green: 20.0 / 255.0, blue: 32.0 / 255.0)
+        let collapsedFill = isLight
+            ? Color(red: 71.0 / 255.0, green: 85.0 / 255.0, blue: 105.0 / 255.0).opacity(0.55)
+            : Color(red: 148.0 / 255.0, green: 163.0 / 255.0, blue: 184.0 / 255.0).opacity(0.45)
+
         ZStack {
             if viewModel.isTargetingText && viewModel.hasLockedTarget {
                 Circle()
-                    .strokeBorder(themePrimary.opacity(0.65), lineWidth: 2.0)
+                    .strokeBorder(readableAccent.opacity(0.72), lineWidth: 2.0)
                     .frame(width: 50, height: 50)
-                    .scaleEffect(1.06)
-                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                    .scaleEffect(reduceMotion ? 1.0 : 1.06)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.85)))
             }
 
             if viewModel.isTargetingText {
                 Circle()
-                    .fill(settings.appearanceMode == .light ? Color.white : Color(red: 14.0 / 255.0, green: 20.0 / 255.0, blue: 32.0 / 255.0))
+                    .fill(reticleFill)
                     .overlay(
                         Circle()
-                            .strokeBorder(themePrimary, lineWidth: viewModel.hasLockedTarget ? 2.6 : 2.0)
+                            .strokeBorder(readableAccent, lineWidth: viewModel.hasLockedTarget ? 2.6 : 2.0)
                     )
-                    .shadow(color: themePrimary.opacity(viewModel.hasLockedTarget ? 0.45 : 0.25), radius: 6, y: 1)
+                    .shadow(color: readableAccent.opacity(viewModel.hasLockedTarget ? 0.45 : 0.25), radius: 6, y: 1)
 
                 Image(systemName: "scope")
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(themePrimary)
+                    .foregroundStyle(readableAccent)
             } else {
                 ZStack {
                     Capsule(style: .continuous)
                         .fill(
                             isCollapsed
-                                ? Color(red: 148.0 / 255.0, green: 163.0 / 255.0, blue: 184.0 / 255.0).opacity(0.45)
+                                ? collapsedFill
                                 : Color(red: 14.0 / 255.0, green: 20.0 / 255.0, blue: 32.0 / 255.0)
                         )
                         .overlay(
                             Capsule(style: .continuous)
                                 .strokeBorder(
                                     isCollapsed
-                                        ? themePrimary.opacity(0.45)
-                                        : (viewModel.isHovering ? themePrimary.opacity(0.92) : themePrimary.opacity(0.38)),
-                                    lineWidth: isCollapsed ? 0.6 : (viewModel.isHovering ? 1.8 : 1.1)
+                                        ? readableAccent.opacity(0.55)
+                                        : (viewModel.isHovering ? readableAccent.opacity(0.92) : readableAccent.opacity(0.42)),
+                                    lineWidth: isCollapsed ? 0.7 : (viewModel.isHovering ? 1.8 : 1.1)
                                 )
                         )
                         .shadow(
@@ -83,21 +91,23 @@ public struct FloatingBubbleView: View {
 
                     RitalLogoMark(size: 40, accentTheme: settings.accentTheme, primaryColorOverride: themePrimary, circular: true)
                         .opacity(isCollapsed ? 0 : 1)
-                        .scaleEffect(isCollapsed ? 0.25 : 1)
+                        .scaleEffect(isCollapsed && !reduceMotion ? 0.25 : 1)
                 }
                 .frame(width: isCollapsed ? 5 : 40, height: isCollapsed ? 36 : 40)
             }
         }
         .frame(width: 40, height: 40)
-        .scaleEffect(viewModel.hasLockedTarget ? 1.12 : (viewModel.isTargetingText ? 1.08 : (viewModel.isHovering ? 1.04 : 1.0)))
+        .scaleEffect(reduceMotion ? 1.0 : (viewModel.hasLockedTarget ? 1.12 : (viewModel.isTargetingText ? 1.08 : (viewModel.isHovering ? 1.04 : 1.0))))
         .offset(x: horizontalOffset)
         .opacity((viewModel.isHovering || viewModel.isTargetingText) ? 1.0 : (isCollapsed ? min(settings.bubbleIdleOpacity, 0.58) : settings.bubbleIdleOpacity))
-        .animation(reduceMotion ? nil : AuraMotion.snappy, value: viewModel.isHovering)
-        .animation(reduceMotion ? nil : AuraMotion.snappy, value: viewModel.isCollapsedToEdge)
-        .animation(reduceMotion ? nil : AuraMotion.snappy, value: viewModel.isTargetingText)
-        .animation(reduceMotion ? nil : AuraMotion.snappy, value: viewModel.hasLockedTarget)
-        .animation(reduceMotion ? nil : AuraMotion.snappy, value: settings.bubbleEdge)
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy, value: viewModel.isHovering)
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy, value: viewModel.isCollapsedToEdge)
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy, value: viewModel.isTargetingText)
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy, value: viewModel.hasLockedTarget)
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy, value: settings.bubbleEdge)
         .frame(width: 76, height: 76)
         .background(Color.clear)
+        .preferredColorScheme(settings.appearanceMode.colorScheme)
+        .environment(\.layoutDirection, .leftToRight)
     }
 }

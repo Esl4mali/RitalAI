@@ -84,6 +84,9 @@ public enum SSEParser {
                     return .reasoning
                 }
             }
+            if finishReason == "MAX_TOKENS" {
+                return .done
+            }
             if !finishReason.isEmpty && finishReason != "STOP" {
                 return .error("Gemini stopped generating: \(finishReason)")
             }

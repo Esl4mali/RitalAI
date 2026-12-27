@@ -408,8 +408,11 @@ public final class SettingsStore: ObservableObject {
         return keyBaseURLByProvider[provider.rawValue] == Self.normalizedServer(baseURL(for: provider))
     }
 
-    private func isProfileForCurrentServer(_ profile: SavedModelProfile) -> Bool {
-        guard profile.provider.hasUserServer, let url = profile.baseURL, !url.isEmpty else { return true }
+    func isProfileForCurrentServer(_ profile: SavedModelProfile) -> Bool {
+        guard profile.provider.hasUserServer else { return true }
+        guard let url = profile.baseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty else {
+            return false
+        }
         return Self.normalizedServer(url) == Self.normalizedServer(baseURL(for: profile.provider))
     }
 
@@ -682,7 +685,7 @@ public final class SettingsStore: ObservableObject {
             let providerSaved = KeychainStore.saveKey(cleanKey, for: profile.provider)
             bindKey(for: profile.provider, to: profile.baseURL)
             if !profileSaved || !providerSaved {
-                keyStorageWarning = "Keychain was unavailable; the key was saved in a private 0600 file instead."
+                keyStorageWarning = "Keychain was unavailable; the key is kept in memory for this session only."
             } else {
                 keyStorageWarning = nil
             }
@@ -740,7 +743,8 @@ public final class SettingsStore: ObservableObject {
 
     public func fastTranslationModel(for provider: AIProvider) -> String {
         let override = fastTranslationModelByProvider[provider.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return override.isEmpty ? activeModel : resolvedModel(override, for: provider)
+        let target = override.isEmpty ? (modelByProvider[provider.rawValue] ?? "") : override
+        return resolvedModel(target, for: provider)
     }
 
     public func setFastTranslationModel(_ model: String, for provider: AIProvider) {
@@ -849,8 +853,20 @@ public final class SettingsStore: ObservableObject {
     /// Deletes the OpenRouter key, including copies kept by saved models.
     public func signOutOfOpenRouter() {
         let key = apiKey(for: .openrouter)
-        for profile in savedModels where profile.provider == .openrouter && KeychainStore.loadProfileKey(id: profile.id) == key {
-            KeychainStore.deleteProfileKey(id: profile.id)
+        var removedProfileIDs: Set<UUID> = []
+        for profile in savedModels where profile.provider == .openrouter {
+            if profile.keyFromSignIn || (!key.isEmpty && KeychainStore.loadProfileKey(id: profile.id) == key) {
+                KeychainStore.deleteProfileKey(id: profile.id)
+                if profile.keyFromSignIn {
+                    removedProfileIDs.insert(profile.id)
+                }
+            }
+        }
+        if !removedProfileIDs.isEmpty {
+            savedModels.removeAll { removedProfileIDs.contains($0.id) }
+            if let activeID = activeSavedModelID, removedProfileIDs.contains(activeID) {
+                activeSavedModelID = nil
+            }
         }
         setAPIKey("", for: .openrouter)
         keyVersion += 1
@@ -861,7 +877,7 @@ public final class SettingsStore: ObservableObject {
     }
 
     public func setAPIKey(_ key: String, for provider: AIProvider) {
-        let hadKey = !apiKey(for: provider).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let oldKey = KeychainStore.loadKey(for: provider).trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             KeychainStore.deleteKey(for: provider)
@@ -870,11 +886,10 @@ public final class SettingsStore: ObservableObject {
         } else if KeychainStore.saveKey(key, for: provider) {
             keyStorageWarning = nil
         } else {
-            keyStorageWarning = "Keychain was unavailable; the key was saved in a private 0600 file instead."
+            keyStorageWarning = "Keychain was unavailable; the key is kept in memory for this session only."
         }
         if !trimmed.isEmpty { bindKey(for: provider, to: nil) }
-        let hasKey = !trimmed.isEmpty
-        if hadKey != hasKey {
+        if oldKey != trimmed {
             keyVersion += 1
         }
     }

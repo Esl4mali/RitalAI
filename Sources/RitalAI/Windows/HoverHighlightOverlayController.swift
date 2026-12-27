@@ -68,15 +68,24 @@ public final class HoverHighlightOverlayController {
             accentColor: accentColor
         )
 
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if !panel.isVisible {
-            panel.alphaValue = 0
             panel.setFrame(expanded, display: true)
-            panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.10
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().alphaValue = 1.0
+            if reduceMotion {
+                panel.alphaValue = 1.0
+                panel.orderFrontRegardless()
+            } else {
+                panel.alphaValue = 0
+                panel.orderFrontRegardless()
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.10
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    panel.animator().alphaValue = 1.0
+                }
             }
+        } else if reduceMotion {
+            panel.alphaValue = 1.0
+            panel.setFrame(expanded, display: true)
         } else {
             // Liquid magnetic glide between hovered text targets
             NSAnimationContext.runAnimationGroup { ctx in

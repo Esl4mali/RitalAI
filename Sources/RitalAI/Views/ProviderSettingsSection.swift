@@ -8,9 +8,12 @@ struct ProviderAPISettingsView: View {
     let onRefreshModels: (Bool) -> Void
     let onRunTest: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
     private var l10n: L10n { settings.l10n }
-    private var themePrimary: Color { settings.resolvedPrimaryColor }
-    private var themeSecondary: Color { settings.resolvedSecondaryColor }
+    private var themePrimary: Color { settings.readableAccent(for: colorScheme) }
+    private var themeSecondary: Color { settings.readableSecondaryAccent(for: colorScheme) }
     private var themeGradient: LinearGradient { settings.resolvedAccentGradient }
 
     private var filteredModels: [ModelInfo] {
@@ -27,7 +30,7 @@ struct ProviderAPISettingsView: View {
             SimpleAISettingsCard(settings: settings, vm: vm, onRunTest: onRunTest)
 
             Button {
-                withAnimation(AuraMotion.snappy) { vm.showAdvanced.toggle() }
+                withAnimation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy) { vm.showAdvanced.toggle() }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: vm.showAdvanced ? "chevron.down" : "chevron.forward")
@@ -55,7 +58,7 @@ struct ProviderAPISettingsView: View {
                     ForEach(AIProvider.allCases.filter { $0 != .auto }) { provider in
                         let isSelected = settings.selectedProvider == provider
                         Button {
-                            withAnimation(AuraMotion.snappy) {
+                            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy) {
                                 settings.selectedProvider = provider
                                 settings.activeSavedModelID = nil
                             }
@@ -76,7 +79,7 @@ struct ProviderAPISettingsView: View {
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .strokeBorder(isSelected ? themePrimary.opacity(0.55) : Color.white.opacity(0.08), lineWidth: 0.9)
+                                    .strokeBorder(isSelected ? themePrimary.opacity(0.58) : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.14), lineWidth: 0.9)
                             )
                         }
                         .buttonStyle(.plain)
@@ -124,11 +127,32 @@ struct ProviderAPISettingsView: View {
                             }
                         }
 
-                        SecureField(l10n.apiKeyPlaceholder, text: $vm.apiKeyDraft)
-                            .textFieldStyle(.roundedBorder)
-                            .onChange(of: vm.apiKeyDraft) { _, newValue in
-                                keyDraftChanged(newValue)
+                        HStack(spacing: 6) {
+                            SecureField(l10n.apiKeyPlaceholder, text: $vm.apiKeyDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .onChange(of: vm.apiKeyDraft) { _, newValue in
+                                    keyDraftChanged(newValue)
+                                }
+                            if settings.hasKey(for: settings.selectedProvider) {
+                                Button {
+                                    vm.cancelTest()
+                                    settings.setAPIKey("", for: settings.selectedProvider)
+                                    vm.apiKeyDraft = ""
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.red.opacity(0.85))
+                                }
+                                .buttonStyle(.borderless)
+                                .help(l10n.delete)
+                                .accessibilityLabel(l10n.delete)
                             }
+                        }
+                        if let warning = settings.keyStorageWarning {
+                            Text(warning)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.orange)
+                        }
                     }
                 }
             }
@@ -167,10 +191,11 @@ struct ProviderAPISettingsView: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel(l10n.clear)
                             }
 
                             Button {
-                                withAnimation(AuraMotion.snappy) {
+                                withAnimation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy) {
                                     vm.showModelDropdown.toggle()
                                 }
                             } label: {
@@ -180,11 +205,12 @@ struct ProviderAPISettingsView: View {
                                     .frame(width: 20, height: 20)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(l10n.modelLabel)
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.06)))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(vm.showModelDropdown ? themePrimary.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 0.9))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(vm.showModelDropdown ? themePrimary.opacity(0.55) : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.14), lineWidth: 0.9))
 
                         Button {
                             onRefreshModels(false)
@@ -198,6 +224,8 @@ struct ProviderAPISettingsView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .help(l10n.refreshModels)
+                        .accessibilityLabel(l10n.refreshModels)
                         .disabled(vm.isRefreshingModels || (!settings.selectedProvider.allowsUnauthenticatedModelList && vm.apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                     }
 
@@ -310,8 +338,8 @@ struct ProviderAPISettingsView: View {
                         }
                         .padding(6)
                         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8))
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.14), lineWidth: 0.8))
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                     }
 
                     if vm.lastTestedSuccess {
@@ -347,7 +375,7 @@ struct ProviderAPISettingsView: View {
                         .padding(9)
                         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.green.opacity(0.10)))
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.green.opacity(0.32), lineWidth: 0.9))
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                     }
                 }
 
@@ -385,6 +413,11 @@ struct ProviderAPISettingsView: View {
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11.5, design: .monospaced))
                 }
+                if profile.provider == .custom || profile.provider == .ollama {
+                    TextField(l10n.customBaseURLLabel, text: $vm.editModelBaseURLDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11, design: .monospaced))
+                }
                 SecureField(l10n.apiKeyPlaceholder, text: $vm.editModelKeyDraft)
                     .textFieldStyle(.roundedBorder)
                 HStack(spacing: 8) {
@@ -396,6 +429,15 @@ struct ProviderAPISettingsView: View {
                         if !newID.isEmpty {
                             updated.modelID = newID
                             updated.isAutoFree = false
+                        }
+                        if profile.provider == .custom || profile.provider == .ollama {
+                            let newURL = vm.editModelBaseURLDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            updated.baseURL = newURL.isEmpty ? nil : newURL
+                        }
+                        let trimmedKey = vm.editModelKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let existingProfileKey = KeychainStore.loadProfileKey(id: profile.id)
+                        if !trimmedKey.isEmpty && trimmedKey != existingProfileKey {
+                            updated.keyFromSignIn = false
                         }
                         settings.saveModelProfile(updated, apiKey: vm.editModelKeyDraft)
                         vm.editingSavedModelID = nil
@@ -439,7 +481,7 @@ struct ProviderAPISettingsView: View {
                 if isActive {
                     Text(l10n.activeBadge)
                         .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(settings.accentForegroundOnFill)
+                        .foregroundStyle(settings.contrastOnAccent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(Capsule().fill(themeGradient))
@@ -462,14 +504,22 @@ struct ProviderAPISettingsView: View {
                     vm.editingSavedModelID = profile.id
                     vm.editModelNameDraft = profile.name
                     vm.editModelIDDraft = profile.modelID
+                    vm.editModelBaseURLDraft = profile.baseURL ?? ""
                     let pKey = KeychainStore.loadProfileKey(id: profile.id)
-                    vm.editModelKeyDraft = pKey.isEmpty ? settings.apiKey(for: profile.provider) : pKey
+                    if !pKey.isEmpty {
+                        vm.editModelKeyDraft = pKey
+                    } else if settings.isProfileForCurrentServer(profile) {
+                        vm.editModelKeyDraft = settings.apiKey(for: profile.provider)
+                    } else {
+                        vm.editModelKeyDraft = ""
+                    }
                 } label: {
                     Image(systemName: "pencil")
                         .font(.system(size: 11))
                 }
                 .buttonStyle(.borderless)
                 .help(l10n.edit)
+                .accessibilityLabel(l10n.edit)
 
                 Button {
                     settings.deleteSavedModel(id: profile.id)
@@ -479,11 +529,13 @@ struct ProviderAPISettingsView: View {
                         .foregroundStyle(.red.opacity(0.85))
                 }
                 .buttonStyle(.borderless)
+                .help(l10n.delete)
+                .accessibilityLabel(l10n.delete)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isActive ? themePrimary.opacity(0.11) : Color.primary.opacity(0.035)))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(isActive ? themePrimary.opacity(0.40) : Color.white.opacity(0.06), lineWidth: 0.8))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(isActive ? themePrimary.opacity(0.45) : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.12), lineWidth: 0.8))
         }
     }
 
@@ -499,7 +551,8 @@ struct ProviderAPISettingsView: View {
         let provider = settings.selectedProvider
         // Loading the stored key into the field also lands here.
         guard newValue != settings.activeAPIKey, newValue != settings.apiKey(for: provider) else { return }
-        if let detected = AIKeyDetector.provider(for: newValue), detected != provider, provider != .custom {
+        if (AIKeyDetector.isFreeLLMAPIKey(newValue) && provider != .custom)
+            || (AIKeyDetector.provider(for: newValue).map { $0 != provider && provider != .custom } ?? false) {
             // Do not store it under the wrong provider.
             vm.apiKeyDraft = settings.apiKey(for: provider)
             vm.pastedKeyDraft = newValue
@@ -507,8 +560,8 @@ struct ProviderAPISettingsView: View {
         }
         vm.lastTestedSuccess = false
         if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // Keep any stored key intact until the user explicitly removes it.
             vm.cancelTest()
-            settings.setAPIKey("", for: provider)
         } else {
             // The stored key stays until this one has been tested.
             vm.scheduleKeyTest(settings: settings)

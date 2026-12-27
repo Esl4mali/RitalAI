@@ -8,8 +8,10 @@ struct SimpleAISettingsCard: View {
     @ObservedObject var signIn: OpenRouterSignIn = .shared
     let onRunTest: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+
     private var l10n: L10n { settings.l10n }
-    private var themePrimary: Color { settings.resolvedPrimaryColor }
+    private var themePrimary: Color { settings.readableAccent(for: colorScheme) }
 
     var body: some View {
         LuxurySettingsCard(title: l10n.providerSectionTitle, icon: "cpu", iconColor: themePrimary) {
@@ -128,7 +130,11 @@ struct SimpleAISettingsCard: View {
                     if let message = vm.testStatusMessage {
                         Text(message)
                             .font(.system(size: 11))
-                            .foregroundStyle(vm.testStatusIsError ? .red : .green)
+                            .foregroundStyle(
+                                vm.testStatusIsError
+                                    ? (colorScheme == .dark ? Color(red: 1.0, green: 0.50, blue: 0.50) : Color(red: 0.72, green: 0.10, blue: 0.12))
+                                    : (colorScheme == .dark ? Color.green : Color(red: 0.05, green: 0.48, blue: 0.22))
+                            )
                             .textSelection(.enabled)
                             .lineLimit(2)
                         if vm.testErrorDetails != nil {
@@ -160,6 +166,7 @@ struct SimpleAISettingsCard: View {
 
     /// The free source is never contacted before the user agrees, not even for a test.
     private var canTest: Bool {
+        if !vm.pastedKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
         if settings.selectedProvider == .auto { return settings.freeSourceConsent }
         return settings.hasConfiguredActiveKey || !vm.apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -200,12 +207,13 @@ struct SimpleAISettingsCard: View {
 private struct SourceRowStyle: ViewModifier {
     let isSelected: Bool
     let tint: Color
+    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
         content
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isSelected ? tint.opacity(0.11) : Color.primary.opacity(0.035)))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(isSelected ? tint.opacity(0.45) : Color.white.opacity(0.06), lineWidth: 0.8))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(isSelected ? tint.opacity(0.48) : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.12), lineWidth: 0.8))
     }
 }

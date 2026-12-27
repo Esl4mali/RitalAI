@@ -1,7 +1,8 @@
 import AppKit
-import RitalAICore
+import Carbon
 import CoreGraphics
 import Foundation
+import RitalAICore
 import ScreenCaptureKit
 import Vision
 
@@ -19,6 +20,9 @@ public struct OCRTextBlock: Sendable {
 
 public enum ScreenCaptureService {
     public static func capture(cocoaRect: CGRect, primaryScreenHeight: CGFloat) async throws -> CapturedRegion {
+        guard !IsSecureEventInputEnabled() else {
+            throw NSError(domain: "RitalAI.Capture", code: -4, userInfo: [NSLocalizedDescriptionKey: "Screen capture is disabled while secure input is active."])
+        }
         let quartzRect = GeometryMath.cocoaGlobalRectToQuartz(cocoaRect, primaryScreenHeight: primaryScreenHeight)
         let cgImage = try await captureCGImage(quartzRect: quartzRect)
         let scaled = resizeIfNeeded(cgImage: cgImage, maxDimension: 1600)
@@ -32,6 +36,16 @@ public enum ScreenCaptureService {
             ocrText: ocr,
             cocoaRect: cocoaRect
         )
+    }
+
+    private static func backingScaleFactor(for displayID: CGDirectDisplayID) -> CGFloat {
+        for screen in NSScreen.screens {
+            if let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+               CGDirectDisplayID(num.uint32Value) == displayID {
+                return max(1.0, screen.backingScaleFactor)
+            }
+        }
+        return max(1.0, NSScreen.main?.backingScaleFactor ?? 2.0)
     }
 
     private static func captureCGImage(quartzRect: CGRect) async throws -> CGImage {
@@ -54,15 +68,28 @@ public enum ScreenCaptureService {
             }
             let filter = SCContentFilter(display: display, excludingWindows: [])
             let config = SCStreamConfiguration()
-            let localRect = CGRect(
-                x: max(0, quartzRect.origin.x - display.frame.origin.x),
-                y: max(0, quartzRect.origin.y - display.frame.origin.y),
+
+            let displayBounds = CGRect(origin: .zero, size: display.frame.size)
+            let rawLocal = CGRect(
+                x: quartzRect.origin.x - display.frame.origin.x,
+                y: quartzRect.origin.y - display.frame.origin.y,
                 width: max(1, quartzRect.width),
                 height: max(1, quartzRect.height)
             )
+            let intersected = rawLocal.intersection(displayBounds)
+            let localRect: CGRect
+            if intersected.isNull || intersected.width < 1 || intersected.height < 1 {
+                let clampedX = min(max(0, rawLocal.origin.x), max(0, displayBounds.width - 1))
+                let clampedY = min(max(0, rawLocal.origin.y), max(0, displayBounds.height - 1))
+                localRect = CGRect(x: clampedX, y: clampedY, width: 1, height: 1)
+            } else {
+                localRect = intersected
+            }
+
+            let scale = backingScaleFactor(for: display.displayID)
             config.sourceRect = localRect
-            config.width = Int(localRect.width * 2)
-            config.height = Int(localRect.height * 2)
+            config.width = max(1, Int((localRect.width * scale).rounded()))
+            config.height = max(1, Int((localRect.height * scale).rounded()))
             config.showsCursor = false
 
             return try await withCheckedThrowingContinuation { continuation in
@@ -80,7 +107,7 @@ public enum ScreenCaptureService {
     }
 
     public static func recognizeBlocks(in cocoaRect: CGRect, primaryScreenHeight: CGFloat) async -> [OCRTextBlock] {
-        guard CGPreflightScreenCaptureAccess() else { return [] }
+        guard CGPreflightScreenCaptureAccess(), !IsSecureEventInputEnabled() else { return [] }
         let quartzRect = GeometryMath.cocoaGlobalRectToQuartz(cocoaRect, primaryScreenHeight: primaryScreenHeight)
         guard let cgImage = try? await captureCGImage(quartzRect: quartzRect) else { return [] }
 
@@ -140,24 +167,28 @@ public enum ScreenCaptureService {
         }
     }
 
+    /// Resizes oversized captures and normalizes HDR / wide-gamut images to 8-bit sRGB.
     private static func resizeIfNeeded(cgImage: CGImage, maxDimension: Int) -> CGImage {
         let w = cgImage.width
         let h = cgImage.height
         let longest = max(w, h)
-        guard longest > maxDimension, longest > 0 else { return cgImage }
+        let isSRGB8Bit = cgImage.bitsPerComponent <= 8 && cgImage.colorSpace?.name == CGColorSpace.sRGB
+        if longest <= maxDimension && isSRGB8Bit {
+            return cgImage
+        }
 
-        let scale = CGFloat(maxDimension) / CGFloat(longest)
+        let scale = (longest > maxDimension && longest > 0) ? (CGFloat(maxDimension) / CGFloat(longest)) : 1.0
         let newW = max(1, Int(CGFloat(w) * scale))
         let newH = max(1, Int(CGFloat(h) * scale))
 
-        let colorSpace = cgImage.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(
             data: nil,
             width: newW,
             height: newH,
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: colorSpace,
+            space: srgb,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else {
             return cgImage

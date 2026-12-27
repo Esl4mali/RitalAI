@@ -7,8 +7,11 @@ public struct SmartLanguagePickerView: View {
     @Binding public var searchQuery: String
     public let onSelect: (TranslationLanguage) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
     private var l10n: L10n { settings.l10n }
-    private var themePrimary: Color { settings.resolvedPrimaryColor }
+    private var themePrimary: Color { settings.readableAccent(for: colorScheme) }
 
     public init(
         settings: SettingsStore,
@@ -44,7 +47,7 @@ public struct SmartLanguagePickerView: View {
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.ultraThinMaterial))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.9)
+                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.16), lineWidth: 0.9)
         )
     }
 
@@ -65,6 +68,7 @@ public struct SmartLanguagePickerView: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(l10n.clear)
             }
         }
         .padding(.horizontal, 8)
@@ -100,7 +104,7 @@ public struct SmartLanguagePickerView: View {
                             )
                             .overlay(
                                 Capsule().strokeBorder(
-                                    isSelected ? themePrimary.opacity(0.65) : Color.white.opacity(0.10),
+                                    isSelected ? themePrimary.opacity(0.65) : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.14),
                                     lineWidth: 0.8
                                 )
                             )
@@ -165,18 +169,19 @@ public struct SmartLanguagePickerView: View {
             .buttonStyle(.plain)
 
             Button {
-                withAnimation(AuraMotion.snappy) {
+                withAnimation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy) {
                     settings.togglePinnedLanguage(lang)
                 }
             } label: {
                 Image(systemName: isPinned ? "pin.fill" : "pin")
                     .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(isPinned ? themePrimary : Color.secondary.opacity(0.65))
+                    .foregroundStyle(isPinned ? themePrimary : Color.secondary.opacity(0.75))
                     .frame(width: 22, height: 22)
                     .background(Circle().fill(isPinned ? themePrimary.opacity(0.14) : Color.clear))
             }
             .buttonStyle(.plain)
             .help(isPinned ? l10n.unpinLanguage : l10n.pinLanguage)
+            .accessibilityLabel(isPinned ? l10n.unpinLanguage : l10n.pinLanguage)
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 3.5)

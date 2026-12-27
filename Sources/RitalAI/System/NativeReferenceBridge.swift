@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import RitalAICore
 import AVFoundation
 import CoreServices
@@ -94,8 +95,10 @@ public final class SpeechManager: NSObject, AVSpeechSynthesizerDelegate {
 public enum AppleShortcutRunner {
     public static func run(shortcutName: String, inputText: String) async throws -> String {
         let name = shortcutName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else {
-            throw NSError(domain: "RitalAI.Shortcut", code: -1, userInfo: [NSLocalizedDescriptionKey: "Shortcut name is empty."])
+        guard !name.isEmpty,
+              !name.hasPrefix("-"),
+              !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            throw NSError(domain: "RitalAI.Shortcut", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid shortcut name."])
         }
 
         return try await withCheckedThrowingContinuation { continuation in
@@ -113,10 +116,13 @@ public enum AppleShortcutRunner {
 
                 do {
                     try proc.run()
-                    if let data = inputText.data(using: .utf8) {
-                        try? stdinPipe.fileHandleForWriting.write(contentsOf: data)
+                    let stdinData = inputText.data(using: .utf8) ?? Data()
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        if !stdinData.isEmpty {
+                            try? stdinPipe.fileHandleForWriting.write(contentsOf: stdinData)
+                        }
+                        try? stdinPipe.fileHandleForWriting.close()
                     }
-                    try? stdinPipe.fileHandleForWriting.close()
 
                     // Drain stdout and stderr concurrently with lock protection to avoid data races & pipe deadlocks.
                     let ioLock = NSLock()
@@ -159,6 +165,9 @@ public enum AppleShortcutRunner {
                     }
                     if exitGroup.wait(timeout: deadline) == .timedOut {
                         proc.terminate()
+                        if exitGroup.wait(timeout: .now() + 1.0) == .timedOut, proc.isRunning {
+                            kill(proc.processIdentifier, SIGKILL)
+                        }
                         resumeOnce(.failure(NSError(domain: "RitalAI.Shortcut", code: -2, userInfo: [NSLocalizedDescriptionKey: "Shortcut timed out."])))
                         return
                     }

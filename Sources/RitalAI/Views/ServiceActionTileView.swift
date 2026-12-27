@@ -11,7 +11,7 @@ public struct ServiceTilePressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.93 : 1.0)
             .brightness(configuration.isPressed ? 0.04 : 0.0)
-            .animation(reduceMotion ? .none : AuraMotion.snappy, value: configuration.isPressed)
+            .animation(reduceMotion ? .easeOut(duration: 0.08) : AuraMotion.snappy, value: configuration.isPressed)
     }
 }
 
@@ -124,7 +124,7 @@ public struct ServiceActionTileView: View {
                 }
                 .frame(height: (compact ? 19 : 23) * clampedScale)
                 .scaleEffect(isHovered && !reduceMotion ? 1.12 : 1.0)
-                .animation(reduceMotion ? .none : AuraMotion.snappy, value: isHovered)
+                .animation(reduceMotion ? .easeOut(duration: 0.10) : AuraMotion.snappy, value: isHovered)
 
                 Text(title)
                     .font(.system(size: fontSize, weight: .medium))
@@ -171,14 +171,16 @@ public struct ServiceActionTileView: View {
         }
         .buttonStyle(ServiceTilePressStyle())
         .onHover { hovering in
-            withAnimation(reduceMotion ? .none : AuraMotion.snappy) {
+            withAnimation(reduceMotion ? .easeOut(duration: 0.10) : AuraMotion.snappy) {
                 isHovered = hovering
             }
         }
         .onAppear {
             guard !hasAppeared else { return }
             if reduceMotion {
-                hasAppeared = true
+                withAnimation(.easeOut(duration: 0.12)) {
+                    hasAppeared = true
+                }
             } else {
                 withAnimation(AuraMotion.snappy.delay(min(Double(index), 10) * 0.025)) {
                     hasAppeared = true

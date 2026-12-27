@@ -11,12 +11,27 @@ public final class AIService: Sendable {
     static let firstTokenLimit: Duration = .seconds(25)
     static let localFirstTokenLimit: Duration = .seconds(120)
     static let autoFirstTokenLimit: Duration = .seconds(7)
+    static let connectLimit: Duration = .seconds(8)
     static let chunkLimit: Duration = .seconds(30)
     static let connectionTestLimit: Duration = .seconds(8)
+
+    private final class RedirectBlockerDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            // Never forward API keys or payloads across HTTP redirects.
+            completionHandler(nil)
+        }
+    }
 
     private let session: URLSession
     private let router: AutoFreeRouter
     private let catalogStore: ModelCatalogStore
+    private let redirectDelegate: RedirectBlockerDelegate?
 
     public init(
         session: URLSession? = nil,
@@ -27,13 +42,16 @@ public final class AIService: Sendable {
         self.catalogStore = catalogStore
         if let session {
             self.session = session
+            self.redirectDelegate = nil
         } else {
             let config = URLSessionConfiguration.default
             config.networkServiceType = .responsiveData
             config.waitsForConnectivity = false
             config.httpMaximumConnectionsPerHost = 6
             config.requestCachePolicy = .reloadIgnoringLocalCacheData
-            self.session = URLSession(configuration: config)
+            let delegate = RedirectBlockerDelegate()
+            self.redirectDelegate = delegate
+            self.session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         }
     }
 
@@ -269,10 +287,17 @@ public final class AIService: Sendable {
 
         try await Self.withDeadline({ elapsed in
             let started = requireVisibleContent ? progress.sawContent : progress.sawToken
-            guard started, let last = progress.lastActivity else { return firstTokenLimit - elapsed }
-            return Self.chunkLimit - last.duration(to: ContinuousClock.now)
+            if started, let last = progress.lastActivity {
+                return Self.chunkLimit - last.duration(to: ContinuousClock.now)
+            }
+            if !progress.connected {
+                let effectiveConnect = min(Self.connectLimit, firstTokenLimit)
+                return effectiveConnect - elapsed
+            }
+            return firstTokenLimit - elapsed
         }) {
             let (bytes, response) = try await self.session.bytes(for: request)
+            progress.markConnected()
             guard let http = response as? HTTPURLResponse else {
                 throw AIServiceError.invalidResponse
             }
@@ -337,12 +362,26 @@ public final class AIService: Sendable {
 private final class StreamProgress: @unchecked Sendable {
     private let lock = NSLock()
     private var activity: ContinuousClock.Instant?
+    private var didConnect = false
     private var content = false
     private var stopped = false
+
+    func markConnected() {
+        lock.lock()
+        didConnect = true
+        lock.unlock()
+    }
+
+    var connected: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return didConnect
+    }
 
     func record(_ token: AIService.Token) {
         lock.lock()
         defer { lock.unlock() }
+        didConnect = true
         activity = ContinuousClock.now
         if case .content = token { content = true }
     }

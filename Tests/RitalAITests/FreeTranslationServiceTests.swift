@@ -41,15 +41,6 @@ struct FreeTranslationServiceTests {
         }
     }
 
-    @Test func chunksLongTextWithinLimit() {
-        let long = String(repeating: "This is a sample sentence for chunking. ", count: 30)
-        let chunks = FreeTranslationService.chunkText(long, maxLength: 450)
-        #expect(chunks.count >= 3)
-        for chunk in chunks {
-            #expect(chunk.count <= 450)
-        }
-    }
-
     @Test func chunksByUtf8BytesAndPreservesParagraphs() {
         let arabic = String(repeating: "مرحبا بالعالم هذا نص عربي طويل للاختبار ", count: 30)
         let chunks = FreeTranslationService.chunkTextByBytes(arabic, maxBytes: 450)

@@ -6,13 +6,32 @@ import Translation
 #endif
 
 public struct AuraTileButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1.0)
             .opacity(configuration.isPressed ? 0.85 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
+            .animation(reduceMotion ? .easeOut(duration: 0.08) : AuraMotion.snappy, value: configuration.isPressed)
+    }
+}
+
+private struct QuickPanelStreamingOutputView: View {
+    @ObservedObject var streamingOutput: StreamingOutputStore
+    let direction: LayoutDirection
+
+    var body: some View {
+        Text(streamingOutput.text)
+            .font(.system(size: 13.5))
+            .lineSpacing(5)
+            .multilineTextAlignment(.leading)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .environment(\.layoutDirection, direction)
     }
 }
 
@@ -20,57 +39,69 @@ public struct QuickPanelView: View {
     @ObservedObject var state: QuickPanelState
     @ObservedObject var settings: SettingsStore
     @ObservedObject var history: HistoryStore
-    var popupActions: PopupActions = PopupActions()
+    let actions: PanelActions
 
-    let onRunAction: (WritingAction, WritingTone?, TranslationLanguage?) -> Void
-    let onRunCustomPrompt: (CustomPrompt) -> Void
-    let onSendAsk: () -> Void
-    let onSendFollowUp: () -> Void
-    let onStopStreaming: () -> Void
-    let onReplaceInApp: () -> Void
-    let onCopyOutput: () -> Void
-    let onCopyOCR: () -> Void
-    let onRegenerate: () -> Void
-    let onCircleToSearch: () -> Void
-    let onOpenSettings: () -> Void
-    let onRequestAccessibility: () -> Void
-    let onSwitchTranslationEngine: (TranslationEngine) -> Void
-    let onSwitchTranslationLanguage: (TranslationLanguage) -> Void
-    let onCompleteAppleTranslation: (UUID, Result<String, Error>) -> Void
-    let onRunDictionary: () -> Void
-    let onRunWikipedia: () -> Void
-    let onShowSmartCard: () -> Void
-    let onRunExternalExtension: (ExternalExtension) -> Void
-    let onSwitchScope: (TextScope) -> Void
-    let onToggleSpeak: (String) -> Void
-    let onClose: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var forceAskMode: Bool = false
 
     private var l10n: L10n { settings.l10n }
     private var themePrimary: Color { settings.resolvedPrimaryColor }
     private var themeSecondary: Color { settings.resolvedSecondaryColor }
+    private var readablePrimary: Color { settings.readableAccent(for: colorScheme) }
+    private var readableSecondary: Color { settings.readableSecondaryAccent(for: colorScheme) }
     #if canImport(Translation)
     @State private var appleTranslationConfig: Any? = nil
     #endif
 
+    public init(
+        state: QuickPanelState,
+        settings: SettingsStore,
+        history: HistoryStore,
+        actions: PanelActions = PanelActions()
+    ) {
+        self.state = state
+        self.settings = settings
+        self.history = history
+        self.actions = actions
+    }
+
     private func layoutDirection(for text: String) -> LayoutDirection {
-        LanguageDetector.writingDirection(for: text, fallback: settings.uiLanguage) == .rtl ? .rightToLeft : .leftToRight
+        LanguageDetector.writingDirection(for: String(text.prefix(400)), fallback: settings.uiLanguage) == .rtl ? .rightToLeft : .leftToRight
+    }
+
+    private func layoutDir(_ dir: TextDirection) -> LayoutDirection {
+        dir == .rtl ? .rightToLeft : .leftToRight
+    }
+
+    private var canUseFollowUpBar: Bool {
+        !state.isStreaming && state.hasOutput && state.dictionaryResult == nil && !state.showingSmartCard
+    }
+
+    private var isFollowUpInputActive: Bool {
+        canUseFollowUpBar && !forceAskMode
     }
 
     public var body: some View {
         appleTranslationHost(
             Group {
                 if state.presentationStyle == .popup {
-                    PopupView(state: state, settings: settings, actions: popupActions)
+                    PopupView(state: state, settings: settings, actions: actions)
                 } else {
                     fullPanelBody
                 }
             }
             .environment(\.layoutDirection, settings.uiLanguage == .arabic ? .rightToLeft : .leftToRight)
             .preferredColorScheme(settings.appearanceMode.colorScheme)
-            .animation(AuraMotion.fluid, value: state.showTonePicker)
-            .animation(AuraMotion.fluid, value: state.showLanguagePicker)
-            .animation(AuraMotion.fluid, value: state.isStreaming)
-            .animation(AuraMotion.fluid, value: state.outputText.isEmpty)
+            .animation(reduceMotion ? PopupTokens.reducedFade : AuraMotion.fluid, value: state.showTonePicker)
+            .animation(reduceMotion ? PopupTokens.reducedFade : AuraMotion.fluid, value: state.showLanguagePicker)
+            .animation(reduceMotion ? PopupTokens.reducedFade : AuraMotion.fluid, value: state.isStreaming)
+            .animation(reduceMotion ? PopupTokens.reducedFade : AuraMotion.fluid, value: state.hasOutput)
+            .onChange(of: state.isStreaming) { _, streaming in
+                if streaming {
+                    forceAskMode = false
+                }
+            }
         )
     }
 
@@ -97,7 +128,7 @@ public struct QuickPanelView: View {
                     guard !input.isEmpty else {
                         await MainActor.run {
                             appleTranslationConfig = nil
-                            onCompleteAppleTranslation(requestID, .failure(NSError(
+                            actions.completeAppleTranslation(requestID, .failure(NSError(
                                 domain: "RitalAI.AppleTranslation",
                                 code: -1,
                                 userInfo: [NSLocalizedDescriptionKey: l10n.selectedTextPlaceholder]
@@ -109,12 +140,12 @@ public struct QuickPanelView: View {
                         let response = try await session.translate(input)
                         await MainActor.run {
                             appleTranslationConfig = nil
-                            onCompleteAppleTranslation(requestID, .success(response.targetText))
+                            actions.completeAppleTranslation(requestID, .success(response.targetText))
                         }
                     } catch {
                         await MainActor.run {
                             appleTranslationConfig = nil
-                            onCompleteAppleTranslation(requestID, .failure(error))
+                            actions.completeAppleTranslation(requestID, .failure(error))
                         }
                     }
                 }
@@ -142,8 +173,8 @@ public struct QuickPanelView: View {
                 writingAction: .visionSearch,
                 compact: true,
                 index: services.count,
-                accentColor: themePrimary,
-                action: onCircleToSearch
+                accentColor: readablePrimary,
+                action: actions.circleToSearch
             )
 
             ForEach(Array(settings.customPrompts.enumerated()), id: \.element.id) { offset, prompt in
@@ -152,9 +183,9 @@ public struct QuickPanelView: View {
                     systemImage: prompt.symbolName,
                     compact: true,
                     index: services.count + 1 + offset,
-                    accentColor: themePrimary
+                    accentColor: readablePrimary
                 ) {
-                    onRunCustomPrompt(prompt)
+                    actions.runCustom(prompt)
                 }
             }
         }
@@ -168,15 +199,15 @@ public struct QuickPanelView: View {
             isHighlighted: (action == .translate && state.showLanguagePicker) || (action == .tone && state.showTonePicker),
             compact: true,
             index: index,
-            accentColor: themePrimary
+            accentColor: readablePrimary
         ) {
             if action == .translate {
-                onRunAction(.translate, nil, settings.defaultTranslateTarget)
+                actions.run(.translate, nil, settings.defaultTranslateTarget)
             } else if action == .tone {
                 state.showLanguagePicker = false
                 state.showTonePicker.toggle()
             } else {
-                onRunAction(action, nil, nil)
+                actions.run(action, nil, nil)
             }
         }
     }
@@ -191,15 +222,15 @@ public struct QuickPanelView: View {
     ) -> some View {
         let baseFill: Color
         if isHighlighted {
-            baseFill = (iconAccent ?? themePrimary).opacity(0.20)
+            baseFill = (iconAccent ?? readablePrimary).opacity(0.20)
         } else if isPrimaryTint {
-            baseFill = themePrimary.opacity(0.14)
+            baseFill = readablePrimary.opacity(0.14)
         } else {
             baseFill = Color.primary.opacity(0.055)
         }
 
         let border: Color = isHighlighted
-            ? (iconAccent ?? themePrimary).opacity(0.50)
+            ? (iconAccent ?? readablePrimary).opacity(0.55)
             : Color.clear
 
         return Button(action: action) {
@@ -249,13 +280,13 @@ public struct QuickPanelView: View {
                     if state.showTonePicker {
                         tonePickerStrip
                     }
-                    if state.showLanguagePicker && !(state.lastActionWasTranslate && (state.isStreaming || !state.outputText.isEmpty)) {
+                    if state.showLanguagePicker && !(state.lastActionWasTranslate && (state.isStreaming || state.hasOutput)) {
                         languagePickerStrip
                     }
                     outputSection
                 }
 
-                askBar
+                bottomInputBar
             }
             .padding(14)
         }
@@ -266,9 +297,9 @@ public struct QuickPanelView: View {
                 .strokeBorder(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(0.32),
-                            themePrimary.opacity(0.28),
-                            themeSecondary.opacity(0.14)
+                            Color.white.opacity(colorScheme == .dark ? 0.28 : 0.55),
+                            readablePrimary.opacity(0.28),
+                            readableSecondary.opacity(0.14)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -280,36 +311,51 @@ public struct QuickPanelView: View {
 
     private var extensionsQuickStrip: some View {
         let enabledExt = settings.externalExtensions.filter { $0.isEnabled }
+        let showSmart = settings.isBuiltInExtensionEnabled(.smartConverter) && state.smartContextDetection != nil
         let showDict = settings.isBuiltInExtensionEnabled(.dictionary)
         let showWiki = settings.isBuiltInExtensionEnabled(.wikipedia)
         return Group {
-            if showDict || showWiki || !enabledExt.isEmpty {
+            if showSmart || showDict || showWiki || !enabledExt.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
+                        if showSmart, let detection = state.smartContextDetection {
+                            serviceTile(
+                                title: detection.title,
+                                systemImage: detection.symbolName,
+                                iconAccent: readablePrimary,
+                                isPrimaryTint: true,
+                                isHighlighted: state.showingSmartCard
+                            ) {
+                                actions.convert()
+                            }
+                        }
                         if showDict {
                             serviceTile(
                                 title: l10n.title(for: .dictionary),
                                 systemImage: BuiltInExtensionID.dictionary.symbolName,
-                                iconAccent: themePrimary
+                                iconAccent: readablePrimary,
+                                isHighlighted: state.activeExtensionID == "dictionary"
                             ) {
-                                onRunDictionary()
+                                actions.dictionary()
                             }
                         }
                         if showWiki {
                             serviceTile(
                                 title: l10n.title(for: .wikipedia),
                                 systemImage: BuiltInExtensionID.wikipedia.symbolName,
-                                iconAccent: themeSecondary
+                                iconAccent: readableSecondary,
+                                isHighlighted: state.activeExtensionID == "wikipedia"
                             ) {
-                                onRunWikipedia()
+                                actions.wikipedia()
                             }
                         }
                         ForEach(enabledExt) { ext in
                             serviceTile(
                                 title: ext.name,
-                                systemImage: ext.symbolName
+                                systemImage: ext.symbolName,
+                                isHighlighted: state.activeExtensionID == ext.id.uuidString
                             ) {
-                                onRunExternalExtension(ext)
+                                actions.external(ext)
                             }
                         }
                     }
@@ -360,7 +406,7 @@ public struct QuickPanelView: View {
                 }
                 Divider()
                 Button(l10n.settings) {
-                    onOpenSettings()
+                    actions.openSettings()
                 }
             } label: {
                 HStack(spacing: 4.5) {
@@ -376,6 +422,7 @@ public struct QuickPanelView: View {
                 .background(Capsule().fill(Color.primary.opacity(0.08)))
             }
             .menuStyle(.borderlessButton)
+            .accessibilityLabel("\(l10n.modelLabel): \(settings.activeModelLabel)")
 
             Spacer()
 
@@ -405,11 +452,11 @@ public struct QuickPanelView: View {
             }
 
             iconButton(systemName: "gearshape", help: l10n.settings) {
-                onOpenSettings()
+                actions.openSettings()
             }
 
             iconButton(systemName: "xmark", help: l10n.close) {
-                onClose()
+                actions.close()
             }
         }
     }
@@ -420,12 +467,14 @@ public struct QuickPanelView: View {
                 .font(.system(size: 11.5, weight: .medium))
                 .frame(width: 24, height: 24)
                 .background(
-                    Circle().fill(isActive ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.06))
+                    Circle().fill(isActive ? readablePrimary.opacity(0.22) : Color.primary.opacity(0.06))
                 )
-                .foregroundStyle(isActive ? Color.accentColor : Color.primary.opacity(0.85))
+                .foregroundStyle(isActive ? readablePrimary : Color.primary.opacity(0.85))
         }
         .buttonStyle(AuraTileButtonStyle())
         .help(help)
+        .accessibilityLabel(help)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     // MARK: - Missing Key & Accessibility Banners
@@ -438,7 +487,7 @@ public struct QuickPanelView: View {
                 .lineLimit(2)
             Spacer()
             Button(l10n.enableNow) {
-                onRequestAccessibility()
+                actions.requestAccessibility()
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
@@ -459,7 +508,7 @@ public struct QuickPanelView: View {
                 .font(.system(size: 11.5, weight: .medium))
             Spacer()
             Button(l10n.configureNow) {
-                onOpenSettings()
+                actions.openSettings()
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
@@ -475,6 +524,24 @@ public struct QuickPanelView: View {
     // MARK: - Context Section
     private var contextSection: some View {
         VStack(spacing: 6) {
+            if state.capturedScopes.availableScopes.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(state.capturedScopes.availableScopes) { scope in
+                            let selected = state.capturedScopes.activeScope == scope
+                            serviceTile(
+                                title: l10n.title(for: scope),
+                                systemImage: scope == .word ? "textformat.abc" : (scope == .sentence ? "text.line.first.and.arrowtriangle.forward" : "text.alignleft"),
+                                iconAccent: readablePrimary,
+                                isHighlighted: selected
+                            ) {
+                                actions.switchScope(scope)
+                            }
+                        }
+                    }
+                }
+            }
+
             if let img = state.capturedImage {
                 HStack(spacing: 10) {
                     Image(nsImage: img)
@@ -484,23 +551,24 @@ public struct QuickPanelView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8)
-                                .strokeBorder(Color.white.opacity(0.2), lineWidth: 1)
+                                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.20 : 0.16), lineWidth: 1)
                         )
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text(l10n.title(for: .visionSearch))
                             .font(.system(size: 11.5, weight: .semibold))
                         if !state.capturedOCRText.isEmpty {
-                            Button(action: onCopyOCR) {
+                            Button(action: actions.copyOCR) {
                                 HStack(spacing: 5) {
                                     Image(systemName: state.didCopyOCR ? "checkmark.circle.fill" : "doc.on.doc")
-                                        .foregroundStyle(state.didCopyOCR ? Color.green : Color.accentColor)
+                                        .foregroundStyle(state.didCopyOCR ? Color.green : readablePrimary)
+                                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                                     Text(state.didCopyOCR ? l10n.copied : l10n.copyOCRText)
-                                        .foregroundStyle(state.didCopyOCR ? Color.green : Color.accentColor)
+                                        .foregroundStyle(state.didCopyOCR ? Color.green : readablePrimary)
                                 }
                                 .font(.system(size: 10.5, weight: .medium))
-                                .scaleEffect(state.didCopyOCR ? 1.04 : 1.0)
-                                .animation(.spring(response: 0.28, dampingFraction: 0.72), value: state.didCopyOCR)
+                                .scaleEffect(state.didCopyOCR && !reduceMotion ? 1.04 : 1.0)
+                                .animation(reduceMotion ? PopupTokens.reducedFade : AuraMotion.snappy, value: state.didCopyOCR)
                             }
                             .buttonStyle(.plain)
                         }
@@ -515,6 +583,7 @@ public struct QuickPanelView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(l10n.clear)
                 }
                 .padding(8)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
@@ -524,7 +593,7 @@ public struct QuickPanelView: View {
                 TextEditor(text: $state.inputText)
                     .font(.system(size: 12.5))
                     .scrollContentBackground(.hidden)
-                    .environment(\.layoutDirection, layoutDirection(for: state.inputText))
+                    .environment(\.layoutDirection, layoutDir(state.inputWritingDirection))
                     .frame(height: state.capturedImage != nil ? 44 : 66)
                     .padding(6)
 
@@ -540,7 +609,7 @@ public struct QuickPanelView: View {
             .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
             .overlay(
                 RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                    .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.14), lineWidth: 1)
             )
         }
     }
@@ -550,12 +619,12 @@ public struct QuickPanelView: View {
             HStack(spacing: 5) {
                 ForEach(WritingTone.allCases) { tone in
                     Button(l10n.title(for: tone)) {
-                        onRunAction(.tone, tone, nil)
+                        actions.run(.tone, tone, nil)
                     }
                     .font(.system(size: 11, weight: .medium))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
-                    .background(Capsule().fill(Color.accentColor.opacity(0.16)))
+                    .background(Capsule().fill(readablePrimary.opacity(0.16)))
                     .buttonStyle(AuraTileButtonStyle())
                 }
             }
@@ -569,7 +638,7 @@ public struct QuickPanelView: View {
                     ForEach(settings.activeEnabledTranslationEngines) { engine in
                         let isActive = settings.translationEngine == engine
                         Button {
-                            onSwitchTranslationEngine(engine)
+                            actions.switchEngine(engine)
                         } label: {
                             HStack(spacing: 4.5) {
                                 TranslationEngineIconView(engine: engine, size: 14, accentTheme: settings.accentTheme)
@@ -578,8 +647,8 @@ public struct QuickPanelView: View {
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(Capsule().fill(isActive ? themePrimary.opacity(0.24) : Color.primary.opacity(0.06)))
-                            .overlay(Capsule().strokeBorder(isActive ? themePrimary.opacity(0.65) : Color.clear, lineWidth: 0.8))
+                            .background(Capsule().fill(isActive ? readablePrimary.opacity(0.22) : Color.primary.opacity(0.06)))
+                            .overlay(Capsule().strokeBorder(isActive ? readablePrimary.opacity(0.65) : Color.clear, lineWidth: 0.8))
                         }
                         .buttonStyle(AuraTileButtonStyle())
                     }
@@ -590,12 +659,12 @@ public struct QuickPanelView: View {
                 HStack(spacing: 5) {
                     ForEach(TranslationLanguage.allCases) { lang in
                         Button(l10n.title(for: lang)) {
-                            onRunAction(.translate, nil, lang)
+                            actions.run(.translate, nil, lang)
                         }
                         .font(.system(size: 11, weight: .medium))
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(Capsule().fill(themePrimary.opacity(0.16)))
+                        .background(Capsule().fill(readablePrimary.opacity(0.16)))
                         .buttonStyle(AuraTileButtonStyle())
                     }
                 }
@@ -605,14 +674,14 @@ public struct QuickPanelView: View {
 
     // MARK: - Output Section
     private var outputSection: some View {
-        let outputDir = layoutDirection(for: state.outputText)
+        let outputDir = layoutDir(state.outputWritingDirection)
 
         return VStack(alignment: .leading, spacing: 7) {
-            if let err = state.errorMessage, state.outputText.isEmpty {
+            if let err = state.errorMessage, !state.hasOutput {
                 errorCard(err)
             }
             if state.isChoosingSource {
-                SourceChoiceCard(state: state, settings: settings)
+                SourceChoiceCard(state: state, settings: settings, onRequestKeyboard: actions.requestKeyboard)
             }
 
             if let notice = state.statusNotice {
@@ -621,73 +690,81 @@ public struct QuickPanelView: View {
                     .foregroundStyle(.secondary)
             }
 
-            ScrollView {
-                if state.outputText.isEmpty && !state.isStreaming {
-                    VStack(spacing: 6) {
-                        Image(systemName: "text.bubble")
-                            .font(.system(size: 22))
-                            .foregroundStyle(.secondary.opacity(0.5))
-                        Text(settings.uiLanguage == .arabic
-                             ? "اختر أداة من الأعلى أو اكتب سؤالك في الأسفل"
-                             : "Pick an action above or ask anything below")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
+            if state.showingSmartCard, let detection = state.smartContextDetection {
+                PopupConversionCard(detection: detection, accent: readablePrimary)
+            } else if let dictionary = state.dictionaryResult {
+                PopupDictionaryCard(
+                    result: dictionary,
+                    l10n: l10n,
+                    accent: readablePrimary,
+                    secondary: readableSecondary,
+                    direction: layoutDirection(for:)
+                )
+            } else {
+                ScrollView {
+                    if !state.hasOutput && !state.isStreaming {
+                        VStack(spacing: 6) {
+                            Image(systemName: "text.bubble")
+                                .font(.system(size: 22))
+                                .foregroundStyle(.secondary.opacity(0.5))
+                            Text(settings.uiLanguage == .arabic
+                                 ? "اختر أداة من الأعلى أو اكتب سؤالك في الأسفل"
+                                 : "Pick an action above or ask anything below")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 130)
+                    } else {
+                        QuickPanelStreamingOutputView(
+                            streamingOutput: state.streamingOutput,
+                            direction: outputDir
+                        )
                     }
-                    .frame(maxWidth: .infinity, minHeight: 130)
-                } else {
-                    Text(state.outputText)
-                        .font(.system(size: 13.5))
-                        .lineSpacing(5)
-                        .multilineTextAlignment(.leading)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
-                        .environment(\.layoutDirection, outputDir)
                 }
+                .frame(
+                    minHeight: (!state.hasOutput && !state.isStreaming) ? nil : 58,
+                    idealHeight: (!state.hasOutput && !state.isStreaming)
+                        ? nil
+                        : GeometryMath.estimatedResultBoxHeight(text: state.outputText, containerWidth: 392, maxLines: 7),
+                    maxHeight: .infinity
+                )
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.14), lineWidth: 1)
+                )
             }
-            .frame(
-                minHeight: (state.outputText.isEmpty && !state.isStreaming) ? nil : 58,
-                idealHeight: (state.outputText.isEmpty && !state.isStreaming)
-                    ? nil
-                    : GeometryMath.estimatedResultBoxHeight(text: state.outputText, containerWidth: 392, maxLines: 7),
-                maxHeight: .infinity
-            )
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.primary.opacity(0.05))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
-            )
 
             // The answer stopped half way: keep what arrived.
-            if let err = state.errorMessage, !state.outputText.isEmpty {
+            if let err = state.errorMessage, state.hasOutput {
                 errorCard(err)
             }
 
-            if state.isStreaming || !state.outputText.isEmpty {
+            if state.isStreaming || state.hasOutput || state.dictionaryResult != nil || state.showingSmartCard {
                 HStack(spacing: 8) {
                     if state.isStreaming {
                         ProgressView()
                             .controlSize(.small)
-                        Button(l10n.stop, action: onStopStreaming)
+                        Button(l10n.stop, action: actions.stop)
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                     } else {
-                        if state.hasSelectionContext && state.errorMessage == nil {
-                            Button(l10n.replaceInApp, action: onReplaceInApp)
+                        if state.hasSelectionContext && state.errorMessage == nil && state.dictionaryResult == nil && !state.showingSmartCard {
+                            Button(l10n.replaceInApp, action: actions.replace)
                                 .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
                         }
 
                         // Coordinated animated Copy pill
-                        Button(action: onCopyOutput) {
+                        Button(action: actions.copy) {
                             HStack(spacing: 5) {
                                 Image(systemName: state.didCopyOutput ? "checkmark.circle.fill" : "doc.on.doc")
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(state.didCopyOutput ? Color.green : Color.primary)
+                                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                                 Text(state.didCopyOutput ? l10n.copied : l10n.copy)
                                     .font(.system(size: 11.5, weight: .medium))
                                     .foregroundStyle(state.didCopyOutput ? Color.green : Color.primary)
@@ -698,25 +775,62 @@ public struct QuickPanelView: View {
                                 Capsule().fill(state.didCopyOutput ? Color.green.opacity(0.16) : Color.primary.opacity(0.08))
                             )
                             .overlay(
-                                Capsule().strokeBorder(state.didCopyOutput ? Color.green.opacity(0.5) : Color.white.opacity(0.10), lineWidth: 1)
+                                Capsule().strokeBorder(state.didCopyOutput ? Color.green.opacity(0.5) : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.14), lineWidth: 1)
                             )
-                            .scaleEffect(state.didCopyOutput ? 1.04 : 1.0)
-                            .animation(.spring(response: 0.28, dampingFraction: 0.72), value: state.didCopyOutput)
+                            .scaleEffect(state.didCopyOutput && !reduceMotion ? 1.04 : 1.0)
+                            .animation(reduceMotion ? PopupTokens.reducedFade : AuraMotion.snappy, value: state.didCopyOutput)
                         }
                         .buttonStyle(AuraTileButtonStyle())
 
-                        Button(action: onRegenerate) {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11, weight: .semibold))
-                                .frame(width: 24, height: 24)
-                                .background(Circle().fill(Color.primary.opacity(0.08)))
+                        if state.dictionaryResult == nil && !state.showingSmartCard && (state.lastActionWasTranslate || !state.conversationHistory.isEmpty) {
+                            Button(action: actions.regenerate) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .frame(width: 24, height: 24)
+                                    .background(Circle().fill(Color.primary.opacity(0.08)))
+                            }
+                            .buttonStyle(AuraTileButtonStyle())
+                            .help(l10n.regenerate)
+                            .accessibilityLabel(l10n.regenerate)
                         }
-                        .buttonStyle(AuraTileButtonStyle())
-                        .help(l10n.regenerate)
+
+                        if settings.isBuiltInExtensionEnabled(.readAloud) {
+                            let spoken = state.dictionaryResult?.word ?? (state.outputText.isEmpty ? state.inputText : state.outputText)
+                            if !spoken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Button {
+                                    actions.speak(spoken)
+                                } label: {
+                                    Image(systemName: state.isSpeaking ? "stop.circle.fill" : "speaker.wave.2")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(state.isSpeaking ? readablePrimary : .primary)
+                                        .frame(width: 24, height: 24)
+                                        .background(Circle().fill(state.isSpeaking ? readablePrimary.opacity(0.18) : Color.primary.opacity(0.08)))
+                                }
+                                .buttonStyle(AuraTileButtonStyle())
+                                .help(state.isSpeaking ? l10n.stopSpeaking : l10n.speakAloud)
+                                .accessibilityLabel(state.isSpeaking ? l10n.stopSpeaking : l10n.speakAloud)
+                            }
+                        }
+
+                        if let link = state.dictionaryResult?.externalURL,
+                           let url = URL(string: link),
+                           ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                            Button {
+                                NSWorkspace.shared.open(url)
+                            } label: {
+                                Image(systemName: "safari")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .frame(width: 24, height: 24)
+                                    .background(Circle().fill(Color.primary.opacity(0.08)))
+                            }
+                            .buttonStyle(AuraTileButtonStyle())
+                            .help(l10n.openInBrowser)
+                            .accessibilityLabel(l10n.openInBrowser)
+                        }
 
                         if state.lastActionWasTranslate {
                             Button {
-                                withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                                withAnimation(reduceMotion ? PopupTokens.reducedFade : AuraMotion.snappy) {
                                     state.showEngineDropdown = false
                                     state.showLanguagePicker.toggle()
                                 }
@@ -732,9 +846,9 @@ public struct QuickPanelView: View {
                                 }
                                 .padding(.horizontal, 7.5)
                                 .padding(.vertical, 4)
-                                .background(Capsule().fill(themeSecondary.opacity(state.showLanguagePicker ? 0.26 : 0.14)))
+                                .background(Capsule().fill(readableSecondary.opacity(state.showLanguagePicker ? 0.24 : 0.14)))
                                 .overlay(
-                                    Capsule().strokeBorder(themeSecondary.opacity(state.showLanguagePicker ? 0.55 : 0.22), lineWidth: 0.8)
+                                    Capsule().strokeBorder(readableSecondary.opacity(state.showLanguagePicker ? 0.55 : 0.24), lineWidth: 0.8)
                                 )
                             }
                             .fixedSize(horizontal: true, vertical: false)
@@ -742,7 +856,7 @@ public struct QuickPanelView: View {
 
                             let currentEngine = state.activeTranslationEngineUsed ?? settings.translationEngine
                             Button {
-                                withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                                withAnimation(reduceMotion ? PopupTokens.reducedFade : AuraMotion.snappy) {
                                     state.showLanguagePicker = false
                                     state.showEngineDropdown.toggle()
                                 }
@@ -757,9 +871,9 @@ public struct QuickPanelView: View {
                                 }
                                 .padding(.horizontal, 7.5)
                                 .padding(.vertical, 4)
-                                .background(Capsule().fill(themePrimary.opacity(state.showEngineDropdown ? 0.24 : 0.14)))
+                                .background(Capsule().fill(readablePrimary.opacity(state.showEngineDropdown ? 0.24 : 0.14)))
                                 .overlay(
-                                    Capsule().strokeBorder(themePrimary.opacity(state.showEngineDropdown ? 0.55 : 0.22), lineWidth: 0.8)
+                                    Capsule().strokeBorder(readablePrimary.opacity(state.showEngineDropdown ? 0.55 : 0.24), lineWidth: 0.8)
                                 )
                             }
                             .fixedSize(horizontal: true, vertical: false)
@@ -778,26 +892,8 @@ public struct QuickPanelView: View {
                         settings: settings,
                         selectedLanguage: state.lastTranslateTarget,
                         searchQuery: $state.languageSearchQuery,
-                        onSelect: onSwitchTranslationLanguage
+                        onSelect: actions.switchLanguage
                     )
-                }
-
-                if !state.isStreaming && !state.outputText.isEmpty {
-                    HStack(spacing: 6) {
-                        TextField(l10n.followUpPlaceholder, text: $state.followUpInput)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11.5))
-                            .environment(\.layoutDirection, layoutDirection(for: state.followUpInput))
-                            .onSubmit { onSendFollowUp() }
-                        Button {
-                            onSendFollowUp()
-                        } label: {
-                            Image(systemName: "arrow.up.circle.fill")
-                                .font(.system(size: 18))
-                        }
-                        .buttonStyle(AuraTileButtonStyle())
-                        .disabled(state.followUpInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
                 }
             }
         }
@@ -808,8 +904,8 @@ public struct QuickPanelView: View {
             state: state,
             settings: settings,
             message: message,
-            showsSettingsButton: state.errorKind == .missingKey || state.errorKind == .badKey,
-            onOpenSettings: onOpenSettings
+            showsSettingsButton: state.errorKind == .missingKey || state.errorKind == .badKey || state.errorKind == .freeTextOnly,
+            onOpenSettings: actions.openSettings
         )
     }
 
@@ -819,7 +915,7 @@ public struct QuickPanelView: View {
             ForEach(settings.activeEnabledTranslationEngines) { engine in
                 let isSelected = engine == currentEngine
                 Button {
-                    onSwitchTranslationEngine(engine)
+                    actions.switchEngine(engine)
                 } label: {
                     HStack(spacing: 9) {
                         TranslationEngineIconView(engine: engine, size: 18, accentTheme: settings.accentTheme)
@@ -836,14 +932,14 @@ public struct QuickPanelView: View {
                         if isSelected {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 13))
-                                .foregroundStyle(themePrimary)
+                                .foregroundStyle(readablePrimary)
                         }
                     }
                     .padding(.horizontal, 9)
                     .padding(.vertical, 6)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(isSelected ? themePrimary.opacity(0.14) : Color.primary.opacity(0.04))
+                            .fill(isSelected ? readablePrimary.opacity(0.14) : Color.primary.opacity(0.04))
                     )
                 }
                 .buttonStyle(AuraTileButtonStyle())
@@ -855,11 +951,11 @@ public struct QuickPanelView: View {
                 .fill(.ultraThinMaterial)
                 .overlay(
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.8)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8)
                 )
         )
         .shadow(color: Color.black.opacity(0.12), radius: 8, x: 0, y: 4)
-        .transition(.opacity.combined(with: .move(edge: .top)))
+        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
     }
 
     // MARK: - History Drawer
@@ -889,6 +985,8 @@ public struct QuickPanelView: View {
                     LazyVStack(spacing: 6) {
                         ForEach(history.items) { item in
                             Button {
+                                state.dictionaryResult = nil
+                                state.showingSmartCard = false
                                 state.outputText = item.outputText
                                 state.showHistory = false
                             } label: {
@@ -896,7 +994,7 @@ public struct QuickPanelView: View {
                                     HStack {
                                         Text(item.actionTitle)
                                             .font(.system(size: 11, weight: .semibold))
-                                            .foregroundStyle(Color.accentColor)
+                                            .foregroundStyle(readablePrimary)
                                         Spacer()
                                         Text(item.timestamp, style: .time)
                                             .font(.system(size: 10))
@@ -922,27 +1020,58 @@ public struct QuickPanelView: View {
         .frame(maxHeight: .infinity)
     }
 
-    // MARK: - Ask Bar
-    private var askBar: some View {
-        HStack(spacing: 8) {
-            TextField(l10n.askAIPlaceholder, text: $state.askInput)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
-                .environment(\.layoutDirection, layoutDirection(for: state.askInput))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.06)))
-                .onSubmit { onSendAsk() }
+    // MARK: - Single Mode-Aware Input Bar (Follow-up or Ask AI)
+    private var bottomInputBar: some View {
+        let followUpMode = isFollowUpInputActive
+        let textBinding = followUpMode ? $state.followUpInput : $state.askInput
+        let currentText = followUpMode ? state.followUpInput : state.askInput
+        let isEmptyText = currentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let canSend = followUpMode ? !isEmptyText : (!isEmptyText || state.capturedImageBase64 != nil)
 
-            Button(action: onSendAsk) {
-                Image(systemName: "paperplane.fill")
-                    .font(.system(size: 13))
+        return HStack(spacing: 8) {
+            if canUseFollowUpBar {
+                Button {
+                    withAnimation(reduceMotion ? PopupTokens.reducedFade : AuraMotion.snappy) {
+                        forceAskMode.toggle()
+                    }
+                } label: {
+                    Image(systemName: followUpMode ? "arrow.turn.down.right" : "sparkles")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(readablePrimary)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(readablePrimary.opacity(0.14)))
+                }
+                .buttonStyle(AuraTileButtonStyle())
+                .help(followUpMode ? l10n.title(for: .askAI) : l10n.followUpPlaceholder)
+                .accessibilityLabel(followUpMode ? l10n.title(for: .askAI) : l10n.followUpPlaceholder)
+            }
+
+            TextField(
+                followUpMode ? l10n.followUpPlaceholder : l10n.askAIPlaceholder,
+                text: textBinding
+            )
+            .textFieldStyle(.plain)
+            .font(.system(size: 12.5))
+            .environment(\.layoutDirection, layoutDirection(for: currentText))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.06)))
+            .onSubmit {
+                if followUpMode { actions.followUp() } else { actions.ask() }
+            }
+
+            Button {
+                if followUpMode { actions.followUp() } else { actions.ask() }
+            } label: {
+                Image(systemName: followUpMode ? "arrow.up" : "paperplane.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
                     .frame(width: 30, height: 30)
                     .background(Circle().fill(themePrimary))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(settings.contrastOnAccent)
             }
             .buttonStyle(AuraTileButtonStyle())
-            .disabled(state.askInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && state.capturedImageBase64 == nil)
+            .disabled(!canSend)
+            .accessibilityLabel(l10n.send)
         }
     }
 }

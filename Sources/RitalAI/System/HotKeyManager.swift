@@ -1,6 +1,6 @@
-import RitalAICore
 import Carbon
 import Foundation
+import RitalAICore
 
 @MainActor
 public final class HotKeyManager {
@@ -9,16 +9,19 @@ public final class HotKeyManager {
         case screenCapture = 2
     }
 
-    private static weak var sharedInstance: HotKeyManager?
+    public struct RegistrationResult: Equatable, Sendable {
+        public let quickPanelRegistered: Bool
+        public let screenCaptureRegistered: Bool
+        public var allSucceeded: Bool { quickPanelRegistered && screenCaptureRegistered }
+    }
 
-    private var eventHandlerRef: EventHandlerRef?
-    private var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]
+    nonisolated(unsafe) private var eventHandlerRef: EventHandlerRef?
+    nonisolated(unsafe) private var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]
 
     public var onQuickPanelTriggered: (() -> Void)?
     public var onScreenCaptureTriggered: (() -> Void)?
 
     public init() {
-        HotKeyManager.sharedInstance = self
         installEventHandler()
     }
 
@@ -31,10 +34,12 @@ public final class HotKeyManager {
         }
     }
 
-    public func register(quickPanel: HotKeySpec, screenCapture: HotKeySpec) {
+    @discardableResult
+    public func register(quickPanel: HotKeySpec, screenCapture: HotKeySpec) -> RegistrationResult {
         unregisterAll()
-        registerHotKey(id: .quickPanel, spec: quickPanel)
-        registerHotKey(id: .screenCapture, spec: screenCapture)
+        let quickOK = registerHotKey(id: .quickPanel, spec: quickPanel)
+        let captureOK = registerHotKey(id: .screenCapture, spec: screenCapture)
+        return RegistrationResult(quickPanelRegistered: quickOK, screenCaptureRegistered: captureOK)
     }
 
     private func unregisterAll() {
@@ -44,7 +49,7 @@ public final class HotKeyManager {
         hotKeyRefs.removeAll()
     }
 
-    private func registerHotKey(id: HotKeyID, spec: HotKeySpec) {
+    private func registerHotKey(id: HotKeyID, spec: HotKeySpec) -> Bool {
         let hotKeyID = EventHotKeyID(signature: OSType(0x41555241), id: id.rawValue) // 'AURA'
         var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(
@@ -57,7 +62,9 @@ public final class HotKeyManager {
         )
         if status == noErr, let ref {
             hotKeyRefs[id.rawValue] = ref
+            return true
         }
+        return false
     }
 
     private func installEventHandler() {
@@ -66,8 +73,8 @@ public final class HotKeyManager {
             eventKind: UInt32(kEventHotKeyPressed)
         )
 
-        let callback: EventHandlerUPP = { _, event, _ -> OSStatus in
-            guard let event else { return noErr }
+        let callback: EventHandlerUPP = { _, event, userData -> OSStatus in
+            guard let event, let userData else { return noErr }
             var hotKeyID = EventHotKeyID()
             let err = GetEventParameter(
                 event,
@@ -80,8 +87,9 @@ public final class HotKeyManager {
             )
             guard err == noErr else { return noErr }
             let rawID = hotKeyID.id
-            Task { @MainActor in
-                HotKeyManager.sharedInstance?.handleTriggered(rawID: rawID)
+            let manager = Unmanaged<HotKeyManager>.fromOpaque(userData).takeUnretainedValue()
+            Task { @MainActor [weak manager] in
+                manager?.handleTriggered(rawID: rawID)
             }
             return noErr
         }
@@ -91,7 +99,7 @@ public final class HotKeyManager {
             callback,
             1,
             &eventType,
-            nil,
+            Unmanaged.passUnretained(self).toOpaque(),
             &eventHandlerRef
         )
     }

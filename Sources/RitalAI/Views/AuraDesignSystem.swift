@@ -2,9 +2,9 @@ import RitalAICore
 import SwiftUI
 
 public enum AuraMotion {
-    public static let snappy = Animation.spring(response: 0.24, dampingFraction: 0.78)
-    public static let fluid = Animation.spring(response: 0.32, dampingFraction: 0.84)
-    public static let gentle = Animation.spring(response: 0.38, dampingFraction: 0.88)
+    public static let snappy = Animation.spring(response: 0.22, dampingFraction: 0.88)
+    public static let fluid = Animation.spring(response: 0.26, dampingFraction: 0.88)
+    public static let gentle = Animation.spring(response: 0.32, dampingFraction: 0.90)
 }
 
 public struct RitalLogoMark: View {
@@ -198,8 +198,8 @@ public struct LuxurySettingsCard<Content: View>: View {
                 .strokeBorder(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(isDark ? 0.14 : 0.36),
-                            Color.primary.opacity(isDark ? 0.06 : 0.08)
+                            Color.white.opacity(isDark ? 0.14 : 0.55),
+                            Color.primary.opacity(isDark ? 0.08 : 0.14)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -293,7 +293,7 @@ public struct LuxuryToggleRow: View {
     }
 
     public var body: some View {
-        HStack(alignment: .center, spacing: 12) {
+        Toggle(isOn: $isOn) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 12.5, weight: .medium))
@@ -305,11 +305,9 @@ public struct LuxuryToggleRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 8)
-            Toggle("", isOn: $isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .toggleStyle(.switch)
+        .controlSize(.small)
     }
 }

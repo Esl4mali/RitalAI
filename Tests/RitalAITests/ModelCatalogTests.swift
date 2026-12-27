@@ -7,8 +7,25 @@ struct ModelCatalogTests {
     private func catalogJSON(schema: Int = 1, updated: String, geminiDefault: String = "g-new") -> Data {
         Data("""
         {"schema":\(schema),"updated":"\(updated)","auto":[{"source":"kilo","model":"m1"},{"source":"unknown","model":"m2"}],
-         "providers":{"gemini":{"default":"\(geminiDefault)","suggested":[],"retired":["old"]}}}
+         "providers":{
+           "gemini":{"default":"\(geminiDefault)","suggested":[],"retired":["old"]},
+           "openai":{"default":"gpt-6-luna","suggested":[],"retired":[]},
+           "anthropic":{"default":"claude-haiku-5-5","suggested":[],"retired":[]},
+           "openrouter":{"default":"google/gemma-4-31b-it:free","suggested":[],"retired":[]},
+           "deepseek":{"default":"deepseek-flash","suggested":[],"retired":[]},
+           "xai":{"default":"grok-4.20-0309-non-reasoning","suggested":[],"retired":[]},
+           "groq":{"default":"openai/gpt-oss-20b","suggested":[],"retired":[]},
+           "mistral":{"default":"mistral-small-latest","suggested":[],"retired":[]}
+         }}
         """.utf8)
+    }
+
+    @Test func rejectsPartialProviderMaps() {
+        let partial = Data("""
+        {"schema":1,"updated":"2026-12-26","auto":[{"source":"kilo","model":"m1"}],
+         "providers":{"gemini":{"default":"g-new","suggested":[],"retired":[]}}}
+        """.utf8)
+        #expect(ModelCatalog.decode(partial) == nil)
     }
 
     @Test func embeddedCopyMatchesTheSharedFile() throws {

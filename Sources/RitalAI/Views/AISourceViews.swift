@@ -1,3 +1,4 @@
+import AppKit
 import RitalAICore
 import SwiftUI
 
@@ -5,6 +6,8 @@ import SwiftUI
 struct OpenRouterSignInStatusView: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var signIn: OpenRouterSignIn = .shared
+    var onRequestKeyboard: () -> Void = {}
+    @FocusState private var isCodeFieldFocused: Bool
 
     private var l10n: L10n { settings.l10n }
 
@@ -29,6 +32,14 @@ struct OpenRouterSignInStatusView: View {
                 TextField(l10n.signInCodePlaceholder, text: $signIn.codeDraft)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 11.5))
+                    .focused($isCodeFieldFocused)
+                    .simultaneousGesture(
+                        TapGesture().onEnded {
+                            onRequestKeyboard()
+                            NSApp.activate(ignoringOtherApps: true)
+                            isCodeFieldFocused = true
+                        }
+                    )
                     .onSubmit { signIn.submitCode(settings: settings) }
                 Button(l10n.add) { signIn.submitCode(settings: settings) }
                     .buttonStyle(.borderedProminent)
@@ -58,6 +69,8 @@ struct SourceChoiceCard: View {
     @ObservedObject var state: QuickPanelState
     @ObservedObject var settings: SettingsStore
     @ObservedObject var signIn: OpenRouterSignIn = .shared
+    var onRequestKeyboard: () -> Void = {}
+    @Environment(\.colorScheme) private var colorScheme
 
     private var l10n: L10n { settings.l10n }
 
@@ -72,7 +85,7 @@ struct SourceChoiceCard: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if signIn.isBusy {
-                OpenRouterSignInStatusView(settings: settings)
+                OpenRouterSignInStatusView(settings: settings, onRequestKeyboard: onRequestKeyboard)
             } else {
                 HStack(spacing: 8) {
                     if offersFreeSource {
@@ -83,13 +96,13 @@ struct SourceChoiceCard: View {
                         .buttonStyle(.bordered)
                 }
                 .controlSize(.small)
-                OpenRouterSignInStatusView(settings: settings)
+                OpenRouterSignInStatusView(settings: settings, onRequestKeyboard: onRequestKeyboard)
             }
         }
         .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.9))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.14), lineWidth: 0.9))
     }
 }
 
@@ -100,8 +113,12 @@ struct AIErrorCard: View {
     let message: String
     let showsSettingsButton: Bool
     let onOpenSettings: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
 
     private var l10n: L10n { settings.l10n }
+    private var errorTextColor: Color {
+        colorScheme == .dark ? Color(red: 1.0, green: 0.50, blue: 0.50) : Color(red: 0.72, green: 0.10, blue: 0.12)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -118,7 +135,7 @@ struct AIErrorCard: View {
                         .controlSize(.mini)
                 }
             }
-            .foregroundStyle(.red)
+            .foregroundStyle(errorTextColor)
 
             if state.errorDetails != nil || state.errorKind?.offersSignIn == true {
                 HStack(spacing: 8) {
@@ -149,6 +166,6 @@ struct AIErrorCard: View {
             }
         }
         .padding(8)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.red.opacity(0.11)))
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.red.opacity(colorScheme == .dark ? 0.13 : 0.10)))
     }
 }

@@ -36,7 +36,7 @@ public enum ModelCatalogService {
             endpoint = "\(normalizedBase)/models"
         }
 
-        guard let url = URL(string: endpoint) else {
+        guard let url = URL(string: endpoint), AIRequestBuilder.isAllowedServerURLString(endpoint) else {
             throw AIRequestBuilder.BuilderError.invalidURL(endpoint)
         }
 
@@ -122,8 +122,8 @@ public enum ModelCatalogService {
             for item in list {
                 guard let id = item["id"] as? String, !id.isEmpty else { continue }
                 let lower = id.lowercased()
-                let isChatFamily = lower.hasPrefix("gpt-") || lower.hasPrefix("chatgpt-")
-                    || lower.hasPrefix("o1") || lower.hasPrefix("o3") || lower.hasPrefix("o4")
+                let isOSeries = lower.range(of: "^o\\d+", options: .regularExpression) != nil
+                let isChatFamily = lower.hasPrefix("gpt-") || lower.hasPrefix("chatgpt-") || isOSeries
                 guard isChatFamily else { continue }
                 if excludedSubstrings.contains(where: { lower.contains($0) }) { continue }
                 if seen.insert(id).inserted {
@@ -215,9 +215,14 @@ public enum ModelCatalogService {
                 cleanBase = String(cleanBase.dropLast(3))
             }
             cleanBase = cleanBase.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            if let tagsURL = URL(string: "\(cleanBase)/api/tags") {
+            let tagsEndpoint = "\(cleanBase)/api/tags"
+            if let tagsURL = URL(string: tagsEndpoint), AIRequestBuilder.isAllowedServerURLString(tagsEndpoint) {
                 var req = URLRequest(url: tagsURL)
                 req.timeoutInterval = 10
+                let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedKey.isEmpty {
+                    req.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+                }
                 let (data, response) = try await session.data(for: req)
                 if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
                     let parsed = try parseModelsResponse(data: data, provider: .ollama)

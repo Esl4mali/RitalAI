@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import RitalAICore
 import SwiftUI
 
@@ -10,6 +11,7 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let onHotKeysChanged: () -> Void
     private let viewModel = SettingsViewModel()
     private var window: NSWindow?
+    private var cancellables: Set<AnyCancellable> = []
 
     public init(
         settings: SettingsStore,
@@ -22,6 +24,24 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
         self.updater = updater
         self.onHotKeysChanged = onHotKeysChanged
         super.init()
+        observeSettings()
+    }
+
+    private func observeSettings() {
+        settings.$appearanceMode
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] mode in
+                self?.window?.appearance = mode.nsAppearance
+            }
+            .store(in: &cancellables)
+
+        settings.$uiLanguage
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, let window = self.window else { return }
+                window.title = "RitalAI — \(self.settings.l10n.settings)"
+            }
+            .store(in: &cancellables)
     }
 
     public func show(tab: Int? = nil) {
@@ -69,5 +89,9 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
         permissions.stopPolling()
         viewModel.quickPanelHotKeyVM.stopRecording()
         viewModel.captureHotKeyVM.stopRecording()
+        viewModel.cancelTest()
+        viewModel.refreshModelsTask?.cancel()
+        viewModel.refreshModelsTask = nil
+        viewModel.isRefreshingModels = false
     }
 }

@@ -126,6 +126,7 @@ public struct SavedModelProfile: Identifiable, Codable, Equatable, Sendable {
     public var modelID: String
     public var baseURL: String?
     public var isAutoFree: Bool
+    public var keyFromSignIn: Bool
     public var createdAt: Date
 
     public init(
@@ -135,6 +136,7 @@ public struct SavedModelProfile: Identifiable, Codable, Equatable, Sendable {
         modelID: String,
         baseURL: String? = nil,
         isAutoFree: Bool = false,
+        keyFromSignIn: Bool = false,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -143,7 +145,24 @@ public struct SavedModelProfile: Identifiable, Codable, Equatable, Sendable {
         self.modelID = modelID
         self.baseURL = baseURL
         self.isAutoFree = isAutoFree
+        self.keyFromSignIn = keyFromSignIn
         self.createdAt = createdAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, provider, modelID, baseURL, isAutoFree, keyFromSignIn, createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        provider = try c.decode(AIProvider.self, forKey: .provider)
+        modelID = try c.decode(String.self, forKey: .modelID)
+        baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL)
+        isAutoFree = try c.decodeIfPresent(Bool.self, forKey: .isAutoFree) ?? false
+        keyFromSignIn = try c.decodeIfPresent(Bool.self, forKey: .keyFromSignIn) ?? false
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
     }
 }
 

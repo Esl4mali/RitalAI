@@ -1,24 +1,54 @@
 import AppKit
+import Carbon
 import RitalAICore
 import SwiftUI
 
 @MainActor
 public final class HotKeyRecorderViewModel: ObservableObject {
     @Published public var isRecording = false
+    @Published public var registrationConflict = false
     public var monitor: Any?
+    private weak static var activeRecorder: HotKeyRecorderViewModel?
+
     public init() {}
+
+    func beginExclusiveRecording() {
+        if let current = Self.activeRecorder, current !== self {
+            current.stopRecording()
+        }
+        Self.activeRecorder = self
+        isRecording = true
+    }
+
+    public func stopRecording() {
+        isRecording = false
+        if Self.activeRecorder === self {
+            Self.activeRecorder = nil
+        }
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
 }
 
 public struct HotKeyRecorderView: View {
     @Binding var spec: HotKeySpec
     let l10n: L10n
+    var accessibilityTitle: String? = nil
 
     @ObservedObject var vm: HotKeyRecorderViewModel
 
-    public init(spec: Binding<HotKeySpec>, l10n: L10n, vm: HotKeyRecorderViewModel) {
+    public init(
+        spec: Binding<HotKeySpec>,
+        l10n: L10n,
+        vm: HotKeyRecorderViewModel,
+        accessibilityTitle: String? = nil
+    ) {
         self._spec = spec
         self.l10n = l10n
         self.vm = vm
+        self.accessibilityTitle = accessibilityTitle
     }
 
     public var body: some View {
@@ -46,14 +76,26 @@ public struct HotKeyRecorderView: View {
             .padding(.vertical, 5)
             .background(
                 RoundedRectangle(cornerRadius: 7)
-                    .fill(vm.isRecording ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.06))
+                    .fill(
+                        vm.registrationConflict
+                            ? Color.orange.opacity(0.16)
+                            : (vm.isRecording ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.06))
+                    )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7)
-                    .strokeBorder(vm.isRecording ? Color.accentColor : Color.primary.opacity(0.15), lineWidth: 1)
+                    .strokeBorder(
+                        vm.registrationConflict
+                            ? Color.orange
+                            : (vm.isRecording ? Color.accentColor : Color.primary.opacity(0.18)),
+                        lineWidth: 1
+                    )
             )
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityTitle ?? spec.displayString)
+        .accessibilityValue(vm.isRecording ? l10n.pressNewShortcut : spec.displayString)
+        .accessibilityHint(l10n.clickToRecord)
         .onDisappear {
             stopRecording()
         }
@@ -68,7 +110,7 @@ public struct HotKeyRecorderView: View {
     }
 
     private func startRecording() {
-        vm.isRecording = true
+        vm.beginExclusiveRecording()
         vm.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             if event.keyCode == 53 { // Esc cancels recording
                 stopRecording()
@@ -77,27 +119,37 @@ public struct HotKeyRecorderView: View {
             let carbonMods = HotKeySpec.carbonModifiers(fromNSEventFlags: event.modifierFlags.rawValue)
             guard carbonMods != 0 else { return nil }
 
-            spec = HotKeySpec(keyCode: UInt32(event.keyCode), carbonModifiers: carbonMods)
+            let next = HotKeySpec(keyCode: UInt32(event.keyCode), carbonModifiers: carbonMods)
+            if next != spec {
+                vm.registrationConflict = Self.isHotKeyBusyInSystem(next)
+            } else {
+                vm.registrationConflict = false
+            }
+            spec = next
             stopRecording()
             return nil
         }
     }
 
-    public func stopRecording() {
-        vm.isRecording = false
-        if let monitor = vm.monitor {
-            NSEvent.removeMonitor(monitor)
-            vm.monitor = nil
+    private static func isHotKeyBusyInSystem(_ spec: HotKeySpec) -> Bool {
+        let probeID = EventHotKeyID(signature: OSType(0x52544C50), id: 99) // 'RTLP'
+        var probeRef: EventHotKeyRef?
+        let status = RegisterEventHotKey(
+            spec.keyCode,
+            spec.carbonModifiers,
+            probeID,
+            GetApplicationEventTarget(),
+            0,
+            &probeRef
+        )
+        if status == noErr, let probeRef {
+            UnregisterEventHotKey(probeRef)
+            return false
         }
+        return true
     }
-}
 
-extension HotKeyRecorderViewModel {
     public func stopRecording() {
-        isRecording = false
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
+        vm.stopRecording()
     }
 }

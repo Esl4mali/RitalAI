@@ -34,8 +34,11 @@ public enum AppleTranslationService {
             case "zh-tw", "zh-hant": sourceISO = "zh-Hant"
             default: break
             }
-            if sourceISO == targetAppleCode {
-                sourceISO = (resolvedTarget == .arabic) ? "en" : "ar"
+            if sourceISO.lowercased() == targetAppleCode.lowercased() {
+                let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty {
+                    return .translated(clean)
+                }
             }
 
             let srcLang = Locale.Language(identifier: sourceISO)

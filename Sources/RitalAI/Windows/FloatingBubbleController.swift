@@ -27,6 +27,7 @@ public final class FloatingBubbleController {
     private var suppressedByPopup = false
     private var suppressGeneration = 0
     private var idleCollapseTask: Task<Void, Never>?
+    private var dockedDisplayID: CGDirectDisplayID?
 
     public var onBubbleClicked: ((NSRect) -> Void)?
     public var onBubbleDroppedOnText: ((CGPoint, String?, NSRunningApplication?, HoveredTextTarget?) -> Void)?
@@ -92,6 +93,12 @@ public final class FloatingBubbleController {
             },
             menuProvider: { [weak self] in
                 self?.buildContextMenu()
+            },
+            accessibilityLabelProvider: { [weak self] in
+                self?.settings.l10n.openQuickPanel ?? "RitalAI"
+            },
+            accessibilityHelpProvider: { [weak self] in
+                self?.settings.l10n.dragToSelectLabel ?? "Click to open quick actions or drag onto text"
             }
         )
 
@@ -204,8 +211,27 @@ public final class FloatingBubbleController {
         }
     }
 
+    private static func displayID(for screen: NSScreen) -> CGDirectDisplayID? {
+        guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            return nil
+        }
+        return CGDirectDisplayID(num.uint32Value)
+    }
+
+    private func resolvedDockedScreen() -> NSScreen? {
+        if let dockedDisplayID,
+           let matched = NSScreen.screens.first(where: { Self.displayID(for: $0) == dockedDisplayID }) {
+            return matched
+        }
+        let fallback = NSScreen.main ?? NSScreen.screens.first
+        if let fallback {
+            dockedDisplayID = Self.displayID(for: fallback)
+        }
+        return fallback
+    }
+
     public func positionAtSavedEdge(animated: Bool) {
-        let screen = NSScreen.main ?? NSScreen.screens.first
+        let screen = resolvedDockedScreen()
         guard let visible = screen?.visibleFrame else { return }
 
         let x = settings.bubbleEdge == .right
@@ -216,10 +242,11 @@ public final class FloatingBubbleController {
         let y = minY + (maxY - minY) * CGFloat(settings.bubbleVerticalRatio)
 
         let target = NSRect(origin: CGPoint(x: x, y: y), size: panelSize)
-        if animated {
+        let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if shouldAnimate {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.22
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.18, 0.9, 0.3, 1.0)
                 panel.animator().setFrame(target, display: true)
             }
         } else {
@@ -405,8 +432,10 @@ public final class FloatingBubbleController {
 
     private func snapToNearestEdge(animated: Bool) {
         let midPoint = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(midPoint) }) ?? NSScreen.main ?? NSScreen.screens.first
-        guard let visible = screen?.visibleFrame else { return }
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(midPoint) }) ?? resolvedDockedScreen()
+        guard let screen else { return }
+        dockedDisplayID = Self.displayID(for: screen)
+        let visible = screen.visibleFrame
 
         let edge = GeometryMath.snapBubbleEdge(bubbleMidX: panel.frame.midX, screenVisibleFrame: visible)
         settings.bubbleEdge = edge
@@ -420,10 +449,11 @@ public final class FloatingBubbleController {
         let targetX = edge == .right ? visible.maxX - panelSize.width : visible.minX
         let target = NSRect(origin: CGPoint(x: targetX, y: clampedY), size: panelSize)
 
-        if animated {
+        let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if shouldAnimate {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.24
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.18, 0.9, 0.3, 1.0)
                 panel.animator().setFrame(target, display: true)
             }
         } else {
@@ -500,6 +530,8 @@ private final class BubbleInteractionView: NSView {
     private let isExpandedProvider: () -> Bool
     private let edgeProvider: () -> BubbleEdge
     private let menuProvider: () -> NSMenu?
+    private let accessibilityLabelProvider: () -> String
+    private let accessibilityHelpProvider: () -> String
 
     private var mouseDownScreenPoint: NSPoint = .zero
     private var lastScreenPoint: NSPoint = .zero
@@ -516,7 +548,9 @@ private final class BubbleInteractionView: NSView {
         onHoverChanged: @escaping (Bool) -> Void,
         isExpandedProvider: @escaping () -> Bool,
         edgeProvider: @escaping () -> BubbleEdge,
-        menuProvider: @escaping () -> NSMenu?
+        menuProvider: @escaping () -> NSMenu?,
+        accessibilityLabelProvider: @escaping () -> String,
+        accessibilityHelpProvider: @escaping () -> String
     ) {
         self.onDragBegan = onDragBegan
         self.onDragged = onDragged
@@ -527,7 +561,18 @@ private final class BubbleInteractionView: NSView {
         self.isExpandedProvider = isExpandedProvider
         self.edgeProvider = edgeProvider
         self.menuProvider = menuProvider
+        self.accessibilityLabelProvider = accessibilityLabelProvider
+        self.accessibilityHelpProvider = accessibilityHelpProvider
         super.init(frame: frame)
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityLabel() -> String? { accessibilityLabelProvider() }
+    override func accessibilityHelp() -> String? { accessibilityHelpProvider() }
+    override func accessibilityPerformPress() -> Bool {
+        onClicked()
+        return true
     }
 
     required init?(coder: NSCoder) { fatalError() }

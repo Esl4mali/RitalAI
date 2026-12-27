@@ -31,6 +31,7 @@ public final class SettingsViewModel: ObservableObject {
     @Published public var editModelNameDraft: String = ""
     @Published public var editModelIDDraft: String = ""
     @Published public var editModelKeyDraft: String = ""
+    @Published public var editModelBaseURLDraft: String = ""
     @Published public var isRefreshingModels: Bool = false
     @Published public var modelRefreshError: String?
     @Published public var selectedTab: Int = 0
@@ -63,9 +64,12 @@ public struct SettingsView: View {
     @ObservedObject var vm: SettingsViewModel
     let onHotKeysChanged: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
     private var l10n: L10n { settings.l10n }
-    private var themePrimary: Color { settings.resolvedPrimaryColor }
-    private var themeSecondary: Color { settings.resolvedSecondaryColor }
+    private var themePrimary: Color { settings.readableAccent(for: colorScheme) }
+    private var themeSecondary: Color { settings.readableSecondaryAccent(for: colorScheme) }
 
     public init(
         settings: SettingsStore,
@@ -227,7 +231,7 @@ public struct SettingsView: View {
                 }
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.05)))
-                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.7))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.14), lineWidth: 0.7))
                 .padding(.horizontal, 12)
                 .padding(.bottom, 14)
             }
@@ -243,7 +247,7 @@ public struct SettingsView: View {
             isHovered: vm.hoveredTab == tab,
             accentColor: themePrimary,
             onSelect: {
-                withAnimation(AuraMotion.fluid) {
+                withAnimation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.fluid) {
                     vm.selectedTab = tab
                 }
             },
@@ -291,9 +295,9 @@ public struct SettingsView: View {
                 }
                 .padding(20)
                 .id(vm.selectedTab)
-                .transition(.opacity.combined(with: .offset(y: 6)))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
             }
-            .animation(AuraMotion.fluid, value: vm.selectedTab)
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.fluid, value: vm.selectedTab)
         }
     }
 
@@ -350,6 +354,11 @@ public struct SettingsView: View {
             }
 
             LuxurySettingsCard(title: l10n.tabShortcuts, icon: "command", iconColor: Color.blue) {
+                let duplicateHotKeys = settings.quickPanelHotKey == settings.captureHotKey
+                let hasHotKeyConflict = duplicateHotKeys
+                    || vm.quickPanelHotKeyVM.registrationConflict
+                    || vm.captureHotKeyVM.registrationConflict
+
                 HStack {
                     Text(l10n.quickPanelShortcutLabel)
                         .font(.system(size: 12.5, weight: .medium))
@@ -363,7 +372,8 @@ public struct SettingsView: View {
                             }
                         ),
                         l10n: l10n,
-                        vm: vm.quickPanelHotKeyVM
+                        vm: vm.quickPanelHotKeyVM,
+                        accessibilityTitle: l10n.quickPanelShortcutLabel
                     )
                 }
                 Divider().opacity(0.4)
@@ -380,12 +390,28 @@ public struct SettingsView: View {
                             }
                         ),
                         l10n: l10n,
-                        vm: vm.captureHotKeyVM
+                        vm: vm.captureHotKeyVM,
+                        accessibilityTitle: l10n.captureShortcutLabel
                     )
+                }
+                if hasHotKeyConflict {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11))
+                        Text(
+                            settings.uiLanguage == .arabic
+                                ? "هذا الاختصار مكرر أو محجوز من النظام — اختر اختصاراً آخر"
+                                : "This shortcut conflicts with another shortcut or system key — pick another"
+                        )
+                        .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundStyle(.orange)
                 }
                 HStack {
                     Spacer()
                     Button(l10n.resetDefaults) {
+                        vm.quickPanelHotKeyVM.registrationConflict = false
+                        vm.captureHotKeyVM.registrationConflict = false
                         settings.resetHotKeysToDefault()
                         onHotKeysChanged()
                     }
@@ -438,13 +464,14 @@ public struct SettingsView: View {
                             .controlSize(.small)
                         }
                         Toggle(
-                            "",
                             isOn: Binding(
                                 get: { settings.isTranslationEngineEnabled(engine) },
                                 set: { settings.setTranslationEngine(engine, enabled: $0) }
                             )
-                        )
-                        .labelsHidden()
+                        ) {
+                            EmptyView()
+                        }
+                        .accessibilityLabel(l10n.title(for: engine))
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .disabled(isEnabled && settings.activeEnabledTranslationEngines.count <= 1)
@@ -489,7 +516,7 @@ public struct SettingsView: View {
 
             LuxurySettingsCard(title: l10n.tabCustomPrompts, icon: "sparkles.rectangle.stack", iconColor: Color.purple) {
                 if settings.customPrompts.isEmpty {
-                    Text(l10n.noHistoryYet)
+                    Text(settings.uiLanguage == .arabic ? "لا توجد أوامر مخصّصة بعد — أضف أمراً بالأسفل." : "No custom prompts yet — add one below.")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -517,6 +544,8 @@ public struct SettingsView: View {
                                     .foregroundStyle(.red.opacity(0.85))
                             }
                             .buttonStyle(.borderless)
+                            .help(l10n.delete)
+                            .accessibilityLabel("\(l10n.delete) \(prompt.title)")
                         }
                         .padding(.vertical, 3)
                     }
@@ -607,25 +636,27 @@ public struct SettingsView: View {
                 Spacer()
 
                 Button {
-                    withAnimation(AuraMotion.snappy) { settings.moveService(action, offset: -1) }
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy) { settings.moveService(action, offset: -1) }
                 } label: {
                     Image(systemName: "chevron.up").font(.system(size: 10, weight: .bold))
                 }
                 .buttonStyle(.borderless)
                 .disabled(index == 0)
                 .help(l10n.moveUp)
+                .accessibilityLabel(l10n.moveUp)
 
                 Button {
-                    withAnimation(AuraMotion.snappy) { settings.moveService(action, offset: 1) }
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy) { settings.moveService(action, offset: 1) }
                 } label: {
                     Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
                 }
                 .buttonStyle(.borderless)
                 .disabled(index == totalCount - 1)
                 .help(l10n.moveDown)
+                .accessibilityLabel(l10n.moveDown)
 
                 Button {
-                    withAnimation(AuraMotion.snappy) {
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy) {
                         if isEditing {
                             vm.editingService = nil
                         } else {
@@ -641,15 +672,17 @@ public struct SettingsView: View {
                 }
                 .buttonStyle(.borderless)
                 .help(l10n.editService)
+                .accessibilityLabel(isEditing ? l10n.cancel : l10n.editService)
 
                 Toggle(
-                    "",
                     isOn: Binding(
                         get: { settings.isServiceEnabled(action) },
                         set: { _ in settings.toggleServiceEnabled(action) }
                     )
-                )
-                .labelsHidden()
+                ) {
+                    EmptyView()
+                }
+                .accessibilityLabel(settings.displayTitle(for: action))
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .disabled(isEnabled && settings.orderedEnabledServices.count <= 1)
@@ -919,7 +952,7 @@ public struct SettingsView: View {
                             : AnyShapeStyle(theme.gradient)
                         let checkColor: Color = theme == .pureWhite ? .black : .white
                         Button {
-                            withAnimation(AuraMotion.snappy) {
+                            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : AuraMotion.snappy) {
                                 settings.accentTheme = theme
                             }
                         } label: {
@@ -951,6 +984,8 @@ public struct SettingsView: View {
                             .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(l10n.title(for: theme))
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
 
@@ -1052,7 +1087,7 @@ public struct SettingsView: View {
                         Spacer()
                         Text(l10n.title(for: .translate))
                             .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(settings.accentForegroundOnFill)
+                            .foregroundStyle(settings.contrastOnAccent)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                             .background(Capsule().fill(settings.resolvedAccentGradient))
@@ -1104,13 +1139,14 @@ public struct SettingsView: View {
                         }
                         Spacer()
                         Toggle(
-                            "",
                             isOn: Binding(
                                 get: { settings.isBuiltInExtensionEnabled(extID) },
                                 set: { settings.setBuiltInExtension(extID, enabled: $0) }
                             )
-                        )
-                        .labelsHidden()
+                        ) {
+                            EmptyView()
+                        }
+                        .accessibilityLabel(l10n.title(for: extID))
                         .toggleStyle(.switch)
                         .controlSize(.small)
                     }
@@ -1156,7 +1192,6 @@ public struct SettingsView: View {
                         .controlSize(.small)
 
                         Toggle(
-                            "",
                             isOn: Binding(
                                 get: { ext.isEnabled },
                                 set: { val in
@@ -1165,8 +1200,10 @@ public struct SettingsView: View {
                                     settings.updateExternalExtension(updated)
                                 }
                             )
-                        )
-                        .labelsHidden()
+                        ) {
+                            EmptyView()
+                        }
+                        .accessibilityLabel(ext.name)
                         .toggleStyle(.switch)
                         .controlSize(.small)
 
@@ -1177,6 +1214,8 @@ public struct SettingsView: View {
                                 .foregroundStyle(.red.opacity(0.85))
                         }
                         .buttonStyle(.borderless)
+                        .help(l10n.delete)
+                        .accessibilityLabel("\(l10n.delete) \(ext.name)")
                     }
                     .padding(.vertical, 2)
                 }
@@ -1280,6 +1319,30 @@ public struct SettingsView: View {
     }
 
     // MARK: - Actions & Helpers
+    private func presentPanel(_ panel: NSSavePanel, completion: @escaping (NSApplication.ModalResponse) -> Void) {
+        if let hostWindow = NSApp.keyWindow ?? NSApp.mainWindow {
+            panel.beginSheetModal(for: hostWindow, completionHandler: completion)
+        } else {
+            panel.begin(completionHandler: completion)
+        }
+    }
+
+    private static func isSafeImportedExtension(_ ext: ExternalExtension) -> Bool {
+        let endpoint = ext.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !endpoint.isEmpty else { return false }
+        switch ext.kind {
+        case .appleShortcut:
+            return !endpoint.hasPrefix("-")
+        case .urlTemplate:
+            let sample = endpoint.replacingOccurrences(of: "{text}", with: "test")
+            guard let scheme = URLComponents(string: sample)?.scheme?.lowercased() else { return false }
+            return scheme == "https" || scheme == "http"
+        case .jsonAPI:
+            let sample = endpoint.replacingOccurrences(of: "{text}", with: "test")
+            return AIRequestBuilder.isAllowedServerURLString(sample)
+        }
+    }
+
     private func importExtensionsFile() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
@@ -1290,15 +1353,32 @@ public struct SettingsView: View {
             types.insert(auraType, at: 0)
         }
         panel.allowedContentTypes = types
-        if panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) {
+        presentPanel(panel) { response in
+            guard response == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else { return }
+            let decoded: [ExternalExtension]
             if let list = try? JSONDecoder().decode([ExternalExtension].self, from: data) {
-                list.forEach { settings.addExternalExtension($0) }
-                vm.extensionNotice = "Imported \(list.count) extension(s)."
+                decoded = list
             } else if let single = try? JSONDecoder().decode(ExternalExtension.self, from: data) {
-                settings.addExternalExtension(single)
-                vm.extensionNotice = "Imported \(single.name)."
+                decoded = [single]
             } else {
                 vm.extensionNotice = "Invalid .auraext JSON format."
+                return
+            }
+            var importedCount = 0
+            var skippedCount = 0
+            for var item in decoded {
+                guard Self.isSafeImportedExtension(item) else {
+                    skippedCount += 1
+                    continue
+                }
+                item.id = UUID()
+                settings.addExternalExtension(item)
+                importedCount += 1
+            }
+            if skippedCount > 0 {
+                vm.extensionNotice = "Imported \(importedCount) extension(s); skipped \(skippedCount) unsafe endpoint(s)."
+            } else {
+                vm.extensionNotice = "Imported \(importedCount) extension(s)."
             }
         }
     }
@@ -1311,7 +1391,8 @@ public struct SettingsView: View {
             types.insert(auraType, at: 0)
         }
         panel.allowedContentTypes = types
-        if panel.runModal() == .OK, let url = panel.url {
+        presentPanel(panel) { response in
+            guard response == .OK, let url = panel.url else { return }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             if let data = try? encoder.encode(settings.externalExtensions) {
@@ -1327,7 +1408,8 @@ public struct SettingsView: View {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.json, .commaSeparatedText, .tabSeparatedText]
-        if panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) {
+        presentPanel(panel) { response in
+            guard response == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else { return }
             do {
                 let entries = try GlossaryParser.parse(data: data, fileExtension: url.pathExtension)
                 settings.importCustomGlossaryEntries(entries)

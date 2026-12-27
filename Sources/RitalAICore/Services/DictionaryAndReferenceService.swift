@@ -242,7 +242,7 @@ public final class DictionaryAndReferenceService: Sendable {
     public func lookupWikipedia(term: String, preferredLanguage: AppLanguage) async -> DictionaryResult? {
         let cleaned = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return nil }
-        let primaryLang = LanguageDetector.containsMostlyArabic(cleaned) ? "ar" : (preferredLanguage == .arabic ? "en" : "en")
+        let primaryLang = LanguageDetector.containsMostlyArabic(cleaned) ? "ar" : "en"
         let fallbackLang = primaryLang == "ar" ? "en" : "ar"
 
         if let hit = await fetchWikipediaSummary(term: cleaned, langCode: primaryLang) {
@@ -287,19 +287,23 @@ public final class DictionaryAndReferenceService: Sendable {
     }
 
     public func executeJSONAPIExtension(_ ext: ExternalExtension, text: String) async throws -> String {
+        let maxResponseBytes = 512 * 1024
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var req: URLRequest
 
         if ext.endpoint.contains("{text}") {
-            let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? trimmed
+            let queryValueAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+            let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? trimmed
             let urlString = ext.endpoint.replacingOccurrences(of: "{text}", with: encoded)
-            guard let url = URL(string: urlString) else {
+            guard AIRequestBuilder.isAllowedServerURLString(urlString),
+                  let url = URL(string: urlString) else {
                 throw URLError(.badURL)
             }
             req = URLRequest(url: url)
             req.httpMethod = "GET"
         } else {
-            guard let url = URL(string: ext.endpoint) else {
+            guard AIRequestBuilder.isAllowedServerURLString(ext.endpoint),
+                  let url = URL(string: ext.endpoint) else {
                 throw URLError(.badURL)
             }
             req = URLRequest(url: url)
@@ -309,8 +313,30 @@ public final class DictionaryAndReferenceService: Sendable {
         }
         req.timeoutInterval = 12
 
-        let (data, response) = try await session.data(for: req)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+        let (bytes, response) = try await session.bytes(for: req)
+        if let finalURL = response.url, !AIRequestBuilder.isAllowedServerURL(finalURL) {
+            bytes.task.cancel()
+            throw URLError(.badURL)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            bytes.task.cancel()
+            throw URLError(.badServerResponse)
+        }
+        if http.expectedContentLength > Int64(maxResponseBytes) {
+            bytes.task.cancel()
+            throw NSError(domain: "RitalAI.Extension", code: -2, userInfo: [NSLocalizedDescriptionKey: "Extension response exceeded 512 KB limit."])
+        }
+
+        var data = Data()
+        for try await byte in bytes {
+            if data.count >= maxResponseBytes {
+                bytes.task.cancel()
+                throw NSError(domain: "RitalAI.Extension", code: -2, userInfo: [NSLocalizedDescriptionKey: "Extension response exceeded 512 KB limit."])
+            }
+            data.append(byte)
+        }
+
+        if !(200...299).contains(http.statusCode) {
             throw NSError(domain: "RitalAI.Extension", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
         }
 

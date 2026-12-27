@@ -2,8 +2,13 @@ import Foundation
 import RitalAICore
 
 extension SettingsViewModel {
-    /// Tests the selected provider with the drafts currently on screen.
+    /// Tests the selected provider (or an uncommitted pasted key) with the drafts currently on screen.
     func testSelectedProvider(settings: SettingsStore) {
+        let pasted = pastedKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !pasted.isEmpty {
+            testPastedKey(pasted, settings: settings)
+            return
+        }
         let provider = settings.selectedProvider
         let draft = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let stored = settings.activeAPIKey
@@ -35,6 +40,8 @@ extension SettingsViewModel {
         keyDebounceTask?.cancel()
         let key = pastedKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return }
+        // Guard against firing premature failed API requests while typing short key prefixes.
+        guard key.count >= 16 || AIKeyDetector.isFreeLLMAPIKey(key) else { return }
         keyDebounceTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 700_000_000)
             guard !Task.isCancelled else { return }
@@ -43,8 +50,12 @@ extension SettingsViewModel {
     }
 
     private func testPastedKey(_ key: String, settings: SettingsStore) {
-        let provider: AIProvider
         if AIKeyDetector.isFreeLLMAPIKey(key) {
+            guard key.count > "freellmapi-".count else {
+                cancelTest()
+                showTestError(settings.l10n.keyNotRecognized, details: nil)
+                return
+            }
             testNewKey(
                 key,
                 provider: .custom,
@@ -52,7 +63,14 @@ extension SettingsViewModel {
                 server: (AIKeyDetector.freeLLMAPIBaseURL, AIKeyDetector.freeLLMAPIModel)
             )
             return
-        } else if let detected = AIKeyDetector.provider(for: key) {
+        }
+        guard key.count >= 16 else {
+            cancelTest()
+            showTestError(settings.l10n.keyNotRecognized, details: nil)
+            return
+        }
+        let provider: AIProvider
+        if let detected = AIKeyDetector.provider(for: key) {
             provider = detected
         } else if settings.selectedProvider == .auto || settings.selectedProvider == .ollama {
             cancelTest()

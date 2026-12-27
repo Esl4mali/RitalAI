@@ -13,6 +13,41 @@ public enum AIRequestBuilder {
         }
     }
 
+    public static func isAllowedServerURLString(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains("\\"),
+              let components = URLComponents(string: trimmed),
+              let url = components.url else {
+            return false
+        }
+        return isAllowedServerURL(url)
+    }
+
+    public static func isAllowedServerURL(_ url: URL) -> Bool {
+        guard url.user == nil,
+              url.password == nil,
+              let scheme = url.scheme?.lowercased(),
+              let rawHost = url.host?.lowercased(),
+              !rawHost.isEmpty else {
+            return false
+        }
+        let bareHost = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        // Reject link-local / cloud metadata addresses on both HTTP and HTTPS.
+        if bareHost == "169.254.169.254" || bareHost.hasPrefix("169.254.") {
+            return false
+        }
+        if scheme == "https" {
+            return true
+        }
+        guard scheme == "http" else { return false }
+        if bareHost == "localhost" || bareHost == "::1" {
+            return true
+        }
+        let octets = bareHost.split(separator: ".", omittingEmptySubsequences: false)
+        return octets.count == 4 && octets[0] == "127" && octets.allSatisfy { UInt8($0) != nil }
+    }
+
     public static func makeStreamingRequest(
         provider: AIProvider,
         model: String,
@@ -33,6 +68,9 @@ public enum AIRequestBuilder {
 
         let normalizedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard isAllowedServerURLString(normalizedBase) else {
+            throw BuilderError.invalidURL(baseURL)
+        }
 
         switch provider {
         case .gemini:
@@ -89,9 +127,14 @@ public enum AIRequestBuilder {
         omitTuning: Bool
     ) throws -> URLRequest {
         let cleanModel = model.replacingOccurrences(of: "models/", with: "")
+        guard !cleanModel.isEmpty, !cleanModel.contains("..") else {
+            throw BuilderError.invalidURL(model)
+        }
+        let segmentAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        let encodedModel = cleanModel.addingPercentEncoding(withAllowedCharacters: segmentAllowed) ?? cleanModel
         let endpoint = stream
-            ? "\(baseURL)/models/\(cleanModel):streamGenerateContent?alt=sse"
-            : "\(baseURL)/models/\(cleanModel):generateContent"
+            ? "\(baseURL)/models/\(encodedModel):streamGenerateContent?alt=sse"
+            : "\(baseURL)/models/\(encodedModel):generateContent"
 
         guard let url = URL(string: endpoint) else {
             throw BuilderError.invalidURL(endpoint)

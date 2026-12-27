@@ -35,19 +35,50 @@ public struct ModelCatalog: Codable, Equatable, Sendable {
         public let retired: [String]
     }
 
+    public static let requiredProviders: [String] = [
+        "gemini", "openai", "anthropic", "openrouter", "deepseek", "xai", "groq", "mistral"
+    ]
+    private static let allowedReasoningEfforts: Set<String> = ["none", "minimal", "low", "medium", "high"]
+    private static let modelIDRegex = try! NSRegularExpression(pattern: "^[A-Za-z0-9~][A-Za-z0-9._:/~@-]{0,159}$")
+
     public let schema: Int
     public let updated: String
     public let auto: [AutoEntry]
     public let providers: [String: ProviderModels]
 
-    /// Decodes and validates a catalogue. Returns nil for unknown schemas or unusable content.
+    public static func isValidModelID(_ id: String) -> Bool {
+        guard !id.isEmpty, !id.contains("..") else { return false }
+        let range = NSRange(id.startIndex..<id.endIndex, in: id)
+        return modelIDRegex.firstMatch(in: id, options: [], range: range) != nil
+    }
+
+    /// Decodes and validates a catalogue. Returns nil for unknown schemas, partial provider maps, or invalid model IDs.
     public static func decode(_ data: Data) -> ModelCatalog? {
         guard let catalog = try? JSONDecoder().decode(ModelCatalog.self, from: data),
               catalog.schema == 1,
-              !catalog.providers.isEmpty,
-              catalog.providers.values.allSatisfy({ !$0.default.isEmpty }) else {
+              !catalog.updated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
+
+        for key in requiredProviders {
+            guard catalog.providers[key] != nil else { return nil }
+        }
+
+        for providerModels in catalog.providers.values {
+            guard isValidModelID(providerModels.default) else { return nil }
+            guard providerModels.suggested.allSatisfy(isValidModelID),
+                  providerModels.retired.allSatisfy(isValidModelID) else {
+                return nil
+            }
+        }
+
+        for entry in catalog.auto {
+            guard isValidModelID(entry.model) else { return nil }
+            if let effort = entry.reasoningEffort, !allowedReasoningEfforts.contains(effort) {
+                return nil
+            }
+        }
+
         return catalog
     }
 
@@ -60,7 +91,7 @@ public struct ModelCatalog: Codable, Equatable, Sendable {
 
     /// Entries whose source is known to this version of the app.
     public var usableAutoEntries: [AutoEntry] {
-        auto.filter { $0.autoSource != nil && !$0.model.isEmpty }
+        auto.filter { $0.autoSource != nil && Self.isValidModelID($0.model) }
     }
 
     public func models(for provider: AIProvider) -> ProviderModels? {

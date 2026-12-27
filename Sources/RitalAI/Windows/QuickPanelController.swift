@@ -10,11 +10,32 @@ public enum QuickPanelPresentationStyle: Equatable, Sendable {
 }
 
 @MainActor
+public final class StreamingOutputStore: ObservableObject {
+    @Published public var text: String = ""
+    public init() {}
+}
+
+@MainActor
 public final class QuickPanelState: ObservableObject {
+    public let streamingOutput = StreamingOutputStore()
     @Published public var inputText: String = ""
     @Published public var askInput: String = ""
     @Published public var followUpInput: String = ""
-    @Published public var outputText: String = ""
+    @Published public var hasOutput: Bool = false
+    @Published public var outputText: String = "" {
+        didSet {
+            hasOutput = !outputText.isEmpty
+            if streamingOutput.text != outputText {
+                streamingOutput.text = outputText
+            }
+            refreshOutputDirection(for: outputText, fallback: currentUILanguage)
+        }
+    }
+    @Published public var rankedActions: [SmartAction] = []
+    @Published public var orderedTargetLanguages: [TranslationLanguage] = []
+    @Published public var inputWritingDirection: TextDirection = .ltr
+    @Published public var outputWritingDirection: TextDirection = .ltr
+    private var currentUILanguage: AppLanguage = .arabic
     @Published public var errorMessage: String? {
         didSet {
             errorDetails = nil
@@ -73,10 +94,69 @@ public final class QuickPanelState: ObservableObject {
     /// The request to continue once the user picks a source.
     public var pendingAction: (() -> Void)?
     public var pendingRequest: PendingAIRequest?
+    public var pendingAskInput: String = ""
+    public var lastActionWasFastTask: Bool = true
     public var onUseFreeSource: (() -> Void)?
     public var onSignIn: (() -> Void)?
 
     public init() {}
+
+    public func refreshDerivedCache(settings: SettingsStore) {
+        currentUILanguage = settings.uiLanguage
+        let clean = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefixSample = String(inputText.prefix(400))
+        let nextInputDir = LanguageDetector.writingDirection(for: prefixSample, fallback: settings.uiLanguage)
+        if inputWritingDirection != nextInputDir {
+            inputWritingDirection = nextInputDir
+        }
+        let nextSmart = settings.isBuiltInExtensionEnabled(.smartConverter)
+            ? SmartContextDetector.detect(in: clean, uiLanguage: settings.uiLanguage)
+            : nil
+        if smartContextDetection != nextSmart {
+            smartContextDetection = nextSmart
+        }
+        let nextActions = SmartActionRanker.rank(
+            text: inputText,
+            uiLanguage: settings.uiLanguage,
+            enabled: settings.orderedEnabledServices,
+            isEditable: hasSelectionContext,
+            hasConversion: nextSmart != nil,
+            useCounts: settings.actionUseCounts
+        )
+        if rankedActions != nextActions {
+            rankedActions = nextActions
+        }
+        let nextLanguages = SmartLanguageOrder.targets(
+            for: inputText,
+            defaultTarget: settings.defaultTranslateTarget,
+            uiLanguage: settings.uiLanguage,
+            recent: settings.recentTranslationLanguages,
+            pinned: settings.pinnedTranslationLanguages
+        )
+        if orderedTargetLanguages != nextLanguages {
+            orderedTargetLanguages = nextLanguages
+        }
+    }
+
+    public func refreshOutputDirection(for text: String, fallback: AppLanguage) {
+        currentUILanguage = fallback
+        let dir = LanguageDetector.writingDirection(for: String(text.prefix(400)), fallback: fallback)
+        if outputWritingDirection != dir {
+            outputWritingDirection = dir
+        }
+    }
+
+    public func applyStreamingText(_ text: String, fallback: AppLanguage) {
+        currentUILanguage = fallback
+        let nonEmpty = !text.isEmpty
+        if !hasOutput && nonEmpty {
+            hasOutput = true
+            refreshOutputDirection(for: text, fallback: fallback)
+        }
+        if streamingOutput.text != text {
+            streamingOutput.text = text
+        }
+    }
 
     /// Extra popup height needed by the error actions and details.
     public var errorExtraHeight: CGFloat {
@@ -106,10 +186,14 @@ public final class QuickPanelState: ObservableObject {
         streamingTask = nil
         pendingAction = nil
         pendingRequest = nil
+        pendingAskInput = ""
+        lastActionWasFastTask = true
         isChoosingSource = false
         isStreaming = false
         errorMessage = nil
         statusNotice = nil
+        hasOutput = false
+        streamingOutput.text = ""
         outputText = ""
         askInput = ""
         followUpInput = ""
@@ -199,6 +283,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private var popupPin = PopupPin()
     private var lastMeasuredPopupSize = CGSize(width: 280, height: 76)
     private var openedFromBubble = false
+    private var isBubbleSuppressed = false
+    private var isDismissing = false
     private var visibilityGeneration = 0
 
     public var isPointInBubble: ((CGPoint) -> Bool)?
@@ -229,7 +315,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         panel.appearance = settings.appearanceMode.nsAppearance
         panel.delegate = self
 
-        let popupActions = PopupActions(
+        let panelActions = PanelActions(
             run: { [weak self] action, tone, language in
                 self?.runWritingAction(action, tone: tone, language: language)
             },
@@ -254,6 +340,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             copyInput: { [weak self] in
                 self?.copyInput()
             },
+            copyOCR: { [weak self] in
+                self?.copyOCRText()
+            },
             translateOutput: { [weak self] in
                 self?.translateCurrentOutput()
             },
@@ -262,6 +351,12 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             },
             switchEngine: { [weak self] engine in
                 self?.switchTranslationEngine(engine)
+            },
+            switchLanguage: { [weak self] lang in
+                self?.switchTranslationLanguage(lang)
+            },
+            completeAppleTranslation: { [weak self] requestID, result in
+                self?.completeAppleTranslation(result, requestID: requestID)
             },
             convert: { [weak self] in
                 self?.showSmartConverterCard()
@@ -312,74 +407,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             state: state,
             settings: settings,
             history: history,
-            popupActions: popupActions,
-            onRunAction: { [weak self] action, tone, language in
-                self?.runWritingAction(action, tone: tone, language: language)
-            },
-            onRunCustomPrompt: { [weak self] prompt in
-                self?.runCustomPrompt(prompt)
-            },
-            onSendAsk: { [weak self] in
-                self?.runAskAI()
-            },
-            onSendFollowUp: { [weak self] in
-                self?.runFollowUp()
-            },
-            onStopStreaming: { [weak self] in
-                self?.stopStreaming()
-            },
-            onReplaceInApp: { [weak self] in
-                self?.replaceInApp()
-            },
-            onCopyOutput: { [weak self] in
-                self?.copyOutput()
-            },
-            onCopyOCR: { [weak self] in
-                self?.copyOCRText()
-            },
-            onRegenerate: { [weak self] in
-                self?.regenerateLast()
-            },
-            onCircleToSearch: { [weak self] in
-                self?.dismiss()
-                self?.onRequestCircleToSearch?()
-            },
-            onOpenSettings: { [weak self] in
-                self?.onRequestOpenSettings?()
-            },
-            onRequestAccessibility: { [weak self] in
-                self?.onRequestAccessibility?()
-            },
-            onSwitchTranslationEngine: { [weak self] engine in
-                self?.switchTranslationEngine(engine)
-            },
-            onSwitchTranslationLanguage: { [weak self] lang in
-                self?.switchTranslationLanguage(lang)
-            },
-            onCompleteAppleTranslation: { [weak self] requestID, result in
-                self?.completeAppleTranslation(result, requestID: requestID)
-            },
-            onRunDictionary: { [weak self] in
-                self?.runDictionaryLookup()
-            },
-            onRunWikipedia: { [weak self] in
-                self?.runWikipediaLookup()
-            },
-            onShowSmartCard: { [weak self] in
-                self?.showSmartConverterCard()
-            },
-            onRunExternalExtension: { [weak self] ext in
-                self?.runExternalExtension(ext)
-            },
-            onSwitchScope: { [weak self] scope in
-                self?.switchCapturedScope(scope)
-            },
-            onToggleSpeak: { [weak self] text in
-                self?.toggleSpeak(text)
-            },
-            onClose: { [weak self] in
-                self?.dismiss()
-            }
+            actions: panelActions
         )
 
         state.onUseFreeSource = { [weak self] in
@@ -405,13 +433,55 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         observeLayoutChanges()
     }
 
-    public var isVisible: Bool { panel.isVisible }
+    public var isVisible: Bool { panel.isVisible && !isDismissing }
+
+    private func setBubbleSuppressed(_ suppressed: Bool) {
+        guard isBubbleSuppressed != suppressed else { return }
+        isBubbleSuppressed = suppressed
+        onBubbleSuppressedChanged?(suppressed)
+    }
 
     private func observeLayoutChanges() {
         settings.$appearanceMode
             .receive(on: DispatchQueue.main)
             .sink { [weak self] mode in
                 self?.panel.appearance = mode.nsAppearance
+            }
+            .store(in: &cancellables)
+
+        state.$inputText
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.state.refreshDerivedCache(settings: self.settings)
+            }
+            .store(in: &cancellables)
+
+        state.$hasSelectionContext
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.state.refreshDerivedCache(settings: self.settings)
+            }
+            .store(in: &cancellables)
+
+        let settingsTriggers: [AnyPublisher<Void, Never>] = [
+            settings.$uiLanguage.map { _ in () }.eraseToAnyPublisher(),
+            settings.$serviceOrder.map { _ in () }.eraseToAnyPublisher(),
+            settings.$disabledServices.map { _ in () }.eraseToAnyPublisher(),
+            settings.$actionUseCounts.map { _ in () }.eraseToAnyPublisher(),
+            settings.$defaultTranslateTarget.map { _ in () }.eraseToAnyPublisher(),
+            settings.$recentTranslationLanguages.map { _ in () }.eraseToAnyPublisher(),
+            settings.$pinnedTranslationLanguages.map { _ in () }.eraseToAnyPublisher(),
+            settings.$enabledBuiltInExtensions.map { _ in () }.eraseToAnyPublisher()
+        ]
+        Publishers.MergeMany(settingsTriggers)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in
+                guard let self else { return }
+                self.state.refreshDerivedCache(settings: self.settings)
             }
             .store(in: &cancellables)
     }
@@ -437,12 +507,12 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             && abs(target.size.height - current.size.height) < 1 {
             return
         }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || state.isStreaming {
             panel.setFrame(target, display: true)
         } else {
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.2
-                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.18, 0.9, 0.3, 1.0)
                 panel.animator().setFrame(target, display: true)
             }
         }
@@ -459,7 +529,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private func activateForTyping() {
         panel.becomesKeyOnlyIfNeeded = false
         panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: false)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     private func updatePanelSize(animated: Bool) {
@@ -499,7 +569,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     ) {
         let cleanText = (selectedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         switch PopupRelaunch.decide(
-            wasVisible: panel.isVisible,
+            wasVisible: isVisible,
             isDrop: false,
             isBubbleClick: isBubbleClick,
             hasText: !cleanText.isEmpty
@@ -516,10 +586,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         speechManager.stop()
         state.resetForNewSession(selectedText: selectedText, capturedRegion: nil, targetApp: targetApp)
         state.capturedScopes = CapturedTextScopes(sentence: cleanText, activeScope: .sentence)
-        state.smartContextDetection = settings.isBuiltInExtensionEnabled(.smartConverter)
-            ? SmartContextDetector.detect(in: cleanText, uiLanguage: settings.uiLanguage)
-            : nil
         state.presentationStyle = .popup
+        state.refreshDerivedCache(settings: settings)
         panel.hasShadow = true
 
         let size = measuredInitialPopupSize()
@@ -534,7 +602,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         )
         popupPin = placed.pin
         openedFromBubble = true
-        onBubbleSuppressedChanged?(true)
+        setBubbleSuppressed(true)
         show(at: placed.frame.origin, size: placed.frame.size, takesFocus: false, morphFromEdge: settings.bubbleEdge)
     }
 
@@ -551,7 +619,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     ) {
         let cleanText = (selectedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if PopupRelaunch.decide(
-            wasVisible: panel.isVisible,
+            wasVisible: isVisible,
             isDrop: isDrop,
             isBubbleClick: false,
             hasText: !cleanText.isEmpty
@@ -559,9 +627,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             return
         }
 
-        if openedFromBubble {
+        if openedFromBubble || isBubbleSuppressed {
             openedFromBubble = false
-            onBubbleSuppressedChanged?(false)
+            setBubbleSuppressed(false)
         }
         speechManager.stop()
         state.resetForNewSession(selectedText: selectedText, capturedRegion: nil, targetApp: targetApp)
@@ -569,10 +637,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         state.statusNotice = notice
         state.needsAccessibilityAction = needsAccessibility
         state.capturedScopes = scopes ?? CapturedTextScopes(sentence: cleanText, activeScope: .sentence)
-        state.smartContextDetection = settings.isBuiltInExtensionEnabled(.smartConverter)
-            ? SmartContextDetector.detect(in: cleanText, uiLanguage: settings.uiLanguage)
-            : nil
         state.presentationStyle = .popup
+        state.refreshDerivedCache(settings: settings)
         panel.hasShadow = true
 
         let size = measuredInitialPopupSize()
@@ -589,12 +655,13 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     }
 
     public func showWithCapturedRegion(_ region: CapturedRegion, targetApp: NSRunningApplication?) {
-        if openedFromBubble {
+        if openedFromBubble || isBubbleSuppressed {
             openedFromBubble = false
-            onBubbleSuppressedChanged?(false)
+            setBubbleSuppressed(false)
         }
         state.resetForNewSession(selectedText: nil, capturedRegion: region, targetApp: targetApp)
         state.presentationStyle = .fullPanel
+        state.refreshDerivedCache(settings: settings)
         panel.hasShadow = true
         let cursor = CGPoint(x: region.cocoaRect.midX, y: region.cocoaRect.midY)
         let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) ?? NSScreen.main ?? NSScreen.screens.first
@@ -606,6 +673,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     /// With `takesFocus: false` the app the user is typing in stays active and keeps its selection.
     private func show(at origin: CGPoint, size: CGSize, takesFocus: Bool = true, morphFromEdge: BubbleEdge? = nil) {
         userManuallyResized = false
+        isDismissing = false
+        panel.ignoresMouseEvents = false
         visibilityGeneration += 1
         let gen = visibilityGeneration
         lastShownAt = Date()
@@ -668,36 +737,42 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     public func dismiss() {
         visibilityGeneration += 1
         let gen = visibilityGeneration
-        let wasFromBubble = openedFromBubble
+        let wasFromBubble = openedFromBubble || isBubbleSuppressed
         openedFromBubble = false
         stopStreaming()
         speechManager.stop()
         removeMonitors()
 
         if wasFromBubble && panel.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            isDismissing = true
+            panel.ignoresMouseEvents = true
             if state.presentationStyle == .popup {
                 state.morphEdge = state.morphEdge ?? settings.bubbleEdge
                 state.morphExpanded = false
             }
             NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.15
+                ctx.duration = 0.13
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
                 panel.animator().alphaValue = 0
             }, completionHandler: { [weak self] in
                 Task { @MainActor in
                     guard let self, self.visibilityGeneration == gen else { return }
+                    self.isDismissing = false
+                    self.panel.ignoresMouseEvents = false
                     self.panel.orderOut(nil)
                     self.panel.alphaValue = 1.0
                     self.state.morphExpanded = true
-                    self.onBubbleSuppressedChanged?(false)
+                    self.setBubbleSuppressed(false)
                 }
             })
         } else {
+            isDismissing = false
+            panel.ignoresMouseEvents = false
             panel.orderOut(nil)
             panel.alphaValue = 1.0
             state.morphExpanded = true
             if wasFromBubble {
-                onBubbleSuppressedChanged?(false)
+                setBubbleSuppressed(false)
             }
         }
     }
@@ -740,21 +815,27 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                 }
                 return nil
             }
-            // Dismiss easily on any key press when not actively typing inside a text field
-            if self.panel.isVisible && !self.staysOpen {
+            // Dismiss easily on typing outside a text field, but exempt keyboard & VoiceOver navigation keys.
+            if self.isVisible && !self.staysOpen {
                 let isTypingInField = (self.panel.firstResponder is NSTextView)
                     || self.state.presentationStyle == .fullPanel
                 let isCopyShortcut = event.modifierFlags.contains(.command) && event.keyCode == 8
-                if !isTypingInField && !isCopyShortcut && Date().timeIntervalSince(self.lastShownAt) > 0.22 {
+                let navigationKeys: Set<UInt16> = [36, 48, 49, 76, 115, 116, 119, 121, 123, 124, 125, 126]
+                let isNavigationOrActivation = navigationKeys.contains(event.keyCode)
+                let isVoiceOverChord = event.modifierFlags.contains([.control, .option])
+                if !isTypingInField && !isCopyShortcut && !isNavigationOrActivation && !isVoiceOverChord && Date().timeIntervalSince(self.lastShownAt) > 0.22 {
                     self.dismiss()
                 }
             }
             return event
         }
         globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.panel.isVisible, !self.staysOpen else { return }
+            guard let self, self.isVisible, !self.staysOpen else { return }
             if event.keyCode == 53 {
                 self.popupBack()
+                return
+            }
+            if event.modifierFlags.contains([.control, .option]) {
                 return
             }
             let elapsed = Date().timeIntervalSince(self.lastShownAt)
@@ -766,7 +847,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             self.dismiss()
         }
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
-            guard let self, self.panel.isVisible, !self.staysOpen else { return }
+            guard let self, self.isVisible, !self.staysOpen else { return }
             guard Date().timeIntervalSince(self.lastShownAt) > 0.15 else { return }
             let clickLoc = NSEvent.mouseLocation
             if self.panel.frame.contains(clickLoc) || self.isPointInBubble?(clickLoc) == true {
@@ -821,6 +902,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         panel.hasShadow = true
         panel.becomesKeyOnlyIfNeeded = false
         panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         updatePanelSize(animated: true)
     }
 
@@ -829,19 +911,11 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         guard !text.isEmpty, !state.isStreaming else { return }
         state.inputText = text
         state.capturedScopes = CapturedTextScopes(sentence: text, activeScope: .sentence)
-        state.smartContextDetection = settings.isBuiltInExtensionEnabled(.smartConverter)
-            ? SmartContextDetector.detect(in: text, uiLanguage: settings.uiLanguage)
-            : nil
         state.dictionaryResult = nil
         state.showingSmartCard = false
         state.activeExtensionID = nil
-        let smartTarget = SmartLanguageOrder.targets(
-            for: text,
-            defaultTarget: settings.defaultTranslateTarget,
-            uiLanguage: settings.uiLanguage,
-            recent: settings.recentTranslationLanguages,
-            pinned: settings.pinnedTranslationLanguages
-        ).first ?? TranslationLanguage.auto.resolvedTarget(for: text)
+        state.refreshDerivedCache(settings: settings)
+        let smartTarget = state.orderedTargetLanguages.first ?? TranslationLanguage.auto.resolvedTarget(for: text)
         if state.presentationStyle == .popup {
             state.popup = state.popup.opening(.languages)
         }
@@ -860,16 +934,14 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         let newText = state.capturedScopes.activeText
         guard !newText.isEmpty else { return }
         state.inputText = newText
-        state.smartContextDetection = settings.isBuiltInExtensionEnabled(.smartConverter)
-            ? SmartContextDetector.detect(in: newText, uiLanguage: settings.uiLanguage)
-            : nil
+        state.refreshDerivedCache(settings: settings)
 
         if state.activeExtensionID == "dictionary" {
             runDictionaryLookup()
         } else if state.activeExtensionID == "wikipedia" {
             runWikipediaLookup()
         } else if let action = state.lastWritingAction {
-            runWritingAction(action, tone: nil, language: state.lastTranslateTarget)
+            runWritingAction(action, tone: state.lastTone, language: state.lastTranslateTarget)
         }
     }
 
@@ -878,7 +950,12 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         guard !term.isEmpty else { return }
         stopStreaming()
         speechManager.stop()
+        resetActionContext()
         userManuallyResized = false
+        state.errorMessage = nil
+        state.statusNotice = nil
+        state.outputText = ""
+        state.activeExtensionID = "dictionary"
         state.activeActionIcon = BuiltInExtensionID.dictionary.symbolName
         state.lastActionTitle = settings.l10n.title(for: .dictionary)
         if state.presentationStyle == .popup {
@@ -921,7 +998,12 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         guard !term.isEmpty else { return }
         stopStreaming()
         speechManager.stop()
+        resetActionContext()
         userManuallyResized = false
+        state.errorMessage = nil
+        state.statusNotice = nil
+        state.outputText = ""
+        state.activeExtensionID = "wikipedia"
         state.activeActionIcon = BuiltInExtensionID.wikipedia.symbolName
         state.lastActionTitle = settings.l10n.title(for: .wikipedia)
         if state.presentationStyle == .popup {
@@ -1083,7 +1165,12 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         if action == .translate { title += " · \(l10n.shortLanguageTitle(for: targetLang))" }
 
         let modelOverride = (action == .translate) ? settings.fastTranslationModel(for: settings.selectedProvider) : nil
-        let isFast = (action != .visionSearch)
+        let isFast: Bool
+        if state.presentationStyle == .popup {
+            isFast = (action != .visionSearch)
+        } else {
+            isFast = (action != .explain && action != .expand && action != .tone && action != .visionSearch && action != .askAI)
+        }
 
         if action == .translate {
             let engine = settings.translationEngine
@@ -1225,8 +1312,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                     if Task.isCancelled { return }
                     switch attempt {
                     case .translated(let out):
-                        self.state.outputText = out
                         self.state.isStreaming = false
+                        self.state.outputText = out
                         self.updatePanelSize(animated: true)
                         self.translationCache.set(
                             out,
@@ -1261,8 +1348,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                     libreBaseURL: libreURL
                 )
                 if Task.isCancelled { return }
-                self.state.outputText = translated
                 self.state.isStreaming = false
+                self.state.outputText = translated
                 self.updatePanelSize(animated: true)
                 self.translationCache.set(
                     translated,
@@ -1367,7 +1454,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             messages: [message],
             actionTitle: prompt.title,
             isReplacement: false,
-            isFastTask: true
+            isFastTask: state.presentationStyle == .popup
         )
     }
 
@@ -1400,7 +1487,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             messages: [message],
             actionTitle: q.isEmpty ? settings.l10n.title(for: .visionSearch) : String(q.prefix(32)),
             isReplacement: false,
-            isFastTask: action != .visionSearch
+            isFastTask: state.presentationStyle == .popup && action != .visionSearch
         )
     }
 
@@ -1429,7 +1516,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             messages: msgs,
             actionTitle: state.lastActionTitle,
             isReplacement: state.lastActionWasReplacement,
-            isFastTask: true
+            isFastTask: state.presentationStyle == .popup
         )
     }
 
@@ -1444,7 +1531,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             systemPrompt: state.lastSystemPrompt,
             messages: state.conversationHistory,
             actionTitle: state.lastActionTitle,
-            isReplacement: state.lastActionWasReplacement
+            isReplacement: state.lastActionWasReplacement,
+            isFastTask: state.lastActionWasFastTask
         )
     }
 
@@ -1482,6 +1570,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         state.lastSystemPrompt = systemPrompt
         state.lastActionTitle = actionTitle
         state.lastActionWasReplacement = isReplacement
+        state.lastActionWasFastTask = isFastTask
         state.conversationHistory = messages
 
         let provider = settings.selectedProvider
@@ -1504,9 +1593,30 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         let inputPreview = state.inputText.isEmpty ? (messages.last?.text ?? "") : state.inputText
         let hadImage = state.capturedImageBase64 != nil
         let freeSourceConsent = settings.freeSourceConsent
+        let fallbackLang = settings.uiLanguage
+
+        @MainActor
+        final class StreamBuffer {
+            var accumulated = ""
+            var dirty = false
+            var flushedFirst = false
+        }
 
         state.streamingTask = Task { [weak self] in
             guard let self else { return }
+            let buffer = StreamBuffer()
+            let coalesceTask = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 30_000_000)
+                    guard !Task.isCancelled, let self else { break }
+                    if buffer.dirty {
+                        buffer.dirty = false
+                        self.state.applyStreamingText(buffer.accumulated, fallback: fallbackLang)
+                    }
+                }
+            }
+            defer { coalesceTask.cancel() }
+
             do {
                 let stream = aiService.streamCompletion(
                     provider: provider,
@@ -1519,11 +1629,23 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                     freeSourceConsent: freeSourceConsent
                 )
                 for try await delta in stream {
-                    if Task.isCancelled { return }
-                    self.state.outputText += delta
+                    if Task.isCancelled {
+                        coalesceTask.cancel()
+                        return
+                    }
+                    buffer.accumulated += delta
+                    if !buffer.flushedFirst {
+                        buffer.flushedFirst = true
+                        buffer.dirty = false
+                        self.state.applyStreamingText(buffer.accumulated, fallback: fallbackLang)
+                    } else {
+                        buffer.dirty = true
+                    }
                 }
+                coalesceTask.cancel()
                 guard !Task.isCancelled else { return }
                 self.state.isStreaming = false
+                self.state.outputText = buffer.accumulated
                 self.updatePanelSize(animated: true)
                 if !self.state.outputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     if let targetLang = cacheTranslationTarget {
@@ -1546,8 +1668,12 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                     self.state.showError(AIServiceError.emptyResponse, model: model, l10n: self.settings.l10n)
                 }
             } catch {
+                coalesceTask.cancel()
                 guard !Task.isCancelled else { return }
                 self.state.isStreaming = false
+                if !buffer.accumulated.isEmpty {
+                    self.state.outputText = buffer.accumulated
+                }
                 self.state.showError(error, model: model, l10n: self.settings.l10n)
                 if self.state.errorKind?.offersSignIn == true {
                     self.waitForSource(retry)
@@ -1559,6 +1685,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     // MARK: - Choosing a source
     private func waitForSource(_ action: @escaping () -> Void) {
         state.pendingAction = action
+        state.pendingAskInput = state.askInput
         state.pendingRequest = PendingAIRequest(text: state.inputText, hasImage: state.capturedImageBase64 != nil)
     }
 
@@ -1566,15 +1693,18 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         // A sign-in can finish long after its popup was closed, even while a newer popup waits.
         guard let request = state.pendingRequest, request.id == id else { return }
         let action = state.pendingAction
+        let expectedAsk = state.pendingAskInput
         state.pendingAction = nil
         state.pendingRequest = nil
+        state.pendingAskInput = ""
         state.isChoosingSource = false
-        guard request.canResume(
-            choiceFor: id,
-            text: state.inputText,
-            hasImage: state.capturedImageBase64 != nil,
-            isPopupOpen: panel.isVisible
-        ) else { return }
+        guard state.askInput == expectedAsk,
+              request.canResume(
+                  choiceFor: id,
+                  text: state.inputText,
+                  hasImage: state.capturedImageBase64 != nil,
+                  isPopupOpen: isVisible
+              ) else { return }
         action?()
     }
 
@@ -1596,13 +1726,18 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private func stopStreaming() {
         state.pendingAction = nil
         state.pendingRequest = nil
+        state.pendingAskInput = ""
         state.isChoosingSource = false
         state.streamingTask?.cancel()
         state.streamingTask = nil
         state.appleTranslationRequestID = nil
         state.pendingAppleSourceCode = nil
         state.pendingAppleTargetCode = nil
+        let wasStreaming = state.isStreaming
         state.isStreaming = false
+        if wasStreaming && !state.streamingOutput.text.isEmpty && state.outputText != state.streamingOutput.text {
+            state.outputText = state.streamingOutput.text
+        }
     }
 
     private func replaceInApp() {
