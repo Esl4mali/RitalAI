@@ -446,7 +446,7 @@ fun QuickPanelScreen(
                     IconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            if (ui.isLoading) vm.cancelGeneration() else submitFollowUpOrAsk()
+                            if (ui.isLoading) vm.stopActive() else submitFollowUpOrAsk()
                         },
                         enabled = ui.isLoading || followUpText.isNotBlank(),
                     ) {

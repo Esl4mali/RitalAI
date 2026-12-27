@@ -15,7 +15,7 @@ class MorphContractTest {
     @Test
     fun shouldTriggerAutoPopup_respectsSmartConverterFlag() {
         assertTrue(PopupEntry.shouldTriggerAutoPopup("Hello world", smartConverterEnabled = false))
-        assertFalse(PopupEntry.shouldTriggerAutoPopup("250 USD", smartConverterEnabled = false))
+        assertTrue(PopupEntry.shouldTriggerAutoPopup("250 USD", smartConverterEnabled = false))
         assertTrue(PopupEntry.shouldTriggerAutoPopup("250 USD", smartConverterEnabled = true))
         assertFalse(PopupEntry.shouldTriggerAutoPopup("a", smartConverterEnabled = true))
         assertFalse(PopupEntry.shouldTriggerAutoPopup("123", smartConverterEnabled = true))

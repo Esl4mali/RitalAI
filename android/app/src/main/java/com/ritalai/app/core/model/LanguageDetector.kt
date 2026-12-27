@@ -57,14 +57,41 @@ object LanguageDetector {
     private fun hasAny(text: String, chars: String): Boolean =
         text.any { it in chars }
 
-    private fun hasAnyCodePointInRanges(text: String, vararg ranges: IntRange): Boolean {
+    private fun scriptOf(cp: Int): String? = when {
+        !Character.isLetter(cp) -> null
+        cp in 0x3040..0x30FF || cp in 0x31F0..0x31FF -> "kana"
+        cp in 0x4E00..0x9FFF || cp in 0x3400..0x4DBF -> "han"
+        cp in 0xAC00..0xD7AF -> "ko"
+        cp in 0x0590..0x05FF -> "he"
+        cp in 0x0E00..0x0E7F -> "th"
+        cp in 0x0900..0x097F -> "hi"
+        cp in 0x0370..0x03FF -> "el"
+        cp in 0x0400..0x04FF -> "cyrillic"
+        isArabicCodePoint(cp) -> "arabic"
+        cp <= 0x024F || cp in 0x1E00..0x1EFF -> "latin"
+        else -> null
+    }
+
+    /** The script with the most letters; CJK characters weigh more since each carries about a word. */
+    private fun dominantScript(text: String): String? {
+        val counts = mutableMapOf<String, Int>()
         var i = 0
         while (i < text.length) {
             val cp = text.codePointAt(i)
-            if (ranges.any { cp in it }) return true
             i += Character.charCount(cp)
+            val script = scriptOf(cp) ?: continue
+            // Kana and Han are counted together: Japanese mixes both.
+            val key = if (script == "kana") "han" else script
+            val weight = if (script == "kana" || script == "han" || script == "ko") 3 else 1
+            counts[key] = (counts[key] ?: 0) + weight
+            if (script == "kana") counts["hasKana"] = 1
         }
-        return false
+        val hasKana = counts.remove("hasKana") != null
+        // On a tie the non-Latin script wins.
+        val best = counts.entries.maxWithOrNull(
+            compareBy<Map.Entry<String, Int>> { it.value }.thenBy { it.key != "latin" },
+        )?.key
+        return if (best == "han" && hasKana) "kana" else best
     }
 
     private fun countWords(text: String): List<String> =
@@ -131,6 +158,7 @@ object LanguageDetector {
             "have", "has", "not", "but", "you", "your", "they", "will", "would", "can", "what",
             "how", "when", "where", "which", "there", "their", "been", "about", "into", "than",
             "hello", "thanks", "thank", "good", "morning", "please", "yes", "no", "my", "name",
+            "i", "am", "a", "an", "to", "of", "in", "it", "he", "we", "be",
         ),
     )
 
@@ -162,14 +190,15 @@ object LanguageDetector {
         // Turkish dotless i / ş / ğ are highly distinctive even for a single word.
         if (hasAny(lower, "ığş")) scores["tr"] = (scores["tr"] ?: 0) + 4
 
+        // Ties go to English.
         val best = scores.maxByOrNull { it.value }
-        return if (best == null || best.value == 0) "en" else best.key
+        return if (best == null || best.value <= (scores["en"] ?: 0)) "en" else best.key
     }
 
     /**
      * Best-effort offline source-language detection for free engines.
      *
-     * Uses Unicode script checks first (so Japanese kana / Persian / Urdu are not folded into
+     * Picks the dominant Unicode script first (so Japanese kana / Persian / Urdu are not folded into
      * Arabic or Chinese), then lightweight stop-word/diacritic scoring for Latin languages.
      * Falls back to English only when no signal is found.
      */
@@ -177,21 +206,21 @@ object LanguageDetector {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return "en"
 
-        if (hasAnyCodePointInRanges(trimmed, 0x3040..0x309F, 0x30A0..0x30FF, 0x31F0..0x31FF)) return "ja"
-        if (hasAnyCodePointInRanges(trimmed, 0xAC00..0xD7AF)) return "ko"
-        if (hasAnyCodePointInRanges(trimmed, 0x4E00..0x9FFF, 0x3400..0x4DBF)) return "zh-CN"
-        if (hasAnyCodePointInRanges(trimmed, 0x0590..0x05FF)) return "he"
-        if (hasAnyCodePointInRanges(trimmed, 0x0E00..0x0E7F)) return "th"
-        if (hasAnyCodePointInRanges(trimmed, 0x0900..0x097F)) return "hi"
-        if (hasAnyCodePointInRanges(trimmed, 0x0370..0x03FF)) return "el"
-        if (hasAnyCodePointInRanges(trimmed, 0x0400..0x04FF)) {
-            return if (hasAny(trimmed, "іїєґІЇЄҐ")) "uk" else "ru"
-        }
-        if (hasAnyCodePointInRanges(trimmed, 0x0600..0x06FF, 0x0750..0x077F, 0x08A0..0x08FF, 0xFB50..0xFDFF, 0xFE70..0xFEFF)) {
-            // Persian uses پ چ ژ گ; Urdu uses ٹ ڈ ڑ ں ھ ہ ے ۓ.
-            if (hasAny(trimmed, "ٹڈڑںھہےۓ")) return "ur"
-            if (hasAny(trimmed, "پچژگ")) return "fa"
-            return "ar"
+        when (dominantScript(trimmed)) {
+            "kana" -> return "ja"
+            "ko" -> return "ko"
+            "han" -> return "zh-CN"
+            "he" -> return "he"
+            "th" -> return "th"
+            "hi" -> return "hi"
+            "el" -> return "el"
+            "cyrillic" -> return if (hasAny(trimmed, "іїєґІЇЄҐ")) "uk" else "ru"
+            "arabic" -> {
+                // Persian uses پ چ ژ گ; Urdu uses ٹ ڈ ڑ ں ھ ہ ے ۓ.
+                if (hasAny(trimmed, "ٹڈڑںھہےۓ")) return "ur"
+                if (hasAny(trimmed, "پچژگ")) return "fa"
+                return "ar"
+            }
         }
         return detectLatinLanguage(trimmed)
     }

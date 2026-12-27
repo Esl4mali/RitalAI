@@ -1,6 +1,8 @@
 package com.ritalai.app.system
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.ritalai.app.core.model.LanguageDetector
@@ -32,10 +34,24 @@ class ReadAloudManager(private val context: Context) {
     private val _activeOwnerId = MutableStateFlow<String?>(null)
     val activeOwnerId: StateFlow<String?> = _activeOwnerId.asStateFlow()
 
+    private val idleHandler = Handler(Looper.getMainLooper())
+    private val idleShutdown = Runnable { releaseIfIdle() }
+
+    private fun scheduleIdleShutdown() {
+        idleHandler.removeCallbacks(idleShutdown)
+        idleHandler.postDelayed(idleShutdown, 60_000L)
+    }
+
+    @Synchronized
+    private fun releaseIfIdle() {
+        if (currentOwnerId == null && pendingText == null) shutdown()
+    }
+
     @Synchronized
     fun speak(text: String, ownerId: String = "default") {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return
+        idleHandler.removeCallbacks(idleShutdown)
 
         if (tts == null) {
             pendingText = cleaned
@@ -64,6 +80,7 @@ class ReadAloudManager(private val context: Context) {
                                 currentOwnerId = null
                                 _activeOwnerId.value = null
                                 _isSpeaking.value = false
+                                scheduleIdleShutdown()
                             }
                         }
 
@@ -74,6 +91,7 @@ class ReadAloudManager(private val context: Context) {
                             currentOwnerId = null
                             _activeOwnerId.value = null
                             _isSpeaking.value = false
+                            scheduleIdleShutdown()
                         }
 
                         override fun onError(utteranceId: String?, errorCode: Int) {
@@ -82,6 +100,7 @@ class ReadAloudManager(private val context: Context) {
                             currentOwnerId = null
                             _activeOwnerId.value = null
                             _isSpeaking.value = false
+                            scheduleIdleShutdown()
                         }
                     })
                     val textToSpeak = pendingText
@@ -163,6 +182,7 @@ class ReadAloudManager(private val context: Context) {
             currentOwnerId = null
             _activeOwnerId.value = null
             _isSpeaking.value = false
+            scheduleIdleShutdown()
         }
     }
 
@@ -196,10 +216,12 @@ class ReadAloudManager(private val context: Context) {
         _activeOwnerId.value = null
         tts?.stop()
         _isSpeaking.value = false
+        if (tts != null) scheduleIdleShutdown()
     }
 
     @Synchronized
     fun shutdown() {
+        idleHandler.removeCallbacks(idleShutdown)
         sessionId.incrementAndGet()
         activeChunksRemaining.set(0)
         pendingText = null

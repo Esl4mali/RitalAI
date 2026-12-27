@@ -1813,11 +1813,16 @@ async fn replace_selected_text(app: AppHandle, state: State<'_, AppState>, text:
         return Err("Replace is not available in this program.".into());
     }
     tokio::task::spawn_blocking(move || {
-        win_system::paste_text_preserving_clipboard(&text, prev_hwnd, || {
-            hide_radial_internal(&app, false, false);
-            hide_quick(&app);
-            win_system::restore_foreground_hwnd(prev_hwnd);
-        })
+        // Our windows are hidden only once the target passed its checks, so a refusal stays visible.
+        win_system::paste_text_preserving_clipboard(
+            &text,
+            prev_hwnd,
+            || win_system::restore_foreground_hwnd(prev_hwnd),
+            || {
+                hide_radial_internal(&app, false, false);
+                hide_quick(&app);
+            },
+        )
     })
     .await
     .map_err(|e| e.to_string())?

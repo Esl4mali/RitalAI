@@ -21,6 +21,7 @@ class HistoryStore(context: Context) {
     private val file = File(context.filesDir, "rital_history.json")
     private val maxItems = 200
     private val maxFileBytes = 4L * 1024L * 1024L
+    private val maxFieldChars = 100_000 // keeps even one escaped item under maxFileBytes
     private val mutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -86,17 +87,19 @@ class HistoryStore(context: Context) {
 
     private suspend fun persist(list: List<HistoryItem>) = withContext(Dispatchers.IO) {
         val arr = JSONArray()
+        var bytes = 2L // "[]"
         for (item in list) {
-            arr.put(
-                JSONObject()
+            val o = JSONObject()
                     .put("id", item.id)
                     .put("actionRaw", item.actionRaw)
-                    .put("inputText", item.inputText)
-                    .put("outputText", item.outputText)
+                    .put("inputText", item.inputText.take(maxFieldChars))
+                    .put("outputText", item.outputText.take(maxFieldChars))
                     .put("engineLabel", item.engineLabel)
                     .put("targetLanguageRaw", item.targetLanguageRaw ?: "")
                     .put("createdAtEpochMs", item.createdAtEpochMs)
-            )
+            bytes += o.toString().toByteArray().size + 1
+            if (bytes > maxFileBytes) break // newest first, so the oldest are dropped
+            arr.put(o)
         }
         val tmp = File(file.parentFile, "${file.name}.tmp")
         tmp.writeText(arr.toString())

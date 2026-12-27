@@ -113,6 +113,14 @@ public struct L10n {
     public var copyOCRText: String { t("نسخ النص المستخرج", "Copy OCR Text") }
     public var noHistoryYet: String { t("لا توجد عمليات سابقة بعد", "No recent items yet") }
     public var clearHistory: String { t("مسح السجل", "Clear History") }
+    public var replaceRefusedCopied: String {
+        t("تعذّر الاستبدال في هذا التطبيق. نُسخ النص، الصقه بـ ⌘V.", "Couldn't replace in this app. Text copied, paste it with ⌘V.")
+    }
+
+    public var appleTranslateTimedOut: String {
+        t("استغرقت ترجمة Apple وقتاً طويلاً. حاول مرة أخرى أو بنص أقصر.", "Apple translation took too long. Try again or use shorter text.")
+    }
+
     public var accessibilityNeededForReplace: String {
         t("فعّل صلاحية إمكانية الوصول لاستبدال النص تلقائياً (تم نسخ النتيجة للحافظة)", "Enable Accessibility permission for auto-replace (result copied to clipboard)")
     }

@@ -143,10 +143,10 @@ mod platform {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, GetAncestor, GetCursorPos, GetForegroundWindow,
-        GetMessageW, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
+        GetGUIThreadInfo, GetMessageW, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
         SetCursorPos, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW,
         SystemParametersInfoW, TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, GA_ROOT,
-        GWL_EXSTYLE, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG,
+        GUITHREADINFO, GWL_EXSTYLE, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG,
         MSLLHOOKSTRUCT, SPI_GETCLIENTAREAANIMATION, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
         SWP_NOSIZE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
         WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
@@ -831,6 +831,7 @@ mod platform {
         text: &str,
         prev_hwnd: isize,
         focus_target: impl FnOnce(),
+        before_paste: impl FnOnce(),
     ) -> Result<(), String> {
         let _op = begin_clipboard_op();
         let before = snapshot_clipboard();
@@ -846,18 +847,39 @@ mod platform {
         thread::sleep(Duration::from_millis(95));
         let fg_now = unsafe { GetForegroundWindow() }.0 as isize;
         let same_target = prev_hwnd != 0 && fg_now == prev_hwnd;
-        if !same_target || foreground_is_creative_app() || !focused_element_is_text_control() {
+        // Some editors (Scintilla, custom canvases) expose no UIA text control but own a caret.
+        // Terminals and protected programs are refused either way.
+        let refused = !same_target
+            || foreground_is_creative_app()
+            || is_foreground_terminal_app()
+            || is_focus_in_embedded_terminal()
+            || !(focused_element_is_text_control()
+                || (window_has_caret(prev_hwnd) && !is_focused_password_field()));
+        if refused {
             if let Some(before) = before {
                 write_clipboard(&before.0, Some(ours));
             }
             return Err("Replace is not available in this program.".into());
         }
+        before_paste();
         trigger_paste_shortcut();
         thread::sleep(Duration::from_millis(450));
         if let Some(before) = before {
             write_clipboard(&before.0, Some(ours));
         }
         Ok(())
+    }
+
+    fn window_has_caret(hwnd_raw: isize) -> bool {
+        let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+        let thread_id = unsafe { GetWindowThreadProcessId(hwnd, None) };
+        let mut info = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        thread_id != 0
+            && unsafe { GetGUIThreadInfo(thread_id, &mut info) }.is_ok()
+            && !info.hwndCaret.0.is_null()
     }
 
     pub fn get_cursor_pos() -> Option<(i32, i32)> {
@@ -1632,6 +1654,7 @@ pub fn paste_text_preserving_clipboard(
     _text: &str,
     _prev_hwnd: isize,
     _focus_target: impl FnOnce(),
+    _before_paste: impl FnOnce(),
 ) -> Result<(), String> {
     Err("Only available on Windows.".into())
 }
