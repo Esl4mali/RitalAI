@@ -1856,12 +1856,26 @@ export const PopupWindow: React.FC = () => {
         className={`popup-surface shrink-0 ${!revealed && !closing ? "popup-morph-pending" : ""}`}
         style={{
           transformOrigin,
+          overflow: "hidden",
         }}
       >
         {/* Inner measuring wrapper stays untouched by outer morph transforms */}
-        <div
+        <motion.div
           ref={boxRef}
           dir={rtl ? "rtl" : "ltr"}
+          initial={effectiveReduce ? { opacity: 1 } : { opacity: 0, y: 4 }}
+          animate={
+            effectiveReduce
+              ? { opacity: 1, y: 0 }
+              : revealed && !closing
+              ? { opacity: 1, y: 0 }
+              : { opacity: 0, y: 4 }
+          }
+          transition={
+            effectiveReduce
+              ? MORPH_REDUCED
+              : { duration: 0.16, delay: revealed && !closing ? 0.06 : 0, ease: [0.22, 1, 0.36, 1] }
+          }
           className="flex flex-col gap-[var(--popup-space)]"
           style={
             {
@@ -2366,7 +2380,7 @@ export const PopupWindow: React.FC = () => {
               </motion.div>
             )}
           </AnimatePresence>
-        </div>
+        </motion.div>
       </motion.div>
     </div>
   );

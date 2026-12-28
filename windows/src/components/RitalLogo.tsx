@@ -28,45 +28,41 @@ export const RitalLogo: React.FC<RitalLogoProps> = ({
     >
       {circular ? (
         frameless ? (
-          <circle cx="50" cy="50" r="50" fill="#0E1420" />
+          <circle cx="50" cy="50" r="50" fill="#0B1120" />
         ) : (
-          <circle cx="50" cy="50" r="48" fill="#0E1420" stroke="rgba(255,255,255,0.14)" strokeWidth="2" />
+          <circle cx="50" cy="50" r="48" fill="#0B1120" stroke="rgba(255,255,255,0.14)" strokeWidth="2" />
         )
       ) : (
         <rect
-          x="4"
-          y="4"
-          width="92"
-          height="92"
-          rx="21"
-          fill="#0E1420"
-          stroke="rgba(255,255,255,0.12)"
-          strokeWidth="2"
+          width="100"
+          height="100"
+          rx="22"
+          fill="#0B1120"
         />
       )}
 
-      {/* Flat white geometric R */}
+      {/* 1. Primary Ribbon: Stem + Upper Arch with true optical counter (evenodd) */}
       <path
         fillRule="evenodd"
         clipRule="evenodd"
-        d="M31 76V37H53C60.5 37 66 42.3 66 49.5C66 56.7 60.5 62 53 62H41.5V76H31ZM41.5 46V53.2H52C54.6 53.2 56.2 51.7 56.2 49.6C56.2 47.5 54.6 46 52 46H41.5Z"
-        fill="#FFFFFF"
-      />
-      <path d="M47 59.5L57 59.5L69.5 76H58.8L47 59.5Z" fill="#FFFFFF" />
-
-      {/* Cyan Maddah recitation wave (~) */}
-      <path
-        d="M31 28.5C35.5 22.5 42.5 22.5 47 26.5C51.5 30.5 58.5 30.5 63 24.5"
-        stroke={accentColor}
-        strokeWidth="5.2"
-        strokeLinecap="round"
+        d="M26.5 20H55C67.6 20 76 28 76 39C76 49.4 68.8 56 57.6 56H38.5V77.5C38.5 78.88 37.38 80 36 80H26.5C25.12 80 24 78.88 24 77.5V22.5C24 21.12 25.12 20 26.5 20ZM38.5 32.8H54.6C58.35 32.8 61.4 35.48 61.4 38.9C61.4 42.32 58.35 45 54.6 45H38.5Z"
+        fill="#F1F5F9"
       />
 
-      {/* 4-point AI spark */}
+      {/* 2. Secondary Ribbon: Folded Leg (6.5u horizontal / 7.5u stem negative-space crease) */}
       <path
-        d="M74 19L76.1 24.4L81.5 26.5L76.1 28.6L74 34L71.9 28.6L66.5 26.5L71.9 24.4L74 19Z"
-        fill="#38BDF8"
+        d="M46 62.5H61.5L75.4 76.9C76.5 78.1 75.7 80 74.1 80H61.2C60.4 80 59.6 79.6 59.1 79L46 62.5Z"
+        fill={accentColor}
       />
+
+      {/* 3. Subtle flat fold-depth bevel (pure flat shape, omitted at <= 20px tray sizes) */}
+      {size > 20 && (
+        <path
+          d="M46 62.5H61.5L64.1 65.2H48.1L46 62.5Z"
+          fill="#0B1120"
+          fillOpacity="0.16"
+        />
+      )}
     </svg>
   );
 };

@@ -866,11 +866,12 @@ class FloatingBubbleService : Service() {
         }
         private val pillRect = RectF()
         private val rPath = Path()
-        private val wPath = Path()
+        private val legPath = Path()
+        private val bevelPath = Path()
         private val shaderMatrix = Matrix()
         private val cachedBgShader = LinearGradient(
             0f, 0f, 1f, 1f,
-            Color.rgb(12, 18, 30),
+            Color.rgb(11, 17, 32),
             Color.rgb(19, 28, 48),
             Shader.TileMode.CLAMP,
         )
@@ -881,15 +882,16 @@ class FloatingBubbleService : Service() {
             strokeCap = Paint.Cap.ROUND
         }
         private val letterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
+            color = Color.rgb(241, 245, 249)
+            style = Paint.Style.FILL
         }
-        private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val legPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(34, 211, 238)
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
+            style = Paint.Style.FILL
+        }
+        private val bevelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(41, 11, 17, 32)
+            style = Paint.Style.FILL
         }
         private val sparkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(34, 211, 238)
@@ -908,7 +910,7 @@ class FloatingBubbleService : Service() {
             val g = Color.green(color)
             val b = Color.blue(color)
             borderPaint.color = Color.argb(145, r, g, b)
-            wavePaint.color = color
+            legPaint.color = color
             sparkPaint.color = color
             if (!isTargeting) invalidate()
         }
@@ -949,22 +951,53 @@ class FloatingBubbleService : Service() {
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
-            val r = minOf(w, h) / 2f - 4f
-            rPath.rewind()
-            rPath.moveTo(-r * 0.28f, r * 0.34f)
-            rPath.lineTo(-r * 0.28f, -r * 0.34f)
-            rPath.lineTo(r * 0.08f, -r * 0.34f)
-            rPath.quadTo(r * 0.32f, -r * 0.34f, r * 0.32f, -r * 0.10f)
-            rPath.quadTo(r * 0.32f, r * 0.10f, r * 0.04f, r * 0.10f)
-            rPath.lineTo(-r * 0.28f, r * 0.10f)
+            val s = (minOf(w, h) - orbInset * 2f) * 0.72f / 100f
+            fun x(v: Float) = (v - 50f) * s
+            fun y(v: Float) = (v - 50f) * s
 
-            wPath.rewind()
-            wPath.moveTo(-r * 0.02f, r * 0.12f)
-            wPath.cubicTo(
-                r * 0.12f, r * 0.08f,
-                r * 0.14f, r * 0.38f,
-                r * 0.34f, r * 0.32f,
-            )
+            // D1 — Mobius Fold R: Primary Ribbon (stem + upper arch + EVEN_ODD counter)
+            rPath.rewind()
+            rPath.fillType = Path.FillType.EVEN_ODD
+            rPath.moveTo(x(26.5f), y(20f))
+            rPath.lineTo(x(55f), y(20f))
+            rPath.cubicTo(x(67.6f), y(20f), x(76f), y(28f), x(76f), y(39f))
+            rPath.cubicTo(x(76f), y(49.4f), x(68.8f), y(56f), x(57.6f), y(56f))
+            rPath.lineTo(x(38.5f), y(56f))
+            rPath.lineTo(x(38.5f), y(77.5f))
+            rPath.cubicTo(x(38.5f), y(78.88f), x(37.38f), y(80f), x(36f), y(80f))
+            rPath.lineTo(x(26.5f), y(80f))
+            rPath.cubicTo(x(25.12f), y(80f), x(24f), y(78.88f), x(24f), y(77.5f))
+            rPath.lineTo(x(24f), y(22.5f))
+            rPath.cubicTo(x(24f), y(21.12f), x(25.12f), y(20f), x(26.5f), y(20f))
+            rPath.close()
+
+            // Inner counter cutout
+            rPath.moveTo(x(38.5f), y(32.8f))
+            rPath.lineTo(x(54.6f), y(32.8f))
+            rPath.cubicTo(x(58.35f), y(32.8f), x(61.4f), y(35.48f), x(61.4f), y(38.9f))
+            rPath.cubicTo(x(61.4f), y(42.32f), x(58.35f), y(45f), x(54.6f), y(45f))
+            rPath.lineTo(x(38.5f), y(45f))
+            rPath.close()
+
+            // Secondary Ribbon: Folded Leg
+            legPath.rewind()
+            legPath.moveTo(x(46f), y(62.5f))
+            legPath.lineTo(x(61.5f), y(62.5f))
+            legPath.lineTo(x(75.4f), y(76.9f))
+            legPath.cubicTo(x(76.5f), y(78.1f), x(75.7f), y(80f), x(74.1f), y(80f))
+            legPath.lineTo(x(61.2f), y(80f))
+            legPath.cubicTo(x(60.4f), y(80f), x(59.6f), y(79.6f), x(59.1f), y(79f))
+            legPath.lineTo(x(46f), y(62.5f))
+            legPath.close()
+
+            // Subtle flat fold-depth bevel
+            bevelPath.rewind()
+            bevelPath.moveTo(x(46f), y(62.5f))
+            bevelPath.lineTo(x(61.5f), y(62.5f))
+            bevelPath.lineTo(x(64.1f), y(65.2f))
+            bevelPath.lineTo(x(48.1f), y(65.2f))
+            bevelPath.lineTo(x(46f), y(62.5f))
+            bevelPath.close()
         }
 
         override fun onDetachedFromWindow() {
@@ -1027,22 +1060,15 @@ class FloatingBubbleService : Service() {
             canvas.drawRoundRect(pillRect, cornerR, cornerR, borderPaint)
 
             // Keep the Rital mark legible at every size: it scales with the orb instead of fading out.
-            val logoAlpha = 255
             val logoScale = (curH / fullD).coerceIn(0.45f, 1f)
             canvas.save()
             canvas.translate(curCx, cy)
             canvas.scale(logoScale, logoScale)
-
-            letterPaint.alpha = logoAlpha
-            letterPaint.strokeWidth = r * 0.16f
             canvas.drawPath(rPath, letterPaint)
-
-            wavePaint.alpha = logoAlpha
-            wavePaint.strokeWidth = r * 0.15f
-            canvas.drawPath(wPath, wavePaint)
-
-            sparkPaint.color = Color.argb(logoAlpha, 34, 211, 238)
-            canvas.drawCircle(r * 0.38f, -r * 0.36f, r * 0.10f, sparkPaint)
+            canvas.drawPath(legPath, legPaint)
+            if (curH > 20f * resources.displayMetrics.density) {
+                canvas.drawPath(bevelPath, bevelPaint)
+            }
             canvas.restore()
         }
     }

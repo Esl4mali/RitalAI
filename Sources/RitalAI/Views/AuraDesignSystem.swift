@@ -58,90 +58,68 @@ public struct RitalLogoMark: View {
                 )
 
             Canvas { context, canvasSize in
-                let w = canvasSize.width
-                let h = canvasSize.height
-                let cx = w * 0.5
-                let cy = h * 0.5
-
-                // Top-left origin in SwiftUI Canvas
-                let rHeight = h * 0.44
-                let rTop = cy - h * 0.16
-                let rBottom = rTop + rHeight
-                let rLeft = cx - w * 0.215
-                let stemW = w * 0.11
-                let bowlHeight = rHeight * 0.56
-                let bowlBottom = rTop + bowlHeight
-                let bowlCY = (rTop + bowlBottom) * 0.5
-                let bowlOuterR = bowlHeight * 0.5
-                let bowlCX = rLeft + w * 0.21
-
-                var outerR = Path()
-                outerR.move(to: CGPoint(x: rLeft, y: rBottom))
-                outerR.addLine(to: CGPoint(x: rLeft + stemW, y: rBottom))
-                outerR.addLine(to: CGPoint(x: rLeft + stemW, y: bowlBottom))
-                outerR.addLine(to: CGPoint(x: bowlCX, y: bowlBottom))
-                outerR.addArc(center: CGPoint(x: bowlCX, y: bowlCY), radius: bowlOuterR, startAngle: .degrees(90), endAngle: .degrees(-90), clockwise: true)
-                outerR.addLine(to: CGPoint(x: rLeft, y: rTop))
-                outerR.closeSubpath()
-
-                let bowlInnerR = max(1.0, bowlOuterR - stemW * 0.88)
-                var innerBowl = Path()
-                innerBowl.move(to: CGPoint(x: rLeft + stemW, y: bowlBottom - stemW * 0.88))
-                innerBowl.addLine(to: CGPoint(x: bowlCX, y: bowlBottom - stemW * 0.88))
-                innerBowl.addArc(center: CGPoint(x: bowlCX, y: bowlCY), radius: bowlInnerR, startAngle: .degrees(90), endAngle: .degrees(-90), clockwise: true)
-                innerBowl.addLine(to: CGPoint(x: rLeft + stemW, y: rTop + stemW * 0.88))
-                innerBowl.closeSubpath()
-
-                var rShape = outerR
-                rShape.addPath(innerBowl)
-                context.fill(rShape, with: .color(.white), style: FillStyle(eoFill: true))
-
-                // Diagonal right leg of "R"
-                var leg = Path()
-                let legStartL = rLeft + w * 0.175
-                let legStartR = legStartL + stemW * 1.05
-                let legEndR = rLeft + w * 0.445
-                let legEndL = legEndR - stemW * 1.10
-                leg.move(to: CGPoint(x: legStartL, y: bowlBottom - stemW * 0.25))
-                leg.addLine(to: CGPoint(x: legStartR, y: bowlBottom - stemW * 0.25))
-                leg.addLine(to: CGPoint(x: legEndR, y: rBottom))
-                leg.addLine(to: CGPoint(x: legEndL, y: rBottom))
-                leg.closeSubpath()
-                context.fill(leg, with: .color(.white))
-
-                // Flat cyan Maddah recitation wave (~) above the "R"
-                let waveY = rTop - h * 0.125
-                let waveL = cx - w * 0.20
-                let waveM = cx - w * 0.025
-                let waveR = cx + w * 0.15
-                let amp = h * 0.055
-                var wave = Path()
-                wave.move(to: CGPoint(x: waveL, y: waveY + amp * 0.25))
-                wave.addCurve(
-                    to: CGPoint(x: waveM, y: waveY),
-                    control1: CGPoint(x: waveL + w * 0.045, y: waveY - amp * 1.35),
-                    control2: CGPoint(x: waveM - w * 0.045, y: waveY - amp * 1.10)
-                )
-                wave.addCurve(
-                    to: CGPoint(x: waveR, y: waveY - amp * 0.25),
-                    control1: CGPoint(x: waveM + w * 0.045, y: waveY + amp * 1.10),
-                    control2: CGPoint(x: waveR - w * 0.045, y: waveY + amp * 1.35)
-                )
-                context.stroke(wave, with: .color(waveColor), style: StrokeStyle(lineWidth: max(1.5, h * 0.056), lineCap: .round))
-
-                // Crisp flat 4-point AI spark in upper-right negative space
-                let sCenter = CGPoint(x: cx + w * 0.255, y: rTop - h * 0.115)
-                let sOuter = w * 0.082
-                let sInner = sOuter * 0.28
-                var spark = Path()
-                for i in 0..<8 {
-                    let angle = Double(i) * (Double.pi / 4.0) - (Double.pi / 2.0)
-                    let r = (i % 2 == 0) ? sOuter : sInner
-                    let pt = CGPoint(x: sCenter.x + CGFloat(cos(angle)) * r, y: sCenter.y + CGFloat(sin(angle)) * r)
-                    if i == 0 { spark.move(to: pt) } else { spark.addLine(to: pt) }
+                let scale = min(canvasSize.width, canvasSize.height) / 100.0
+                let ox = (canvasSize.width - 100.0 * scale) * 0.5
+                let oy = (canvasSize.height - 100.0 * scale) * 0.5
+                @inline(__always) func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                    CGPoint(x: ox + x * scale, y: oy + y * scale)
                 }
-                spark.closeSubpath()
-                context.fill(spark, with: .color(Color(red: 56.0 / 255.0, green: 189.0 / 255.0, blue: 248.0 / 255.0)))
+
+                // 1. Primary Ribbon: Stem + Upper Arch with true optical counter (evenodd)
+                var primary = Path()
+                primary.move(to: pt(26.5, 20))
+                primary.addLine(to: pt(55, 20))
+                primary.addCurve(to: pt(76, 39), control1: pt(67.6, 20), control2: pt(76, 28))
+                primary.addCurve(to: pt(57.6, 56), control1: pt(76, 49.4), control2: pt(68.8, 56))
+                primary.addLine(to: pt(38.5, 56))
+                primary.addLine(to: pt(38.5, 77.5))
+                primary.addCurve(to: pt(36, 80), control1: pt(38.5, 78.88), control2: pt(37.38, 80))
+                primary.addLine(to: pt(26.5, 80))
+                primary.addCurve(to: pt(24, 77.5), control1: pt(25.12, 80), control2: pt(24, 78.88))
+                primary.addLine(to: pt(24, 22.5))
+                primary.addCurve(to: pt(26.5, 20), control1: pt(24, 21.12), control2: pt(25.12, 20))
+                primary.closeSubpath()
+
+                // Inner counter (evenodd cutout)
+                primary.move(to: pt(38.5, 32.8))
+                primary.addLine(to: pt(54.6, 32.8))
+                primary.addCurve(to: pt(61.4, 38.9), control1: pt(58.35, 32.8), control2: pt(61.4, 35.48))
+                primary.addCurve(to: pt(54.6, 45), control1: pt(61.4, 42.32), control2: pt(58.35, 45))
+                primary.addLine(to: pt(38.5, 45))
+                primary.closeSubpath()
+
+                context.fill(
+                    primary,
+                    with: .color(Color(red: 241.0 / 255.0, green: 245.0 / 255.0, blue: 249.0 / 255.0)),
+                    style: FillStyle(eoFill: true)
+                )
+
+                // 2. Secondary Ribbon: Folded Leg (6.5u horizontal / 7.5u stem negative-space crease)
+                var leg = Path()
+                leg.move(to: pt(46, 62.5))
+                leg.addLine(to: pt(61.5, 62.5))
+                leg.addLine(to: pt(75.4, 76.9))
+                leg.addCurve(to: pt(74.1, 80), control1: pt(76.5, 78.1), control2: pt(75.7, 80))
+                leg.addLine(to: pt(61.2, 80))
+                leg.addCurve(to: pt(59.1, 79), control1: pt(60.4, 80), control2: pt(59.6, 79.6))
+                leg.addLine(to: pt(46, 62.5))
+                leg.closeSubpath()
+                context.fill(leg, with: .color(waveColor))
+
+                // 3. Subtle flat fold-depth bevel (pure flat shape, zero blur; omitted at <=20px tray sizes)
+                if size > 20 {
+                    var bevel = Path()
+                    bevel.move(to: pt(46, 62.5))
+                    bevel.addLine(to: pt(61.5, 62.5))
+                    bevel.addLine(to: pt(64.1, 65.2))
+                    bevel.addLine(to: pt(48.1, 65.2))
+                    bevel.addLine(to: pt(46, 62.5))
+                    bevel.closeSubpath()
+                    context.fill(
+                        bevel,
+                        with: .color(Color(red: 11.0 / 255.0, green: 17.0 / 255.0, blue: 32.0 / 255.0).opacity(0.16))
+                    )
+                }
             }
         }
         .frame(width: size, height: size)

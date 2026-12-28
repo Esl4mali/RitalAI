@@ -22,6 +22,7 @@ public final class FloatingBubbleController {
     private var activeDragScope: TextScope = .paragraph
     nonisolated(unsafe) private var hoverProbeTask: Task<Void, Never>?
     nonisolated(unsafe) private var dwellOCRTask: Task<Void, Never>?
+    nonisolated(unsafe) private var sleepTimerTask: Task<Void, Never>?
     private var lastDwellPoint: CGPoint = .zero
     private var currentHoveredTarget: HoveredTextTarget?
     private var suppressedByPopup = false
@@ -61,6 +62,7 @@ public final class FloatingBubbleController {
         let container = BubbleInteractionView(
             frame: NSRect(origin: .zero, size: panelSize),
             onDragBegan: { [weak self] in
+                self?.wakeFromSleep()
                 self?.capturePreDragContext()
             },
             onDragged: { [weak self] delta in
@@ -68,9 +70,11 @@ public final class FloatingBubbleController {
             },
             onDragEnded: { [weak self] in
                 self?.handleDragEnded()
+                self?.scheduleSleepTimer()
             },
             onClicked: { [weak self] in
                 guard let self else { return }
+                self.wakeFromSleep()
                 self.onBubbleClicked?(self.panel.frame)
             },
             onScrollGranularity: { [weak self] deltaY in
@@ -79,6 +83,11 @@ public final class FloatingBubbleController {
             onHoverChanged: { [weak self] hovering in
                 guard let self, self.viewModel.isHovering != hovering else { return }
                 self.viewModel.isHovering = hovering
+                if hovering {
+                    self.wakeFromSleep()
+                } else {
+                    self.scheduleSleepTimer()
+                }
             },
             isExpandedProvider: { [weak self] in
                 guard let self else { return false }
@@ -135,11 +144,32 @@ public final class FloatingBubbleController {
     deinit {
         hoverProbeTask?.cancel()
         dwellOCRTask?.cancel()
+        sleepTimerTask?.cancel()
         if let resignActiveObserver {
             NotificationCenter.default.removeObserver(resignActiveObserver)
         }
         if let screenParametersObserver {
             NotificationCenter.default.removeObserver(screenParametersObserver)
+        }
+    }
+
+    private func wakeFromSleep() {
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        if viewModel.isSleeping {
+            viewModel.isSleeping = false
+        }
+    }
+
+    private func scheduleSleepTimer() {
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        guard !viewModel.isHovering && !viewModel.isTargetingText && !suppressedByPopup else { return }
+        sleepTimerTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            guard let self, !Task.isCancelled else { return }
+            guard !self.viewModel.isHovering && !self.viewModel.isTargetingText && !self.suppressedByPopup else { return }
+            self.viewModel.isSleeping = true
         }
     }
 
@@ -196,7 +226,10 @@ public final class FloatingBubbleController {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
         if suppressed {
+            sleepTimerTask?.cancel()
+            sleepTimerTask = nil
             viewModel.isHovering = false
+            viewModel.isSleeping = false
             panel.ignoresMouseEvents = true
             if reduceMotion || !panel.isVisible {
                 panel.orderOut(nil)
@@ -216,6 +249,7 @@ public final class FloatingBubbleController {
             }
         } else if settings.showFloatingBubble {
             positionAtSavedEdge(animated: false)
+            scheduleSleepTimer()
             panel.ignoresMouseEvents = false
             if reduceMotion {
                 panel.alphaValue = 1.0

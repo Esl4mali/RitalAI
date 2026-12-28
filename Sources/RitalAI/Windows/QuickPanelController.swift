@@ -875,7 +875,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             state.morphEdge = state.morphEdge ?? settings.bubbleEdge
             state.morphExpanded = false
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.21) { [weak self] in
                 guard let self, self.visibilityGeneration == gen else { return }
                 self.setBubbleSuppressed(false)
                 CATransaction.flush()

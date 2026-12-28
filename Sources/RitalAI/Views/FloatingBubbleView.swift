@@ -6,6 +6,7 @@ public final class FloatingBubbleViewModel: ObservableObject {
     @Published public var isHovering = false
     @Published public var isTargetingText = false
     @Published public var hasLockedTarget = false
+    @Published public var isSleeping = false
     public init() {}
 }
 
@@ -22,16 +23,25 @@ public struct FloatingBubbleView: View {
 
     private var themePrimary: Color { settings.resolvedPrimaryColor }
     private var readableAccent: Color { settings.readableAccent(for: colorScheme) }
-    // Kept aligned with Windows: the bubble always stays a full circle on screen, never a slim pill.
+    private var isEffectivelySleeping: Bool {
+        viewModel.isSleeping && !viewModel.isHovering && !viewModel.isTargetingText
+    }
+
+    // Android-style smart sleep: smoothly tuck into a crisp 30×30 mini-orb hugging the screen edge, keeping D1 mark legible.
     private var horizontalOffset: CGFloat {
         if viewModel.isTargetingText { return 0 }
-        return settings.bubbleEdge == .right ? 10 : -10
+        let edgeOffset: CGFloat = isEffectivelySleeping ? 16 : 10
+        return settings.bubbleEdge == .right ? edgeOffset : -edgeOffset
     }
 
     public var body: some View {
         let isLight = colorScheme == .light
+        let sleeping = isEffectivelySleeping
+        let orbSize: CGFloat = sleeping ? 30 : 40
+        let logoSize: CGFloat = sleeping ? 28 : 38
         let reticleFill = isLight ? Color.white : Color(red: 14.0 / 255.0, green: 20.0 / 255.0, blue: 32.0 / 255.0)
         let orbRingOpacity: Double = viewModel.isHovering ? (isLight ? 0.95 : 0.92) : (isLight ? 0.55 : 0.44)
+        let restOpacity: Double = sleeping ? min(settings.bubbleIdleOpacity, 0.68) : settings.bubbleIdleOpacity
 
         ZStack {
             if viewModel.isTargetingText && viewModel.hasLockedTarget {
@@ -90,16 +100,17 @@ public struct FloatingBubbleView: View {
                             y: 2.5
                         )
 
-                    RitalLogoMark(size: 38, accentTheme: settings.accentTheme, primaryColorOverride: themePrimary, circular: true)
+                    RitalLogoMark(size: logoSize, accentTheme: settings.accentTheme, primaryColorOverride: themePrimary, circular: true)
                 }
-                .frame(width: 40, height: 40)
+                .frame(width: orbSize, height: orbSize)
             }
         }
         .frame(width: 40, height: 40)
         .scaleEffect(reduceMotion ? 1.0 : (viewModel.hasLockedTarget ? 1.10 : (viewModel.isTargetingText ? 1.06 : (viewModel.isHovering ? 1.04 : 1.0))))
         .offset(x: horizontalOffset)
-        .opacity((viewModel.isHovering || viewModel.isTargetingText) ? 1.0 : settings.bubbleIdleOpacity)
+        .opacity((viewModel.isHovering || viewModel.isTargetingText) ? 1.0 : restOpacity)
         .animation(AuraMotion.morph(AuraMotion.press, reduceMotion: reduceMotion), value: viewModel.isHovering)
+        .animation(AuraMotion.morph(Animation.easeOut(duration: 0.17), reduceMotion: reduceMotion), value: viewModel.isSleeping)
         .animation(AuraMotion.morph(AuraMotion.snappy, reduceMotion: reduceMotion), value: viewModel.isTargetingText)
         .animation(AuraMotion.morph(AuraMotion.press, reduceMotion: reduceMotion), value: viewModel.hasLockedTarget)
         .animation(AuraMotion.morph(AuraMotion.surface, reduceMotion: reduceMotion), value: settings.bubbleEdge)

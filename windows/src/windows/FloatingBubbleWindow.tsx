@@ -11,13 +11,30 @@ import { beginBubbleDrag, getSystemReduceMotion, onEvent } from "../lib/tauri";
 export const FloatingBubbleWindow: React.FC = () => {
   const { settings } = useSyncedSettings();
   const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [targeting, setTargeting] = useState(false);
   const [hasTarget, setHasTarget] = useState(false);
+  const [sleeping, setSleeping] = useState(false);
   const [sysReduceMotion, setSysReduceMotion] = useState(false);
   const cssReducedMotion = Boolean(useReducedMotion());
   const reducedMotion = cssReducedMotion || sysReduceMotion;
   const t = useStrings(settings.uiLanguage);
+
+  const isActive = hovered || focused || dragging || targeting;
+
+  useEffect(() => {
+    if (isActive) {
+      setSleeping(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSleeping(true);
+    }, 2200);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [isActive]);
 
   useEffect(() => {
     void getSystemReduceMotion().then(setSysReduceMotion).catch(() => {});
@@ -62,6 +79,8 @@ export const FloatingBubbleWindow: React.FC = () => {
     ? `0 6px 18px rgba(15,23,42,0.20), inset 0 0 0 2px ${accent}`
     : `0 4px 14px rgba(0,0,0,0.34), inset 0 0 0 2px ${accent}`;
 
+  const isSleeping = sleeping && !isActive;
+
   return (
     <div
       className="relative w-screen h-screen flex items-center justify-center bg-transparent overflow-hidden"
@@ -74,14 +93,32 @@ export const FloatingBubbleWindow: React.FC = () => {
         title={t.appTitle}
         onPointerDown={handlePointerDown}
         onKeyDown={handleKeyDown}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         initial={false}
         animate={{
-          x: dragging ? 0 : isRight ? 3 : -3,
-          scale: reducedMotion ? 1 : targeting ? (hasTarget ? 1.09 : 1.05) : hovered ? 1.04 : 1,
-          opacity: hovered || dragging ? 1 : settings.bubbleIdleOpacity,
+          x: dragging ? 0 : isSleeping ? (isRight ? 8 : -8) : isRight ? 3 : -3,
+          scale: reducedMotion
+            ? 1
+            : targeting
+            ? hasTarget
+              ? 1.09
+              : 1.05
+            : hovered
+            ? 1.04
+            : isSleeping
+            ? 30 / 42
+            : 1,
+          opacity: isActive ? 1 : isSleeping ? Math.min(settings.bubbleIdleOpacity, 0.68) : settings.bubbleIdleOpacity,
         }}
         whileTap={reducedMotion ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
-        transition={reducedMotion ? MORPH_REDUCED : morphTransition(MORPH_SNAP, false)}
+        transition={
+          reducedMotion
+            ? MORPH_REDUCED
+            : isSleeping
+            ? morphTransition({ ...MORPH_SNAP, duration: 0.24 }, false)
+            : morphTransition({ ...MORPH_SNAP, duration: 0.17 }, false)
+        }
         className={`relative w-[42px] h-[42px] rounded-full flex items-center justify-center overflow-hidden p-0 cursor-grab active:cursor-grabbing border-0 outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
           dragging && !reducedMotion ? "edge-pulse motion-reduce:animate-none" : ""
         }`}

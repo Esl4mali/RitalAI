@@ -362,8 +362,12 @@ struct PopupView: View {
             || state.capturedScopes.availableScopes.count > 1
     }
 
+    private var isMorphingFromEdge: Bool {
+        inPanelWindow && !reduceMotion && state.morphEdge != nil
+    }
+
     private var isCollapsedToOrb: Bool {
-        inPanelWindow && !reduceMotion && state.morphEdge != nil && !state.morphExpanded
+        isMorphingFromEdge && !state.morphExpanded
     }
 
     private func layoutDir(_ dir: TextDirection) -> LayoutDirection {
@@ -374,21 +378,111 @@ struct PopupView: View {
         LanguageDetector.writingDirection(for: String(text.prefix(400)), fallback: settings.uiLanguage) == .rtl ? .rightToLeft : .leftToRight
     }
 
+    private var morphAnimation: Animation {
+        AuraMotion.morph(
+            state.morphExpanded
+                ? Animation.spring(duration: 0.34, bounce: 0.08)
+                : Animation.easeIn(duration: 0.20),
+            reduceMotion: reduceMotion
+        )
+    }
+
     var body: some View {
-        ZStack {
-            if isCollapsedToOrb, let edge = state.morphEdge {
-                collapsedOrbStage(edge: edge)
-                    .transition(.opacity)
+        let collapsed = isCollapsedToOrb
+        let boxW = max(state.morphTargetSize.width, 60)
+        let boxH = max(state.morphTargetSize.height, 44)
+        let cornerRadius: CGFloat = collapsed ? 20 : PopupTokens.popupRadius
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+
+        let baseContainer = ZStack(alignment: .center) {
+            expandedCardContent
+                .opacity(collapsed ? 0 : 1)
+                .animation(
+                    reduceMotion
+                        ? AuraMotion.reduced
+                        : (collapsed ? Animation.easeIn(duration: 0.10) : Animation.easeOut(duration: 0.20).delay(0.10)),
+                    value: collapsed
+                )
+
+            if isMorphingFromEdge {
+                RitalLogoMark(size: 38, accentTheme: settings.accentTheme, primaryColorOverride: accent, circular: true)
+                    .allowsHitTesting(false)
+                    .opacity(collapsed ? 1 : 0)
+                    .animation(
+                        reduceMotion
+                            ? AuraMotion.reduced
+                            : (collapsed ? Animation.easeOut(duration: 0.12).delay(0.06) : Animation.easeIn(duration: 0.10)),
+                        value: collapsed
+                    )
+            }
+        }
+        .frame(
+            width: collapsed ? 40 : (isEmptyCompact ? PopupTokens.emptyWidth : (isWide ? PopupTokens.wideWidth : nil)),
+            height: collapsed ? 40 : nil,
+            alignment: .leading
+        )
+        .frame(minWidth: collapsed ? 40 : PopupTokens.minWidth, alignment: .leading)
+        .background(
+            AuraGlassBackground(
+                style: settings.glassStyle,
+                cornerRadius: cornerRadius,
+                themePrimary: accent,
+                themeSecondary: settings.resolvedSecondaryColor
+            )
+        )
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(
+                collapsed ? readableAccent.opacity(0.68) : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.16),
+                lineWidth: collapsed ? 1.4 : 0.9
+            )
+        )
+        .shadow(
+            color: Color.black.opacity(inPanelWindow ? (colorScheme == .dark ? 0.36 : 0.17) : 0),
+            radius: inPanelWindow ? (collapsed ? 7 : 12) : 0,
+            x: 0,
+            y: inPanelWindow ? (collapsed ? 2.5 : 5) : 0
+        )
+        .fixedSize(horizontal: !collapsed, vertical: !collapsed)
+        .background(
+            GeometryReader { geometry in
+                Color.clear
+                    .onAppear {
+                        if !collapsed { actions.sizeChanged(geometry.size) }
+                    }
+                    .onChange(of: geometry.size) { _, size in
+                        if !collapsed { actions.sizeChanged(size) }
+                    }
+            }
+        )
+        .animation(AuraMotion.morph(PopupTokens.spring, reduceMotion: reduceMotion), value: popup)
+        .animation(AuraMotion.morph(PopupTokens.spring, reduceMotion: reduceMotion), value: isEmptyCompact)
+
+        Group {
+            if isMorphingFromEdge, let edge = state.morphEdge {
+                let orbSize: CGFloat = 40
+                let orbX = edge == .right ? (boxW - orbSize * 0.5) : (orbSize * 0.5)
+                let rawY = boxH * state.morphAnchorY
+                let minY = min(orbSize * 0.5, boxH * 0.5)
+                let maxY = max(minY, boxH - orbSize * 0.5)
+                let orbY = min(max(rawY, minY), maxY)
+                ZStack {
+                    Color.clear
+                        .frame(width: boxW, height: boxH)
+                    baseContainer
+                        .position(x: collapsed ? orbX : boxW * 0.5, y: collapsed ? orbY : boxH * 0.5)
+                }
+                .frame(width: boxW, height: boxH)
+                .environment(\.layoutDirection, .leftToRight)
+            } else if let panelNS = panelNamespace, !reduceMotion {
+                baseContainer
+                    .matchedGeometryEffect(id: "panelShell", in: panelNS)
             } else {
-                expandedCardBody
-                    .transition(.opacity)
+                baseContainer
             }
         }
         .padding(inPanelWindow ? QuickPanelController.popupShadowPad : 0)
-        .animation(
-            AuraMotion.morph(state.morphExpanded ? AuraMotion.surface : AuraMotion.exit, reduceMotion: reduceMotion),
-            value: state.morphExpanded
-        )
+        .animation(morphAnimation, value: state.morphExpanded)
         .environment(\.layoutDirection, uiDirection)
         .onDisappear {
             focusTask?.cancel()
@@ -396,42 +490,9 @@ struct PopupView: View {
         }
     }
 
-    private func collapsedOrbStage(edge: BubbleEdge) -> some View {
-        let boxW = max(state.morphTargetSize.width, 60)
-        let boxH = max(state.morphTargetSize.height, 44)
-        let orbSize: CGFloat = 40
-        let orbX = edge == .right ? (boxW - orbSize * 0.5) : (orbSize * 0.5)
-        let rawY = boxH * state.morphAnchorY
-        let minY = min(orbSize * 0.5, boxH * 0.5)
-        let maxY = max(minY, boxH - orbSize * 0.5)
-        let orbY = min(max(rawY, minY), maxY)
-
-        return ZStack {
-            Color.clear
-                .frame(width: boxW, height: boxH)
-
-            ZStack {
-                Circle()
-                    .fill(Color(red: 14.0 / 255.0, green: 20.0 / 255.0, blue: 32.0 / 255.0))
-                    .overlay(
-                        Circle()
-                            .strokeBorder(readableAccent.opacity(0.68), lineWidth: 1.4)
-                    )
-                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.34 : 0.22), radius: 7, y: 2.5)
-                RitalLogoMark(size: 38, accentTheme: settings.accentTheme, primaryColorOverride: accent, circular: true)
-            }
-            .frame(width: orbSize, height: orbSize)
-            .matchedGeometryEffect(id: "morphShell", in: morphNS)
-            .position(x: orbX, y: orbY)
-        }
-        .frame(width: boxW, height: boxH)
-        .environment(\.layoutDirection, .leftToRight)
-    }
-
     @ViewBuilder
-    private var expandedCardBody: some View {
-        let shape = RoundedRectangle(cornerRadius: PopupTokens.popupRadius, style: .continuous)
-        let baseCard = VStack(alignment: .leading, spacing: PopupTokens.space) {
+    private var expandedCardContent: some View {
+        VStack(alignment: .leading, spacing: PopupTokens.space) {
             if !isEmptyCompact { header }
             if state.needsAccessibilityAction { accessibilityHint }
             if state.capturedScopes.availableScopes.count > 1 { scopeBar }
@@ -445,46 +506,7 @@ struct PopupView: View {
             }
             result
         }
-        .frame(width: isEmptyCompact ? PopupTokens.emptyWidth : (isWide ? PopupTokens.wideWidth : nil), alignment: .leading)
-        .frame(minWidth: PopupTokens.minWidth, alignment: .leading)
         .padding(PopupTokens.padding)
-        .background(
-            AuraGlassBackground(
-                style: settings.glassStyle,
-                cornerRadius: PopupTokens.popupRadius,
-                themePrimary: accent,
-                themeSecondary: settings.resolvedSecondaryColor
-            )
-        )
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.16), lineWidth: 0.9))
-        .shadow(
-            color: Color.black.opacity(inPanelWindow ? (colorScheme == .dark ? 0.36 : 0.17) : 0),
-            radius: inPanelWindow ? 12 : 0,
-            x: 0,
-            y: inPanelWindow ? 5 : 0
-        )
-        .fixedSize()
-        .background(
-            GeometryReader { geometry in
-                Color.clear
-                    .onAppear { actions.sizeChanged(geometry.size) }
-                    .onChange(of: geometry.size) { _, size in actions.sizeChanged(size) }
-            }
-        )
-        .animation(AuraMotion.morph(PopupTokens.spring, reduceMotion: reduceMotion), value: popup)
-        .animation(AuraMotion.morph(PopupTokens.spring, reduceMotion: reduceMotion), value: isEmptyCompact)
-
-        if let panelNS = panelNamespace, !reduceMotion {
-            baseCard
-                .matchedGeometryEffect(id: "morphShell", in: morphNS)
-                .matchedGeometryEffect(id: "panelShell", in: panelNS)
-        } else if !reduceMotion {
-            baseCard
-                .matchedGeometryEffect(id: "morphShell", in: morphNS)
-        } else {
-            baseCard
-        }
     }
 
     // MARK: - Preview, input
