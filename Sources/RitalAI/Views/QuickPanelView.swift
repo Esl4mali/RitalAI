@@ -366,18 +366,7 @@ public struct QuickPanelView: View {
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(colorScheme == .dark ? 0.28 : 0.55),
-                            readablePrimary.opacity(0.28),
-                            readableSecondary.opacity(0.14)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1
-                )
+                .strokeBorder(AppColors.border, lineWidth: 1)
         )
 
         if !reduceMotion {
@@ -1169,7 +1158,7 @@ public struct QuickPanelView: View {
         .padding(6)
         .background(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(.ultraThinMaterial)
+                .fill(AppColors.elevated)
                 .overlay(
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8)

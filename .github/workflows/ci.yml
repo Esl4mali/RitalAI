@@ -27,7 +27,7 @@ jobs:
 
   macos:
     name: Build macOS (Swift)
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 45
     permissions:
       contents: read
