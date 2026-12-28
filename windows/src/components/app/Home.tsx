@@ -1,11 +1,10 @@
 import React, { useState } from "react";
 import {
-  ChevronDown,
+  ChevronRight,
   History,
   MessageCircleQuestion,
   Settings,
 } from "lucide-react";
-import { RitalLogo } from "../RitalLogo";
 import { ExpressiveServiceIcon } from "../ExpressiveServiceIcon";
 import { useStrings } from "../../lib/i18n";
 import type { AppSettings, WritingAction } from "../../types/rital";
@@ -48,52 +47,47 @@ export const Home: React.FC<{
   const disabled = new Set<string>(settings.disabledServices ?? []);
   const steps = ar
     ? [
-        "فعّل الأيقونة العائمة من حالة الخدمة.",
-        "حدّد نص في أي برنامج، أو اسحب الأيقونة على فقرة.",
-        "اضغط على الأيقونة واختار المطلوب من القايمة.",
-        "انسخ النتيجة أو استبدل بيها النص.",
+        "فعّل الأيقونة العائمة.",
+        "اسحب الأيقونة فوق أي فقرة عشان تظهر القايمة.",
+        "اضغط الأيقونة عشان تسأل أو تكتب.",
+        `أو حدد نص واضغط ${settings.radialHotkey}.`,
       ]
     : [
-        "Turn the floating icon on from the service status.",
-        "Select text in any program, or drag the icon onto a paragraph.",
-        "Click the icon and pick what you need from the menu.",
-        "Copy the result or replace the text with it.",
+        "Turn on the floating icon.",
+        "Drag the icon onto a paragraph for the menu.",
+        "Click the icon to ask or write.",
+        `Or select text and press ${settings.radialHotkey}.`,
       ];
 
   return (
     <>
       <div className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-3.5">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <RitalLogo size={32} />
-            <h1 className="m-0 text-[28px] font-bold">RitalAI</h1>
-          </div>
+          <h1 className="m-0 text-[28px] font-bold">RitalAI</h1>
           <button type="button" aria-label={t.common.settings} title={t.common.settings} onClick={onSettings} className="app-tap w-11 h-11 rounded-2xl flex items-center justify-center bg-[var(--surface-elevated)]">
-            <Settings size={20} />
+            <Settings size={22} />
           </button>
         </div>
 
         <div className="app-card rounded-2xl p-3.5 shrink-0">
-          <div className="flex items-center justify-between">
-            <span className="text-[13px] text-[var(--text-muted)]">{ar ? "حالة الخدمة" : "Service status"}</span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-[9px] h-[9px] rounded-full" style={{ background: running ? "var(--status-success)" : "var(--status-warning)" }} />
-              <span className="text-[16px] font-bold">{running ? (ar ? "شغالة" : "Running") : ar ? "متوقفة" : "Stopped"}</span>
-            </span>
+          <div className="text-[13px] text-[var(--text-muted)]">{ar ? "حالة الخدمة" : "Service status"}</div>
+          <div className="mt-2 flex items-center gap-2.5">
+            <span className="w-[9px] h-[9px] rounded-full" style={{ background: running ? "var(--status-success)" : "var(--status-warning)" }} />
+            <span className="text-[16px] font-bold">{running ? (ar ? "شغالة" : "Enabled") : ar ? "متوقفة" : "Disabled"}</span>
           </div>
-          <div className="h-px my-2.5 bg-[var(--surface-border)]" />
-          <button type="button" onClick={onToggleIcon} className="app-tap w-full text-[14px] font-bold" style={{ color: "#1A73E8" }}>
-            {running ? (ar ? "إيقاف الأيقونة العائمة" : "Turn the floating icon off") : ar ? "تفعيل" : "Turn on"}
+          <div className="h-px my-2 bg-[var(--surface-border)]" />
+          <button type="button" onClick={onToggleIcon} className="app-tap rounded-lg p-1.5 text-[14px] font-bold" style={{ color: "#1A73E8" }}>
+            {running ? (ar ? "إيقاف الأيقونة العائمة" : "Turn off the floating icon") : ar ? "تفعيل" : "Enable"}
           </button>
         </div>
 
-        <div className="app-card rounded-2xl shrink-0">
-          <button type="button" aria-expanded={showHow} onClick={() => setShowHow((v) => !v)} className="app-tap w-full flex items-center justify-between p-3.5 text-[14px] font-bold">
+        <div className="rounded-2xl shrink-0 bg-[var(--surface-elevated)]">
+          <button type="button" aria-expanded={showHow} onClick={() => setShowHow((v) => !v)} className="app-tap w-full min-h-[52px] flex items-center justify-between px-4 text-[14px] font-bold">
             <span>{ar ? "إزاي بيشتغل" : "How it works"}</span>
-            <ChevronDown size={18} className={showHow ? "rotate-180" : ""} />
+            <ChevronRight size={18} className={showHow ? "rotate-90 text-[var(--text-muted)]" : "rtl:rotate-180 text-[var(--text-muted)]"} />
           </button>
           {showHow && (
-            <ol className="m-0 list-none px-3.5 pb-3.5 space-y-1.5 text-[13px] text-[var(--text-muted)]">
+            <ol className="m-0 list-none px-4 pb-3.5 text-[13px] leading-[23px] text-[var(--text-muted)]">
               {steps.map((step, i) => (
                 <li key={step}>{(i + 1).toLocaleString(ar ? "ar-EG" : "en")}. {step}</li>
               ))}
@@ -125,9 +119,9 @@ export const Home: React.FC<{
         </div>
       </div>
 
-      <button type="button" onClick={onChat} className="app-tap shrink-0 mx-4 mb-3 h-[52px] rounded-[10px] bg-[var(--surface-elevated)] flex items-center justify-between px-4">
+      <button type="button" onClick={onChat} className="app-tap shrink-0 mx-4 mb-3 h-[52px] rounded-[10px] bg-[var(--surface-elevated)] flex items-center gap-2.5 px-3.5">
+        <MessageCircleQuestion size={24} className="text-[var(--text-muted)]" />
         <span className="text-[15px] text-[var(--text-muted)]">{ar ? "اسأل الذكاء الاصطناعي" : "Chat with AI"}</span>
-        <MessageCircleQuestion size={24} />
       </button>
     </>
   );

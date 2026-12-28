@@ -383,6 +383,50 @@ body,
   }
 }
 
+/* The detailed settings sections share the flat cards and switches of the rest of the page. */
+.app-settings > .obsidian-card {
+  border-color: transparent;
+  border-radius: 18px;
+  padding: 14px;
+}
+
+.app-settings .obsidian-card .obsidian-card {
+  background: var(--surface-elevated);
+  border-color: transparent;
+}
+
+.app-settings input[type="checkbox"] {
+  appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: 40px;
+  height: 24px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--surface-border);
+  cursor: pointer;
+}
+
+.app-settings input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  inset-inline-start: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.app-settings input[type="checkbox"]:checked {
+  background: var(--accent-primary);
+}
+
+.app-settings input[type="checkbox"]:checked::after {
+  inset-inline-start: 19px;
+  background: var(--surface-card);
+}
+
 /* The main window and the workspace. Layered, so Tailwind utilities still override. */
 @layer components {
 .app-group {

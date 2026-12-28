@@ -48,7 +48,7 @@ export const HistoryScreen: React.FC<{ settings: AppSettings; onPick: (item: His
           value={query}
           onChange={setQuery}
           hint={ar ? "ابحث في السجل..." : "Search history..."}
-          speakLabel={ar ? "تكلّم" : "Speak"}
+          speakLabel={ar ? "اتكلم" : "Speak"}
           className="flex-1 rounded-[14px]"
         />
       </div>
@@ -60,12 +60,12 @@ export const HistoryScreen: React.FC<{ settings: AppSettings; onPick: (item: His
             <button type="button" aria-label={t.common.copy} title={t.common.copy} onClick={() => void copyToClipboard(item.outputText)} className="app-tap w-7 h-7 rounded-lg flex items-center justify-center">
               <Copy size={14} />
             </button>
-            <button type="button" aria-label={t.common.delete} title={t.common.delete} onClick={() => void deleteHistoryItem(item.id).then(load)} className="app-tap w-7 h-7 rounded-lg flex items-center justify-center">
+            <button type="button" aria-label={t.common.delete} title={t.common.delete} onClick={() => void deleteHistoryItem(item.id).then(load)} className="app-tap w-7 h-7 rounded-lg flex items-center justify-center" style={{ color: "var(--status-danger)" }}>
               <Trash2 size={14} />
             </button>
           </div>
           <button type="button" onClick={() => onPick(item)} className="app-tap w-full text-start space-y-1">
-            <div dir="auto" className="text-[12.5px] text-[var(--text-muted)] truncate">{item.inputPreview}</div>
+            <div dir="auto" className="text-[12.5px] text-[var(--text-muted)] line-clamp-2">{item.inputPreview}</div>
             <div dir="auto" className="text-[13.5px] line-clamp-3">{item.outputText}</div>
           </button>
         </div>

@@ -346,7 +346,6 @@ class FloatingBubbleService : Service() {
                     snapAnimator?.cancel()
                     handler.removeCallbacks(fadeRunnable)
                     isDragging = true
-                    // Read by the tap below, to start the bar where the half hidden icon is.
                     wasHidden = view.isCollapsed
                     view.setCollapsed(false, animated = true)
                     view.animate().cancel()
@@ -637,7 +636,7 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    private fun applySuppressedByPopup(suppressed: Boolean) {
+    private fun applySuppressedByPopup(suppressed: Boolean, land: Boolean = true) {
         val view = bubbleView ?: return
         if (suppressedByPopup == suppressed) return
         suppressedByPopup = suppressed
@@ -659,7 +658,7 @@ class FloatingBubbleService : Service() {
             view.scaleY = 1f
             view.translationX = 0f
             applyPosition(currentEdge, currentRatio, animated = false)
-            view.land(motionSeconds)
+            if (land) view.land(motionSeconds)
             scheduleFade()
         }
     }
@@ -692,7 +691,7 @@ class FloatingBubbleService : Service() {
             putExtra(ProcessTextActivity.EXTRA_A11Y_MISSING, a11yMissing)
             putExtra(ProcessTextActivity.EXTRA_ANCHOR_ON_RIGHT, currentEdge == BubbleEdge.RIGHT)
             putExtra(ProcessTextActivity.EXTRA_ANCHOR_Y, bubbleY)
-            putExtra(ProcessTextActivity.EXTRA_BUBBLE_HIDDEN, wasHidden)
+            putExtra(ProcessTextActivity.EXTRA_BUBBLE_HIDDEN, bubbleView?.isCollapsed == true)
             if (captured != null) {
                 putExtra(ProcessTextActivity.EXTRA_CAPTURED_TEXT, captured.text)
                 putExtra(ProcessTextActivity.EXTRA_CAPTURED_EDITABLE, captured.isEditable)
@@ -1097,9 +1096,10 @@ class FloatingBubbleService : Service() {
         @Volatile
         private var activeInstance: WeakReference<FloatingBubbleService>? = null
 
-        fun setSuppressedByPopup(suppressed: Boolean) {
+        /** [land] is off after the bar, which has already folded into the icon. */
+        fun setSuppressedByPopup(suppressed: Boolean, land: Boolean = true) {
             val instance = activeInstance?.get() ?: return
-            instance.handler.post { instance.applySuppressedByPopup(suppressed) }
+            instance.handler.post { instance.applySuppressedByPopup(suppressed, land) }
         }
 
         /** Reveals the orb at t=0 of popup close so it morphs back without a blink delay. */

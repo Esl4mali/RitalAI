@@ -64,6 +64,8 @@ public final class QuickPanelState: ObservableObject {
     @Published public var menuOrigin: UnitPoint = .top
     @Published public var menuSlide: CGSize = .zero
     @Published public var barOnRight: Bool = true
+    /// How far below the bar's top the icon sits when the bar folds back.
+    @Published public var barDrop: CGFloat = 0
     @Published public var clipboardPreview: String? = nil
     @Published public var didCopySmartChip: Bool = false
     @Published public var activeActionIcon: String = "sparkles"
@@ -310,6 +312,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private var lastMeasuredPopupSize = CGSize(width: 280, height: 56)
     private var isBubbleSuppressed = false
     private var isDismissing = false
+    private var barIconTop: CGFloat = 0
     private var visibilityGeneration = 0
 
     deinit {
@@ -325,7 +328,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     }
 
     public var isPointInBubble: ((CGPoint) -> Bool)?
-    public var onBubbleSuppressedChanged: ((Bool) -> Void)?
+    /// Whether the icon has to leave, and whether the bar is what takes its place.
+    public var onBubbleSuppressedChanged: ((Bool, Bool) -> Void)?
     public var onRequestCircleToSearch: (() -> Void)?
     public var onRequestOpenSettings: (() -> Void)?
     public var onRequestOpenSettingsHome: (() -> Void)?
@@ -489,7 +493,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private func setBubbleSuppressed(_ suppressed: Bool) {
         guard isBubbleSuppressed != suppressed else { return }
         isBubbleSuppressed = suppressed
-        onBubbleSuppressedChanged?(suppressed)
+        onBubbleSuppressedChanged?(suppressed, state.presentationStyle == .askBar)
     }
 
     private func observeLayoutChanges() {
@@ -692,6 +696,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         // The bar starts exactly over the icon: a 46pt circle, 1pt inside its window.
         let x = state.barOnRight ? bubbleFrame.maxX - 1 - width : bubbleFrame.minX + 1
         let frame = NSRect(x: x, y: max(visible.minY, bubbleFrame.maxY - 1 - 46), width: width, height: 46)
+        barIconTop = bubbleFrame.maxY - 1
         popupPin = PopupPin(horizontal: state.barOnRight ? .right : .left, growsUp: false)
         lastMeasuredPopupSize = frame.size
         show(at: frame.origin, size: frame.size, takesFocus: false, suppressesBubble: true)
@@ -896,6 +901,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     }
 
     public func dismiss() {
+        // Already folding; starting over would only keep the icon away for longer.
+        guard !isDismissing else { return }
         shrinkPanelTask?.cancel()
         shrinkPanelTask = nil
         visibilityGeneration += 1
@@ -925,6 +932,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             // The menu's icon is back at once; the bar folds into it first.
             if !isBar { setBubbleSuppressed(false) }
             let duration = settings.motionSeconds * (isBar ? 0.7 : 0.22)
+            state.barDrop = isBar ? max(0, panel.frame.maxY - Self.popupShadowPad - barIconTop) : 0
             state.menuClosing = true
             withAnimation(.linear(duration: duration)) { state.menuProgress = 0 }
             DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in

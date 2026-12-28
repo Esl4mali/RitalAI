@@ -32,7 +32,7 @@ import {
   WandSparkles,
 } from "lucide-react";
 import { AiNotice } from "../components/AiNotice";
-import { AskBar } from "../components/menu/AskBar";
+import { AskBar, BAR_OVERSHOOT } from "../components/menu/AskBar";
 import { DictionaryCard, SmartCard } from "../components/menu/cards";
 import { PopupField } from "../components/menu/PopupField";
 import { FootButton, Grid, Header, HeaderButton, OptionList, Segment, Working, type Tile } from "../components/menu/parts";
@@ -125,6 +125,8 @@ export const PopupWindow: React.FC = () => {
   const [closing, setClosing] = useState(false);
   const [openKey, setOpenKey] = useState(0);
   const [bar, setBar] = useState(false);
+  const [barDrop, setBarDrop] = useState(0);
+  const [growsUp, setGrowsUp] = useState(false);
   const [edge, setEdge] = useState<"left" | "right" | null>(null);
   const [view, setView] = useState<MenuView>("grid");
   const [pick, setPick] = useState<"language" | "engine" | null>(null);
@@ -171,6 +173,7 @@ export const PopupWindow: React.FC = () => {
   const barRef = useRef(false);
   const reducedRef = useRef(reducedMotion);
   const edgeRef = useRef<"left" | "right" | null>(null);
+  const growsUpRef = useRef(false);
   const tilesRef = useRef<Tile[]>([]);
   const actionsRef = useRef({ copy: () => {}, expand: () => {}, replace: () => {}, canReplace: false });
   const rerunRef = useRef<() => unknown>(() => {});
@@ -181,6 +184,7 @@ export const PopupWindow: React.FC = () => {
   barRef.current = bar;
   reducedRef.current = reducedMotion;
   edgeRef.current = edge;
+  growsUpRef.current = growsUp;
 
   const t = useStrings(settings.uiLanguage);
   const rtl = settings.uiLanguage === "ar";
@@ -490,6 +494,8 @@ export const PopupWindow: React.FC = () => {
     setPayloadReduceMotion(Boolean(payload.reduceMotion));
     setEdge(payload.edge ?? null);
     setBar(Boolean(payload.bar));
+    setBarDrop(0);
+    setGrowsUp(Boolean(payload.growsUp));
     barRef.current = Boolean(payload.bar);
     setRevealed(false);
     setClosing(false);
@@ -531,8 +537,10 @@ export const PopupWindow: React.FC = () => {
       card.animate([{ opacity: opening ? 0 : 1 }, { opacity: opening ? 1 : 0 }], { duration: 90, fill: "forwards" });
       return;
     }
-    const origin = side === "right" ? "100% 24%" : side === "left" ? "0% 24%" : "50% 0%";
-    const away = side === "right" ? "18px, 0px" : side === "left" ? "-18px, 0px" : "0px, -20px";
+    const up = growsUpRef.current;
+    const originY = up ? "76%" : "24%";
+    const origin = side === "right" ? `100% ${originY}` : side === "left" ? `0% ${originY}` : up ? "50% 100%" : "50% 0%";
+    const away = side === "right" ? "18px, 0px" : side === "left" ? "-18px, 0px" : up ? "0px, 20px" : "0px, -20px";
     card.style.transformOrigin = origin;
     const folded = (from: number) => `translate(${away}) scale(${from})`;
     const rest = "translate(0px, 0px) scale(1)";
@@ -576,13 +584,13 @@ export const PopupWindow: React.FC = () => {
         closingGen.current = gen;
         sessionRef.current = gen;
         closeSent.current = false;
+        setBarDrop(ev?.barDrop ?? 0);
         setClosing(true);
         animateCard(false);
         const seconds = Math.min(1.5, Math.max(0.5, settingsRef.current.motionSeconds));
-        const wait = reducedRef.current ? 95 : seconds * (barRef.current ? 0.7 * 1000 : 220);
+        const wait = reducedRef.current ? 95 : seconds * (barRef.current ? 700 : 220) + 16;
         if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
-        // Rust gives up at 220ms of motion; the bar folds for longer but is already gone by then.
-        closeTimer.current = window.setTimeout(() => finishClose(gen), Math.min(wait, seconds * 220 + 60));
+        closeTimer.current = window.setTimeout(() => finishClose(gen), wait);
       }),
       onEvent("rital://radial-hidden", () => {
         if (closingRef.current) return;
@@ -656,8 +664,10 @@ export const PopupWindow: React.FC = () => {
   }, []);
 
   const narrow = !pick && (view === "grid" || view === "more");
-  const cardWidth = narrow ? 222 : 272;
-  const barWidth = Math.min(276 * scale, maxBounds.width - PAD - 1);
+  // The content is 222 or 272 wide, as on Android; padding and hairline come on top.
+  const cardWidth = (narrow ? 222 : 272) + 22;
+  const barRoom = PAD + 1 + Math.ceil(276 * scale * BAR_OVERSHOOT);
+  const barWidth = Math.min(276 * scale, maxBounds.width - barRoom);
 
   const measure = () => {
     const session = sessionRef.current;
@@ -665,7 +675,7 @@ export const PopupWindow: React.FC = () => {
     const content = contentRef.current;
     if (!session || !box || closingRef.current) return;
     // The window is sized for where the card is going, not for each frame of its way there.
-    const w = barRef.current ? box.offsetWidth + PAD + 1 : box.offsetWidth + PAD * 2;
+    const w = barRef.current ? box.offsetWidth + barRoom : box.offsetWidth + PAD * 2;
     const inner = content && !barRef.current ? content.offsetHeight + 22 : 0;
     if (inner) cardHeight.current = inner;
     const h = Math.ceil(inner ? inner * scale : box.offsetHeight) + PAD * 2;
@@ -819,6 +829,7 @@ export const PopupWindow: React.FC = () => {
               motionSeconds={motionSeconds}
               reducedMotion={reducedMotion}
               closing={closing}
+              drop={barDrop}
               accent={accessibleAccent(iconColorOf(settings), isDark, surface)}
               answer={outputText}
               loading={isStreaming}
@@ -1212,7 +1223,7 @@ export const PopupWindow: React.FC = () => {
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) close();
       }}
-      className={`w-full h-full flex items-start p-[14px] overflow-hidden ${
+      className={`w-full h-full flex ${growsUp ? "items-end" : "items-start"} p-[14px] overflow-hidden ${
         edge === "right" ? "justify-end" : edge === "left" ? "justify-start" : "justify-center"
       }`}
       style={{ opacity: settings.opacity }}
@@ -1227,7 +1238,7 @@ export const PopupWindow: React.FC = () => {
         className={`flex shrink-0 ${revealed || closing ? "" : "opacity-0"} ${
           edge === "right" ? "justify-end" : edge === "left" ? "justify-start" : "justify-center"
         }`}
-        style={{ width: 272 * scale }}
+        style={{ width: 294 * scale }}
       >
         <div
           ref={cardRef}

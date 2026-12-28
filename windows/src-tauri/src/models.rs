@@ -522,6 +522,8 @@ pub struct RadialClosingPayload {
     pub generation: u64,
     pub from_bubble: bool,
     pub reduce_motion: bool,
+    /// How far below the bar's top the icon sits, logical pixels.
+    pub bar_drop: f64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -564,6 +566,8 @@ pub struct OpenRadialPayload {
     pub reduce_motion: bool,
     /// The icon was tapped: show the "ask or write" bar instead of the menu.
     pub bar: bool,
+    /// Placed above its paragraph, so it grows upwards.
+    pub grows_up: bool,
     /// Open straight into a translation.
     pub auto_translate: bool,
 }

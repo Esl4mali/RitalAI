@@ -24,6 +24,8 @@ export const FloatingBubbleWindow: React.FC = () => {
   const { settings } = useSyncedSettings();
   const [collapsed, setCollapsed] = useState(false);
   const [pressed, setPressed] = useState(false);
+  /** Off screen while its bar or menu is up. */
+  const [away, setAway] = useState(false);
   const [sysReduceMotion, setSysReduceMotion] = useState(false);
   const reducedMotion = Boolean(useReducedMotion()) || sysReduceMotion;
   const t = useStrings(settings.uiLanguage);
@@ -44,10 +46,19 @@ export const FloatingBubbleWindow: React.FC = () => {
     const subs = [
       onEvent("rital://bubble-land", () => {
         setPressed(false);
+        setAway(false);
         landRef.current();
       }),
       onEvent("rital://bubble-released", () => setPressed(false)),
-      onEvent("rital://radial-hidden", () => setCollapsed(false)),
+      // It has to come back as a whole circle, so it never tucks itself away unseen.
+      onEvent("rital://bubble-away", () => {
+        setAway(true);
+        setCollapsed(false);
+      }),
+      onEvent("rital://radial-hidden", () => {
+        setAway(false);
+        setCollapsed(false);
+      }),
     ];
     return () => {
       subs.forEach((sub) => void sub.then((fn) => fn()));
@@ -59,10 +70,10 @@ export const FloatingBubbleWindow: React.FC = () => {
       setCollapsed(false);
       return;
     }
-    if (pressed || collapsed) return;
+    if (pressed || collapsed || away) return;
     const timer = window.setTimeout(() => setCollapsed(true), IDLE_AFTER_MS);
     return () => window.clearTimeout(timer);
-  }, [pressed, collapsed, settings.hideBubbleWhenIdle]);
+  }, [pressed, collapsed, away, settings.hideBubbleWhenIdle]);
 
   const press = () => {
     const wasHidden = collapsed;

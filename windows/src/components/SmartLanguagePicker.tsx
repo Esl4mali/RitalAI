@@ -62,7 +62,7 @@ export const SmartLanguagePicker: React.FC<SmartLanguagePickerProps> = ({
           aria-label={t.common.searchLanguages}
           className={`flex-1 bg-transparent border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] ${focusRing} rounded`}
         />
-        <VoiceButton field={searchRef} label={uiLanguage === "ar" ? "تكلّم" : "Speak"} size={22} />
+        <VoiceButton field={searchRef} label={uiLanguage === "ar" ? "اتكلم" : "Speak"} size={22} />
         {query && (
           <button
             type="button"

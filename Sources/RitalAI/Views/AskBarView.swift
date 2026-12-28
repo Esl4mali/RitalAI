@@ -14,6 +14,8 @@ struct AskBarView: View {
     var body: some View {
         AskBarBody(state: state, settings: settings, actions: actions, progress: state.menuProgress)
             .padding(QuickPanelController.popupShadowPad)
+            // The window keeps its height while the bar folds; centred, the bar would leave the icon's place.
+            .frame(maxHeight: .infinity, alignment: .top)
             .environment(\.layoutDirection, .leftToRight)
     }
 }
@@ -33,6 +35,8 @@ private struct AskBarBody: View, Animatable {
     @Environment(\.colorScheme) private var colorScheme
     @FocusState private var focused: Bool
     @State private var question = ""
+    /// Height of the open bar; the fold starts from it.
+    @State private var fullHeight: CGFloat = 46
 
     private var l10n: L10n { settings.l10n }
     private var colors: MenuColors { .of(colorScheme) }
@@ -59,6 +63,9 @@ private struct AskBarBody: View, Animatable {
         let onRight = state.barOnRight
         let direction: LayoutDirection = onRight ? .rightToLeft : .leftToRight
         let outline = RoundedRectangle(cornerRadius: 23, style: .continuous)
+        let settled = min(max(shape, 0), 1)
+        let foldHeight: CGFloat = 46 + (fullHeight - 46) * CGFloat(settled)
+        let iconCentre = UnitPoint(x: CGFloat(onRight ? width - 23 : 23) / CGFloat(width), y: 23 / max(fullHeight, 46))
 
         VStack(spacing: 0) {
             row(shape: shape, onRight: onRight)
@@ -67,13 +74,17 @@ private struct AskBarBody: View, Animatable {
                 .environment(\.layoutDirection, direction)
                 // Cut from the inner side, so the logo stays on the screen edge.
                 .frame(width: width, alignment: onRight ? .trailing : .leading)
-            if opening { answer }
+            VStack(spacing: 0) { answer }
+                .frame(width: full)
+                .opacity(opening ? 1 : settled)
+                .frame(width: width, alignment: onRight ? .trailing : .leading)
         }
         .frame(width: width)
+        .frame(height: opening ? nil : foldHeight, alignment: .top)
         .background(outline.fill(colors.bg))
         .clipShape(outline)
         .overlay(outline.strokeBorder(colors.line, lineWidth: 1))
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.36 : 0.17), radius: 12, y: 5)
+        .shadow(color: .black.opacity((colorScheme == .dark ? 0.36 : 0.17) * settled), radius: 12, y: 5)
         .fixedSize(horizontal: false, vertical: true)
         .background(
             GeometryReader { geometry in
@@ -84,8 +95,12 @@ private struct AskBarBody: View, Animatable {
         )
         .scaleEffect(
             x: opening && progress < 1 ? frame([1, 0.94, 1.03, 0.99, 1]) : 1,
-            y: opening && progress < 1 ? frame([1, 1.1, 0.93, 1.03, 1]) : 1
+            y: opening && progress < 1 ? frame([1, 1.1, 0.93, 1.03, 1]) : 1,
+            // Around the icon, so it never leaves the screen edge.
+            anchor: iconCentre
         )
+        // Back to the icon, even when a tall answer near the bottom pushed the window up.
+        .offset(y: opening ? 0 : state.barDrop * CGFloat(1 - settled))
         .opacity(settings.uiOpacity)
         .frame(width: full + AskBarView.overshoot, alignment: onRight ? .trailing : .leading)
         .onChange(of: progress >= 1) { _, done in
@@ -95,6 +110,8 @@ private struct AskBarBody: View, Animatable {
 
     /// The window keeps one width while the bar stretches inside it.
     private func report(_ height: CGFloat) {
+        guard opening else { return }
+        fullHeight = height
         actions.sizeChanged(CGSize(width: 276 * scale + AskBarView.overshoot, height: height))
     }
 
@@ -129,9 +146,13 @@ private struct AskBarBody: View, Animatable {
         let sendShown = opening ? part(0.65, 0.35) : shape
         let spin = opening ? cubicBezierEase(0.45, 0.05, 0.15, 1, at: progress) : shape
 
+        // The first frame is the 46pt icon's own mark.
+        let mark = 1 + (46.0 / 34.0 - 1) * CGFloat(1 - min(max(shape, 0), 1))
+
         return HStack(spacing: 4) {
             Button(action: actions.close) {
                 RitalLogoMark(size: 34, primaryColorOverride: logo, bare: true)
+                    .scaleEffect(mark)
                     .rotationEffect(.degrees(-360 * spin))
                     .frame(width: 36, height: 36)
                     .contentShape(Circle())

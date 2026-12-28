@@ -79,7 +79,7 @@ struct HomeView: View {
                 Circle()
                     .fill(running ? AppColors.success : AppColors.warning)
                     .frame(width: 9, height: 9)
-                Text(running ? l10n.text("شغالة", "Running") : l10n.text("متوقفة", "Stopped"))
+                Text(running ? l10n.text("شغالة", "Enabled") : l10n.text("متوقفة", "Disabled"))
                     .font(.system(size: 16, weight: .bold))
             }
             Divider()
@@ -91,7 +91,7 @@ struct HomeView: View {
                     if !trusted { actions.requestAccessibility() }
                 }
             } label: {
-                Text(running ? l10n.text("إيقاف الأيقونة العائمة", "Turn off the floating icon") : l10n.text("تفعيل", "Turn on"))
+                Text(running ? l10n.text("إيقاف الأيقونة العائمة", "Turn off the floating icon") : l10n.text("تفعيل", "Enable"))
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(AppColors.link)
             }
@@ -110,7 +110,7 @@ struct HomeView: View {
             } label: {
                 HStack {
                     Text(l10n.text("إزاي بيشتغل", "How it works"))
-                        .font(.system(size: 14))
+                        .font(.system(size: 14, weight: .bold))
                     Spacer()
                     LucideIcon(icon: showHow ? .chevronDown : .chevronRight, size: 16, color: AppColors.textSecondary)
                         .scaleEffect(x: !showHow && settings.uiLanguage == .arabic ? -1 : 1)
@@ -130,9 +130,9 @@ struct HomeView: View {
                 .padding(.bottom, 14)
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(AppColors.surface))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(AppColors.elevated))
     }
 
     private var toolGrid: some View {
@@ -142,20 +142,21 @@ struct HomeView: View {
                 Button {
                     open(tool.action, history: tool.action == nil)
                 } label: {
-                    VStack(spacing: 5) {
+                    VStack(alignment: .leading, spacing: 5) {
                         LucideIcon(icon: tool.icon, size: 19, color: AppColors.textPrimary)
                         Text(tool.action.map { settings.displayTitle(for: $0) } ?? l10n.history)
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 12.5, weight: .bold))
                             .lineLimit(1)
                         Text(l10n.text(tool.arabic, tool.english))
                             .font(.system(size: 10.5))
                             .foregroundStyle(AppColors.textSecondary)
                             .lineLimit(2)
-                            .multilineTextAlignment(.center)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 6)
-                    .frame(maxWidth: .infinity, minHeight: 104, maxHeight: 104)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(AppColors.surface))
+                    .padding(10)
+                    .frame(maxWidth: .infinity, minHeight: 104, maxHeight: 104, alignment: .topLeading)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(AppColors.elevated))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(AuraTileButtonStyle())

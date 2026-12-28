@@ -6,6 +6,10 @@ import { VoiceButton } from "./VoiceButton";
 import { Working } from "./parts";
 
 const CLOSE_EASING = "cubic-bezier(0.45, 0, 0.2, 1)";
+/** The 46px icon's mark over the 34px one in the bar, so the first frame is the icon. */
+const ICON_MARK_SCALE = (46 * 0.76 * 0.9) / (34 * 0.69);
+/** Room past the bar for the overshoot of its opening. */
+export const BAR_OVERSHOOT = 0.13;
 
 /** The squash of the opening, sampled for Web Animations. */
 const SQUASH: Keyframe[] = [
@@ -26,6 +30,8 @@ export const AskBar: React.FC<{
   motionSeconds: number;
   reducedMotion: boolean;
   closing: boolean;
+  /** How far below the bar the icon sits when it folds back. */
+  drop: number;
   accent: string;
   answer: string;
   loading: boolean;
@@ -42,29 +48,43 @@ export const AskBar: React.FC<{
   const { onRight, width, motionSeconds, reducedMotion, closing, answer, loading, labels } = props;
   const [question, setQuestion] = useState("");
   const card = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const logo = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const duration = motionSeconds * 1000;
 
   useEffect(() => {
-    field.current?.focus();
+    field.current?.focus({ preventScroll: true });
     if (reducedMotion) return;
     card.current?.animate([{ width: "46px" }, { width: `${width}px` }], { duration, easing: BOUNCE_EASING });
     card.current?.animate(SQUASH, { duration });
-    logo.current?.animate([{ transform: "rotate(0deg)" }, { transform: `rotate(${onRight ? -360 : 360}deg)` }], {
-      duration,
-      easing: "cubic-bezier(0.45, 0.05, 0.15, 1)",
-    });
+    logo.current?.animate(
+      [{ transform: `rotate(0deg) scale(${ICON_MARK_SCALE})` }, { transform: "rotate(-360deg) scale(1)" }],
+      { duration, easing: "cubic-bezier(0.45, 0.05, 0.15, 1)" }
+    );
     // Runs once: the bar is mounted anew for each opening.
   }, []);
 
   useEffect(() => {
-    if (!closing || reducedMotion) return;
-    card.current?.animate([{ width: `${width}px` }, { width: "46px" }], {
-      duration: duration * 0.7,
-      easing: CLOSE_EASING,
-      fill: "forwards",
-    });
+    const bar = card.current;
+    if (!closing || reducedMotion || !bar) return;
+    const fold: KeyframeAnimationOptions = { duration: duration * 0.7, easing: CLOSE_EASING, fill: "forwards" };
+    // From wherever the opening got to, back to the icon's own place and size.
+    const { width: fromWidth, height: fromHeight } = getComputedStyle(bar);
+    bar.animate(
+      [
+        { width: fromWidth, height: fromHeight, transform: "translateY(0px)" },
+        { width: "46px", height: "46px", transform: `translateY(${props.drop}px)`, boxShadow: "none" },
+      ],
+      fold
+    );
+    logo.current?.animate(
+      [{ transform: "rotate(-360deg) scale(1)" }, { transform: `rotate(0deg) scale(${ICON_MARK_SCALE})` }],
+      fold
+    );
+    const fading = [...(row.current?.children ?? []), body.current].filter((el) => el && el !== logo.current);
+    fading.forEach((el) => el?.animate([{ opacity: 1 }, { opacity: 0 }], fold));
   }, [closing]);
 
   const send = () => {
@@ -83,17 +103,23 @@ export const AskBar: React.FC<{
   return (
     <div
       ref={card}
-      className="menu-card overflow-hidden rounded-[23px]"
+      className="menu-card flex flex-col rounded-[23px]"
       style={{
         width,
-        transformOrigin: onRight ? "100% 50%" : "0% 50%",
+        // Clip, not hidden: focusing the field must not scroll the row while the bar is still narrow.
+        overflow: "clip",
+        // Cut from the inner side, so the logo stays on the screen edge.
+        alignItems: onRight ? "flex-end" : "flex-start",
+        // Around the icon, so it never leaves the screen edge.
+        transformOrigin: onRight ? "calc(100% - 23px) 23px" : "23px 23px",
         alignSelf: onRight ? "flex-end" : "flex-start",
       }}
     >
       {/* The row keeps its full width while the card grows over it. */}
       <div
+        ref={row}
         dir={onRight ? "rtl" : "ltr"}
-        className="flex items-center gap-1 p-[5px] min-h-[46px]"
+        className="shrink-0 flex items-center gap-1 p-1 min-h-[44px]"
         style={{ width: width - 2 }}
       >
         <button
@@ -104,7 +130,7 @@ export const AskBar: React.FC<{
           onClick={props.onClose}
           className="menu-tap w-9 h-9 shrink-0 flex items-center justify-center rounded-full p-0"
         >
-          <RitalLogo size={34} frameless circular accentColor={props.accent} />
+          <RitalLogo size={34} bare accentColor={props.accent} />
         </button>
         <input
           ref={field}
@@ -137,8 +163,7 @@ export const AskBar: React.FC<{
         </button>
       </div>
 
-      {!closing && (
-        <>
+      <div ref={body} className="shrink-0" style={{ width: width - 2 }}>
           {props.notice ? (
             <div className="p-2">{props.notice}</div>
           ) : loading && !answer ? (
@@ -164,8 +189,7 @@ export const AskBar: React.FC<{
               )}
             </>
           ) : null}
-        </>
-      )}
+      </div>
     </div>
   );
 };

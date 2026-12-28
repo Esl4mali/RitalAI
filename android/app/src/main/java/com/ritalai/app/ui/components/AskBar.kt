@@ -1,5 +1,7 @@
 package com.ritalai.app.ui.components
 
+import kotlin.math.roundToInt
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
@@ -97,6 +99,9 @@ private fun frame(t: Float, at: FloatArray, values: FloatArray): Float {
     return values[i] + (values[i + 1] - values[i]) * ((t - at[i]) / (at[i + 1] - at[i])).coerceIn(0f, 1f)
 }
 
+/** The mark of the 46dp floating icon over the 34dp one in the bar, so the first frame is the icon. */
+private const val ICON_MARK_SCALE = (46f * 0.76f * 0.9f) / (34f * 0.69f)
+
 private val SquashAt = floatArrayOf(0f, 0.18f, 0.42f, 0.66f, 1f)
 private val SquashX = floatArrayOf(1f, 0.94f, 1.03f, 0.99f, 1f)
 private val SquashY = floatArrayOf(1f, 1.1f, 0.93f, 1.03f, 1f)
@@ -131,6 +136,8 @@ fun AskBar(
     var opening by remember { mutableStateOf(true) }
     var question by rememberSaveable { mutableStateOf("") }
     var cardHeight by remember { mutableIntStateOf(0) }
+    /** How tall the bar was when it started to fold. */
+    var foldFrom by remember { mutableIntStateOf(0) }
     val focus = remember { FocusRequester() }
     val streaming by vm.streamingOutput.collectAsStateWithLifecycle()
     val answer = if (ui.isLoading) streaming else ui.outputText.ifEmpty { streaming }
@@ -149,6 +156,7 @@ fun AskBar(
             }
             runCatching { focus.requestFocus() }
         } else {
+            foldFrom = cardHeight
             opening = false
             if (!reduceMotion) {
                 scope.launch { time.animateTo(0f, tween(duration * 7 / 10, easing = LinearEasing)) }
@@ -173,7 +181,7 @@ fun AskBar(
             maxOf(WindowInsets.ime.getBottom(this), WindowInsets.safeDrawing.getBottom(this))
         }
         // The icon's window is 48dp and its top is a fraction of the screen, like the popup anchor.
-        val iconTop = with(density) { (constraints.maxHeight * anchor.yFraction).toInt() + 1.dp.roundToPx() }
+        val iconTop = with(density) { (constraints.maxHeight * anchor.yFraction).roundToInt() + 1.dp.roundToPx() }
         val top = minOf(iconTop, constraints.maxHeight - bottomInset - cardHeight - with(density) { 8.dp.roundToPx() })
             .coerceAtLeast(0)
         val hidden = if (startHidden) 24f else 0f
@@ -184,16 +192,30 @@ fun AskBar(
                 .absoluteOffset(x = if (anchor.onRight) (-1).dp else 1.dp)
                 .graphicsLayer {
                     translationX = (1f - shape.value) * hidden.dp.toPx() * if (anchor.onRight) 1f else -1f
-                    translationY = top.toFloat()
+                    // Leaves from the icon and returns to it, even when the keyboard pushed the bar up.
+                    translationY = iconTop + (top - iconTop) * shape.value.coerceIn(0f, 1f)
                     alpha = settings.opacity
+                    val centre = 23.dp.toPx()
+                    transformOrigin = TransformOrigin(
+                        (if (anchor.onRight) size.width - centre else centre) / size.width.coerceAtLeast(1f),
+                        centre / size.height.coerceAtLeast(1f),
+                    )
                     if (opening && !reduceMotion) {
                         scaleX = frame(time.value, SquashAt, SquashX)
                         scaleY = frame(time.value, SquashAt, SquashY)
                     }
                 }
                 .width((46.dp + (full - 46.dp) * shape.value).coerceIn(46.dp, maxWidth - 2.dp))
+                .then(
+                    if (opening) {
+                        Modifier
+                    } else {
+                        val extra = with(density) { foldFrom.toDp() } - 46.dp
+                        Modifier.heightIn(max = 46.dp + extra.coerceAtLeast(0.dp) * shape.value.coerceIn(0f, 1f))
+                    }
+                )
                 .onSizeChanged { cardHeight = it.height }
-                .shadow(12.dp, RoundedCornerShape(23.dp))
+                .shadow(12.dp * shape.value.coerceIn(0f, 1f), RoundedCornerShape(23.dp))
                 .clip(RoundedCornerShape(23.dp))
                 .background(colors.bg)
                 .border(1.dp, colors.line, RoundedCornerShape(23.dp))
@@ -223,6 +245,9 @@ fun AskBar(
                             )
                             .graphicsLayer {
                                 rotationZ = -360f * if (opening) SpinEasing.transform(time.value) else shape.value
+                                val mark = ICON_MARK_SCALE + (1f - ICON_MARK_SCALE) * shape.value.coerceIn(0f, 1f)
+                                scaleX = mark
+                                scaleY = mark
                             },
                     ) {
                         RitalLogo(size = 34.dp, accentColor = logo, background = false)
@@ -295,7 +320,12 @@ fun AskBar(
                     }
                 }
             }
-            if (!isClosing) {
+            Column(
+                modifier = Modifier
+                    .wrapContentWidth(if (anchor.onRight) AbsoluteAlignment.Right else AbsoluteAlignment.Left, unbounded = true)
+                    .width(full)
+                    .graphicsLayer { alpha = if (opening) 1f else shape.value },
+            ) {
                 when {
                     ui.awaitingFreeConsent -> Box(Modifier.padding(8.dp)) {
                         FreeSourceConsent(l10n, onUseFree = vm::acceptFreeSource, onSignIn = onSignIn)

@@ -136,6 +136,13 @@ pub fn place(anchor: &Anchor, width: f64, height: f64) -> Rect {
     }
 }
 
+/// How far the bar has to come down to be level with the icon again, logical pixels.
+/// A tall answer near the bottom of the screen pushes the window up.
+pub fn bar_drop(bubble: Rect, window_y: i32, scale: f64) -> f64 {
+    let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    (f64::from(bubble.y + px(1.0 - 14.0, scale) - window_y) / scale).max(0.0)
+}
+
 /// Computes the bubble orb's top-left offset relative to `radial`'s top-left in logical pixels.
 pub fn morph_from_bubble(bubble: Rect, radial: Rect, scale: f64) -> crate::models::MorphFrom {
     let safe_scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
@@ -203,6 +210,8 @@ mod tests {
         assert_eq!((right.x + right.w, right.y), (3840, 287));
         let low = place(&bar_at_bubble(bubble(1920, 990), WORK, 1.0), 291.0, 300.0);
         assert_eq!((low.x, low.y), (1920, 740));
+        assert_eq!(bar_drop(bubble(1920, 990), low.y, 1.0), 237.0);
+        assert_eq!(bar_drop(bubble(3744, 300), right.y, 1.0), 0.0);
     }
 
     #[test]

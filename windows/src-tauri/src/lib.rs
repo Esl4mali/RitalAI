@@ -90,6 +90,8 @@ struct PopupSession {
     reduce_motion: bool,
     bubble_hidden: bool,
     closing: bool,
+    /// The icon itself turned into the bar, and folds back into it.
+    bar: bool,
 }
 
 struct TrayLabels {
@@ -341,6 +343,7 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
         session.reduce_motion = reduce_motion;
         session.bubble_hidden = false;
         session.closing = false;
+        session.bar = origin == Origin::Bubble;
         session.generation
     };
     // The side of the window the card grows from; centred under a paragraph.
@@ -372,6 +375,7 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
             morph_from: initial_morph_from,
             reduce_motion,
             bar: origin == Origin::Bubble,
+            grows_up: matches!(anchor.y, popup::EdgeY::Bottom(_)),
             auto_translate,
         },
     );
@@ -412,6 +416,7 @@ fn hide_bubble_after_paint(app: &AppHandle, generation: u64) {
         if should_hide {
             if let Some(b) = app_m.get_webview_window("bubble") {
                 let _ = b.hide();
+                let _ = b.emit("rital://bubble-away", ());
             }
         }
     });
@@ -423,21 +428,25 @@ fn finalize_popup_close(app: &AppHandle, generation: u64) {
         let Some(state) = app_m.try_state::<AppState>() else {
             return;
         };
-        let show_bubble = {
+        let (show_bubble, was_bar) = {
             let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
             if session.generation != generation || !session.closing {
                 return;
             }
             let was_from_bubble = session.from_bubble;
+            let was_bar = std::mem::take(&mut session.bar);
             session.closing = false;
             session.from_bubble = false;
             session.bubble_hidden = false;
-            was_from_bubble
+            (was_from_bubble, was_bar)
         };
         if show_bubble && state.settings_mgr.get_settings().show_floating_bubble {
             if let Some(b) = app_m.get_webview_window("bubble") {
                 let _ = b.show();
-                let _ = b.emit("rital://bubble-land", ());
+                // The bar has already folded into the icon; only the menu's icon hops.
+                if !was_bar {
+                    let _ = b.emit("rital://bubble-land", ());
+                }
             }
         }
         if let Some(radial) = app_m.get_webview_window("radial") {
@@ -507,7 +516,8 @@ fn layout_popup(app: &AppHandle, generation: u64, width: f64, height: f64) {
         width: rect.w.max(1) as u32,
         height: rect.h.max(1) as u32,
     });
-    let margin = (8.0 * anchor.scale).round() as i32;
+    // None for the bar, which starts on the icon at the very edge.
+    let margin = (anchor.margin * anchor.scale).round() as i32;
     let clamped_x = rect
         .x
         .clamp(mx + margin, (mx + mw - actual_size.width as i32 - margin).max(mx + margin));
@@ -575,9 +585,19 @@ fn hide_radial_internal(app: &AppHandle, animate: bool, restore_focus: bool) {
         return;
     };
     let reduce_motion = win_system::get_system_reduce_motion();
-    let (generation, was_from_bubble) = {
+    let window_y = window_rect(app, "radial").map(|r| r.y);
+    let (generation, was_from_bubble, was_bar, bar_drop) = {
         let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
+        // Already on its way out; starting over would only keep the icon away for longer.
+        if animate && session.closing {
+            return;
+        }
         let was_from_bubble = session.from_bubble;
+        let was_bar = session.bar;
+        let bar_drop = match (session.morph_from_bubble, session.anchor, window_y) {
+            (Some(icon), Some(anchor), Some(y)) if was_bar => popup::bar_drop(icon, y, anchor.scale),
+            _ => 0.0,
+        };
         session.generation += 1;
         session.shown = false;
         session.anchor = None;
@@ -589,8 +609,9 @@ fn hide_radial_internal(app: &AppHandle, animate: bool, restore_focus: bool) {
         } else {
             session.closing = false;
             session.from_bubble = false;
+            session.bar = false;
         }
-        (session.generation, was_from_bubble)
+        (session.generation, was_from_bubble, was_bar, bar_drop)
     };
     let hwnd_raw = state.hooks.radial_hwnd.load(Ordering::Relaxed);
     win_system::set_window_no_activate(hwnd_raw, true);
@@ -624,10 +645,12 @@ fn hide_radial_internal(app: &AppHandle, animate: bool, restore_focus: bool) {
             generation,
             from_bubble: was_from_bubble,
             reduce_motion,
+            bar_drop,
         },
     );
-    // The close motion is a fraction of the one in the settings.
-    let close_ms = (state.settings_mgr.get_settings().motion_seconds.clamp(0.5, 1.5) * 220.0) as u64 + 90;
+    // The close motion is a fraction of the one in the settings; the bar folds for longer than the menu.
+    let share = if was_bar && !reduce_motion { 700.0 } else { 220.0 };
+    let close_ms = (state.settings_mgr.get_settings().motion_seconds.clamp(0.5, 1.5) * share) as u64 + 120;
     // `rital://radial-hidden` is emitted inside `finalize_popup_close` alongside `radial.hide()`.
     // JS invokes `popup_closed(generation)` after its closing motion; the timed fallback guarantees
     // bubble re-shows and radial hides even if the webview drops the animation callback.
@@ -1550,6 +1573,7 @@ fn expand_popup(app: AppHandle, payload: serde_json::Value) {
             session.shown = false;
             session.closing = false;
             session.from_bubble = false;
+            session.bar = false;
             session.anchor = None;
             session.morph_from_bubble = None;
             session.morph_from = None;

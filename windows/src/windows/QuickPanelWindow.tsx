@@ -773,7 +773,7 @@ export const QuickPanel: React.FC<{
 
   const tileBtn = `app-tap w-9 h-9 shrink-0 rounded-xl bg-[var(--surface-elevated)] flex items-center justify-center ${focusRing}`;
   const tr = (arabic: string, english: string) => (isRtl ? arabic : english);
-  const speak = tr("تكلّم", "Speak");
+  const speak = tr("اتكلم", "Speak");
   const enabledServices = (() => {
     const base = settings.serviceOrder?.length ? settings.serviceOrder : ALL_SERVICES;
     const disabled = new Set(settings.disabledServices ?? []);

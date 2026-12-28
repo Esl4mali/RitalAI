@@ -280,6 +280,8 @@ export interface OpenRadialPayload {
   reduceMotion?: boolean;
   /** The icon was tapped: show the "ask or write" bar instead of the menu. */
   bar?: boolean;
+  /** Placed above its paragraph, so it grows upwards. */
+  growsUp?: boolean;
   /** Open straight into a translation. */
   autoTranslate?: boolean;
 }
@@ -288,6 +290,8 @@ export interface RadialClosingPayload {
   generation: number;
   fromBubble: boolean;
   reduceMotion: boolean;
+  /** How far below the bar's top the icon sits. */
+  barDrop?: number;
 }
 
 export interface OpenQuickPayload {

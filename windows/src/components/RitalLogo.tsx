@@ -4,6 +4,8 @@ interface RitalLogoProps {
   size?: number;
   circular?: boolean;
   frameless?: boolean;
+  /** The mark alone, for surfaces that are already the circle. */
+  bare?: boolean;
   accentColor?: string;
   isDark?: boolean;
   className?: string;
@@ -16,6 +18,7 @@ export const RitalLogo: React.FC<RitalLogoProps> = ({
   size = 40,
   circular = false,
   frameless = false,
+  bare = false,
   accentColor = "var(--accent-text, #22D3EE)",
   isDark,
   className = "",
@@ -44,7 +47,7 @@ export const RitalLogo: React.FC<RitalLogoProps> = ({
       className={className}
       aria-label="RitalAI"
     >
-      {circular ? (
+      {bare ? null : circular ? (
         frameless ? (
           <circle cx="50" cy="50" r="50" fill={bgFill} />
         ) : (
@@ -71,7 +74,7 @@ export const RitalLogo: React.FC<RitalLogoProps> = ({
       )}
 
       {/* Centered, slightly smaller with bolder weight & comfortable padding */}
-      <g transform={`translate(50 50) scale(${circular ? 0.85 : 0.90}) translate(-50 -50)`}>
+      <g transform={`translate(50 50) scale(${bare ? 0.69 : circular ? 0.85 : 0.90}) translate(-50 -50)`}>
         <path
           d={LOGO_R_PATH}
           fill={accentColor}

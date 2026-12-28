@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowRight, ChevronDown, ChevronUp, Edit3, Plus, Power, Trash2 } from "lucide-react";
 import { ProvidersTab } from "../components/ProvidersTab";
-import { LOGO_R_PATH } from "../components/RitalLogo";
+import { RitalLogo } from "../components/RitalLogo";
 import { TranslationEngineIcon } from "../components/TranslationEngineIcon";
 import { ExpressiveServiceIcon } from "../components/ExpressiveServiceIcon";
 import { Choice, Group, MicField, Nav, Segmented, Slide, Toggle, Unfold } from "../components/app/ui";
@@ -191,14 +191,14 @@ export const SettingsWindow: React.FC = () => {
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [hotkeyErrors, setHotkeyErrors] = useState<string[]>([]);
   const [usageCleared, setUsageCleared] = useState(false);
-  const [appVersion, setAppVersion] = useState("1.3.1");
+  const [appVersion, setAppVersion] = useState("");
 
   const t = useStrings(settings.uiLanguage);
   const ar = settings.uiLanguage === "ar";
   const accentGrad = "var(--accent-primary)";
   const focusRing = "outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
   const tr = (arabic: string, english: string) => (ar ? arabic : english);
-  const speak = tr("تكلّم", "Speak");
+  const speak = tr("اتكلم", "Speak");
 
   useEffect(() => {
     getAppVersion().then(setAppVersion).catch(() => {});
@@ -1014,11 +1014,7 @@ export const SettingsWindow: React.FC = () => {
     const currentHex = (settings.iconColor || current).toLowerCase();
     const custom = !ICON_COLORS.includes(currentHex);
     const isDark = !resolveIsLight(settings);
-    const mark = (color: string) => (
-      <svg width={40} height={40} viewBox="0 0 100 100" aria-hidden="true">
-        <path d={LOGO_R_PATH} fill={color} fillRule="evenodd" />
-      </svg>
-    );
+    const mark = (color: string) => <RitalLogo size={40} bare accentColor={color} />;
     const swatch = (label: string, selected: boolean, background: string, onClick: () => void) => (
       <button
         key={label}
@@ -1037,8 +1033,8 @@ export const SettingsWindow: React.FC = () => {
         <Group caption={tr("لون الأيقونة", "Icon color")}>
           <div className="flex justify-center gap-6 pt-3.5">
             <div className="flex flex-col items-center gap-1">
-              <span className="w-[52px] h-[52px] rounded-full flex items-center justify-center bg-[var(--surface-bg)] border-[1.5px]" style={{ borderColor: current }}>
-                {mark(accessibleAccent(iconColorOf(settings), isDark, hexToRgb(isDark ? "#0E1014" : "#F2F3F5")))}
+              <span className="w-[52px] h-[52px] rounded-full flex items-center justify-center bg-[var(--menu-bg)] border-[1.5px]" style={{ borderColor: current }}>
+                {mark(accessibleAccent(iconColorOf(settings), isDark, hexToRgb(isDark ? "#15171C" : "#FFFFFF")))}
               </span>
               <span className="text-[10px] text-[var(--text-muted)]">{tr("العائمة", "Floating")}</span>
             </div>
@@ -1090,6 +1086,7 @@ export const SettingsWindow: React.FC = () => {
       </Group>
       <Group caption={tr("مكان الأيقونة", "Icon side")}>
         <Segmented<"left" | "right"> options={["right", "left"]} selected={settings.bubbleEdge === "left" ? "left" : "right"} label={(e) => (e === "left" ? tr("يسار", "Left") : tr("يمين", "Right"))} onPick={(bubbleEdge) => void updateSettings({ bubbleEdge })} />
+        <Slide title={tr("الموضع الرأسي", "Height")} min={12} max={88} step={1} value={Math.round(settings.bubbleVerticalRatio * 100)} label={(v) => `${v}%`} onChange={(v) => void updateSettings({ bubbleVerticalRatio: v / 100 })} />
       </Group>
       <div className="app-card rounded-[18px] p-3 space-y-2">
               <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--surface-border)]">
@@ -1113,11 +1110,11 @@ export const SettingsWindow: React.FC = () => {
                 </div>
                 <div className="space-y-1">
                   <div className="text-[11px] text-[var(--text-muted)]">
-                    {ar ? "اختصار القائمة الدائرية" : "Radial Orbit Hotkey"}
+                    {ar ? "اختصار القايمة" : "Menu Hotkey"}
                   </div>
                   <select
                     dir="ltr"
-                    aria-label={ar ? "اختصار القائمة الدائرية" : "Radial Orbit Hotkey"}
+                    aria-label={ar ? "اختصار القايمة" : "Menu Hotkey"}
                     value={settings.radialHotkey}
                     onChange={(e) => void updateSettings({ radialHotkey: e.target.value })}
                     className={`w-full obsidian-card rounded-lg px-2.5 py-1.5 text-xs font-mono bg-[var(--surface-bg)] text-[var(--text-primary)] ${focusRing}`}
@@ -1311,7 +1308,7 @@ export const SettingsWindow: React.FC = () => {
           <>
             {view.page < 0 && <BackRow title={t.common.settings} onBack={goHome} label={backLabel} />}
             {view.page >= 0 && <BackRow title={pageTitles[view.page]} onBack={() => openPage(-1)} label={backLabel} />}
-            <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3.5 space-y-3.5">
+            <div className="app-settings flex-1 min-h-0 overflow-y-auto px-3 py-3.5 space-y-3.5">
               {view.page < 0 ? renderHomeSettings() : pages[view.page]()}
             </div>
           </>

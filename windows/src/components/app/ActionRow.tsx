@@ -166,7 +166,7 @@ export const ActionRow: React.FC<{
           value={query}
           onChange={setQuery}
           hint={t.common.searchLanguages}
-          speakLabel={ar ? "تكلّم" : "Speak"}
+          speakLabel={ar ? "اتكلم" : "Speak"}
         />
       )}
       <div className="flex flex-wrap gap-2">

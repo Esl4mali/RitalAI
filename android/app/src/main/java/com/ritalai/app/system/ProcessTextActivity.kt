@@ -218,7 +218,7 @@ open class ProcessTextActivity : ComponentActivity() {
                             onSwipeDismiss = ::requestClose,
                             onDismiss = ::finish,
                             menu = menuColors(),
-                        motionSeconds = settings.motionSeconds,
+                            motionSeconds = settings.motionSeconds,
                         ) { availableWidth ->
                             key(payload.id) {
                                 QuickMenu(
@@ -289,7 +289,7 @@ open class ProcessTextActivity : ComponentActivity() {
     private fun releaseBubbleSuppression() {
         if (suppressedBubble) {
             suppressedBubble = false
-            FloatingBubbleService.setSuppressedByPopup(false)
+            FloatingBubbleService.setSuppressedByPopup(false, land = payloadState?.isBar != true)
         }
     }
 

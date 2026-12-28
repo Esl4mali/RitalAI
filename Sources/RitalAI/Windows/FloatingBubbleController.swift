@@ -286,7 +286,8 @@ public final class FloatingBubbleController {
         }
     }
 
-    public func setSuppressedByPopup(_ suppressed: Bool) {
+    /// The bar starts as the icon and folds back into it, so the icon swaps with it without a motion of its own.
+    public func setSuppressedByPopup(_ suppressed: Bool, isBar: Bool = false) {
         guard suppressedByPopup != suppressed else { return }
         suppressedByPopup = suppressed
         suppressGeneration += 1
@@ -300,7 +301,7 @@ public final class FloatingBubbleController {
             viewModel.isSleeping = false
             panel.ignoresMouseEvents = true
             positionAtSavedEdge(animated: false)
-            if reduceMotion || !panel.isVisible {
+            if isBar || reduceMotion || !panel.isVisible {
                 panel.orderOut(nil)
                 panel.alphaValue = 1.0
             } else {
@@ -321,7 +322,7 @@ public final class FloatingBubbleController {
             panel.ignoresMouseEvents = false
             panel.alphaValue = restingAlpha
             panel.orderFrontRegardless()
-            land()
+            if !isBar { land() }
             scheduleSleepTimer()
         }
     }
