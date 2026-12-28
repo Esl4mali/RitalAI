@@ -1,5 +1,7 @@
 package com.ritalai.app.ui.screens
 
+import com.ritalai.app.ui.components.Lucide
+import androidx.activity.compose.BackHandler
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -156,109 +158,69 @@ fun SettingsScreen(
     l10n: L10n,
     activeTab: Int,
     onTabChange: (Int) -> Unit,
+    onOpenHistory: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRitalColors.current
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val reduceMotion = LocalReduceMotion.current
-    val tabs = listOf(
-        l10n.settingsProviders,
-        l10n.settingsEngines,
-        l10n.settingsServices,
-        l10n.settingsAppearance,
-        l10n.settingsSystem,
-    )
+    val title = when (activeTab) {
+        SettingsPage.TRANSLATION -> if (l10n.lang == AppLanguage.ARABIC) "الترجمة" else "Translation"
+        SettingsPage.AI -> if (l10n.lang == AppLanguage.ARABIC) "الذكاء الاصطناعي" else "AI"
+        SettingsPage.MENU -> if (l10n.lang == AppLanguage.ARABIC) "أزرار القايمة" else "Menu buttons"
+        SettingsPage.LOOK -> if (l10n.lang == AppLanguage.ARABIC) "الشكل والحركة" else "Look and motion"
+        SettingsPage.ADVANCED -> l10n.advanced
+        0 -> l10n.settingsProviders
+        1 -> l10n.settingsEngines
+        2 -> l10n.settingsServices
+        3 -> l10n.settingsAppearance
+        4 -> l10n.settingsSystem
+        else -> l10n.navSettings
+    }
+    BackHandler(enabled = activeTab != SettingsPage.HOME) { onTabChange(SettingsPage.parent(activeTab)) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
-        Text(
-            text = l10n.navSettings,
-            color = colors.textPrimary,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.semantics { heading() },
-        )
-        Spacer(Modifier.height(10.dp))
-
-        SharedTransitionLayout {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
-            ) {
-                tabs.forEachIndexed { idx, label ->
-                    val active = activeTab == idx
-                    val interaction = remember { MutableInteractionSource() }
-                    val fg by animateColorAsState(
-                        targetValue = if (active) colors.onAccent else colors.textSecondary,
-                        animationSpec = RitalTokens.motion(),
-                        label = "settingsTabFg",
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (activeTab != SettingsPage.HOME) {
+                IconButton(onClick = { onTabChange(SettingsPage.parent(activeTab)) }) {
+                    Icon(
+                        Lucide.ChevronRight,
+                        contentDescription = l10n.back,
+                        tint = colors.textPrimary,
+                        modifier = Modifier.graphicsLayer { rotationZ = if (isRtl) 0f else 180f },
                     )
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = RitalTokens.TouchTarget, minHeight = RitalTokens.TouchTarget)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (active) Color.Transparent else colors.surfaceElevated)
-                            .clickable(
-                                interactionSource = interaction,
-                                indication = LocalIndication.current,
-                                role = Role.Tab,
-                            ) { onTabChange(idx) }
-                            .semantics { selected = active },
-                    ) {
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = active,
-                            enter = fadeIn(RitalTokens.effectsSpec(reduceMotion)),
-                            exit = fadeOut(RitalTokens.exitSpec(reduceMotion)),
-                            modifier = Modifier.matchParentSize(),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .sharedBounds(
-                                        sharedContentState = rememberSharedContentState("settingsTabIndicator"),
-                                        animatedVisibilityScope = this@AnimatedVisibility,
-                                        boundsTransform = { _, _ -> RitalTokens.spatialSpec(reduceMotion) },
-                                    )
-                                    .background(colors.accent, RoundedCornerShape(12.dp)),
-                            )
-                        }
-                        Text(
-                            text = label,
-                            color = fg,
-                            fontSize = 12.5.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        )
-                    }
                 }
             }
+            Text(
+                text = title,
+                color = colors.textPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() }.padding(vertical = 8.dp),
+            )
         }
 
-        Spacer(Modifier.height(12.dp))
         AnimatedContent(
             targetState = activeTab,
             transitionSpec = {
-                val baseDir = if (targetState > initialState) 1 else -1
+                // Going deeper slides one way, coming back the other.
+                val baseDir = if (targetState == SettingsPage.HOME || SettingsPage.parent(initialState) == targetState) -1 else 1
                 val dir = if (isRtl) -baseDir else baseDir
                 RitalTokens.horizontalTabEnter(dir, reduceMotion) togetherWith RitalTokens.horizontalTabExit(dir, reduceMotion)
             },
-            label = "settingsTabContent",
+            label = "settingsPage",
         ) { tab ->
             when (tab) {
                 0 -> ProvidersTabContent(settings, ui, vm, l10n)
                 1 -> EnginesTabContent(settings, ui, vm, l10n)
                 2 -> ServicesTabContent(settings, ui, vm, l10n)
                 3 -> AppearanceTabContent(settings, vm, l10n)
-                else -> SystemTabContent(settings, ui, vm, l10n)
+                4 -> SystemTabContent(settings, ui, vm, l10n)
+                else -> SettingsPageContent(tab, settings, ui, vm, l10n, onTabChange, onOpenHistory)
             }
         }
     }
@@ -1827,23 +1789,6 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
                     Switch(
                         checked = settings.dragBubbleToSelectText,
                         onCheckedChange = { checked -> vm.updateSettings { it.copy(dragBubbleToSelectText = checked) } },
-                        colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = RitalTokens.TouchTarget),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(l10n.translateAfterDrop, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text(l10n.translateAfterDropHint, color = colors.textSecondary, fontSize = 11.sp)
-                    }
-                    Switch(
-                        checked = settings.translateAfterDrop,
-                        onCheckedChange = { checked -> vm.updateSettings { it.copy(translateAfterDrop = checked) } },
                         colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
                     )
                 }
