@@ -41,7 +41,7 @@ object RitalTokens {
     val PopupMaxWidth = 420.dp
     val ExpandedWidthBreakpoint = 600.dp
     val TwoPaneWidthBreakpoint = 840.dp
-    val TouchTarget = 48.dp
+    val TouchTarget = 44.dp
     val IconSize = 18.dp
 
     const val STAGGER_MS = 32L

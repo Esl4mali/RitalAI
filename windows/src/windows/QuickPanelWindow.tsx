@@ -674,7 +674,7 @@ export const QuickPanelWindow: React.FC = () => {
         <ObsidianSurface
           streaming={isStreaming}
           visible={windowVisible}
-          className="w-full h-full flex flex-col p-4 gap-2.5 overflow-hidden"
+          className="w-full h-full flex flex-col p-3 gap-2 overflow-hidden"
         >
           {/* Draggable Top Bar */}
           <div data-tauri-drag-region className="flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing">
@@ -759,7 +759,7 @@ export const QuickPanelWindow: React.FC = () => {
 
                       <div className="max-h-52 overflow-y-auto space-y-0.5">
                         {modelMenuOptions.length === 0 ? (
-                          <div className="text-[11px] text-[var(--text-muted)] text-center py-3">
+                          <div className="text-[11px] text-[var(--text-muted)] text-center py-2">
                             {t.common.noResults}
                           </div>
                         ) : (
@@ -884,7 +884,7 @@ export const QuickPanelWindow: React.FC = () => {
                           setOutputText(item.outputText);
                           setShowHistory(false);
                         }}
-                        className={`w-full text-start border border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] p-3 rounded-xl space-y-1 cursor-pointer transition-colors duration-150 ${focusRing}`}
+                        className={`w-full text-start border border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] p-2.5 rounded-xl space-y-1 cursor-pointer transition-colors duration-150 ${focusRing}`}
                       >
                         <div className="text-[11px] font-semibold" style={{ color: "var(--accent-text)" }}>
                           {item.actionTitle}
@@ -907,7 +907,7 @@ export const QuickPanelWindow: React.FC = () => {
                     : { opacity: 0, x: isRtl ? 10 : -10, transition: morphTransition(MORPH_EXIT, false) }
                 }
                 transition={morphTransition(MORPH_SURFACE, reducedMotion)}
-                className="flex-1 flex flex-col gap-2.5 overflow-hidden"
+                className="flex-1 flex flex-col gap-2 overflow-hidden"
               >
                 {/* Input Area */}
                 <textarea
@@ -919,7 +919,7 @@ export const QuickPanelWindow: React.FC = () => {
                   }}
                   placeholder={t.common.inputPlaceholder}
                   aria-label={t.common.inputPlaceholder}
-                  className={`w-full h-20 shrink-0 rounded-xl border border-[var(--control-border)] bg-[var(--input-bg)] p-3 text-sm resize-none selectable text-[var(--text-primary)] placeholder:text-[var(--text-muted)] ${focusRing}`}
+                  className={`w-full h-20 shrink-0 rounded-xl border border-[var(--control-border)] bg-[var(--input-bg)] p-2.5 text-sm resize-none selectable text-[var(--text-primary)] placeholder:text-[var(--text-muted)] ${focusRing}`}
                 />
 
                 {/* Balanced 4x3 Rounded Tile Grid */}
@@ -1071,7 +1071,7 @@ export const QuickPanelWindow: React.FC = () => {
                 </form>
 
                 {/* Output Card */}
-                <div className="flex-1 min-h-0 obsidian-card rounded-xl p-3 flex flex-col gap-2 overflow-hidden">
+                <div className="flex-1 min-h-0 obsidian-card rounded-xl p-2.5 flex flex-col gap-2 overflow-hidden">
                   {lastWasTranslate && (
                     <div className="space-y-1.5 shrink-0">
                       <div className="flex items-center gap-1.5 flex-wrap">

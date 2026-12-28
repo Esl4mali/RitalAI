@@ -203,11 +203,11 @@ private fun LanguageRow(
                 onClick()
             }
             .semantics { selected = isSelected }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(lang.flagEmoji, fontSize = 20.sp)
-        Spacer(Modifier.width(10.dp))
+        Text(lang.flagEmoji, fontSize = 18.sp)
+        Spacer(Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = if (uiLanguage == AppLanguage.ARABIC) lang.arabicName else lang.englishName,

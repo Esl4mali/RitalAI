@@ -268,8 +268,8 @@ fun SettingsScreen(
 private fun SettingsLazyList(content: LazyListScope.() -> Unit) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(bottom = 12.dp),
         content = content,
     )
 }
@@ -459,11 +459,11 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
                 Spacer(Modifier.width(6.dp))
                 Text(l10n.getApiKey)
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(5.dp))
         }
 
         if (provider == AIProvider.CUSTOM) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(5.dp))
             OutlinedButton(
                 onClick = {
                     vm.clearModelTestState()
@@ -484,7 +484,7 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
         }
 
         if (provider.usesCustomBaseURL) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(5.dp))
             OutlinedTextField(
                 value = baseInput,
                 onValueChange = {
@@ -504,7 +504,7 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
             )
         }
 
-        if (provider.usesCustomBaseURL) Spacer(Modifier.height(8.dp))
+        if (provider.usesCustomBaseURL) Spacer(Modifier.height(5.dp))
         OutlinedTextField(
             value = apiKeyText,
             onValueChange = {
@@ -531,7 +531,7 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
         )
 
         if (keyDirty) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
             OutlinedButton(
                 onClick = {
                     vm.setApiKey(provider, apiKeyText, baseURL)
@@ -545,7 +545,7 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(5.dp))
         OutlinedTextField(
             value = modelInput,
             onValueChange = {
@@ -586,7 +586,7 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(5.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 onClick = { vm.fetchModels(provider) },
@@ -710,7 +710,7 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
             ) { Text(l10n.save) }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(5.dp))
         val sizeSpec = RitalTokens.motion<IntSize>()
         settings.savedModels.forEach { profile ->
             val isActive = settings.activeSavedModelId == profile.id
@@ -975,10 +975,10 @@ private fun EnginesTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm:
             SettingsSectionCard(l10n.offlineModels) {
                 Text(l10n.onDeviceNote, color = colors.textSecondary, fontSize = 11.5.sp)
                 ui.mlKitError?.let { err ->
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
                     Text(err, color = colors.danger, fontSize = 12.sp)
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(5.dp))
                 val offlineLangs = listOf(
                     TranslationLanguage.ARABIC,
                     TranslationLanguage.ENGLISH,
@@ -1245,7 +1245,7 @@ private fun ServicesTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm
                         )
                     }
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 OutlinedButton(
                     onClick = {
                         vm.updateSettings {
@@ -1261,7 +1261,7 @@ private fun ServicesTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = RitalTokens.TouchTarget),
                 ) { Text(l10n.reset) }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(l10n.useCountsHint, color = colors.textSecondary, fontSize = 11.5.sp)
                 OutlinedButton(
                     onClick = { vm.updateSettings { it.copy(actionUseCounts = emptyMap()) } },
@@ -1301,7 +1301,7 @@ private fun ServicesTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm
                 ui.glossaryStatus?.let {
                     Text(it, color = colors.accent, fontSize = 11.5.sp, modifier = Modifier.padding(top = 4.dp))
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(5.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = newTerm,
@@ -1372,7 +1372,7 @@ private fun ServicesTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm
                 ui.extensionStatus?.let {
                     Text(it, color = colors.accent, fontSize = 11.5.sp, modifier = Modifier.padding(top = 4.dp))
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 OutlinedTextField(
                     value = newExtName,
                     onValueChange = { newExtName = it },
@@ -1381,7 +1381,7 @@ private fun ServicesTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm
                     colors = settingsFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 OutlinedTextField(
                     value = newExtUrl,
                     onValueChange = { newExtUrl = it },
@@ -1390,7 +1390,7 @@ private fun ServicesTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm
                     colors = settingsFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Button(
                     onClick = {
                         vm.addExtension(newExtName, newExtUrl)
@@ -1435,7 +1435,7 @@ private fun ServicesTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm
                     colors = settingsFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 OutlinedTextField(
                     value = newInstruction,
                     onValueChange = { newInstruction = it },
@@ -1444,7 +1444,7 @@ private fun ServicesTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm
                     colors = settingsFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(5.dp))
                 Button(
                     onClick = {
                         if (newTitle.isNotBlank() && newInstruction.isNotBlank()) {
@@ -1737,7 +1737,7 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
                         }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1758,9 +1758,9 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
                         colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
                     )
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(l10n.bubbleEdge, color = colors.textSecondary, fontSize = 12.sp)
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS)) {
                     BubbleEdge.entries.forEach { edge ->
                         val active = settings.bubbleEdge == edge
@@ -1774,7 +1774,7 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
                 }
                 var bubbleRatioDraft by remember(settings.bubbleVerticalRatio) { mutableStateOf(settings.bubbleVerticalRatio) }
                 var bubbleOpacityDraft by remember(settings.bubbleIdleOpacity) { mutableStateOf(settings.bubbleIdleOpacity) }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(5.dp))
                 Text("${l10n.bubblePosition}: ${(bubbleRatioDraft * 100).toInt()}%", color = colors.textSecondary, fontSize = 11.5.sp)
                 Slider(
                     value = bubbleRatioDraft,
@@ -1855,7 +1855,7 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
         item(key = "a11y_settings") {
             SettingsSectionCard(l10n.accessibilityTitle) {
                 Text(l10n.accessibilityHint, color = colors.textSecondary, fontSize = 12.sp)
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(5.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1880,7 +1880,7 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
         item(key = "system_integration") {
             SettingsSectionCard(l10n.systemIntegration) {
                 Text(l10n.processTextInfo, color = colors.textPrimary, fontSize = 13.sp)
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(l10n.quickTileInfo, color = colors.textSecondary, fontSize = 12.5.sp)
             }
         }
@@ -1888,7 +1888,7 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
         item(key = "updates") {
             SettingsSectionCard(l10n.updatesTitle) {
                 Text("${l10n.versionLabel}: v${BuildConfig.VERSION_NAME}", color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1903,7 +1903,7 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
                         colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
                     )
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(5.dp))
                 Button(
                     onClick = { vm.checkForUpdates(BuildConfig.VERSION_NAME) },
                     enabled = !ui.isCheckingUpdate,
@@ -1938,7 +1938,7 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
                     }
                 }
                 ui.latestRelease?.let { rel ->
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(5.dp))
                     Text("${l10n.updateAvailable}: ${rel.tagName}", color = colors.success, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     val apkUrl = rel.apkDownloadUrl
                     if (apkUrl != null && apkState != ApkUpdateState.Ready && apkState != ApkUpdateState.Downloading) {
@@ -1975,10 +1975,10 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
                     updateNote?.let { Text(it, color = colors.accent, fontSize = 11.5.sp, modifier = Modifier.padding(top = 4.dp)) }
                 } ?: run {
                     if (ui.updateStatus == "latest") {
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(l10n.upToDate, color = colors.success, fontSize = 12.5.sp)
                     } else if (!ui.updateStatus.isNullOrBlank()) {
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(ui.updateStatus, color = colors.danger, fontSize = 12.sp)
                     }
                 }
@@ -2009,7 +2009,7 @@ private fun SettingsChip(
                 onClick = onClick,
             )
             .semantics { this.selected = selected }
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
         Text(
             text = label,
@@ -2032,10 +2032,10 @@ internal fun SettingsSectionCard(title: String, content: @Composable () -> Unit)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(colors.surface)
-            .border(0.9.dp, colors.cardBorder, RoundedCornerShape(18.dp))
-            .padding(14.dp),
+            .border(0.9.dp, colors.cardBorder, RoundedCornerShape(14.dp))
+            .padding(11.dp),
     ) {
         Text(
             text = title,
@@ -2044,7 +2044,7 @@ internal fun SettingsSectionCard(title: String, content: @Composable () -> Unit)
             fontWeight = FontWeight.Bold,
             modifier = Modifier.semantics { heading() },
         )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(4.dp))
         content()
     }
 }

@@ -39,6 +39,8 @@
   --popup-space: 6px;
   --popup-pad: 10px;
   --popup-max-width: 430px;
+  --logo-bg: #000000;
+  --logo-border: rgba(255, 255, 255, 0.14);
 }
 
 .theme-light {
@@ -67,6 +69,8 @@
   --tile-icon: rgba(15, 23, 42, 0.90);
   --tile-label: #334155;
   --tile-label-hover: #0f172a;
+  --logo-bg: #ffffff;
+  --logo-border: rgba(15, 23, 42, 0.12);
 }
 
 .glass-liquid {

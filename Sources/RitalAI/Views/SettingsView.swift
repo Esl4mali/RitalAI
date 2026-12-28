@@ -183,7 +183,7 @@ public struct SettingsView: View {
                 ? Color(red: 0.036, green: 0.044, blue: 0.068).opacity(0.86)
                 : Color(red: 0.942, green: 0.952, blue: 0.974).opacity(0.82))
 
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 // Brand header clears top-left traffic lights in LTR; stays balanced in RTL
                 HStack(spacing: 10) {
                     AuraOrbLogo(size: 32, accentTheme: settings.accentTheme, primaryColorOverride: themePrimary)
@@ -400,7 +400,7 @@ public struct SettingsView: View {
 
     // MARK: - Page 1: Shortcuts, Auto-Popup & Translation Services
     private var shortcutsPage: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 10) {
             // Hero Card: Auto-Popup on Text Selection + Radial Menu Size
             LuxurySettingsCard(title: l10n.interactionSectionTitle, icon: "text.cursor", iconColor: themePrimary) {
                 LuxuryToggleRow(
@@ -583,7 +583,7 @@ public struct SettingsView: View {
 
     // MARK: - Page 2: Services Customization & Custom Prompts
     private var customPromptsPage: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 10) {
             servicesCustomizationCard
 
             LuxurySettingsCard(title: l10n.tabCustomPrompts, icon: "sparkles.rectangle.stack", iconColor: Color.purple) {
@@ -804,7 +804,7 @@ public struct SettingsView: View {
 
     // MARK: - Page 3: Permissions, Language & Auto-Updates
     private var permissionsPage: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 10) {
             updatesCard
 
             LuxurySettingsCard(title: l10n.uiLanguageLabel, icon: "globe", iconColor: themePrimary) {
@@ -1001,7 +1001,7 @@ public struct SettingsView: View {
 
     // MARK: - Page 4: Appearance & Live Preview Stage
     private var appearancePage: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 10) {
             LuxurySettingsCard(title: l10n.appearanceSectionTitle, icon: "paintpalette.fill", iconColor: themePrimary) {
                 Picker("", selection: $settings.appearanceMode) {
                     ForEach(AppearanceMode.allCases) { mode in
@@ -1136,7 +1136,7 @@ public struct SettingsView: View {
 
             // Live preview of the unified single-row popup
             LuxurySettingsCard(title: l10n.themePreviewTitle, icon: "eye.fill", iconColor: themeSecondary) {
-                VStack(spacing: 12) {
+                VStack(spacing: 9) {
                     let previewActions: [WritingAction] = Array(settings.orderedEnabledServices.prefix(SmartActionRanker.visibleCount))
 
                     HStack(spacing: PopupTokens.space) {
@@ -1221,7 +1221,7 @@ public struct SettingsView: View {
 
     // MARK: - Page 5: Extensions & Dictionaries
     private var extensionsPage: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 10) {
             LuxurySettingsCard(title: l10n.builtInExtensionsSection, icon: "book.closed.fill", iconColor: themePrimary) {
                 ForEach(BuiltInExtensionID.allCases) { extID in
                     HStack(spacing: 10) {

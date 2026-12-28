@@ -131,6 +131,9 @@ export const SettingsWindow: React.FC = () => {
   const [opacityDraft, setOpacityDraft] = useState(settings.bubbleIdleOpacity);
   const opacityTimerRef = useRef<number | null>(null);
 
+  const [scaleDraft, setScaleDraft] = useState(settings.radialPopupScale);
+  const scaleTimerRef = useRef<number | null>(null);
+
   const [colorDraft, setColorDraft] = useState(rgbToHex(settings.customAccentRgb));
   const colorTimerRef = useRef<number | null>(null);
 
@@ -143,6 +146,10 @@ export const SettingsWindow: React.FC = () => {
   }, [settings.bubbleIdleOpacity]);
 
   useEffect(() => {
+    if (scaleTimerRef.current === null) setScaleDraft(settings.radialPopupScale);
+  }, [settings.radialPopupScale]);
+
+  useEffect(() => {
     if (colorTimerRef.current === null) setColorDraft(rgbToHex(settings.customAccentRgb));
   }, [settings.customAccentRgb]);
 
@@ -151,6 +158,7 @@ export const SettingsWindow: React.FC = () => {
       if (libreTimerRef.current !== null) window.clearTimeout(libreTimerRef.current);
       if (opacityTimerRef.current !== null) window.clearTimeout(opacityTimerRef.current);
       if (colorTimerRef.current !== null) window.clearTimeout(colorTimerRef.current);
+      if (scaleTimerRef.current !== null) window.clearTimeout(scaleTimerRef.current);
     };
   }, []);
 
@@ -229,8 +237,8 @@ export const SettingsWindow: React.FC = () => {
   return (
     <div className="obsidian-surface w-screen h-screen flex overflow-hidden">
       {/* Sidebar */}
-      <aside className="w-[225px] shrink-0 border-e border-[var(--surface-border)] p-4 flex flex-col gap-5 bg-[var(--input-bg)]">
-        <div className="flex items-center gap-3 px-1">
+      <aside className="w-[225px] shrink-0 border-e border-[var(--surface-border)] p-3 flex flex-col gap-5 bg-[var(--input-bg)]">
+        <div className="flex items-center gap-2 px-1">
           <RitalLogo size={38} accentColor={primaryHex} />
           <div>
             <div className="font-bold text-base leading-tight">RitalAI</div>
@@ -276,7 +284,7 @@ export const SettingsWindow: React.FC = () => {
                 aria-controls="settings-tabpanel"
                 type="button"
                 onClick={() => selectTab(idx)}
-                className={`relative w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-xs font-medium cursor-pointer border border-transparent transition-colors duration-150 ${focusRing} ${
+                className={`relative w-full px-3 py-1.5 rounded-xl flex items-center gap-2 text-xs font-medium cursor-pointer border border-transparent transition-colors duration-150 ${focusRing} ${
                   active
                     ? "bg-transparent text-[var(--text-primary)]"
                     : "bg-transparent text-[var(--text-secondary)] hover:bg-[var(--control-bg-hover)]"
@@ -299,7 +307,7 @@ export const SettingsWindow: React.FC = () => {
           })}
         </nav>
 
-        <div className="obsidian-card p-2.5 rounded-xl flex items-center gap-2.5">
+        <div className="obsidian-card p-2.5 rounded-xl flex items-center gap-2">
           <TranslationEngineIcon engine={settings.translationEngine} size={22} />
           <div className="min-w-0">
             <div className="text-[11px] font-semibold truncate">{t.engines[settings.translationEngine]}</div>
@@ -315,7 +323,7 @@ export const SettingsWindow: React.FC = () => {
         id="settings-tabpanel"
         role="tabpanel"
         aria-labelledby={`settings-tab-${tab}`}
-        className="flex-1 overflow-y-auto p-6 space-y-5"
+        className="flex-1 overflow-y-auto p-6 space-y-3"
       >
         <header>
           <h1 className="text-xl font-bold">{navItems[tab].label}</h1>
@@ -333,7 +341,7 @@ export const SettingsWindow: React.FC = () => {
                 : { opacity: 0, y: tabDirection * -6, transition: morphTransition(MORPH_EXIT, false) }
             }
             transition={morphTransition(MORPH_SURFACE, reduced)}
-            className="space-y-4"
+            className="space-y-2.5"
           >
         {/* TAB 0: AI Providers */}
         {tab === 0 && (
@@ -349,8 +357,8 @@ export const SettingsWindow: React.FC = () => {
 
         {/* TAB 1: Shortcuts & Translation Engines */}
         {tab === 1 && (
-          <div className="space-y-4">
-            <div className="obsidian-card p-4 rounded-2xl space-y-3">
+          <div className="space-y-2.5">
+            <div className="obsidian-card p-3 rounded-2xl space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span>{t.common.uiLanguage}</span>
                 <div className="flex gap-1.5">
@@ -460,7 +468,32 @@ export const SettingsWindow: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[var(--surface-border)]">
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span>{ar ? "حجم النافذة المنبثقة" : "Popup Size"}</span>
+                  <span style={{ color: "var(--accent-text)" }}>{Math.round(scaleDraft * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  aria-label={ar ? "حجم النافذة المنبثقة" : "Popup Size"}
+                  min={0.85}
+                  max={1.25}
+                  step={0.05}
+                  value={scaleDraft}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setScaleDraft(val);
+                    if (scaleTimerRef.current !== null) window.clearTimeout(scaleTimerRef.current);
+                    scaleTimerRef.current = window.setTimeout(() => {
+                      scaleTimerRef.current = null;
+                      void updateSettings({ radialPopupScale: val });
+                    }, CONTROL_DEBOUNCE_MS);
+                  }}
+                  className={`w-full accent-cyan-400 rounded ${focusRing}`}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--surface-border)]">
                 <div className="space-y-1">
                   <div className="text-[11px] text-[var(--text-muted)]">
                     {ar ? "اختصار اللوحة السريعة" : "Quick Panel Hotkey"}
@@ -512,7 +545,7 @@ export const SettingsWindow: React.FC = () => {
               )}
             </div>
 
-            <div className="obsidian-card p-4 rounded-2xl space-y-2.5">
+            <div className="obsidian-card p-3 rounded-2xl space-y-2">
               <div className="text-xs font-semibold">
                 {ar ? "محركات الترجمة السريعة" : "Translation Engines"}
               </div>
@@ -520,8 +553,8 @@ export const SettingsWindow: React.FC = () => {
                 const enabled = settings.enabledTranslationEngines.includes(eng);
                 const isDef = settings.translationEngine === eng;
                 return (
-                  <div key={eng} className="obsidian-card p-3 rounded-xl flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
+                  <div key={eng} className="obsidian-card p-2.5 rounded-xl flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
                       <TranslationEngineIcon engine={eng} size={22} />
                       <span className="text-xs font-medium">{t.engines[eng]}</span>
                     </div>
@@ -597,7 +630,7 @@ export const SettingsWindow: React.FC = () => {
             </div>
 
             {/* Startup & GitHub Auto-Updates */}
-            <div className="obsidian-card p-4 rounded-2xl space-y-3">
+            <div className="obsidian-card p-3 rounded-2xl space-y-2">
               <div className="flex items-center gap-2 text-xs font-semibold">
                 <Power size={14} style={{ color: "var(--status-success)" }} />
                 <span>{ar ? "النظام والتحديثات التلقائية" : "Startup & Auto-Updates"}</span>
@@ -669,7 +702,7 @@ export const SettingsWindow: React.FC = () => {
                 </div>
               )}
               {updateResult && (
-                <div className="obsidian-card p-3 rounded-xl space-y-2">
+                <div className="obsidian-card p-2.5 rounded-xl space-y-2">
                   {updateResult.hasUpdate ? (
                     <>
                       <div className="text-xs font-bold" style={{ color: "var(--accent-text)" }}>
@@ -731,8 +764,8 @@ export const SettingsWindow: React.FC = () => {
 
         {/* TAB 2: Services Customization & Custom Prompts */}
         {tab === 2 && (
-          <div className="space-y-4">
-            <div className="obsidian-card p-4 rounded-2xl space-y-2.5">
+          <div className="space-y-2.5">
+            <div className="obsidian-card p-3 rounded-2xl space-y-2">
               <div className="text-xs font-semibold">
                 {ar ? "تخصيص الخدمات وترتيبها" : "Customize & Reorder Services"}
               </div>
@@ -892,20 +925,20 @@ export const SettingsWindow: React.FC = () => {
               </div>
             </div>
 
-            <div className="obsidian-card p-4 rounded-2xl space-y-2.5">
+            <div className="obsidian-card p-3 rounded-2xl space-y-2">
               <input
                 value={newPromptTitle}
                 onChange={(e) => setNewPromptTitle(e.target.value)}
                 placeholder={ar ? "عنوان الأمر المخصّص..." : "Prompt title..."}
                 aria-label={ar ? "عنوان الأمر المخصّص" : "Prompt title"}
-                className={`w-full obsidian-card rounded-xl px-3 py-2 text-xs bg-transparent ${focusRing}`}
+                className={`w-full obsidian-card rounded-xl px-3 py-1.5 text-xs bg-transparent ${focusRing}`}
               />
               <textarea
                 value={newPromptBody}
                 onChange={(e) => setNewPromptBody(e.target.value)}
                 placeholder={ar ? "التعليمات المرسلة للذكاء الاصطناعي..." : "Instruction..."}
                 aria-label={ar ? "التعليمات المرسلة للذكاء الاصطناعي" : "Instruction"}
-                className={`w-full h-20 obsidian-card rounded-xl px-3 py-2 text-xs bg-transparent resize-none ${focusRing}`}
+                className={`w-full h-20 obsidian-card rounded-xl px-3 py-1.5 text-xs bg-transparent resize-none ${focusRing}`}
               />
               <button
                 type="button"
@@ -920,7 +953,7 @@ export const SettingsWindow: React.FC = () => {
                   setNewPromptTitle("");
                   setNewPromptBody("");
                 }}
-                className={`px-4 py-2 rounded-xl text-xs font-semibold border border-[var(--control-border)] cursor-pointer flex items-center gap-1.5 ${focusRing}`}
+                className={`px-4 py-1.5 rounded-xl text-xs font-semibold border border-[var(--control-border)] cursor-pointer flex items-center gap-1.5 ${focusRing}`}
                 style={{ background: accentGrad, color: "var(--accent-on-primary)" }}
               >
                 <Plus size={14} />
@@ -930,7 +963,7 @@ export const SettingsWindow: React.FC = () => {
 
             <div className="space-y-2">
               {settings.customPrompts.map((cp) => (
-                <div key={cp.id} className="obsidian-card p-3.5 rounded-xl flex items-start justify-between gap-3">
+                <div key={cp.id} className="obsidian-card p-3.5 rounded-xl flex items-start justify-between gap-2">
                   <div>
                     <div className="text-xs font-semibold">{cp.title}</div>
                     <div className="text-[11px] text-[var(--text-muted)] mt-1">{cp.instruction}</div>
@@ -954,7 +987,7 @@ export const SettingsWindow: React.FC = () => {
 
         {/* TAB 3: Appearance Studio */}
         {tab === 3 && (
-          <div className="space-y-4">
+          <div className="space-y-2.5">
             {/* Live Preview of the unified single-row popup */}
             <div className="obsidian-card p-5 rounded-2xl relative overflow-hidden">
               <div className="text-[11px] text-[var(--text-muted)] mb-3">{t.common.livePreview}</div>
@@ -984,7 +1017,7 @@ export const SettingsWindow: React.FC = () => {
               </div>
             </div>
 
-            <div className="obsidian-card p-4 rounded-2xl space-y-4">
+            <div className="obsidian-card p-3 rounded-2xl space-y-2.5">
               {/* Appearance Mode */}
               <div className="space-y-2">
                 <div className="text-xs font-semibold">{t.common.appearanceMode}</div>
@@ -1001,7 +1034,7 @@ export const SettingsWindow: React.FC = () => {
                       type="button"
                       aria-pressed={settings.appearanceMode === m.id}
                       onClick={() => void updateSettings({ appearanceMode: m.id })}
-                      className={`py-2 rounded-xl text-xs cursor-pointer border transition-colors duration-150 ${focusRing} ${
+                      className={`py-1.5 rounded-xl text-xs cursor-pointer border transition-colors duration-150 ${focusRing} ${
                         settings.appearanceMode === m.id
                           ? "border-[var(--accent-text)] bg-[var(--control-bg-active)] font-semibold"
                           : "border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)]"
@@ -1016,7 +1049,7 @@ export const SettingsWindow: React.FC = () => {
               {/* Accent Colors + Pure White + Pure Black + Custom Color Picker */}
               <div className="space-y-2">
                 <div className="text-xs font-semibold">{t.common.accentColor}</div>
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-3 gap-2">
                   {ACCENT_THEMES.map((th) => {
                     const active = settings.accentTheme === th.id;
                     const rgb = th.id === "custom" ? hexToRgb(colorDraft) : th.primary;
@@ -1030,7 +1063,7 @@ export const SettingsWindow: React.FC = () => {
                         aria-label={label}
                         aria-pressed={active}
                         onClick={() => void updateSettings({ accentTheme: th.id })}
-                        className={`flex flex-col items-center gap-1.5 bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] border border-[var(--control-border)] cursor-pointer rounded-xl py-2.5 px-2 transition-colors duration-150 ${focusRing}`}
+                        className={`flex flex-col items-center gap-1.5 bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] border border-[var(--control-border)] cursor-pointer rounded-xl py-1.5 px-2 transition-colors duration-150 ${focusRing}`}
                       >
                         <span className="relative w-9 h-9 inline-flex items-center justify-center">
                           {active && (
@@ -1064,7 +1097,7 @@ export const SettingsWindow: React.FC = () => {
                 </div>
 
                 {settings.accentTheme === "custom" && (
-                  <div className="flex items-center gap-3 pt-2">
+                  <div className="flex items-center gap-2 pt-2">
                     <input
                       type="color"
                       aria-label={t.common.accentColor}
@@ -1111,7 +1144,7 @@ export const SettingsWindow: React.FC = () => {
                       type="button"
                       aria-pressed={settings.glassStyle === g.id}
                       onClick={() => void updateSettings({ glassStyle: g.id })}
-                      className={`py-2 rounded-xl text-[11px] cursor-pointer border transition-colors duration-150 ${focusRing} ${
+                      className={`py-1.5 rounded-xl text-[11px] cursor-pointer border transition-colors duration-150 ${focusRing} ${
                         settings.glassStyle === g.id
                           ? "border-[var(--accent-text)] bg-[var(--control-bg-active)] font-semibold"
                           : "border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)]"
@@ -1124,7 +1157,7 @@ export const SettingsWindow: React.FC = () => {
               </div>
 
               {/* Bubble Controls */}
-              <div className="space-y-3 pt-2 border-t border-[var(--surface-border)]">
+              <div className="space-y-2 pt-2 border-t border-[var(--surface-border)]">
                 <div className="flex items-center justify-between text-xs">
                   <span>{t.common.bubbleEdgeLabel}</span>
                   <div className="flex gap-1.5">
@@ -1152,8 +1185,8 @@ export const SettingsWindow: React.FC = () => {
 
         {/* TAB 4: Extensions & Dictionaries */}
         {tab === 4 && (
-          <div className="space-y-4">
-            <div className="obsidian-card p-4 rounded-2xl space-y-2.5">
+          <div className="space-y-2.5">
+            <div className="obsidian-card p-3 rounded-2xl space-y-2">
               <div className="text-xs font-semibold">
                 {ar ? "الأدوات المدمجة" : "Built-in Tools"}
               </div>
@@ -1179,7 +1212,7 @@ export const SettingsWindow: React.FC = () => {
               })}
             </div>
 
-            <div className="obsidian-card p-4 rounded-2xl space-y-3">
+            <div className="obsidian-card p-3 rounded-2xl space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-semibold">
                   {ar ? "الإضافات الخارجية (.auraext)" : "External Extensions (.auraext)"}
@@ -1246,7 +1279,7 @@ export const SettingsWindow: React.FC = () => {
                         : { opacity: 0, y: -6, transition: morphTransition(MORPH_EXIT, false) }
                     }
                     transition={morphTransition(MORPH_SNAP, reduced)}
-                    className="obsidian-card p-3 rounded-xl space-y-2 border border-[var(--accent-text)]"
+                    className="obsidian-card p-2.5 rounded-xl space-y-2 border border-[var(--accent-text)]"
                   >
                     <div className="text-xs font-semibold">{t.common.importPreviewTitle}</div>
                     {importPreview.valid.length > 0 ? (
@@ -1304,7 +1337,7 @@ export const SettingsWindow: React.FC = () => {
               </AnimatePresence>
 
               {settings.externalExtensions.map((ext) => (
-                <div key={ext.id} className="obsidian-card p-3 rounded-xl flex items-center justify-between gap-2">
+                <div key={ext.id} className="obsidian-card p-2.5 rounded-xl flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-xs font-semibold">{ext.name}</div>
                     <div className="text-[11px] text-[var(--text-muted)] truncate" dir="ltr">
@@ -1414,7 +1447,7 @@ export const SettingsWindow: React.FC = () => {
               )}
             </div>
 
-            <div className="obsidian-card p-4 rounded-2xl space-y-3">
+            <div className="obsidian-card p-3 rounded-2xl space-y-2">
               <div className="flex items-center justify-between">
                 <div className="text-xs font-semibold">
                   {ar ? "القاموس المخصّص" : "Custom Glossary"}
@@ -1490,7 +1523,7 @@ export const SettingsWindow: React.FC = () => {
               </div>
               <div className="space-y-1.5">
                 {settings.customGlossaries.map((g) => (
-                  <div key={g.id} className="obsidian-card px-3 py-2 rounded-xl flex items-center justify-between text-xs">
+                  <div key={g.id} className="obsidian-card px-3 py-1.5 rounded-xl flex items-center justify-between text-xs">
                     <span>
                       <strong>{g.term}:</strong> {g.definition}
                     </span>

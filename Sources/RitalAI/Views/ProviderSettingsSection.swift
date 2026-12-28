@@ -35,7 +35,7 @@ struct ProviderAPISettingsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 10) {
             SimpleAISettingsCard(settings: settings, vm: vm, onRunTest: onRunTest)
 
             Button {
@@ -68,7 +68,7 @@ struct ProviderAPISettingsView: View {
     }
 
     private var advancedCards: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 10) {
             // 1. Providers Grid with real vector brand logos + API key + Get API Key ↗
             LuxurySettingsCard(title: l10n.providerLabel, icon: "cpu", iconColor: themePrimary) {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 124), spacing: 8)], spacing: 8) {

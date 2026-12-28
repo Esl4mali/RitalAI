@@ -13,15 +13,12 @@ import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
-import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
@@ -43,6 +40,7 @@ import androidx.core.app.NotificationCompat
 import com.ritalai.app.MainActivity
 import com.ritalai.app.R
 import com.ritalai.app.RitalApplication
+import com.ritalai.app.core.model.AppearanceMode
 import com.ritalai.app.core.model.BubbleEdge
 import com.ritalai.app.core.model.SmartParagraphExtractor
 import kotlinx.coroutines.CoroutineScope
@@ -76,6 +74,7 @@ class FloatingBubbleService : Service() {
     private val handler = Handler(Looper.getMainLooper())
 
     private var idleOpacity: Float = 0.72f
+    private var appearanceMode: AppearanceMode = AppearanceMode.DARK
     private var currentEdge: BubbleEdge = BubbleEdge.RIGHT
     private var currentRatio: Float = 0.36f
     private var dragToSelectEnabled: Boolean = true
@@ -133,9 +132,17 @@ class FloatingBubbleService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        bubbleView?.setDark(isDark(newConfig))
         if (!isDragging) {
             applyPosition(currentEdge, currentRatio, animated = false)
         }
+    }
+
+    private fun isDark(config: Configuration): Boolean = when (appearanceMode) {
+        AppearanceMode.DARK -> true
+        AppearanceMode.LIGHT -> false
+        AppearanceMode.SYSTEM ->
+            config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -205,6 +212,7 @@ class FloatingBubbleService : Service() {
         val opacity: Float,
         val dragToSelect: Boolean,
         val accentRgb: Int,
+        val appearanceMode: AppearanceMode,
     )
 
     private fun observeSettings() {
@@ -218,13 +226,15 @@ class FloatingBubbleService : Service() {
                         (rgb.g * 255f).toInt().coerceIn(0, 255),
                         (rgb.b * 255f).toInt().coerceIn(0, 255),
                     )
-                    BubbleConfig(s.bubbleEdge, s.bubbleVerticalRatio, s.bubbleIdleOpacity, s.dragBubbleToSelectText, color)
+                    BubbleConfig(s.bubbleEdge, s.bubbleVerticalRatio, s.bubbleIdleOpacity, s.dragBubbleToSelectText, color, s.appearanceMode)
                 }
                 .distinctUntilChanged()
                 .collect { cfg ->
                     idleOpacity = cfg.opacity.coerceIn(0.25f, 1.0f)
                     dragToSelectEnabled = cfg.dragToSelect
                     bubbleView?.setAccentColor(cfg.accentRgb)
+                    appearanceMode = cfg.appearanceMode
+                    bubbleView?.setDark(isDark(resources.configuration))
                     highlightView?.setAccentColor(cfg.accentRgb)
                     if (ignoreNextSettingsDockSync && cfg.edge == currentEdge && abs(cfg.ratio - currentRatio) < 0.005f) {
                         ignoreNextSettingsDockSync = false
@@ -865,47 +875,23 @@ class FloatingBubbleService : Service() {
             strokeWidth = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 0.8f, resources.displayMetrics)
         }
         private val pillRect = RectF()
-        private val backReturnPath = Path()
-        private val lowerFoldPath = Path()
-        private val topRibbonPath = Path()
-        private val leftStemPath = Path()
-        private val diagonalLegPath = Path()
-        private val shaderMatrix = Matrix()
-        private val cachedBgShader = LinearGradient(
-            0f, 0f, 1f, 1f,
-            Color.rgb(11, 17, 32),
-            Color.rgb(19, 28, 48),
-            Shader.TileMode.CLAMP,
-        )
+        private val logoPath = Path().apply { fillType = Path.FillType.EVEN_ODD }
+        private val starsPath = Path()
+        private var isDark = true
         private val crosshairPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             color = Color.rgb(34, 211, 238)
             strokeWidth = 3.5f
             strokeCap = Paint.Cap.ROUND
         }
-        private val accentFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val logoFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(34, 211, 238)
             style = Paint.Style.FILL
         }
-        private val shadeBackReturnPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb((0.30f * 255).toInt(), 0, 0, 0)
-            style = Paint.Style.FILL
-        }
-        private val shadeLowerFoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb((0.42f * 255).toInt(), 0, 0, 0)
-            style = Paint.Style.FILL
-        }
-        private val litTopRibbonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb((0.22f * 255).toInt(), 255, 255, 255)
-            style = Paint.Style.FILL
-        }
-        private val shadeLeftStemPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb((0.06f * 255).toInt(), 0, 0, 0)
-            style = Paint.Style.FILL
-        }
-        private val litDiagonalLegPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb((0.12f * 255).toInt(), 255, 255, 255)
-            style = Paint.Style.FILL
+        private val logoStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(34, 211, 238)
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
         }
         private val sparkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(34, 211, 238)
@@ -924,9 +910,17 @@ class FloatingBubbleService : Service() {
             val g = Color.green(color)
             val b = Color.blue(color)
             borderPaint.color = Color.argb(145, r, g, b)
-            accentFillPaint.color = color
+            logoFillPaint.color = color
+            logoStrokePaint.color = color
             sparkPaint.color = color
             if (!isTargeting) invalidate()
+        }
+
+        fun setDark(dark: Boolean) {
+            if (isDark != dark) {
+                isDark = dark
+                invalidate()
+            }
         }
 
         fun setCollapsed(collapsed: Boolean, animated: Boolean = true) {
@@ -965,50 +959,51 @@ class FloatingBubbleService : Service() {
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
-            val s = (minOf(w, h) - orbInset * 2f) * 0.72f / 100f
+            // Speech-bubble R + 3 AI stars, same geometry as ui/components/RitalLogo.kt (circular).
+            val s = (minOf(w, h) - orbInset * 2f) * 0.85f / 100f
             fun x(v: Float) = (v - 50f) * s
             fun y(v: Float) = (v - 50f) * s
+            logoStrokePaint.strokeWidth = 3f * s
 
-            // Back right return: (58,29)->(70,29)->(70,54)->(58,49)
-            backReturnPath.rewind()
-            backReturnPath.moveTo(x(58f), y(29f))
-            backReturnPath.lineTo(x(70f), y(29f))
-            backReturnPath.lineTo(x(70f), y(54f))
-            backReturnPath.lineTo(x(58f), y(49f))
-            backReturnPath.close()
+            logoPath.rewind()
+            // Outer speech-bubble R
+            logoPath.moveTo(x(21f), y(83f))
+            logoPath.lineTo(x(21f), y(31f))
+            logoPath.quadTo(x(21f), y(17f), x(35f), y(17f))
+            logoPath.lineTo(x(57f), y(17f))
+            logoPath.arcTo(RectF(x(34.5f), y(17f), x(79.5f), y(62f)), -90f, 177f, false)
+            logoPath.cubicTo(x(62f), y(68f), x(70f), y(74f), x(79f), y(74f))
+            logoPath.lineTo(x(79f), y(83f))
+            logoPath.cubicTo(x(66f), y(83f), x(54f), y(75f), x(47.6f), y(62f))
+            logoPath.lineTo(x(39.8f), y(62f))
+            logoPath.lineTo(x(30.5f), y(70f))
+            logoPath.lineTo(x(30.5f), y(83f))
+            logoPath.close()
+            // Inner cutout
+            logoPath.moveTo(x(30.5f), y(57.5f))
+            logoPath.lineTo(x(30.5f), y(31f))
+            logoPath.quadTo(x(30.5f), y(26.5f), x(35f), y(26.5f))
+            logoPath.lineTo(x(56f), y(26.5f))
+            logoPath.arcTo(RectF(x(43f), y(26.5f), x(69f), y(52.5f)), -90f, 180f, false)
+            logoPath.lineTo(x(40.5f), y(52.5f))
+            logoPath.quadTo(x(39f), y(52.5f), x(37.8f), y(53.7f))
+            logoPath.lineTo(x(31.8f), y(58.5f))
+            logoPath.quadTo(x(30.5f), y(59.3f), x(30.5f), y(57.5f))
+            logoPath.close()
 
-            // Tucked lower fold: (41,53)->(58,44)->(70,54)->(49,62)
-            lowerFoldPath.rewind()
-            lowerFoldPath.moveTo(x(41f), y(53f))
-            lowerFoldPath.lineTo(x(58f), y(44f))
-            lowerFoldPath.lineTo(x(70f), y(54f))
-            lowerFoldPath.lineTo(x(49f), y(62f))
-            lowerFoldPath.close()
-
-            // Front top ribbon: (24,27)->(38,16)->(64,16)->(70,29)->(38,29)
-            topRibbonPath.rewind()
-            topRibbonPath.moveTo(x(24f), y(27f))
-            topRibbonPath.lineTo(x(38f), y(16f))
-            topRibbonPath.lineTo(x(64f), y(16f))
-            topRibbonPath.lineTo(x(70f), y(29f))
-            topRibbonPath.lineTo(x(38f), y(29f))
-            topRibbonPath.close()
-
-            // Front left stem: (24,27)->(38,16)->(38,84)->(24,84)
-            leftStemPath.rewind()
-            leftStemPath.moveTo(x(24f), y(27f))
-            leftStemPath.lineTo(x(38f), y(16f))
-            leftStemPath.lineTo(x(38f), y(84f))
-            leftStemPath.lineTo(x(24f), y(84f))
-            leftStemPath.close()
-
-            // Front diagonal leg: (41,53)->(52,46)->(78,84)->(61,84)
-            diagonalLegPath.rewind()
-            diagonalLegPath.moveTo(x(41f), y(53f))
-            diagonalLegPath.lineTo(x(52f), y(46f))
-            diagonalLegPath.lineTo(x(78f), y(84f))
-            diagonalLegPath.lineTo(x(61f), y(84f))
-            diagonalLegPath.close()
+            starsPath.rewind()
+            fun star(cx: Float, cy: Float, r: Float) {
+                val k = r * 0.24f
+                starsPath.moveTo(x(cx), y(cy - r))
+                starsPath.quadTo(x(cx + k), y(cy - k), x(cx + r), y(cy))
+                starsPath.quadTo(x(cx + k), y(cy + k), x(cx), y(cy + r))
+                starsPath.quadTo(x(cx - k), y(cy + k), x(cx - r), y(cy))
+                starsPath.quadTo(x(cx - k), y(cy - k), x(cx), y(cy - r))
+                starsPath.close()
+            }
+            star(41f, 39.5f, 3.5f)
+            star(50f, 39.5f, 4.9f)
+            star(59f, 39.5f, 3.5f)
         }
 
         override fun onDetachedFromWindow() {
@@ -1051,11 +1046,8 @@ class FloatingBubbleService : Service() {
             val cornerR = minOf(curW, curH) / 2f
             pillRect.set(curCx - curW / 2f, cy - curH / 2f, curCx + curW / 2f, cy + curH / 2f)
 
-            shaderMatrix.reset()
-            shaderMatrix.setScale(pillRect.width().coerceAtLeast(1f), pillRect.height().coerceAtLeast(1f))
-            shaderMatrix.postTranslate(pillRect.left, pillRect.top)
-            cachedBgShader.setLocalMatrix(shaderMatrix)
-            bgPaint.shader = cachedBgShader
+            bgPaint.shader = null
+            bgPaint.color = if (isDark) Color.BLACK else Color.WHITE
             bgPaint.alpha = ((1f - t * 0.28f).coerceIn(0f, 1f) * 255).toInt()
             canvas.drawRoundRect(pillRect, cornerR, cornerR, bgPaint)
 
@@ -1075,16 +1067,9 @@ class FloatingBubbleService : Service() {
             canvas.save()
             canvas.translate(curCx, cy)
             canvas.scale(logoScale, logoScale)
-            canvas.drawPath(backReturnPath, accentFillPaint)
-            canvas.drawPath(backReturnPath, shadeBackReturnPaint)
-            canvas.drawPath(lowerFoldPath, accentFillPaint)
-            canvas.drawPath(lowerFoldPath, shadeLowerFoldPaint)
-            canvas.drawPath(topRibbonPath, accentFillPaint)
-            canvas.drawPath(topRibbonPath, litTopRibbonPaint)
-            canvas.drawPath(leftStemPath, accentFillPaint)
-            canvas.drawPath(leftStemPath, shadeLeftStemPaint)
-            canvas.drawPath(diagonalLegPath, accentFillPaint)
-            canvas.drawPath(diagonalLegPath, litDiagonalLegPaint)
+            canvas.drawPath(logoPath, logoFillPaint)
+            canvas.drawPath(logoPath, logoStrokePaint)
+            canvas.drawPath(starsPath, logoFillPaint)
             canvas.restore()
         }
     }

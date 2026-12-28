@@ -160,7 +160,7 @@ public struct LuxurySettingsCard<Content: View>: View {
 
     public var body: some View {
         let isDark = colorScheme == .dark
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             if let title {
                 HStack(spacing: 8) {
                     if let icon {
@@ -181,7 +181,7 @@ public struct LuxurySettingsCard<Content: View>: View {
             }
             content
         }
-        .padding(16)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -240,7 +240,7 @@ public struct LuxurySidebarItem: View {
 
     public var body: some View {
         Button(action: onSelect) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(iconGradient)
@@ -259,7 +259,7 @@ public struct LuxurySidebarItem: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 9)
-            .padding(.vertical, 6.5)
+            .padding(.vertical, 4.5)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(

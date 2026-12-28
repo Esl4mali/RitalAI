@@ -464,11 +464,11 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2.5">
       {/* 1. Automatic (free) */}
-      <div className="obsidian-card p-4 rounded-2xl space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+      <div className="obsidian-card p-3 rounded-2xl space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <ProviderBrandIcon provider="auto" size={26} />
             <div className="min-w-0">
               <div className="text-sm font-semibold">{t.ai.autoTitle}</div>
@@ -512,9 +512,9 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
       </div>
 
       {/* 2. OpenRouter sign-in */}
-      <div className="obsidian-card p-4 rounded-2xl space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+      <div className="obsidian-card p-3 rounded-2xl space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <ProviderBrandIcon provider="openrouter" size={26} />
             <div className="min-w-0">
               <div className="text-sm font-semibold">OpenRouter</div>
@@ -549,7 +549,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
               onKeyDown={(e) => e.key === "Enter" && void finishManual()}
               placeholder={t.ai.codePlaceholder}
               aria-label={t.ai.codePlaceholder}
-              className={`flex-1 obsidian-card rounded-xl px-3 py-2 text-xs bg-transparent ${focusRing}`}
+              className={`flex-1 obsidian-card rounded-xl px-3 py-1.5 text-xs bg-transparent ${focusRing}`}
             />
             <button
               type="button"
@@ -565,7 +565,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
             </button>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => void startSignIn()}
@@ -583,7 +583,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
       </div>
 
       {/* 3. Paste a key */}
-      <div className="obsidian-card p-4 rounded-2xl space-y-3">
+      <div className="obsidian-card p-3 rounded-2xl space-y-2">
         <div>
           <div className="text-sm font-semibold">{t.ai.pasteTitle}</div>
           <div className="text-xs text-[var(--text-muted)]">{t.ai.pasteText}</div>
@@ -656,7 +656,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
       {actionError && <AiErrorText error={actionError} lang={lang} />}
 
       {/* 4. Advanced */}
-      <div className="obsidian-card p-4 rounded-2xl">
+      <div className="obsidian-card p-3 rounded-2xl">
         <button
           type="button"
           aria-expanded={showAdvanced}
@@ -682,7 +682,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                   : { opacity: 0, y: -6, transition: morphTransition(MORPH_EXIT, false) }
               }
               transition={morphTransition(MORPH_SURFACE, reduced)}
-              className="space-y-4 pt-4"
+              className="space-y-2.5 pt-2.5"
             >
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {PROVIDERS.map((p) => {
@@ -693,7 +693,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                       type="button"
                       aria-pressed={activeTile}
                       onClick={() => void chooseProvider(p.id)}
-                      className={`relative px-3 py-2.5 rounded-xl flex items-center gap-2 text-xs font-medium cursor-pointer border transition-colors duration-150 ${focusRing} ${
+                      className={`relative px-3 py-1.5 rounded-xl flex items-center gap-2 text-xs font-medium cursor-pointer border transition-colors duration-150 ${focusRing} ${
                         activeTile
                           ? "bg-[var(--control-bg-active)] border-transparent shadow-sm text-[var(--text-primary)]"
                           : selected === p.id
@@ -763,7 +763,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                     urlFocusedRef.current = false;
                     commitServerUrl(urlTargetProviderRef.current, urlDraft);
                   }}
-                  className={`w-full obsidian-card rounded-xl px-3 py-2 text-xs bg-transparent ${focusRing}`}
+                  className={`w-full obsidian-card rounded-xl px-3 py-1.5 text-xs bg-transparent ${focusRing}`}
                 />
                 <div className="flex flex-wrap items-start gap-2">
                   {selected === "custom" && (
@@ -791,7 +791,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
               <div className="space-y-2">
                 <label className="text-xs font-semibold">{t.ai.model}</label>
                 <div className="relative flex items-center gap-2">
-                  <div className="flex-1 flex items-center gap-2 obsidian-card rounded-xl px-3 py-2">
+                  <div className="flex-1 flex items-center gap-2 obsidian-card rounded-xl px-3 py-1.5">
                     <Search size={14} className="text-[var(--text-muted)]" />
                     <input
                       dir="ltr"
@@ -983,8 +983,8 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                 const active = p.id === settings.activeSavedModelId;
                 const draft = editing?.id === p.id ? editing : null;
                 return (
-                  <div key={p.id} className="obsidian-card p-3 rounded-xl flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div key={p.id} className="obsidian-card p-2.5 rounded-xl flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
                       <ProviderBrandIcon provider={p.provider} size={20} />
                       {draft ? (
                         <div className="flex gap-2 flex-1">
