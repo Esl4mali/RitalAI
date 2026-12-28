@@ -77,7 +77,7 @@ class FloatingBubbleService : Service() {
     private var snapAnimator: ValueAnimator? = null
     private val handler = Handler(Looper.getMainLooper())
 
-    private var idleOpacity: Float = 0.75f
+    private var opacity: Float = 1f
     private var hideWhenIdle: Boolean = true
     private var motionSeconds: Float = 0.9f
     private var appearanceMode: AppearanceMode = AppearanceMode.DARK
@@ -101,12 +101,6 @@ class FloatingBubbleService : Service() {
     private val fadeRunnable = Runnable {
         if (!isDragging && !suppressedByPopup) {
             if (hideWhenIdle) bubbleView?.setCollapsed(true, animated = true)
-            val view = bubbleView ?: return@Runnable
-            if (ValueAnimator.areAnimatorsEnabled()) {
-                view.animate().alpha(idleOpacity).setDuration(350L).start()
-            } else {
-                view.alpha = idleOpacity
-            }
         }
     }
 
@@ -234,11 +228,18 @@ class FloatingBubbleService : Service() {
                         (rgb.g * 255f).toInt().coerceIn(0, 255),
                         (rgb.b * 255f).toInt().coerceIn(0, 255),
                     )
-                    BubbleConfig(s.bubbleEdge, s.bubbleVerticalRatio, s.bubbleIdleOpacity, s.dragBubbleToSelectText, color, s.appearanceMode, s.hideBubbleWhenIdle, s.motionSeconds)
+                    BubbleConfig(s.bubbleEdge, s.bubbleVerticalRatio, s.opacity, s.dragBubbleToSelectText, color, s.appearanceMode, s.hideBubbleWhenIdle, s.motionSeconds)
                 }
                 .distinctUntilChanged()
                 .collect { cfg ->
-                    idleOpacity = cfg.opacity.coerceIn(0.25f, 1.0f)
+                    opacity = cfg.opacity
+                    // On the window, so the view's own fades keep multiplying on top of it.
+                    bubbleView?.let { view ->
+                        (view.layoutParams as? WindowManager.LayoutParams)?.let { p ->
+                            p.alpha = opacity
+                            runCatching { windowManager?.updateViewLayout(view, p) }
+                        }
+                    }
                     hideWhenIdle = cfg.hideWhenIdle
                     motionSeconds = cfg.motionSeconds
                     dragToSelectEnabled = cfg.dragToSelect
@@ -487,6 +488,7 @@ class FloatingBubbleService : Service() {
             }
         }
 
+        params.alpha = opacity
         val added = runCatching { windowManager?.addView(view, params) }.isSuccess
         if (!added) {
             detachHighlightOverlay()

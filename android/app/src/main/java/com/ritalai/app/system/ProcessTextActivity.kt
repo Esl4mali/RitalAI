@@ -1,5 +1,6 @@
 package com.ritalai.app.system
 
+import androidx.compose.runtime.CompositionLocalProvider
 import android.app.Activity
 import android.content.Intent
 import android.os.Build
@@ -27,6 +28,7 @@ import com.ritalai.app.core.popup.PopupEntry
 import com.ritalai.app.core.popup.Relaunch
 import com.ritalai.app.ui.MainViewModel
 import com.ritalai.app.ui.components.DropProblem
+import com.ritalai.app.ui.components.LocalUiOpacity
 import com.ritalai.app.ui.components.AskBar
 import com.ritalai.app.ui.components.QuickMenu
 import com.ritalai.app.ui.components.autoTarget
@@ -210,35 +212,37 @@ open class ProcessTextActivity : ComponentActivity() {
                         payload.a11yMissing -> DropProblem.ACCESSIBILITY_OFF
                         else -> DropProblem.NO_TEXT
                     }
-                    RitalPopupHost(
-                        anchor = anchor,
-                        isFullScreen = false,
-                        isClosing = isClosingState,
-                        payloadId = payload.id,
-                        backProgress = backProgress,
-                        onSwipeDismiss = ::requestClose,
-                        onDismiss = ::finish,
-                        menu = menuColors(),
-                    ) { availableWidth ->
-                        key(payload.id) {
-                            QuickMenu(
-                                vm = vm,
-                                ui = ui,
-                                settings = settings,
-                                l10n = l10n,
-                                isSpeaking = isSpeaking,
-                                availableWidth = availableWidth,
-                                dropProblem = dropProblem,
-                                startsTranslating = settings.autoTranslate && payload.incomingText.isNotBlank(),
-                                onReplace = if (payload.canReplaceProcessText || payload.canReplaceAccessibility) {
-                                    { replaceText(payload, it) }
-                                } else {
-                                    null
-                                },
-                                onSignIn = ::signInWithOpenRouter,
-                                onOpenSettings = ::openSettings,
-                                onOpenFullApp = { openFullApp(ui.inputText) },
-                            )
+                    CompositionLocalProvider(LocalUiOpacity provides settings.opacity) {
+                        RitalPopupHost(
+                            anchor = anchor,
+                            isFullScreen = false,
+                            isClosing = isClosingState,
+                            payloadId = payload.id,
+                            backProgress = backProgress,
+                            onSwipeDismiss = ::requestClose,
+                            onDismiss = ::finish,
+                            menu = menuColors(),
+                        ) { availableWidth ->
+                            key(payload.id) {
+                                QuickMenu(
+                                    vm = vm,
+                                    ui = ui,
+                                    settings = settings,
+                                    l10n = l10n,
+                                    isSpeaking = isSpeaking,
+                                    availableWidth = availableWidth,
+                                    dropProblem = dropProblem,
+                                    startsTranslating = settings.autoTranslate && payload.incomingText.isNotBlank(),
+                                    onReplace = if (payload.canReplaceProcessText || payload.canReplaceAccessibility) {
+                                        { replaceText(payload, it) }
+                                    } else {
+                                        null
+                                    },
+                                    onSignIn = ::signInWithOpenRouter,
+                                    onOpenSettings = ::openSettings,
+                                    onOpenFullApp = { openFullApp(ui.inputText) },
+                                )
+                            }
                         }
                     }
                 }

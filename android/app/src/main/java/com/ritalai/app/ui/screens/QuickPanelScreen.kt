@@ -1,5 +1,7 @@
 package com.ritalai.app.ui.screens
 
+import com.ritalai.app.ui.components.VoiceButton
+import com.ritalai.app.ui.components.appendSpoken
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Button
 import android.net.Uri
@@ -277,6 +279,9 @@ fun QuickPanelScreen(
                             placeholder = { Text(l10n.inputPlaceholder, color = colors.textSecondary, fontSize = 14.sp) },
                             minLines = 3,
                             maxLines = 7,
+                            trailingIcon = {
+                                VoiceButton(l10n, tint = colors.textSecondary) { vm.setInputText(appendSpoken(ui.inputText, it)) }
+                            },
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = Color.Transparent,
                                 unfocusedBorderColor = Color.Transparent,
@@ -461,6 +466,7 @@ fun QuickPanelScreen(
                         ),
                         modifier = Modifier.weight(1f),
                     )
+                    VoiceButton(l10n, tint = colors.textSecondary) { followUpText = appendSpoken(followUpText, it) }
                     IconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

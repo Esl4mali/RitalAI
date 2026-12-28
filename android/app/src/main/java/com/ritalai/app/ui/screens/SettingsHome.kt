@@ -121,7 +121,6 @@ internal fun SettingsHeader(page: Int, settings: RitalSettings, ui: WorkbenchUiS
     }
 }
 
-private fun L10n.text(ar: String, en: String) = if (lang == AppLanguage.ARABIC) ar else en
 
 private fun L10n.providerName(provider: AIProvider) =
     if (provider == AIProvider.AUTO) text("مجاني تلقائي", "Free automatic") else provider.displayName
@@ -312,6 +311,9 @@ private fun LookPage(settings: RitalSettings, vm: MainViewModel, l10n: L10n) {
         }
         Slide(l10n.text("الحركة", "Motion"), settings.motionSeconds, 0.5f..1.5f, steps = 9, label = { "%.1f".format(it) + l10n.text("ث", "s") }) { value ->
             vm.updateSettings { it.copy(motionSeconds = Math.round(value * 10f) / 10f) }
+        }
+        Slide(l10n.text("الشفافية", "Opacity"), settings.opacity * 100f, 50f..100f, steps = 9, label = { "${it.toInt()}%" }) { value ->
+            vm.updateSettings { it.copy(opacity = Math.round(value / 5f) * 0.05f) }
         }
     }
     Group(l10n.text("الأيقونة العائمة", "Floating icon")) {

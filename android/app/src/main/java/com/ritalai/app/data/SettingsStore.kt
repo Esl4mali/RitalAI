@@ -135,7 +135,8 @@ data class RitalSettings(
     val showFloatingBubble: Boolean = false,
     val bubbleEdge: BubbleEdge = BubbleEdge.RIGHT,
     val bubbleVerticalRatio: Float = 0.36f,
-    val bubbleIdleOpacity: Float = 0.75f,
+    /** Of the floating icon and its popups: 1 is solid, never below half. */
+    val opacity: Float = 1f,
     val startBubbleOnBoot: Boolean = false,
     val dragBubbleToSelectText: Boolean = true,
     /** Off by default, so dropping the bubble never sends text by itself. */
@@ -232,7 +233,7 @@ class SettingsStore(private val context: Context) {
         val showFloatingBubble = booleanPreferencesKey("show_floating_bubble")
         val bubbleEdge = stringPreferencesKey("bubble_edge")
         val bubbleVerticalRatio = floatPreferencesKey("bubble_vertical_ratio")
-        val bubbleIdleOpacity = floatPreferencesKey("bubble_idle_opacity")
+        val opacity = floatPreferencesKey("ui_opacity")
         val startBubbleOnBoot = booleanPreferencesKey("start_bubble_on_boot")
         val dragBubbleToSelectText = booleanPreferencesKey("drag_bubble_to_select_text")
         val translateAfterDrop = booleanPreferencesKey("translate_after_drop")
@@ -299,7 +300,7 @@ class SettingsStore(private val context: Context) {
         showFloatingBubble = p[Keys.showFloatingBubble] ?: false,
         bubbleEdge = BubbleEdge.fromRaw(p[Keys.bubbleEdge]),
         bubbleVerticalRatio = (p[Keys.bubbleVerticalRatio] ?: 0.36f).coerceIn(0.12f, 0.88f),
-        bubbleIdleOpacity = (p[Keys.bubbleIdleOpacity] ?: 0.75f).coerceIn(0.25f, 1.0f),
+        opacity = (p[Keys.opacity] ?: 1f).coerceIn(0.5f, 1f),
         startBubbleOnBoot = p[Keys.startBubbleOnBoot] ?: false,
         dragBubbleToSelectText = p[Keys.dragBubbleToSelectText] ?: true,
         translateAfterDrop = p[Keys.translateAfterDrop] ?: false,
@@ -356,7 +357,7 @@ class SettingsStore(private val context: Context) {
             p[Keys.showFloatingBubble] = next.showFloatingBubble
             p[Keys.bubbleEdge] = next.bubbleEdge.rawValue
             p[Keys.bubbleVerticalRatio] = next.bubbleVerticalRatio.coerceIn(0.12f, 0.88f)
-            p[Keys.bubbleIdleOpacity] = next.bubbleIdleOpacity.coerceIn(0.25f, 1.0f)
+            p[Keys.opacity] = next.opacity.coerceIn(0.5f, 1f)
             p[Keys.startBubbleOnBoot] = next.startBubbleOnBoot
             p[Keys.dragBubbleToSelectText] = next.dragBubbleToSelectText
             p[Keys.translateAfterDrop] = next.translateAfterDrop

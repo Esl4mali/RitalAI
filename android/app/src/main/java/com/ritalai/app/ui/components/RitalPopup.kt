@@ -1,5 +1,6 @@
 package com.ritalai.app.ui.components
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateBounds
@@ -72,6 +73,9 @@ import com.ritalai.app.ui.theme.LocalRitalColors
 import com.ritalai.app.ui.theme.RitalTokens
 import kotlinx.coroutines.delay
 
+/** How solid the floating popups are, from the user's settings. */
+val LocalUiOpacity = staticCompositionLocalOf { 1f }
+
 /** Flush to the screen edge when the bubble morphs into the popup bar. */
 private val PopupMargin = 8.dp
 private val BubbleReach = PopupMargin
@@ -100,8 +104,10 @@ fun RitalPopup(
     val colors = LocalRitalColors.current
     val reduceMotion = LocalReduceMotion.current
     val shape = if (menu != null) RoundedCornerShape(20.dp) else RitalTokens.PopupShape
+    val opacity = if (inline) 1f else LocalUiOpacity.current
     Box(
         modifier = modifier
+            .graphicsLayer { alpha = opacity }
             .shadow(if (inline) 0.dp else 12.dp, shape)
             .clip(shape)
             // Keep only the semantic surface color so Glass/Liquid Glass translucency shows through.

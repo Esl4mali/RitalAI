@@ -1509,7 +1509,6 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
                     }
                 }
                 var bubbleRatioDraft by remember(settings.bubbleVerticalRatio) { mutableStateOf(settings.bubbleVerticalRatio) }
-                var bubbleOpacityDraft by remember(settings.bubbleIdleOpacity) { mutableStateOf(settings.bubbleIdleOpacity) }
                 Spacer(Modifier.height(5.dp))
                 Text("${l10n.bubblePosition}: ${(bubbleRatioDraft * 100).toInt()}%", color = colors.textSecondary, fontSize = 11.5.sp)
                 Slider(
@@ -1521,18 +1520,6 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
                     modifier = Modifier.semantics {
                         contentDescription = l10n.bubblePosition
                         stateDescription = "${(bubbleRatioDraft * 100).toInt()}%"
-                    },
-                )
-                Text("${l10n.bubbleIdleOpacity}: ${(bubbleOpacityDraft * 100).toInt()}%", color = colors.textSecondary, fontSize = 11.5.sp)
-                Slider(
-                    value = bubbleOpacityDraft,
-                    onValueChange = { bubbleOpacityDraft = it },
-                    onValueChangeFinished = { vm.updateSettings { it.copy(bubbleIdleOpacity = bubbleOpacityDraft) } },
-                    valueRange = 0.25f..1.0f,
-                    colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent),
-                    modifier = Modifier.semantics {
-                        contentDescription = l10n.bubbleIdleOpacity
-                        stateDescription = "${(bubbleOpacityDraft * 100).toInt()}%"
                     },
                 )
                 Row(

@@ -185,6 +185,7 @@ fun AskBar(
                 .graphicsLayer {
                     translationX = (1f - shape.value) * hidden.dp.toPx() * if (anchor.onRight) 1f else -1f
                     translationY = top.toFloat()
+                    alpha = settings.opacity
                     if (opening && !reduceMotion) {
                         scaleX = frame(time.value, SquashAt, SquashX)
                         scaleY = frame(time.value, SquashAt, SquashY)
@@ -263,6 +264,11 @@ fun AskBar(
                             }
                         },
                     )
+                    VoiceButton(
+                        l10n,
+                        tint = colors.muted,
+                        modifier = Modifier.size(30.dp).graphicsLayer { alpha = shape.value },
+                    ) { question = appendSpoken(question, it) }
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier

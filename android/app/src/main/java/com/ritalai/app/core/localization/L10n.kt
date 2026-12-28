@@ -14,6 +14,8 @@ import com.ritalai.app.core.service.AIErrorKind
 
 class L10n(val lang: AppLanguage) {
     private fun t(ar: String, en: String): String = if (lang == AppLanguage.ARABIC) ar else en
+    /** A one-off label that needs no key of its own. */
+    fun text(ar: String, en: String): String = t(ar, en)
 
     // Menu, bar and one-page settings
     fun menuItem(item: MenuItem): String = when (item) {
@@ -298,7 +300,6 @@ class L10n(val lang: AppLanguage) {
     val edgeLeft get() = t("يسار", "Left")
     val edgeRight get() = t("يمين", "Right")
     val bubblePosition get() = t("الارتفاع على الحافة", "Vertical Position")
-    val bubbleIdleOpacity get() = t("شفافية الخمول", "Idle Opacity")
     val startOnBoot get() = t("تشغيل تلقائي بعد إعادة التشغيل", "Start on Boot")
     val dragToSelectLabel get() = t("سحب الفقاعة لالتقاط الفقرة تلقائياً", "Drag bubble to auto-select paragraph")
     val dragToSelectHint get() = t(
