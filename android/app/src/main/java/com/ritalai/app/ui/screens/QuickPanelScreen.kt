@@ -1,5 +1,7 @@
 package com.ritalai.app.ui.screens
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Button
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -120,6 +122,8 @@ fun QuickPanelScreen(
     l10n: L10n,
     onOpenSettingsProviders: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Opened from one card: only that tool is offered. */
+    tool: WritingAction? = null,
 ) {
     val colors = LocalRitalColors.current
     val reduceMotion = LocalReduceMotion.current
@@ -344,6 +348,7 @@ fun QuickPanelScreen(
                     )
                 }
 
+                if (tool == null) {
                 // Adaptive ActionRow using BoxWithConstraints internally
                 ActionRow(
                     vm = vm,
@@ -371,6 +376,19 @@ fun QuickPanelScreen(
                     }
                     settings.customPrompts.forEach { cp ->
                         MiniChip(Icons.Outlined.AutoAwesome, cp.title) { vm.runCustomPrompt(cp, isFastTask = false) }
+                    }
+                }
+                } else if (tool != WritingAction.ASK_AI) {
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            vm.runAction(tool, isFastTask = false)
+                        },
+                        enabled = ui.inputText.isNotBlank() && !ui.isLoading,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    ) {
+                        Text(l10n.actionTitle(tool), fontWeight = FontWeight.Bold)
                     }
                 }
             }

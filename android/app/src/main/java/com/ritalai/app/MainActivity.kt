@@ -1,5 +1,11 @@
 package com.ritalai.app
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.Column
+import com.ritalai.app.system.SystemHelpers
+import com.ritalai.app.core.model.WritingAction
+import com.ritalai.app.ui.screens.BackRow
+import com.ritalai.app.ui.screens.HomeScreen
 import android.Manifest
 import android.app.LocaleManager
 import android.content.Intent
@@ -142,8 +148,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            /** The tool picked on the home screen; blank shows all of them. */
+            var workspaceTool by rememberSaveable { mutableStateOf("") }
+
             LaunchedEffect(openQuickCounter) {
-                if (openQuickCounter > 0) navIndex = 0
+                if (openQuickCounter > 0) {
+                    workspaceTool = ""
+                    navIndex = 3
+                }
             }
             LaunchedEffect(openProvidersCounter) {
                 if (openProvidersCounter > 0) {
@@ -213,47 +225,6 @@ class MainActivity : ComponentActivity() {
                             containerColor = colors.background,
                             contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime),
                             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-                            bottomBar = {
-                                if (!useRail) {
-                                    AnimatedVisibility(
-                                        visible = !imeVisible,
-                                        enter = RitalTokens.verticalBarEnter(),
-                                        exit = RitalTokens.verticalBarExit(),
-                                    ) {
-                                        SharedTransitionLayout {
-                                            Row(
-                                                modifier = Modifier
-                                                    .windowInsetsPadding(
-                                                        WindowInsets.safeDrawing.only(
-                                                            WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
-                                                        )
-                                                    )
-                                                    .padding(horizontal = 24.dp, vertical = 10.dp)
-                                                    .clip(RoundedCornerShape(24.dp))
-                                                    .background(colors.surface)
-                                                    .padding(horizontal = 8.dp, vertical = 6.dp)
-                                                    .selectableGroup()
-                                                    .fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS, Alignment.CenterHorizontally),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                NavPill(Icons.Outlined.AutoAwesome, l10n.navQuick, navIndex == 0, Modifier.weight(1f)) {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    navIndex = 0
-                                                }
-                                                NavPill(Icons.Outlined.History, l10n.navHistory, navIndex == 1, Modifier.weight(1f)) {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    navIndex = 1
-                                                }
-                                                NavPill(Icons.Outlined.Settings, l10n.navSettings, navIndex == 2, Modifier.weight(1f)) {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    navIndex = 2
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            },
                         ) { innerPadding ->
                             Row(
                                 modifier = Modifier
@@ -262,52 +233,6 @@ class MainActivity : ComponentActivity() {
                                     .consumeWindowInsets(innerPadding)
                                     .imePadding(),
                             ) {
-                                if (useRail) {
-                                    NavigationRail(
-                                        containerColor = colors.surface,
-                                        contentColor = colors.textPrimary,
-                                        modifier = Modifier.selectableGroup(),
-                                    ) {
-                                        val railColors = NavigationRailItemDefaults.colors(
-                                            selectedIconColor = colors.accent,
-                                            selectedTextColor = colors.textPrimary,
-                                            indicatorColor = colors.accent.copy(alpha = 0.18f),
-                                            unselectedIconColor = colors.textSecondary,
-                                            unselectedTextColor = colors.textSecondary,
-                                        )
-                                        NavigationRailItem(
-                                            selected = navIndex == 0,
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                navIndex = 0
-                                            },
-                                            icon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
-                                            label = { Text(l10n.navQuick, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                            colors = railColors,
-                                        )
-                                        NavigationRailItem(
-                                            selected = navIndex == 1,
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                navIndex = 1
-                                            },
-                                            icon = { Icon(Icons.Outlined.History, contentDescription = null) },
-                                            label = { Text(l10n.navHistory, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                            colors = railColors,
-                                        )
-                                        NavigationRailItem(
-                                            selected = navIndex == 2,
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                navIndex = 2
-                                            },
-                                            icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
-                                            label = { Text(l10n.navSettings, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                            colors = railColors,
-                                        )
-                                    }
-                                }
-
                                 AnimatedContent(
                                     targetState = navIndex,
                                     modifier = Modifier.weight(1f).fillMaxSize(),
@@ -319,28 +244,69 @@ class MainActivity : ComponentActivity() {
                                     label = "mainNav",
                                 ) { tab ->
                                     when (tab) {
-                                        0 -> QuickPanelScreen(
+                                        0 -> HomeScreen(
                                             settings = settings,
-                                            ui = ui,
-                                            isSpeaking = isSpeaking,
-                                            vm = vm,
                                             l10n = l10n,
-                                            onOpenSettingsProviders = {
-                                                settingsTab = 0
+                                            onTool = {
+                                                vm.clearWorkspace()
+                                                workspaceTool = it.rawValue
+                                                navIndex = 3
+                                            },
+                                            onChat = {
+                                                workspaceTool = ""
+                                                navIndex = 3
+                                            },
+                                            onHistory = { navIndex = 1 },
+                                            onSettings = {
+                                                settingsTab = -1
                                                 navIndex = 2
                                             },
+                                            onEnableBubble = { on ->
+                                                if (on && !SystemHelpers.canDrawOverlays(this@MainActivity)) {
+                                                    settingsTab = 4
+                                                    navIndex = 2
+                                                } else {
+                                                    vm.setFloatingBubbleEnabled(on)
+                                                }
+                                            },
                                         )
-                                        1 -> HistoryScreen(
+                                        3 -> Column {
+                                            val tool = WritingAction.fromRaw(workspaceTool)
+                                            BackRow(tool?.let(l10n::actionTitle) ?: l10n.appName, l10n.back) { navIndex = 0 }
+                                            QuickPanelScreen(
+                                                settings = settings,
+                                                ui = ui,
+                                                isSpeaking = isSpeaking,
+                                                vm = vm,
+                                                l10n = l10n,
+                                                onOpenSettingsProviders = {
+                                                    settingsTab = 0
+                                                    navIndex = 2
+                                                },
+                                                tool = tool,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                        1 -> Column {
+                                            BackRow("", l10n.back) { navIndex = 0 }
+                                            Box(Modifier.weight(1f)) {
+                                                                                    HistoryScreen(
                                             items = history,
                                             l10n = l10n,
                                             onSelect = { item ->
                                                 vm.setInputText(item.inputText)
-                                                navIndex = 0
+                                                workspaceTool = ""
+                                                navIndex = 3
                                             },
                                             onDelete = vm::deleteHistory,
                                             onClearAll = vm::clearHistory,
                                         )
-                                        else -> SettingsScreen(
+                                            }
+                                        }
+                                        else -> Column {
+                                            if (settingsTab == -1) BackRow("", l10n.back) { navIndex = 0 }
+                                            Box(Modifier.weight(1f)) {
+                                                                                    SettingsScreen(
                                             settings = settings,
                                             ui = ui,
                                             vm = vm,
@@ -348,6 +314,8 @@ class MainActivity : ComponentActivity() {
                                             activeTab = settingsTab,
                                             onTabChange = { settingsTab = it },
                                         )
+                                            }
+                                        }
                                     }
                                 }
                             }
