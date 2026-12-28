@@ -981,6 +981,8 @@ class FloatingBubbleService : Service() {
             logoStrokePaint.strokeWidth = 3f * s
 
             logoPath.rewind()
+            // rewind() drops the fill type, and without it the bowl of the R fills in over the stars.
+            logoPath.fillType = Path.FillType.EVEN_ODD
             // Outer speech-bubble R
             logoPath.moveTo(x(21f), y(83f))
             logoPath.lineTo(x(21f), y(31f))
