@@ -428,6 +428,9 @@ class FloatingBubbleService : Service() {
                         return@setOnTouchListener true
                     }
 
+                    // A press that stayed a press may have nudged the icon, or caught it on its way back.
+                    if (!dragged) applyPosition(currentEdge, currentRatio, animated = true)
+
                     if (longPressed) {
                         scheduleFade()
                         return@setOnTouchListener true
@@ -640,7 +643,8 @@ class FloatingBubbleService : Service() {
         suppressedByPopup = suppressed
 
         if (suppressed) {
-            snapAnimator?.cancel()
+            // Finish the way back to the edge; cancelling would leave the icon mid screen.
+            snapAnimator?.end()
             handler.removeCallbacks(fadeRunnable)
             view.animate().cancel()
             view.isEnabled = false
@@ -654,6 +658,7 @@ class FloatingBubbleService : Service() {
             view.scaleX = 1f
             view.scaleY = 1f
             view.translationX = 0f
+            applyPosition(currentEdge, currentRatio, animated = false)
             view.land(motionSeconds)
             scheduleFade()
         }
