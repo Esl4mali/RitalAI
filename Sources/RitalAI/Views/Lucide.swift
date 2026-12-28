@@ -8,6 +8,7 @@ enum Lucide: String {
     case check, copy, globe, server, bookOpen, search, scan, settings, x, arrowUp
     case shortText, fix, expand, mood, edit, paste, apps, extensionPiece, person, calculator
     case stop, refresh, share, replace, volume, mic, pin
+    case history, quote, arrowLeft, arrowRight
 
     var paths: [String] {
         switch self {
@@ -55,6 +56,13 @@ enum Lucide: String {
         case .replace: return ["M4 7h13", "m14 4 3 3-3 3", "M20 17H7", "m10 14-3 3 3 3"]
         case .volume: return ["M4 9h4l5-4v14l-5-4H4z", "M16 9a4 4 0 0 1 0 6", "M19 6a8 8 0 0 1 0 12"]
         case .mic: return ["M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z", "M5 11a7 7 0 0 0 14 0", "M12 18v4"]
+        case .history: return ["M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5", "M12 7v5l4 2"]
+        case .quote: return [
+            "M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z",
+            "M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z",
+        ]
+        case .arrowLeft: return ["m12 19-7-7 7-7", "M19 12H5"]
+        case .arrowRight: return ["M5 12h14", "m12 5 7 7-7 7"]
         case .pin: return ["M9 3h6l-1 7 4 4H6l4-4z", "M12 14v7"]
         }
     }

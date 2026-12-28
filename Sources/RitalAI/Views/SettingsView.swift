@@ -34,7 +34,7 @@ public final class SettingsViewModel: ObservableObject {
     @Published public var editModelBaseURLDraft: String = ""
     @Published public var isRefreshingModels: Bool = false
     @Published public var modelRefreshError: String?
-    @Published public var selectedTab: Int = 0
+    @Published public var selectedTab: Int = -1
     @Published public var hoveredTab: Int? = nil
 
     @Published public var newExtName: String = ""
@@ -66,20 +66,12 @@ public struct SettingsView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @Namespace private var settingsNS
-    @State private var tabTransitionForward = true
-    @State private var lastObservedTab = 0
+    @State private var unfolded: String?
 
     private var l10n: L10n { settings.l10n }
     private var isRTL: Bool { settings.uiLanguage == .arabic }
     private var themePrimary: Color { settings.readableAccent(for: colorScheme) }
     private var themeSecondary: Color { settings.readableSecondaryAccent(for: colorScheme) }
-    private var prominentButtonTint: Color {
-        if settings.accentTheme == .pureWhite && colorScheme == .dark {
-            return Color(red: 0.72, green: 0.77, blue: 0.85)
-        }
-        return themePrimary
-    }
 
     public init(
         settings: SettingsStore,
@@ -96,32 +88,30 @@ public struct SettingsView: View {
     }
 
     public var body: some View {
-        let isDark = colorScheme == .dark
-        HStack(spacing: 0) {
-            sidebarView
-                .frame(width: 220)
-
-            Rectangle()
-                .fill(isDark ? Color.white.opacity(0.08) : Color.primary.opacity(0.10))
-                .frame(width: 1)
-
-            detailPaneView
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(minWidth: 720, idealWidth: 780, maxWidth: .infinity, minHeight: 540, idealHeight: 600, maxHeight: .infinity)
-        .background(
-            ZStack {
-                VisualEffectView(material: .underWindowBackground, blendingMode: .behindWindow)
-                (isDark
-                    ? Color(red: 0.048, green: 0.058, blue: 0.086).opacity(0.88)
-                    : Color(red: 0.968, green: 0.974, blue: 0.986).opacity(0.86))
+        VStack(spacing: 0) {
+            pageHeader
+            ScrollView {
+                Group {
+                    switch vm.selectedTab {
+                    case 0: aiPage
+                    case 1: translationPage
+                    case 2, 5: menuPage
+                    case 3: systemPage
+                    case 4: lookPage
+                    default: mainPage
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity)
+                .id(vm.selectedTab)
             }
-        )
-        .tint(prominentButtonTint)
+        }
+        .frame(minWidth: 460, idealWidth: 560, maxWidth: .infinity, minHeight: 540, idealHeight: 620, maxHeight: .infinity)
+        .background(AppColors.background)
         .environment(\.layoutDirection, isRTL ? .rightToLeft : .leftToRight)
         .preferredColorScheme(settings.appearanceMode.colorScheme)
         .onAppear {
-            lastObservedTab = vm.selectedTab
             vm.isSyncingModelDraft = true
             if vm.apiKeyDraft.isEmpty {
                 vm.apiKeyDraft = settings.activeAPIKey
@@ -160,8 +150,6 @@ public struct SettingsView: View {
             }
         }
         .onChange(of: vm.selectedTab) { _, newTab in
-            tabTransitionForward = newTab >= lastObservedTab
-            lastObservedTab = newTab
             if newTab == 3 {
                 permissions.refresh()
                 permissions.startPolling()
@@ -174,218 +162,40 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - Frosted Sidebar
-    private var sidebarView: some View {
-        let isDark = colorScheme == .dark
-        return ZStack {
-            VisualEffectView(material: .sidebar, blendingMode: .behindWindow)
-            (isDark
-                ? Color(red: 0.036, green: 0.044, blue: 0.068).opacity(0.86)
-                : Color(red: 0.942, green: 0.952, blue: 0.974).opacity(0.82))
-
-            VStack(alignment: .leading, spacing: 10) {
-                // Brand header clears top-left traffic lights in LTR; stays balanced in RTL
-                HStack(spacing: 10) {
-                    AuraOrbLogo(size: 32, accentTheme: settings.accentTheme, primaryColorOverride: themePrimary)
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        Text("RitalAI")
-                            .font(.system(size: 15, weight: .bold))
-                        Text(isRTL ? "تطبيق macOS أصلي" : "macOS Native")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
-                .padding(.top, isRTL ? 28 : 40)
-                .padding(.horizontal, 14)
-
-                VStack(spacing: 4) {
-                    sidebarRow(
-                        tab: 0,
-                        title: l10n.tabAPI,
-                        icon: "cpu",
-                        colors: [Color(red: 0.31, green: 0.44, blue: 0.98), Color(red: 0.22, green: 0.32, blue: 0.88)]
-                    )
-                    sidebarRow(
-                        tab: 1,
-                        title: l10n.tabShortcuts,
-                        icon: "globe",
-                        colors: [Color(red: 0.08, green: 0.68, blue: 0.86), Color(red: 0.06, green: 0.50, blue: 0.78)]
-                    )
-                    sidebarRow(
-                        tab: 2,
-                        title: l10n.tabCustomPrompts,
-                        icon: "sparkles.rectangle.stack",
-                        colors: [Color(red: 0.58, green: 0.34, blue: 0.96), Color(red: 0.46, green: 0.22, blue: 0.84)]
-                    )
-                    sidebarRow(
-                        tab: 3,
-                        title: l10n.tabPermissions,
-                        icon: "lock.shield.fill",
-                        colors: [
-                            permissions.accessibilityGranted && permissions.screenRecordingGranted ? Color(red: 0.10, green: 0.74, blue: 0.48) : Color(red: 0.98, green: 0.56, blue: 0.12),
-                            permissions.accessibilityGranted && permissions.screenRecordingGranted ? Color(red: 0.06, green: 0.58, blue: 0.42) : Color(red: 0.92, green: 0.38, blue: 0.12)
-                        ]
-                    )
-                    sidebarRow(
-                        tab: 4,
-                        title: l10n.tabAppearance,
-                        icon: "paintpalette.fill",
-                        colors: [themePrimary, themeSecondary]
-                    )
-                    sidebarRow(
-                        tab: 5,
-                        title: l10n.tabExtensions,
-                        icon: "puzzlepiece.extension.fill",
-                        colors: [Color(red: 0.08, green: 0.72, blue: 0.56), Color(red: 0.04, green: 0.54, blue: 0.44)]
-                    )
-                }
-                .padding(.horizontal, 10)
-
-                Spacer()
-
-                // Compact live status badge
-                HStack(spacing: 8) {
-                    TranslationEngineIconView(engine: settings.translationEngine, size: 19, accentTheme: settings.accentTheme)
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        Text(l10n.shortTitle(for: settings.translationEngine))
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .lineLimit(1)
-                        Text(settings.activeModelLabel)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(isDark ? Color(red: 0.072, green: 0.084, blue: 0.120).opacity(0.88) : Color.primary.opacity(0.05)))
-                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(isDark ? Color.white.opacity(0.11) : Color.primary.opacity(0.14), lineWidth: 0.75))
-                .padding(.horizontal, 12)
-                .padding(.bottom, 14)
-            }
-        }
-    }
-
-    private func sidebarRow(tab: Int, title: String, icon: String, colors: [Color]) -> some View {
-        let isSelected = vm.selectedTab == tab
-        let isHovered = vm.hoveredTab == tab
-        let isDark = colorScheme == .dark
-
-        return Button {
-            guard vm.selectedTab != tab else { return }
-            tabTransitionForward = tab > vm.selectedTab
-            withAnimation(AuraMotion.morph(AuraMotion.surface, reduceMotion: reduceMotion)) {
-                vm.selectedTab = tab
-            }
-        } label: {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 24, height: 24)
-                        .shadow(color: isSelected ? themePrimary.opacity(0.32) : Color.black.opacity(0.10), radius: 3, y: 1)
-                    Image(systemName: icon)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-
-                Text(title)
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(Color.primary.opacity(isSelected ? 1.0 : 0.84))
-                    .lineLimit(1)
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6.5)
-            .background {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(themePrimary.opacity(isDark ? 0.18 : 0.14))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .strokeBorder(themePrimary.opacity(isDark ? 0.38 : 0.32), lineWidth: 0.9)
-                        )
-                        .morphMatchedGeometry(id: "sidebarPill", in: settingsNS, reduceMotion: reduceMotion)
-                } else if isHovered {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Color.primary.opacity(0.06))
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            if hovering {
-                vm.hoveredTab = tab
-            } else if vm.hoveredTab == tab {
-                vm.hoveredTab = nil
-            }
-        }
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    // MARK: - Detail Content Area
-    private var detailPaneView: some View {
-        VStack(spacing: 0) {
-            // Page Header: clear top-left macOS traffic lights when detail pane is on the left (RTL)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(currentPageTitle)
-                    .font(.system(size: 20, weight: .bold))
-                    .accessibilityAddTraits(.isHeader)
-                Text(l10n.settingsSubtitle(for: vm.selectedTab))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, isRTL ? 40 : 28)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 14)
-
-            Rectangle()
-                .fill(colorScheme == .dark ? Color.white.opacity(0.07) : Color.primary.opacity(0.09))
-                .frame(height: 1)
-
-            ScrollView {
-                Group {
-                    switch vm.selectedTab {
-                    case 0: apiPage
-                    case 1: shortcutsPage
-                    case 2: customPromptsPage
-                    case 3: permissionsPage
-                    case 4: appearancePage
-                    case 5: extensionsPage
-                    default: apiPage
-                    }
-                }
-                .padding(20)
-                .id(vm.selectedTab)
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .asymmetric(
-                            insertion: .opacity.combined(with: .offset(y: tabTransitionForward ? 10 : -10)),
-                            removal: .opacity.combined(with: .offset(y: tabTransitionForward ? -8 : 8))
-                        )
-                )
-            }
-            .clipped()
-            .animation(AuraMotion.morph(AuraMotion.surface, reduceMotion: reduceMotion), value: vm.selectedTab)
-        }
-    }
-
-    private var currentPageTitle: String {
+    // MARK: - Navigation
+    private var pageTitle: String {
         switch vm.selectedTab {
-        case 0: return l10n.tabAPI
-        case 1: return l10n.tabShortcuts
-        case 2: return l10n.tabCustomPrompts
-        case 3: return l10n.tabPermissions
-        case 4: return l10n.tabAppearance
-        case 5: return l10n.tabExtensions
-        default: return l10n.tabAPI
+        case 0: return l10n.text("الذكاء الاصطناعي", "AI")
+        case 1: return l10n.text("الترجمة", "Translation")
+        case 2, 5: return l10n.text("القايمة والأدوات", "Menu and tools")
+        case 3: return l10n.text("الأيقونة والنظام", "Icon and system")
+        case 4: return l10n.text("الشكل والواجهة", "Look and interface")
+        default: return l10n.settings
         }
+    }
+
+    private var pageHeader: some View {
+        HStack(spacing: 8) {
+            if vm.selectedTab >= 0 {
+                Button {
+                    vm.selectedTab = -1
+                } label: {
+                    LucideIcon(icon: isRTL ? .arrowRight : .arrowLeft, size: 20, color: AppColors.textPrimary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(l10n.text("رجوع", "Back"))
+            }
+            Text(pageTitle)
+                .font(.system(size: 16, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+        }
+        .frame(height: 44)
+        .padding(.horizontal, 16)
+        // Clears the window's traffic lights.
+        .padding(.top, 30)
     }
 
     // MARK: - Page 0: API & Models
@@ -398,9 +208,11 @@ public struct SettingsView: View {
         )
     }
 
-    // MARK: - Page 1: Shortcuts, Auto-Popup & Translation Services
-    private var shortcutsPage: some View {
+    // MARK: - Icon and system
+    private var systemPage: some View {
         VStack(spacing: 10) {
+            permissionCards
+
             // Hero Card: Auto-Popup on Text Selection + Radial Menu Size
             LuxurySettingsCard(title: l10n.interactionSectionTitle, icon: "text.cursor", iconColor: themePrimary) {
                 LuxuryToggleRow(
@@ -414,16 +226,6 @@ public struct SettingsView: View {
                 LuxuryToggleRow(title: l10n.showFloatingBubble, isOn: $settings.showFloatingBubble)
                 Divider().opacity(0.4)
                 LuxuryToggleRow(title: l10n.dragToSelectLabel, isOn: $settings.dragBubbleToSelectText)
-                Divider().opacity(0.4)
-                HStack {
-                    Text(l10n.bubbleOpacityLabel)
-                        .font(.system(size: 12.5, weight: .medium))
-                    Slider(value: $settings.uiOpacity, in: 0.5...1.0, step: 0.05)
-                    Text("\(Int((settings.uiOpacity * 100).rounded()))%")
-                        .monospacedDigit()
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .frame(width: 40)
-                }
             }
 
             LuxurySettingsCard(title: isRTL ? "اختصارات لوحة المفاتيح" : "Keyboard Shortcuts", icon: "command", iconColor: Color.blue) {
@@ -491,6 +293,37 @@ public struct SettingsView: View {
                 }
             }
 
+            LuxurySettingsCard(title: l10n.systemSectionTitle, icon: "power.circle.fill", iconColor: Color.green) {
+                Toggle(
+                    isOn: Binding(
+                        get: { settings.launchAtLogin },
+                        set: { next in
+                            let applied = LaunchAtLoginService.setEnabled(next)
+                            settings.launchAtLogin = applied
+                        }
+                    )
+                ) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(l10n.launchAtLoginTitle)
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(l10n.launchAtLoginDesc)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            }
+
+            updatesCard
+        }
+    }
+
+    // MARK: - Translation
+    private var translationPage: some View {
+        VStack(spacing: 10) {
+            translationHeader
+
             LuxurySettingsCard(title: l10n.translationServicesSection, icon: "globe", iconColor: Color.cyan) {
                 HStack {
                     Text(l10n.defaultTranslateLabel)
@@ -555,33 +388,56 @@ public struct SettingsView: View {
                 }
             }
 
-            LuxurySettingsCard(title: l10n.systemSectionTitle, icon: "power.circle.fill", iconColor: Color.green) {
-                Toggle(
-                    isOn: Binding(
-                        get: { settings.launchAtLogin },
-                        set: { next in
-                            let applied = LaunchAtLoginService.setEnabled(next)
-                            settings.launchAtLogin = applied
-                        }
-                    )
-                ) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(l10n.launchAtLoginTitle)
-                            .font(.system(size: 12.5, weight: .semibold))
-                        Text(l10n.launchAtLoginDesc)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+            LuxurySettingsCard(title: l10n.customGlossariesSection, icon: "character.book.closed.fill", iconColor: Color.indigo) {
+                HStack {
+                    Text(l10n.glossaryCount(settings.customGlossaries.count))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(l10n.importGlossary) { importGlossaryFile() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    if !settings.customGlossaries.isEmpty {
+                        Button(l10n.clearGlossary) { settings.clearCustomGlossaries() }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .foregroundStyle(.red)
                     }
                 }
-                .toggleStyle(.switch)
-                .controlSize(.small)
+
+                HStack(spacing: 6) {
+                    TextField(l10n.glossaryTermPlaceholder, text: $vm.newGlossaryTerm)
+                        .textFieldStyle(.roundedBorder)
+                        .voiceField(l10n)
+                    TextField(l10n.glossaryDefinitionPlaceholder, text: $vm.newGlossaryDef)
+                        .textFieldStyle(.roundedBorder)
+                        .voiceField(l10n)
+                    Button(l10n.addTerm) {
+                        let term = vm.newGlossaryTerm.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let def = vm.newGlossaryDef.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !term.isEmpty, !def.isEmpty else { return }
+                        settings.importCustomGlossaryEntries([CustomGlossaryEntry(term: term, definition: def)])
+                        vm.newGlossaryTerm = ""
+                        vm.newGlossaryDef = ""
+                    }
+                    .buttonStyle(AccentButtonStyle())
+                    .controlSize(.small)
+                }
+
+                if let note = vm.extensionNotice {
+                    Text(note)
+                        .font(.system(size: 11))
+                        .foregroundStyle(themePrimary)
+                }
             }
         }
     }
 
     // MARK: - Page 2: Services Customization & Custom Prompts
-    private var customPromptsPage: some View {
+    private var menuPage: some View {
         VStack(spacing: 10) {
+            menuItemsCard
+
             servicesCustomizationCard
 
             LuxurySettingsCard(title: l10n.tabCustomPrompts, icon: "sparkles.rectangle.stack", iconColor: Color.purple) {
@@ -625,9 +481,11 @@ public struct SettingsView: View {
             LuxurySettingsCard(title: l10n.add, icon: "plus.circle.fill", iconColor: themePrimary) {
                 TextField(l10n.promptTitlePlaceholder, text: $vm.newPromptTitle)
                     .textFieldStyle(.roundedBorder)
+                    .voiceField(l10n)
                 HStack(spacing: 8) {
                     TextField(l10n.promptInstructionPlaceholder, text: $vm.newPromptInstruction)
                         .textFieldStyle(.roundedBorder)
+                        .voiceField(l10n)
                     Button(l10n.add) {
                         let t = vm.newPromptTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                         let i = vm.newPromptInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -636,9 +494,11 @@ public struct SettingsView: View {
                         vm.newPromptTitle = ""
                         vm.newPromptInstruction = ""
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(AccentButtonStyle())
                 }
             }
+
+            extensionCards
         }
     }
 
@@ -763,9 +623,11 @@ public struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     TextField(l10n.serviceNamePlaceholder, text: $vm.editServiceTitleDraft)
                         .textFieldStyle(.roundedBorder)
+                        .voiceField(l10n)
                         .font(.system(size: 11.5))
                     TextField(l10n.servicePromptPlaceholder, text: $vm.editServicePromptDraft)
                         .textFieldStyle(.roundedBorder)
+                        .voiceField(l10n)
                         .font(.system(size: 11.5))
                     HStack(spacing: 8) {
                         Button(l10n.saveChanges) {
@@ -776,7 +638,7 @@ public struct SettingsView: View {
                             )
                             vm.editingService = nil
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(AccentButtonStyle())
                         .controlSize(.small)
 
                         Button(l10n.resetDefault) {
@@ -800,21 +662,9 @@ public struct SettingsView: View {
         .padding(.vertical, 3)
     }
 
-    // MARK: - Page 3: Permissions, Language & Auto-Updates
-    private var permissionsPage: some View {
+    // MARK: - Permissions
+    private var permissionCards: some View {
         VStack(spacing: 10) {
-            updatesCard
-
-            LuxurySettingsCard(title: l10n.uiLanguageLabel, icon: "globe", iconColor: themePrimary) {
-                Picker("", selection: $settings.uiLanguage) {
-                    ForEach(AppLanguage.allCases) { lang in
-                        Text(lang.displayName).tag(lang)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityLabel(l10n.uiLanguageLabel)
-            }
-
             LuxurySettingsCard(title: l10n.accessibilityTitle, icon: "hand.raised.fill", iconColor: permissions.accessibilityGranted ? .green : .orange) {
                 permissionCardBody(
                     description: l10n.accessibilityDesc,
@@ -845,7 +695,7 @@ public struct SettingsView: View {
                         .controlSize(.small)
                     Spacer()
                     Button(l10n.restartApp) { permissions.relaunchApp() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(AccentButtonStyle())
                         .controlSize(.small)
                 }
                 Text(Bundle.main.bundlePath)
@@ -912,7 +762,7 @@ public struct SettingsView: View {
                     Button(l10n.downloadAndInstall) {
                         updater.downloadAndInstall(release)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(AccentButtonStyle())
                     .controlSize(.small)
 
                     Button(l10n.openReleasePage) {
@@ -987,7 +837,7 @@ public struct SettingsView: View {
             HStack(spacing: 8) {
                 if !granted {
                     Button(l10n.grantPermission, action: onGrant)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(AccentButtonStyle())
                         .controlSize(.small)
                 }
                 Button(l10n.openSystemSettings, action: onOpenSettings)
@@ -997,228 +847,8 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - Page 4: Appearance & Live Preview Stage
-    private var appearancePage: some View {
-        VStack(spacing: 10) {
-            LuxurySettingsCard(title: l10n.appearanceSectionTitle, icon: "paintpalette.fill", iconColor: themePrimary) {
-                Picker("", selection: $settings.appearanceMode) {
-                    ForEach(AppearanceMode.allCases) { mode in
-                        Text(l10n.title(for: mode)).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityLabel(l10n.appearanceModeLabel)
-
-                Divider().opacity(0.4)
-
-                Text(l10n.accentThemeLabel)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 12) {
-                    ForEach(AccentTheme.allCases) { theme in
-                        let isSelected = settings.accentTheme == theme
-                        let fillStyle: AnyShapeStyle = theme == .custom
-                            ? AnyShapeStyle(
-                                AngularGradient(
-                                    colors: [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .red],
-                                    center: .center
-                                )
-                            )
-                            : AnyShapeStyle(theme.gradient)
-                        let checkColor: Color = theme == .pureWhite ? .black : .white
-                        let swatchColor = theme == .custom ? settings.resolvedPrimaryColor : theme.primaryColor
-                        Button {
-                            withAnimation(AuraMotion.morph(AuraMotion.snappy, reduceMotion: reduceMotion)) {
-                                settings.accentTheme = theme
-                            }
-                        } label: {
-                            VStack(spacing: 6) {
-                                ZStack {
-                                    if isSelected {
-                                        Circle()
-                                            .strokeBorder(
-                                                theme == .pureBlack && colorScheme == .dark
-                                                    ? Color.white.opacity(0.88)
-                                                    : (theme == .pureWhite && colorScheme == .light ? Color.black.opacity(0.60) : swatchColor.opacity(0.92)),
-                                                lineWidth: 2
-                                            )
-                                            .frame(width: 40, height: 40)
-                                            .morphMatchedGeometry(id: "accentRing", in: settingsNS, reduceMotion: reduceMotion)
-                                    }
-                                    Circle()
-                                        .fill(fillStyle)
-                                        .frame(width: 30, height: 30)
-                                        .overlay(
-                                            Circle().strokeBorder(
-                                                theme == .pureBlack
-                                                    ? Color.white.opacity(0.32)
-                                                    : (theme == .pureWhite ? Color.black.opacity(0.22) : Color.white.opacity(0.25)),
-                                                lineWidth: 1
-                                            )
-                                        )
-                                        .shadow(color: swatchColor.opacity(isSelected ? 0.42 : 0.12), radius: isSelected ? 6 : 2, y: 2)
-                                    if isSelected {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 11.5, weight: .bold))
-                                            .foregroundStyle(checkColor)
-                                            .contentTransition(reduceMotion ? ContentTransition.identity : .symbolEffect(.replace))
-                                    }
-                                }
-                                .frame(height: 40)
-
-                                Text(l10n.title(for: theme))
-                                    .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
-                                    .foregroundStyle(isSelected ? .primary : .secondary)
-                                    .lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(isSelected ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.05) : Color.clear)
-                            )
-                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(l10n.title(for: theme))
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    }
-                }
-
-                if settings.accentTheme == .custom {
-                    HStack(spacing: 10) {
-                        Image(systemName: "eyedropper.halffull")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(themePrimary)
-                        Text(l10n.customColorLabel)
-                            .font(.system(size: 12, weight: .medium))
-                        Spacer()
-                        ColorPicker(
-                            "",
-                            selection: Binding(
-                                get: { settings.resolvedPrimaryColor },
-                                set: { newColor in
-                                    if let ns = NSColor(newColor).usingColorSpace(.deviceRGB) {
-                                        settings.customAccentRGB = RGBColor(
-                                            r: Double(ns.redComponent),
-                                            g: Double(ns.greenComponent),
-                                            b: Double(ns.blueComponent)
-                                        )
-                                    }
-                                }
-                            ),
-                            supportsOpacity: false
-                        )
-                        .labelsHidden()
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.05)))
-                }
-
-                Divider().opacity(0.4)
-
-                Text(l10n.glassStyleLabel)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-
-                Picker("", selection: $settings.glassStyle) {
-                    ForEach(GlassStyle.allCases) { style in
-                        Text(l10n.title(for: style)).tag(style)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityLabel(l10n.glassStyleLabel)
-            }
-
-            // Live preview of the unified single-row popup
-            LuxurySettingsCard(title: l10n.themePreviewTitle, icon: "eye.fill", iconColor: themeSecondary) {
-                VStack(spacing: 9) {
-                    let previewActions: [WritingAction] = Array(settings.orderedEnabledServices.prefix(SmartActionRanker.visibleCount))
-
-                    HStack(spacing: PopupTokens.space) {
-                        ForEach(Array(previewActions.enumerated()), id: \.element.id) { idx, act in
-                            HStack(spacing: 5) {
-                                ExpressiveServiceIconView(action: act, size: 12.5, color: .primary)
-                                Text(settings.displayTitle(for: act))
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .lineLimit(1)
-                            }
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 30)
-                            .background(
-                                RoundedRectangle(cornerRadius: PopupTokens.tileRadius, style: .continuous)
-                                    .fill(idx == 0 ? themePrimary.opacity(0.18) : Color.primary.opacity(0.06))
-                            )
-                        }
-                        HStack(spacing: 4) {
-                            Image(systemName: "ellipsis")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(l10n.moreActions)
-                                .font(.system(size: 11.5, weight: .medium))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 30)
-                    }
-                    .padding(PopupTokens.padding)
-                    .background(
-                        AuraGlassBackground(
-                            style: settings.glassStyle,
-                            cornerRadius: PopupTokens.popupRadius,
-                            themePrimary: themePrimary,
-                            themeSecondary: themeSecondary
-                        )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: PopupTokens.popupRadius, style: .continuous)
-                            .strokeBorder(themePrimary.opacity(0.32), lineWidth: 0.9)
-                    )
-
-                    // Mini floating result card preview
-                    HStack(spacing: 10) {
-                        TranslationEngineIconView(engine: settings.translationEngine, size: 18, accentTheme: settings.accentTheme)
-                        Text("RitalAI — \(l10n.title(for: settings.glassStyle))")
-                            .font(.system(size: 12, weight: .semibold))
-                        Spacer()
-                        Text(l10n.title(for: .translate))
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(settings.contrastOnAccent)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(settings.resolvedAccentGradient))
-                    }
-                    .padding(12)
-                    .background(
-                        AuraGlassBackground(
-                            style: settings.glassStyle,
-                            cornerRadius: 14,
-                            themePrimary: themePrimary,
-                            themeSecondary: themeSecondary
-                        )
-                    )
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(themePrimary.opacity(0.32), lineWidth: 0.9))
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [themePrimary.opacity(0.18), themeSecondary.opacity(0.14), Color.black.opacity(0.08)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                )
-            }
-        }
-    }
-
     // MARK: - Page 5: Extensions & Dictionaries
-    private var extensionsPage: some View {
+    private var extensionCards: some View {
         VStack(spacing: 10) {
             LuxurySettingsCard(title: l10n.builtInExtensionsSection, icon: "book.closed.fill", iconColor: themePrimary) {
                 ForEach(BuiltInExtensionID.allCases) { extID in
@@ -1324,6 +954,7 @@ public struct SettingsView: View {
                     HStack(spacing: 6) {
                         TextField(l10n.extensionNamePlaceholder, text: $vm.newExtName)
                             .textFieldStyle(.roundedBorder)
+                            .voiceField(l10n)
                         Picker("", selection: $vm.newExtKind) {
                             ForEach(ExternalExtension.Kind.allCases) { kind in
                                 Text(l10n.extKindTitle(for: kind)).tag(kind)
@@ -1359,7 +990,7 @@ public struct SettingsView: View {
                             vm.newExtEndpoint = ""
                             vm.newExtJsonPath = ""
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(AccentButtonStyle())
                         .controlSize(.small)
 
                         Button(l10n.importExtension) { importExtensionsFile() }
@@ -1373,46 +1004,6 @@ public struct SettingsView: View {
                 }
             }
 
-            LuxurySettingsCard(title: l10n.customGlossariesSection, icon: "character.book.closed.fill", iconColor: Color.indigo) {
-                HStack {
-                    Text(l10n.glossaryCount(settings.customGlossaries.count))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button(l10n.importGlossary) { importGlossaryFile() }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    if !settings.customGlossaries.isEmpty {
-                        Button(l10n.clearGlossary) { settings.clearCustomGlossaries() }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .foregroundStyle(.red)
-                    }
-                }
-
-                HStack(spacing: 6) {
-                    TextField(l10n.glossaryTermPlaceholder, text: $vm.newGlossaryTerm)
-                        .textFieldStyle(.roundedBorder)
-                    TextField(l10n.glossaryDefinitionPlaceholder, text: $vm.newGlossaryDef)
-                        .textFieldStyle(.roundedBorder)
-                    Button(l10n.addTerm) {
-                        let term = vm.newGlossaryTerm.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let def = vm.newGlossaryDef.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !term.isEmpty, !def.isEmpty else { return }
-                        settings.importCustomGlossaryEntries([CustomGlossaryEntry(term: term, definition: def)])
-                        vm.newGlossaryTerm = ""
-                        vm.newGlossaryDef = ""
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                }
-
-                if let note = vm.extensionNotice {
-                    Text(note)
-                        .font(.system(size: 11))
-                        .foregroundStyle(themePrimary)
-                }
-            }
         }
     }
 
@@ -1540,6 +1131,367 @@ public struct SettingsView: View {
             baseURL: settings.baseURL(for: provider),
             silent: silent
         )
+    }
+
+    // MARK: - Main page and page headers (`SettingsHome.kt`)
+    private var mainPage: some View {
+        VStack(spacing: 12) {
+            group {
+                toggleRow(l10n.text("ترجمة تلقائية", "Auto translate"), isOn: $settings.autoTranslate)
+                rowDivider
+                toggleRow(l10n.text("الأيقونة العائمة", "Floating icon"), isOn: $settings.showFloatingBubble)
+            }
+            group {
+                navRow(1, l10n.text("الترجمة", "Translation"), l10n.shortTitle(for: settings.translationEngine))
+                rowDivider
+                navRow(0, l10n.text("الذكاء الاصطناعي", "AI"),
+                       settings.selectedProvider == .auto ? l10n.text("مجاني تلقائي", "Free, automatic") : providerName(settings.selectedProvider))
+                rowDivider
+                navRow(2, l10n.text("القايمة والأدوات", "Menu and tools"), "")
+                rowDivider
+                navRow(4, l10n.text("الشكل والواجهة", "Look and interface"), l10n.title(for: settings.appearanceMode))
+                rowDivider
+                navRow(3, l10n.text("الأيقونة والنظام", "Icon and system"), "")
+            }
+        }
+    }
+
+    private var translationHeader: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            caption(l10n.text("الترجمة التلقائية بتتنقل بينهم", "Auto translate switches between them"))
+            group {
+                unfoldRow("mine", l10n.text("لغتي", "My language"), value: l10n.title(for: settings.myLanguage),
+                          options: TranslationLanguage.allCases.filter { $0 != .auto },
+                          label: { l10n.title(for: $0) }, selected: settings.myLanguage) { settings.myLanguage = $0 }
+                rowDivider
+                unfoldRow("other", l10n.text("اللغة التانية", "Other language"), value: l10n.title(for: settings.otherLanguage),
+                          options: TranslationLanguage.allCases.filter { $0 != .auto },
+                          label: { l10n.title(for: $0) }, selected: settings.otherLanguage) { settings.otherLanguage = $0 }
+            }
+            group {
+                unfoldRow("engine", l10n.text("المحرك", "Engine"), value: l10n.shortTitle(for: settings.translationEngine),
+                          options: TranslationEngine.allCases,
+                          label: { l10n.title(for: $0) }, selected: settings.translationEngine) { engine in
+                    settings.setTranslationEngine(engine, enabled: true)
+                    settings.selectDefaultTranslationEngine(engine)
+                }
+            }
+        }
+    }
+
+    private var aiPage: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            group {
+                unfoldRow("provider", l10n.text("المزود", "Provider"), value: providerName(settings.selectedProvider),
+                          options: AIProvider.allCases,
+                          label: { providerName($0) }, selected: settings.selectedProvider) { provider in
+                    settings.selectedProvider = provider
+                    settings.activeSavedModelID = nil
+                }
+            }
+            if settings.selectedProvider == .auto {
+                freeModels
+            }
+            apiPage
+        }
+    }
+
+    private var freeModels: some View {
+        let listed = ModelCatalogStore.shared.current.usableAutoEntries.map(\.model)
+        let named: [(id: String, name: String, vendor: String)] = [
+            ("nvidia/nemotron-3.5-super-vl:free", "Nemotron Super", "nvidia"),
+            ("upstage/solar-mini-4-5-free", "Solar Mini", "upstage"),
+            ("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "Nemotron Nano", "nvidia"),
+        ].filter { listed.contains($0.0) }
+        return VStack(alignment: .leading, spacing: 8) {
+            caption(l10n.text("الموديل المجاني (من غير مفتاح ولا تسجيل)", "Free model (no key, no sign-up)"))
+            group {
+                choiceRow(l10n.text("تلقائي", "Automatic"),
+                          note: l10n.text("لو موديل وقع بيبدل لوحده", "Switches by itself if a model fails"),
+                          selected: settings.freeModel.isEmpty) { settings.freeModel = "" }
+                ForEach(Array(named.enumerated()), id: \.offset) { index, model in
+                    rowDivider
+                    choiceRow(model.name,
+                              note: index == 0 ? model.vendor + " · " + l10n.text("الافتراضي", "default") : model.vendor,
+                              selected: settings.freeModel == model.id) { settings.freeModel = model.id }
+                }
+            }
+        }
+    }
+
+    private var menuItemsCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            caption(l10n.text(
+                "بحد أقصى \(MenuItem.limit) (مختار \(settings.menuItems.count)). الباقي تحت \"المزيد\".",
+                "Up to \(MenuItem.limit) (\(settings.menuItems.count) picked). The rest are under \"More\"."
+            ))
+            group {
+                ForEach(MenuItem.allCases, id: \.self) { item in
+                    let on = settings.menuItems.contains(item)
+                    toggleRow(l10n.menuItem(item), isOn: Binding(
+                        get: { settings.menuItems.contains(item) },
+                        set: { next in
+                            if !next {
+                                settings.menuItems.removeAll { $0 == item }
+                            } else if settings.menuItems.count < MenuItem.limit {
+                                settings.menuItems.append(item)
+                            }
+                        }
+                    ))
+                    .disabled(!on && settings.menuItems.count >= MenuItem.limit)
+                    if item != MenuItem.allCases.last { rowDivider }
+                }
+            }
+        }
+    }
+
+    // MARK: - Look and interface
+    private static let iconSwatches = ["#21d4ed", "#3b82f5", "#0fba82", "#fa7317", "#8c5cf5"]
+
+    private var iconTint: Color {
+        let rgb = settings.effectiveIconRGB
+        return Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+    }
+
+    /// The custom color is any hue at this saturation and lightness.
+    private static func hueHex(_ degrees: Double) -> String {
+        // hsl(h, .8, .55) is hsb(h, .7912, .91)
+        let color = NSColor(hue: degrees / 360, saturation: 0.7912, brightness: 0.91, alpha: 1)
+            .usingColorSpace(.sRGB) ?? .white
+        return String(format: "#%02x%02x%02x",
+                      Int((color.redComponent * 255).rounded()),
+                      Int((color.greenComponent * 255).rounded()),
+                      Int((color.blueComponent * 255).rounded()))
+    }
+
+    private var iconHue: Double {
+        let rgb = settings.effectiveIconRGB
+        let color = NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
+        return color.hueComponent * 360
+    }
+
+    private var lookPage: some View {
+        let custom = !settings.iconColor.isEmpty && !Self.iconSwatches.contains(settings.iconColor.lowercased())
+        return VStack(alignment: .leading, spacing: 10) {
+            caption(l10n.text("لون الأيقونة", "Icon color"))
+            group {
+                VStack(spacing: 12) {
+                    HStack(spacing: 32) {
+                        VStack(spacing: 6) {
+                            RitalLogoMark(size: 40, primaryColorOverride: iconTint, bare: true)
+                                .frame(width: 52, height: 52)
+                                .overlay(Circle().strokeBorder(iconTint, lineWidth: 1.5))
+                            caption(l10n.text("العائمة", "Floating"))
+                        }
+                        VStack(spacing: 6) {
+                            RitalLogoMark(size: 40, primaryColorOverride: Color(hex: 0x22D3EE), bare: true)
+                                .frame(width: 52, height: 52)
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black))
+                            caption(l10n.text("التطبيق", "App"))
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        ForEach(Self.iconSwatches, id: \.self) { hex in
+                            swatch(AnyShapeStyle(Color(hex: Int(hex.dropFirst(), radix: 16) ?? 0)),
+                                   selected: settings.iconColor.lowercased() == hex, label: hex) {
+                                settings.iconColor = hex
+                            }
+                        }
+                        swatch(AnyShapeStyle(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center)),
+                               selected: custom, label: l10n.text("لون مخصص", "Custom color")) {
+                            settings.iconColor = Self.hueHex(188)
+                        }
+                    }
+                    if custom {
+                        Slider(value: Binding(get: { iconHue }, set: { settings.iconColor = Self.hueHex($0) }), in: 0...359)
+                            .accessibilityLabel(l10n.text("درجة اللون", "Hue"))
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(14)
+            }
+
+            group {
+                VStack(spacing: 12) {
+                    HStack {
+                        Text(l10n.text("المظهر", "Theme")).font(.system(size: 14))
+                        Spacer()
+                        Picker("", selection: $settings.appearanceMode) {
+                            ForEach(AppearanceMode.allCases) { mode in
+                                Text(l10n.title(for: mode)).tag(mode)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                        .accessibilityLabel(l10n.appearanceModeLabel)
+                    }
+                    sliderRow(l10n.text("الحجم", "Size"), value: "\(settings.uiScale)%") {
+                        Slider(value: Binding(get: { Double(settings.uiScale) }, set: { settings.uiScale = Int($0.rounded()) }),
+                               in: 80...120, step: 5)
+                    }
+                    sliderRow(l10n.text("الحركة", "Motion"), value: String(format: "%.1f", settings.motionSeconds) + l10n.text("ث", "s")) {
+                        Slider(value: $settings.motionSeconds, in: 0.5...1.5, step: 0.1)
+                    }
+                    sliderRow(l10n.text("الشفافية", "Opacity"), value: "\(Int((settings.uiOpacity * 100).rounded()))%") {
+                        Slider(value: $settings.uiOpacity, in: 0.5...1.0, step: 0.05)
+                    }
+                }
+                .padding(14)
+            }
+
+            caption(l10n.text("الأيقونة العائمة", "Floating icon"))
+            group {
+                toggleRow(l10n.text("الأيقونة تستخبى وقت الخمول", "Hide the icon when idle"), isOn: $settings.hideBubbleWhenIdle)
+            }
+
+            caption(l10n.uiLanguageLabel)
+            group {
+                Picker("", selection: $settings.uiLanguage) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Text(lang.displayName).tag(lang)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .accessibilityLabel(l10n.uiLanguageLabel)
+                .padding(14)
+            }
+        }
+    }
+
+    // MARK: - Rows
+    private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing: 0) { content() }
+            .padding(.vertical, 2)
+            .frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(AppColors.surface))
+    }
+
+    private var rowDivider: some View {
+        AppColors.border.frame(height: 1)
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundStyle(AppColors.textSecondary)
+    }
+
+    private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        HStack {
+            Text(title).font(.system(size: 14))
+            Spacer()
+            Toggle(title, isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(minHeight: 52)
+    }
+
+    private func rowLabel(_ title: String, _ value: String, chevron: Lucide) -> some View {
+        HStack(spacing: 8) {
+            Text(title).font(.system(size: 14))
+            Spacer()
+            Text(value)
+                .font(.system(size: 12))
+                .foregroundStyle(AppColors.textSecondary)
+                .lineLimit(1)
+                .frame(maxWidth: 160, alignment: .trailing)
+            LucideIcon(icon: chevron, size: 16, color: AppColors.textSecondary)
+                .scaleEffect(x: chevron == .chevronRight && isRTL ? -1 : 1)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(minHeight: 52)
+        .contentShape(Rectangle())
+    }
+
+    private func navRow(_ tab: Int, _ title: String, _ value: String) -> some View {
+        Button {
+            unfolded = nil
+            vm.selectedTab = tab
+        } label: {
+            rowLabel(title, value, chevron: .chevronRight)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func choiceRow(_ title: String, note: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 14))
+                    if let note { caption(note) }
+                }
+                Spacer()
+                if selected { LucideIcon(icon: .check, size: 16, color: AppColors.textPrimary) }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func unfoldRow<Option: Hashable>(
+        _ id: String,
+        _ title: String,
+        value: String,
+        options: [Option],
+        label: @escaping (Option) -> String,
+        selected: Option,
+        pick: @escaping (Option) -> Void
+    ) -> some View {
+        Button {
+            unfolded = unfolded == id ? nil : id
+        } label: {
+            rowLabel(title, value, chevron: unfolded == id ? .chevronDown : .chevronRight)
+        }
+        .buttonStyle(.plain)
+        if unfolded == id {
+            ForEach(options, id: \.self) { option in
+                rowDivider
+                choiceRow(label(option), selected: option == selected) {
+                    pick(option)
+                    unfolded = nil
+                }
+            }
+        }
+    }
+
+    private func swatch(_ fill: AnyShapeStyle, selected: Bool, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Circle()
+                .fill(fill)
+                .frame(width: 34, height: 34)
+                .overlay(Circle().strokeBorder(selected ? AppColors.textPrimary : .clear, lineWidth: 2))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func sliderRow<Control: View>(_ title: String, value: String, @ViewBuilder control: () -> Control) -> some View {
+        HStack(spacing: 10) {
+            Text(title).font(.system(size: 14)).frame(width: 70, alignment: .leading)
+            control().accessibilityLabel(title)
+            Text(value)
+                .font(.system(size: 12))
+                .monospacedDigit()
+                .foregroundStyle(AppColors.textSecondary)
+                .frame(width: 44, alignment: .trailing)
+        }
+    }
+
+    private func providerName(_ provider: AIProvider) -> String {
+        provider.displayName.components(separatedBy: " (").first ?? provider.displayName
     }
 }
 

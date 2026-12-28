@@ -28,7 +28,7 @@ jobs:
   macos:
     name: Build macOS (Swift)
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -37,6 +37,15 @@ jobs:
         run: swift build -c release
       - name: Run core unit tests
         run: swift test
+      - name: Package test app
+        run: |
+          BUNDLE_ID=com.ritalai.macos.test scripts/build_app.sh --no-install
+          ditto -c -k --keepParent build/RitalAI.app build/RitalAI-macOS-test.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: RitalAI-macOS-Test-App
+          path: build/RitalAI-macOS-test.zip
+          if-no-files-found: error
 
   windows:
     name: Build & Test Windows (Tauri v2)

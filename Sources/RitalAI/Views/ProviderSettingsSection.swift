@@ -38,32 +38,7 @@ struct ProviderAPISettingsView: View {
         VStack(spacing: 10) {
             SimpleAISettingsCard(settings: settings, vm: vm, onRunTest: onRunTest)
 
-            Button {
-                withAnimation(AuraMotion.morph(AuraMotion.expand, reduceMotion: reduceMotion)) {
-                    vm.showAdvanced.toggle()
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: vm.showAdvanced ? "chevron.down" : "chevron.forward")
-                        .font(.system(size: 11, weight: .bold))
-                        .contentTransition(reduceMotion ? ContentTransition.identity : .symbolEffect(.replace))
-                    Text(l10n.advancedSettings)
-                        .font(.system(size: 12, weight: .semibold))
-                    Spacer()
-                }
-                .foregroundStyle(.secondary)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(l10n.advancedSettings)
-            .accessibilityValue(vm.showAdvanced ? (settings.uiLanguage == .arabic ? "موسّع" : "Expanded") : (settings.uiLanguage == .arabic ? "مطوي" : "Collapsed"))
-
-            if vm.showAdvanced {
-                advancedCards
-                    .clipped()
-                    .geometryGroup()
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
-            }
+            advancedCards
         }
     }
 
@@ -192,6 +167,7 @@ struct ProviderAPISettingsView: View {
                                 .foregroundStyle(.secondary)
 
                             TextField(l10n.searchModelsPlaceholder, text: $vm.modelSearchQuery)
+                                .voiceField(l10n)
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 12, design: trimmedSearchQuery.isEmpty ? .default : .monospaced))
                                 .accessibilityLabel(l10n.searchModelsPlaceholder)
@@ -416,6 +392,7 @@ struct ProviderAPISettingsView: View {
                     if vm.lastTestedSuccess {
                         HStack(spacing: 8) {
                             TextField(l10n.modelNicknamePlaceholder, text: $vm.saveModelNicknameDraft)
+                                .voiceField(l10n)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(size: 11.5))
 
@@ -440,7 +417,7 @@ struct ProviderAPISettingsView: View {
                                 Label(l10n.saveModel, systemImage: "bookmark.fill")
                                     .font(.system(size: 11.5, weight: .semibold))
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(AccentButtonStyle())
                             .tint(.green)
                         }
                         .padding(9)
@@ -501,6 +478,7 @@ struct ProviderAPISettingsView: View {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 7) {
                     TextField(l10n.modelNicknamePlaceholder, text: $vm.editModelNameDraft)
+                        .voiceField(l10n)
                         .textFieldStyle(.roundedBorder)
                     TextField(l10n.modelLabel, text: $vm.editModelIDDraft)
                         .textFieldStyle(.roundedBorder)
@@ -537,7 +515,7 @@ struct ProviderAPISettingsView: View {
                             vm.editingSavedModelID = nil
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(AccentButtonStyle())
                     .controlSize(.small)
 
                     Button(l10n.cancel) {

@@ -62,6 +62,7 @@ public struct SmartLanguagePickerView: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
             TextField(l10n.searchLanguagesPlaceholder, text: $searchQuery)
+                    .voiceField(l10n)
                 .textFieldStyle(.plain)
                 .font(.system(size: 11.5))
                 .accessibilityLabel(l10n.searchLanguagesPlaceholder)

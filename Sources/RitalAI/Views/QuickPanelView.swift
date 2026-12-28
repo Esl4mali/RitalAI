@@ -267,6 +267,36 @@ public struct QuickPanelView: View {
         .buttonStyle(AuraTileButtonStyle())
     }
 
+    private func singleToolButton(_ tool: WritingAction) -> some View {
+        let empty = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && state.capturedImage == nil
+        return Button {
+            if tool == .translate {
+                actions.run(.translate, nil, settings.defaultTranslateTarget)
+            } else if tool == .tone {
+                state.showLanguagePicker = false
+                state.showTonePicker.toggle()
+            } else {
+                actions.run(tool, nil, nil)
+            }
+        } label: {
+            Text(settings.displayTitle(for: tool))
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(AppColors.onAccent)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AppColors.accent))
+        }
+        .buttonStyle(AuraTileButtonStyle())
+        .disabled(empty || state.isStreaming)
+        .opacity(empty || state.isStreaming ? 0.4 : 1)
+    }
+
+    private var workspaceTitle: String {
+        if state.showHistory { return l10n.history }
+        if let tool = state.workspaceTool { return settings.displayTitle(for: tool) }
+        return l10n.text("اسأل الذكاء الاصطناعي", "Chat with AI")
+    }
+
     // MARK: - Full Panel
     @ViewBuilder
     private var fullPanelBody: some View {
@@ -278,6 +308,9 @@ public struct QuickPanelView: View {
                 themeSecondary: themeSecondary
             )
 
+            if state.showHome {
+                HomeView(state: state, settings: settings, actions: actions)
+            } else {
             VStack(spacing: 10) {
                 headerBar
 
@@ -300,8 +333,15 @@ public struct QuickPanelView: View {
                         )
                 } else {
                     contextSection
-                    servicesGrid(includeExtraBuiltins: true)
-                    extensionsQuickStrip
+                    if let tool = state.workspaceTool {
+                        // ASK_AI needs no button: the bar below asks.
+                        if tool != .askAI {
+                            singleToolButton(tool)
+                        }
+                    } else {
+                        servicesGrid(includeExtraBuiltins: true)
+                        extensionsQuickStrip
+                    }
                     if state.showTonePicker {
                         tonePickerStrip
                             .clipped()
@@ -320,6 +360,7 @@ public struct QuickPanelView: View {
                 bottomInputBar
             }
             .padding(14)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -405,9 +446,20 @@ public struct QuickPanelView: View {
     private var headerBar: some View {
         HStack(spacing: 6) {
             HStack(spacing: 6) {
-                AuraOrbLogo(size: 20, accentTheme: settings.accentTheme, primaryColorOverride: themePrimary)
-                Text("RitalAI")
+                Button {
+                    state.showHistory = false
+                    state.showHome = true
+                } label: {
+                    // Back points to where the reading starts.
+                    LucideIcon(icon: settings.uiLanguage == .arabic ? .arrowRight : .arrowLeft, size: 18, color: AppColors.textPrimary)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(l10n.text("رجوع", "Back"))
+                Text(workspaceTitle)
                     .font(.system(size: 13.5, weight: .bold))
+                    .lineLimit(1)
             }
 
             Button {
@@ -468,7 +520,7 @@ public struct QuickPanelView: View {
             }
 
             iconButton(systemName: "gearshape", help: l10n.settings) {
-                actions.openSettings()
+                actions.openSettingsHome()
             }
 
             iconButton(systemName: "xmark", help: l10n.close) {
@@ -634,7 +686,7 @@ public struct QuickPanelView: View {
             Button(l10n.enableNow) {
                 actions.requestAccessibility()
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(AccentButtonStyle())
             .controlSize(.small)
         }
         .padding(.horizontal, 10)
@@ -655,7 +707,7 @@ public struct QuickPanelView: View {
             Button(l10n.configureNow) {
                 actions.openSettings()
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(AccentButtonStyle())
             .controlSize(.small)
         }
         .padding(.horizontal, 10)
@@ -741,6 +793,7 @@ public struct QuickPanelView: View {
                     .environment(\.layoutDirection, layoutDir(state.inputWritingDirection))
                     .frame(height: state.capturedImage != nil ? 44 : 66)
                     .padding(6)
+                    .voiceField(l10n)
 
                 if state.inputText.isEmpty {
                     Text(l10n.selectedTextPlaceholder)
@@ -1062,7 +1115,12 @@ public struct QuickPanelView: View {
         }
     }
 
+    @ViewBuilder
     private func errorCard(_ message: String) -> some View {
+        if !settings.freeModel.isEmpty && settings.selectedProvider == .auto {
+            Button(l10n.switchToAuto) { settings.freeModel = "" }
+                .buttonStyle(AccentButtonStyle())
+        }
         AIErrorCard(
             state: state,
             settings: settings,
@@ -1217,6 +1275,7 @@ public struct QuickPanelView: View {
             .textFieldStyle(.plain)
             .font(.system(size: 12.5))
             .environment(\.layoutDirection, layoutDirection(for: currentText))
+            .voiceField(l10n)
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.06)))

@@ -47,7 +47,7 @@ struct SimpleAISettingsCard: View {
                         .font(.system(size: 10.5))
                     } else {
                         Button(l10n.useFreeSource) { settings.freeSourceConsent = true }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(AccentButtonStyle())
                             .controlSize(.small)
                     }
                 }
@@ -75,7 +75,7 @@ struct SimpleAISettingsCard: View {
                         .controlSize(.small)
                 } else if !signIn.isBusy {
                     Button(l10n.signInWithOpenRouter) { signIn.start(settings: settings) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(AccentButtonStyle())
                         .controlSize(.small)
                 }
             }
@@ -125,7 +125,7 @@ struct SimpleAISettingsCard: View {
                     Button(action: onRunTest) {
                         Label(l10n.testConnection, systemImage: "bolt.horizontal.fill")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(AccentButtonStyle())
                     .disabled(!canTest)
                     if let message = vm.testStatusMessage {
                         Text(message)

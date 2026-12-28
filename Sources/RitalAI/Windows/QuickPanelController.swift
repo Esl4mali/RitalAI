@@ -84,6 +84,10 @@ public final class QuickPanelState: ObservableObject {
     @Published public var languageSearchQuery: String = ""
     @Published public var showEngineDropdown: Bool = false
     @Published public var showHistory: Bool = false
+    /// The main window shows the home screen; otherwise the workspace.
+    @Published public var showHome: Bool = false
+    /// The one tool the workspace was opened for; `nil` offers them all.
+    @Published public var workspaceTool: WritingAction? = nil
     @Published public var hasSelectionContext: Bool = false
     @Published public var capturedImage: NSImage?
     @Published public var capturedImageBase64: String?
@@ -213,6 +217,8 @@ public final class QuickPanelState: ObservableObject {
         languageSearchQuery = ""
         showEngineDropdown = false
         showHistory = false
+        showHome = false
+        workspaceTool = nil
         popup = PopupState(hasInput: capturedRegion == nil && (selectedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         activeActionIcon = "sparkles"
         menuView = .grid
@@ -322,6 +328,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     public var onBubbleSuppressedChanged: ((Bool) -> Void)?
     public var onRequestCircleToSearch: (() -> Void)?
     public var onRequestOpenSettings: (() -> Void)?
+    public var onRequestOpenSettingsHome: (() -> Void)?
     public var onRequestAccessibility: (() -> Void)?
 
     public init(settings: SettingsStore, history: HistoryStore) {
@@ -441,6 +448,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         )
 
         var menuActions = panelActions
+        menuActions.openSettingsHome = { [weak self] in self?.onRequestOpenSettingsHome?() }
         menuActions.resetResult = { [weak self] in self?.resetResult() }
         menuActions.openMenu = { [weak self] view in self?.openMenu(view) }
         menuActions.runChip = { [weak self] index in self?.runChip(index) }
@@ -809,6 +817,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         speechManager.stop()
         state.resetForNewSession(selectedText: nil, capturedRegion: nil, targetApp: targetApp)
         state.presentationStyle = .fullPanel
+        state.showHome = true
         state.refreshDerivedCache(settings: settings)
         panel.hasShadow = true
         let cursor = NSEvent.mouseLocation

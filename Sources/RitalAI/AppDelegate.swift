@@ -221,6 +221,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.startCircleToSearch()
         }
         quickPanelController.onRequestOpenSettings = { [weak self] in
+            self?.settingsController.show(tab: 0)
+        }
+        quickPanelController.onRequestOpenSettingsHome = { [weak self] in
             self?.settingsController.show()
         }
         quickPanelController.onRequestAccessibility = { [weak self] in

@@ -24,7 +24,8 @@ if [[ "${1:-}" == "--no-install" ]]; then
   NO_INSTALL=true
 fi
 BIN_PRODUCT_NAME="RitalAI"
-BUNDLE_ID="com.ritalai.macos"
+# A test build overrides this to run beside the installed app.
+BUNDLE_ID="${BUNDLE_ID:-com.ritalai.macos}"
 BUILD_DIR="$ROOT_DIR/build"
 APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
@@ -76,7 +77,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
-    <string>com.ritalai.macos</string>
+    <string>${BUNDLE_ID}</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>

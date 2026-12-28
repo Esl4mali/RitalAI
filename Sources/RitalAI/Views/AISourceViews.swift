@@ -42,7 +42,7 @@ struct OpenRouterSignInStatusView: View {
                     )
                     .onSubmit { signIn.submitCode(settings: settings) }
                 Button(l10n.add) { signIn.submitCode(settings: settings) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(AccentButtonStyle())
                     .controlSize(.small)
                     .disabled(signIn.codeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button(l10n.cancel) { signIn.cancel() }
@@ -90,7 +90,7 @@ struct SourceChoiceCard: View {
                 HStack(spacing: 8) {
                     if offersFreeSource {
                         Button(l10n.useFreeSource) { state.onUseFreeSource?() }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(AccentButtonStyle())
                     }
                     Button(l10n.signInWithOpenRouter) { state.onSignIn?() }
                         .buttonStyle(.bordered)
@@ -131,7 +131,7 @@ struct AIErrorCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if showsSettingsButton {
                     Button(l10n.settings, action: onOpenSettings)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(AccentButtonStyle())
                         .controlSize(.mini)
                 }
             }
@@ -141,7 +141,7 @@ struct AIErrorCard: View {
                 HStack(spacing: 8) {
                     if state.errorKind?.offersSignIn == true {
                         Button(l10n.signInWithOpenRouter) { state.onSignIn?() }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(AccentButtonStyle())
                             .controlSize(.small)
                     }
                     if state.errorDetails != nil {

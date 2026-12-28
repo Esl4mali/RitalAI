@@ -164,124 +164,17 @@ public struct LuxurySettingsCard<Content: View>: View {
     }
 
     public var body: some View {
-        let isDark = colorScheme == .dark
         VStack(alignment: .leading, spacing: 8) {
             if let title {
-                HStack(spacing: 8) {
-                    if let icon {
-                        Image(systemName: icon)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(iconColor)
-                            .frame(width: 24, height: 24)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(iconColor.opacity(isDark ? 0.18 : 0.14))
-                            )
-                    }
-                    Text(title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    Spacer()
-                }
+                Text(title)
+                    .font(.system(size: 12))
+                    .foregroundStyle(AppColors.textSecondary)
             }
             content
         }
-        .padding(12)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(
-                    isDark
-                        ? Color(red: 0.068, green: 0.080, blue: 0.115).opacity(0.84)
-                        : Color.primary.opacity(0.04)
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(isDark ? 0.14 : 0.55),
-                            Color.primary.opacity(isDark ? 0.08 : 0.14)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.85
-                )
-        )
-    }
-}
-
-public struct LuxurySidebarItem: View {
-    let title: String
-    let icon: String
-    let iconGradient: LinearGradient
-    let isSelected: Bool
-    let isHovered: Bool
-    let accentColor: Color
-    let onSelect: () -> Void
-    let onHover: (Bool) -> Void
-
-    public init(
-        title: String,
-        icon: String,
-        iconGradient: LinearGradient,
-        isSelected: Bool,
-        isHovered: Bool,
-        accentColor: Color,
-        onSelect: @escaping () -> Void,
-        onHover: @escaping (Bool) -> Void
-    ) {
-        self.title = title
-        self.icon = icon
-        self.iconGradient = iconGradient
-        self.isSelected = isSelected
-        self.isHovered = isHovered
-        self.accentColor = accentColor
-        self.onSelect = onSelect
-        self.onHover = onHover
-    }
-
-    public var body: some View {
-        Button(action: onSelect) {
-            HStack(spacing: 8) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(iconGradient)
-                        .frame(width: 24, height: 24)
-                        .shadow(color: isSelected ? accentColor.opacity(0.32) : Color.black.opacity(0.10), radius: 3, y: 1)
-                    Image(systemName: icon)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-
-                Text(title)
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(Color.primary.opacity(isSelected ? 1.0 : 0.84))
-                    .lineLimit(1)
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4.5)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? accentColor.opacity(0.18)
-                            : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(isSelected ? accentColor.opacity(0.32) : Color.clear, lineWidth: 0.8)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover(perform: onHover)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(AppColors.surface))
     }
 }
 

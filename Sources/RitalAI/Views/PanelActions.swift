@@ -50,6 +50,8 @@ public struct PanelActions {
     public var requestKeyboard: () -> Void = {}
     public var requestAccessibility: () -> Void = {}
     public var openSettings: () -> Void = {}
+    /// Settings' main page; `openSettings` goes to the AI page, for key and source problems.
+    public var openSettingsHome: () -> Void = {}
     public var copySmartValue: (String) -> Void = { _ in }
     public var sizeChanged: (CGSize) -> Void = { _ in }
     public var resetResult: () -> Void = {}

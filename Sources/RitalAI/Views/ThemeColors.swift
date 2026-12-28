@@ -138,49 +138,26 @@ public extension AccentTheme {
 }
 
 public extension SettingsStore {
-    var resolvedPrimaryColor: Color {
-        let p = resolvedPrimaryRGB
-        return Color(red: p.r, green: p.g, blue: p.b)
-    }
+    // Accent themes are gone from the app: it has one fixed accent. The saved choice is
+    // kept, and still colors the floating icon until another color is picked.
+    var resolvedPrimaryColor: Color { AppColors.accent }
 
-    var resolvedSecondaryColor: Color {
-        let s = resolvedSecondaryRGB
-        return Color(red: s.r, green: s.g, blue: s.b)
-    }
+    var resolvedSecondaryColor: Color { AppColors.accent }
 
     var resolvedAccentGradient: LinearGradient {
-        LinearGradient(
-            colors: [resolvedPrimaryColor, resolvedSecondaryColor],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+        LinearGradient(colors: [AppColors.accent], startPoint: .top, endPoint: .bottom)
     }
 
-    var resolvedNSPrimaryColor: NSColor {
-        let p = resolvedPrimaryRGB
-        return NSColor(calibratedRed: p.r, green: p.g, blue: p.b, alpha: 1.0)
-    }
+    var resolvedNSPrimaryColor: NSColor { NSColor(AppColors.accent) }
 
-    /// High-contrast foreground color for text/icons rendered ON TOP of `resolvedAccentGradient`.
-    var contrastOnAccent: Color {
-        ThemeColors.contrastOnAccent(resolvedPrimaryRGB)
-    }
+    /// Foreground color for text/icons rendered ON TOP of the accent.
+    var contrastOnAccent: Color { AppColors.onAccent }
 
-    var accentForegroundOnFill: Color {
-        contrastOnAccent
-    }
+    var accentForegroundOnFill: Color { AppColors.onAccent }
 
-    func readableAccent(for colorScheme: ColorScheme) -> Color {
-        ThemeColors.readableAccent(resolvedPrimaryRGB, for: colorScheme, theme: accentTheme)
-    }
+    func readableAccent(for colorScheme: ColorScheme) -> Color { AppColors.accent }
 
-    func readableSecondaryAccent(for colorScheme: ColorScheme) -> Color {
-        ThemeColors.readableAccent(resolvedSecondaryRGB, for: colorScheme, theme: accentTheme)
-    }
-
-    var isPureMonochromeLightAccent: Bool {
-        accentTheme == .pureWhite
-    }
+    func readableSecondaryAccent(for colorScheme: ColorScheme) -> Color { AppColors.accent }
 }
 
 public extension AppearanceMode {
@@ -239,52 +216,9 @@ public struct AuraGlassBackground: View {
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let isDark = colorScheme == .dark
-
         ZStack {
-            VisualEffectView(material: style.material, blendingMode: .behindWindow)
-                .clipShape(shape)
-
-            if style == .solid {
-                shape.fill(isDark ? Color(red: 0.035, green: 0.042, blue: 0.058) : Color(red: 0.97, green: 0.975, blue: 0.985))
-            } else if style == .liquidGlass {
-                shape.fill(
-                    isDark
-                        ? Color(red: 0.030, green: 0.036, blue: 0.052).opacity(0.84)
-                        : Color.white.opacity(0.82)
-                )
-                shape.fill(
-                    LinearGradient(
-                        colors: [
-                            themePrimary.opacity(isDark ? 0.09 : 0.06),
-                            Color.clear,
-                            themeSecondary.opacity(isDark ? 0.08 : 0.05)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                VStack(spacing: 0) {
-                    LinearGradient(
-                        colors: [Color.white.opacity(isDark ? 0.14 : 0.45), Color.clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 18)
-                    Spacer()
-                }
-                .clipShape(shape)
-                shape.strokeBorder(
-                    isDark ? Color.white.opacity(0.11) : Color.primary.opacity(0.12),
-                    lineWidth: 0.8
-                )
-            } else if style == .glass {
-                shape.fill(
-                    isDark
-                        ? Color(red: 0.04, green: 0.05, blue: 0.075).opacity(0.74)
-                        : Color.white.opacity(0.70)
-                )
-            }
+            shape.fill(AppColors.background)
+            shape.strokeBorder(AppColors.border, lineWidth: 1)
         }
     }
 }

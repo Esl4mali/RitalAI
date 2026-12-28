@@ -31,3 +31,20 @@ struct VoiceButton: View {
         .accessibilityLabel(l10n.text("اتكلم", "Speak"))
     }
 }
+
+/// A text or search field with its mic. Never put on a key or a URL.
+private struct VoiceField: ViewModifier {
+    let l10n: L10n
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        HStack(spacing: 4) {
+            content.focused($focused)
+            VoiceButton(l10n: l10n, tint: AppColors.textSecondary, size: 26) { focused = true }
+        }
+    }
+}
+
+extension View {
+    func voiceField(_ l10n: L10n) -> some View { modifier(VoiceField(l10n: l10n)) }
+}

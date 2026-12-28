@@ -47,9 +47,8 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
     public func show(tab: Int? = nil) {
         permissions.refresh()
         viewModel.apiKeyDraft = settings.apiKey(for: settings.selectedProvider)
-        if let tab {
-            viewModel.selectedTab = tab
-        }
+        // Without a page asked for, settings open on the main one.
+        viewModel.selectedTab = tab ?? -1
 
         if window == nil {
             let view = SettingsView(
@@ -60,19 +59,17 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
                 onHotKeysChanged: onHotKeysChanged
             )
             let win = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 780, height: 600),
+                contentRect: NSRect(x: 0, y: 0, width: 560, height: 640),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
             )
-            win.minSize = NSSize(width: 720, height: 540)
-            win.contentMinSize = NSSize(width: 720, height: 540)
+            win.minSize = NSSize(width: 460, height: 540)
+            win.contentMinSize = NSSize(width: 460, height: 540)
             win.title = "RitalAI — \(settings.l10n.settings)"
             win.titlebarAppearsTransparent = true
             win.titleVisibility = .hidden
             win.isMovableByWindowBackground = true
-            win.backgroundColor = .clear
-            win.isOpaque = false
             win.center()
             win.isReleasedWhenClosed = false
             win.delegate = self
