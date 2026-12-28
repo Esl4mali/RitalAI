@@ -127,7 +127,7 @@ export const ActionRow: React.FC<{
   const shown = expanded ? all : best;
   const showsIcons = expanded || width >= WIDTH_FOR_ICONS;
   const hasSelection = shown.some((o) => o.selected);
-  const moreLabel = expanded ? t.common.less : t.common.more;
+  const moreLabel = expanded ? t.actions.less : t.actions.more;
 
   const tile = (option: Option, style: "normal" | "suggested" | "selected" | "quiet", order: number, textOnly?: string | null) => {
     const content = textOnly === undefined ? option.label : textOnly;
