@@ -71,7 +71,7 @@ export const RitalLogo: React.FC<RitalLogoProps> = ({
       )}
 
       {/* Centered, slightly smaller with bolder weight & comfortable padding */}
-      <g transform="translate(50 50) scale(0.82) translate(-50 -50)">
+      <g transform="translate(50 50) scale(0.90) translate(-50 -50)">
         <path
           d={LOGO_R_PATH}
           fill={accentColor}

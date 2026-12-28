@@ -39,7 +39,7 @@ fun RitalLogo(
             .size(size)
             .drawWithCache {
                 val base = this.size.minDimension / 100f
-                val s = base * 0.82f
+                val s = base * 0.90f
                 val ox = (this.size.width - 100f * s) * 0.5f
                 val oy = (this.size.height - 100f * s) * 0.5f
                 val borderStroke = Stroke(width = 2f * base)
