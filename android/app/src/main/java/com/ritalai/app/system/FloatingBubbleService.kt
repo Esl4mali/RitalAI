@@ -84,6 +84,7 @@ class FloatingBubbleService : Service() {
     private var currentEdge: BubbleEdge = BubbleEdge.RIGHT
     private var currentRatio: Float = 0.36f
     private var wasHidden: Boolean = false
+    private var longPressed: Boolean = false
     private var dragToSelectEnabled: Boolean = true
     private var isDragging: Boolean = false
     private var suppressedByPopup: Boolean = false
@@ -320,6 +321,10 @@ class FloatingBubbleService : Service() {
             contentDescription = getString(R.string.bubble_open_label)
             // Also the only way in for TalkBack, which clicks instead of touching.
             setOnClickListener { openQuickPopup(dragDropMode = false) }
+            setOnLongClickListener {
+                openApp()
+                true
+            }
         }
         var startX = 0
         var startY = 0
@@ -327,6 +332,11 @@ class FloatingBubbleService : Service() {
         var touchY = 0f
         var dragged = false
         val dropReuseDistPx = dp(18f).toFloat()
+        val longPress = Runnable {
+            longPressed = true
+            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            view.performLongClick()
+        }
 
         view.setOnTouchListener { _, event ->
             val wm = windowManager ?: return@setOnTouchListener false
@@ -345,6 +355,8 @@ class FloatingBubbleService : Service() {
                     touchX = event.rawX
                     touchY = event.rawY
                     dragged = false
+                    longPressed = false
+                    handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                     stopHover()
                     lastHoverX = -1f
                     lastHoverY = -1f
@@ -354,7 +366,10 @@ class FloatingBubbleService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - touchX
                     val dy = event.rawY - touchY
+                    // The app is already opening; a shaky finger must not start a drag.
+                    if (longPressed) return@setOnTouchListener true
                     if (!dragged && hypot(dx, dy) > touchSlop) {
+                        handler.removeCallbacks(longPress)
                         dragged = true
                         highlightView?.showDismiss(true, screenInsets().bottom)
                     }
@@ -389,6 +404,7 @@ class FloatingBubbleService : Service() {
                     val cachedHover = lastHoveredTarget
                     val hoverDist = lastHoveredPoint?.let { hypot(dropX - it.x, dropY - it.y) } ?: Float.MAX_VALUE
 
+                    handler.removeCallbacks(longPress)
                     isDragging = false
                     val overDismiss = dragged && highlightView?.hoverDismiss(dropX, dropY) == true
                     highlightView?.showDismiss(false, 0)
@@ -411,8 +427,14 @@ class FloatingBubbleService : Service() {
                         return@setOnTouchListener true
                     }
 
+                    if (longPressed) {
+                        scheduleFade()
+                        return@setOnTouchListener true
+                    }
+
                     if (!dragged) {
-                        view.performClick()
+                        // The first tap on a half hidden icon only wakes it, ready to drag.
+                        if (wasHidden) view.land(motionSeconds) else view.performClick()
                         scheduleFade()
                         return@setOnTouchListener true
                     }
@@ -638,6 +660,14 @@ class FloatingBubbleService : Service() {
     private fun scheduleFade() {
         handler.removeCallbacks(fadeRunnable)
         handler.postDelayed(fadeRunnable, IDLE_AFTER_MS)
+    }
+
+    private fun openApp() {
+        val token = (application as RitalApplication).createHandoffToken(openHome = true)
+        val intent = Intent(this, MainActivity::class.java)
+            .putExtra(RitalApplication.EXTRA_HANDOFF_TOKEN, token)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        runCatching { startActivity(intent) }
     }
 
     private fun openQuickPopup(

@@ -136,8 +136,8 @@ fun HomeScreen(
             }
 
             Column(
-                Modifier.fillMaxWidth().clip(Card).border(1.dp, colors.cardBorder, Card).padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                Modifier.fillMaxWidth().clip(Card).border(1.dp, colors.cardBorder, Card).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(t("حالة الخدمة", "Service status"), color = colors.textSecondary, fontSize = 13.sp)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -191,16 +191,15 @@ fun HomeScreen(
                             val title = settings.customServiceTitles[tool.action.rawValue]?.takeIf { it.isNotBlank() }
                                 ?: l10n.actionTitle(tool.action)
                             Column(
-                                Modifier.weight(1f).heightIn(min = 148.dp).clip(Card).background(colors.surfaceElevated)
+                                Modifier.weight(1f).heightIn(min = 104.dp).clip(Card).background(colors.surfaceElevated)
                                     .clickable(role = Role.Button) { onTool(tool.action) }
                                     .padding(10.dp),
                             ) {
-                                Spacer(Modifier.height(8.dp))
-                                Icon(tool.icon, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(22.dp))
-                                Spacer(Modifier.height(8.dp))
-                                Text(title, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(18.dp))
-                                Text(t(tool.ar, tool.en), color = colors.textSecondary, fontSize = 12.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Icon(tool.icon, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(19.dp))
+                                Spacer(Modifier.height(6.dp))
+                                Text(title, color = colors.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(4.dp))
+                                Text(t(tool.ar, tool.en), color = colors.textSecondary, fontSize = 10.5.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
