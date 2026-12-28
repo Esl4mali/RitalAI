@@ -81,9 +81,19 @@ export const RitalLogo: React.FC<RitalLogoProps> = ({
           fillRule="evenodd"
           clipRule="evenodd"
         />
-        <circle cx="40" cy="39.5" r="3.6" fill={accentColor} />
-        <circle cx="50" cy="39.5" r="3.6" fill={accentColor} />
-        <circle cx="60" cy="39.5" r="3.6" fill={accentColor} />
+        {/* 3 AI stars (center slightly larger, compact inside bowl) */}
+        <path
+          d="M39.5 35.2 Q40.5 38.5 43.8 39.5 Q40.5 40.5 39.5 43.8 Q38.5 40.5 35.2 39.5 Q38.5 38.5 39.5 35.2 Z"
+          fill={accentColor}
+        />
+        <path
+          d="M50 33.7 Q51.4 38.1 55.8 39.5 Q51.4 40.9 50 45.3 Q48.6 40.9 44.2 39.5 Q48.6 38.1 50 33.7 Z"
+          fill={accentColor}
+        />
+        <path
+          d="M60.5 35.2 Q61.5 38.5 64.8 39.5 Q61.5 40.5 60.5 43.8 Q59.5 40.5 56.2 39.5 Q59.5 38.5 60.5 35.2 Z"
+          fill={accentColor}
+        />
       </g>
     </svg>
   );

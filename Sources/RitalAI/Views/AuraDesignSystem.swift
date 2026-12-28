@@ -102,17 +102,21 @@ public struct RitalLogoMark: View {
                     style: StrokeStyle(lineWidth: 3.0 * scale, lineJoin: .round)
                 )
 
-                // 3 chat dots
-                let r = 3.6 * scale
-                for cx in [40.0, 50.0, 60.0] {
-                    let dot = Path(ellipseIn: CGRect(
-                        x: ox + cx * scale - r,
-                        y: oy + 39.5 * scale - r,
-                        width: r * 2,
-                        height: r * 2
-                    ))
-                    context.fill(dot, with: .color(waveColor))
+                // 3 AI stars (center slightly larger, compact inside bowl)
+                @inline(__always) func drawStar(cx: CGFloat, cy: CGFloat, r: CGFloat) {
+                    let k = r * 0.24
+                    var star = Path()
+                    star.move(to: pt(cx, cy - r))
+                    star.addQuadCurve(to: pt(cx + r, cy), control: pt(cx + k, cy - k))
+                    star.addQuadCurve(to: pt(cx, cy + r), control: pt(cx + k, cy + k))
+                    star.addQuadCurve(to: pt(cx - r, cy), control: pt(cx - k, cy + k))
+                    star.addQuadCurve(to: pt(cx, cy - r), control: pt(cx - k, cy - k))
+                    star.closeSubpath()
+                    context.fill(star, with: .color(waveColor))
                 }
+                drawStar(cx: 39.5, cy: 39.5, r: 4.3)
+                drawStar(cx: 50.0, cy: 39.5, r: 5.8)
+                drawStar(cx: 60.5, cy: 39.5, r: 4.3)
             }
         }
         .frame(width: size, height: size)

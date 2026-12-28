@@ -90,11 +90,21 @@ fun RitalLogo(
                     close()
                 }
 
-                val dotRadius = 3.6f * s
-                val dotCenters = listOf(
-                    Offset(px(40f), py(39.5f)),
-                    Offset(px(50f), py(39.5f)),
-                    Offset(px(60f), py(39.5f)),
+                fun buildStar(cx: Float, cy: Float, r: Float): Path {
+                    val k = r * 0.24f
+                    return Path().apply {
+                        moveTo(px(cx), py(cy - r))
+                        quadraticTo(px(cx + k), py(cy - k), px(cx + r), py(cy))
+                        quadraticTo(px(cx + k), py(cy + k), px(cx), py(cy + r))
+                        quadraticTo(px(cx - k), py(cy + k), px(cx - r), py(cy))
+                        quadraticTo(px(cx - k), py(cy - k), px(cx), py(cy - r))
+                        close()
+                    }
+                }
+                val stars = listOf(
+                    buildStar(39.5f, 39.5f, 4.3f),
+                    buildStar(50.0f, 39.5f, 5.8f),
+                    buildStar(60.5f, 39.5f, 4.3f),
                 )
 
                 onDrawBehind {
@@ -107,8 +117,8 @@ fun RitalLogo(
                     }
                     drawPath(logoPath, color = accentColor)
                     drawPath(logoPath, color = accentColor, style = markStroke)
-                    for (center in dotCenters) {
-                        drawCircle(color = accentColor, radius = dotRadius, center = center)
+                    for (star in stars) {
+                        drawPath(star, color = accentColor)
                     }
                 }
             },
