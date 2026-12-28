@@ -239,7 +239,7 @@ export const SettingsWindow: React.FC = () => {
       {/* Sidebar */}
       <aside className="w-[225px] shrink-0 border-e border-[var(--surface-border)] p-3 flex flex-col gap-5 bg-[var(--input-bg)]">
         <div className="flex items-center gap-2 px-1">
-          <RitalLogo size={38} accentColor={primaryHex} />
+          <RitalLogo size={38} />
           <div>
             <div className="font-bold text-base leading-tight">RitalAI</div>
             <div className="text-[11px] text-[var(--text-muted)]">

@@ -23,6 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: node scripts/check_models.mjs --offline
+      - run: node scripts/check_versions.mjs
 
   macos:
     name: Build macOS (Swift)

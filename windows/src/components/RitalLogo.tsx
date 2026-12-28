@@ -16,7 +16,7 @@ export const RitalLogo: React.FC<RitalLogoProps> = ({
   size = 40,
   circular = false,
   frameless = false,
-  accentColor = "var(--accent, #22D3EE)",
+  accentColor = "var(--accent-text, #22D3EE)",
   isDark,
   className = "",
 }) => {

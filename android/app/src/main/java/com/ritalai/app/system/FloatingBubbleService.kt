@@ -36,6 +36,7 @@ import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import java.lang.ref.WeakReference
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
 import com.ritalai.app.MainActivity
 import com.ritalai.app.R
@@ -43,6 +44,7 @@ import com.ritalai.app.RitalApplication
 import com.ritalai.app.core.model.AppearanceMode
 import com.ritalai.app.core.model.BubbleEdge
 import com.ritalai.app.core.model.SmartParagraphExtractor
+import com.ritalai.app.ui.theme.accessibleAccent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -878,6 +880,7 @@ class FloatingBubbleService : Service() {
         private val logoPath = Path().apply { fillType = Path.FillType.EVEN_ODD }
         private val starsPath = Path()
         private var isDark = true
+        private var accentColor = Color.rgb(34, 211, 238)
         private val crosshairPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             color = Color.rgb(34, 211, 238)
@@ -906,6 +909,17 @@ class FloatingBubbleService : Service() {
         }
 
         fun setAccentColor(color: Int) {
+            accentColor = color
+            applyAccent()
+        }
+
+        // The mark sits on a black/white orb, so lift accents (pureBlack, pureWhite) that would vanish on it.
+        private fun applyAccent() {
+            val color = accessibleAccent(
+                androidx.compose.ui.graphics.Color(accentColor),
+                isDark = isDark,
+                targetSurface = if (isDark) androidx.compose.ui.graphics.Color.Black else androidx.compose.ui.graphics.Color.White,
+            ).toArgb()
             val r = Color.red(color)
             val g = Color.green(color)
             val b = Color.blue(color)
@@ -919,6 +933,7 @@ class FloatingBubbleService : Service() {
         fun setDark(dark: Boolean) {
             if (isDark != dark) {
                 isDark = dark
+                applyAccent()
                 invalidate()
             }
         }

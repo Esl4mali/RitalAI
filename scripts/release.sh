@@ -96,7 +96,8 @@ if [[ -f "$ROOT_DIR/windows/src-tauri/Cargo.lock" ]]; then
 fi
 
 git add -- "${STAGE_FILES[@]}"
-git commit -m "chore(release): ${TAG} — ${NOTES}"
+# Nothing to commit when the files are already at this version; still tag.
+git diff --cached --quiet || git commit -m "chore(release): ${TAG} — ${NOTES}"
 git tag -a "$TAG" -m "RitalAI ${TAG}"
 
 if git remote get-url origin >/dev/null 2>&1; then

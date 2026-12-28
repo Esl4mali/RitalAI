@@ -405,7 +405,7 @@ struct PopupView: View {
                 )
 
             if isMorphingFromEdge {
-                RitalLogoMark(size: 38, accentTheme: settings.accentTheme, primaryColorOverride: accent, circular: true)
+                RitalLogoMark(size: 38, accentTheme: settings.accentTheme, primaryColorOverride: readableAccent, circular: true)
                     .allowsHitTesting(false)
                     .opacity(collapsed ? 1 : 0)
                     .animation(

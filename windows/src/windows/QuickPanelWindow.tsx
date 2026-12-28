@@ -679,7 +679,7 @@ export const QuickPanelWindow: React.FC = () => {
           {/* Draggable Top Bar */}
           <div data-tauri-drag-region className="flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing">
             <div className="flex items-center gap-2">
-              <RitalLogo size={24} accentColor={primaryHex} />
+              <RitalLogo size={24} />
               <span className="font-bold text-sm tracking-tight">RitalAI</span>
             </div>
 

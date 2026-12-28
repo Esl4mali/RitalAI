@@ -148,7 +148,7 @@ private fun contrastRatio(a: Color, b: Color): Float {
 }
 
 /** Clamps custom or light-mode accent luminance so text/icons stay >= 4.5:1 against surfaces. */
-private fun accessibleAccent(raw: Color, isDark: Boolean, targetSurface: Color): Color {
+internal fun accessibleAccent(raw: Color, isDark: Boolean, targetSurface: Color): Color {
     if (contrastRatio(raw, targetSurface) >= 4.5f) return raw
     val targetPole = if (isDark) Color.White else Color(0xFF020617)
     var low = 0f

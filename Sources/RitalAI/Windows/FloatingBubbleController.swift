@@ -191,6 +191,7 @@ public final class FloatingBubbleController {
         if wasDragging && settings.showFloatingBubble && !suppressedByPopup {
             positionAtSavedEdge(animated: false)
         }
+        scheduleSleepTimer()
     }
 
     public func restoreAfterDrop() {
@@ -211,6 +212,7 @@ public final class FloatingBubbleController {
             panel.alphaValue = 1.0
             panel.ignoresMouseEvents = false
             panel.orderFrontRegardless()
+            scheduleSleepTimer()
         } else {
             suppressGeneration += 1
             panel.orderOut(nil)

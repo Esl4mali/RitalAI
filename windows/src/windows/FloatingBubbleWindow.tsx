@@ -131,7 +131,7 @@ export const FloatingBubbleWindow: React.FC = () => {
           <Crosshair size={20} style={{ color: hasTarget ? "#10B981" : accent }} />
         ) : (
           <div className="w-[42px] h-[42px] rounded-full overflow-hidden flex items-center justify-center">
-            <RitalLogo size={42} circular frameless accentColor={accent} />
+            <RitalLogo size={42} circular frameless />
           </div>
         )}
       </motion.button>

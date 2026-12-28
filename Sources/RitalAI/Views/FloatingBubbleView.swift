@@ -21,7 +21,6 @@ public struct FloatingBubbleView: View {
         self.viewModel = viewModel
     }
 
-    private var themePrimary: Color { settings.resolvedPrimaryColor }
     private var readableAccent: Color { settings.readableAccent(for: colorScheme) }
     private var isEffectivelySleeping: Bool {
         viewModel.isSleeping && !viewModel.isHovering && !viewModel.isTargetingText
@@ -100,7 +99,7 @@ public struct FloatingBubbleView: View {
                             y: 2.5
                         )
 
-                    RitalLogoMark(size: logoSize, accentTheme: settings.accentTheme, primaryColorOverride: themePrimary, circular: true)
+                    RitalLogoMark(size: logoSize, accentTheme: settings.accentTheme, primaryColorOverride: readableAccent, circular: true)
                 }
                 .frame(width: orbSize, height: orbSize)
             }
