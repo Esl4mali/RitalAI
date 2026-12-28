@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import RitalAICore
 import SwiftUI
 
@@ -13,7 +14,7 @@ public final class FloatingBubbleController {
     private let viewModel = FloatingBubbleViewModel()
     private let hoverHighlight = HoverHighlightOverlayController()
     private let panel: FloatingBubblePanel
-    private let panelSize = CGSize(width: 76, height: 76)
+    private let panelSize = CGSize(width: 48, height: 48)
 
     private var preDragSelection: String?
     private var preDragApp: NSRunningApplication?
@@ -26,6 +27,11 @@ public final class FloatingBubbleController {
     private var lastDwellPoint: CGPoint = .zero
     private var currentHoveredTarget: HoveredTextTarget?
     private var suppressedByPopup = false
+    private let dismissZone = DismissZoneController()
+    private var isOverDismiss = false
+    private var cancellables: Set<AnyCancellable> = []
+    nonisolated(unsafe) private var landTask: Task<Void, Never>?
+    private var restingAlpha: CGFloat { CGFloat(settings.uiOpacity) }
     private var suppressGeneration = 0
     private var dockedDisplayID: CGDirectDisplayID?
     private weak var interactionView: BubbleInteractionView?
@@ -36,6 +42,7 @@ public final class FloatingBubbleController {
     public var onBubbleDroppedOnText: ((CGPoint, String?, NSRunningApplication?, HoveredTextTarget?) -> Void)?
     public var onCircleToSearch: (() -> Void)?
     public var onOpenSettings: (() -> Void)?
+    public var onOpenApp: (() -> Void)?
     public var onHideBubble: (() -> Void)?
     public var onQuit: (() -> Void)?
 
@@ -64,6 +71,7 @@ public final class FloatingBubbleController {
             onDragBegan: { [weak self] in
                 self?.wakeFromSleep()
                 self?.capturePreDragContext()
+                self?.showDismissZone()
             },
             onDragged: { [weak self] delta in
                 self?.moveBubble(by: delta)
@@ -77,6 +85,13 @@ public final class FloatingBubbleController {
                 self.wakeFromSleep()
                 self.onBubbleClicked?(self.panel.frame)
             },
+            onPressBegan: { [weak self] in
+                self?.wakeFromSleep()
+            },
+            onLongPress: { [weak self] in
+                self?.onOpenApp?()
+                self?.scheduleSleepTimer()
+            },
             onScrollGranularity: { [weak self] deltaY in
                 self?.cycleDragScope(deltaY: deltaY)
             },
@@ -89,9 +104,8 @@ public final class FloatingBubbleController {
                     self.scheduleSleepTimer()
                 }
             },
-            isExpandedProvider: { [weak self] in
-                guard let self else { return false }
-                return self.viewModel.isHovering || self.viewModel.isTargetingText
+            isCollapsedProvider: { [weak self] in
+                self?.viewModel.isCollapsed ?? false
             },
             edgeProvider: { [weak self] in
                 self?.settings.bubbleEdge ?? .right
@@ -120,6 +134,17 @@ public final class FloatingBubbleController {
         panel.contentView = container
         self.interactionView = container
         positionAtSavedEdge(animated: false)
+        panel.alphaValue = restingAlpha
+
+        // Publishers fire before the value is stored, so use the one they hand over.
+        settings.$uiOpacity.dropFirst().sink { [weak self] value in
+            self?.panel.alphaValue = CGFloat(value)
+        }.store(in: &cancellables)
+        settings.$hideBubbleWhenIdle.dropFirst().sink { [weak self] hide in
+            guard let self else { return }
+            self.wakeFromSleep()
+            if hide { self.scheduleSleepTimer(force: true) }
+        }.store(in: &cancellables)
 
         resignActiveObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification,
@@ -145,6 +170,7 @@ public final class FloatingBubbleController {
         hoverProbeTask?.cancel()
         dwellOCRTask?.cancel()
         sleepTimerTask?.cancel()
+        landTask?.cancel()
         if let resignActiveObserver {
             NotificationCenter.default.removeObserver(resignActiveObserver)
         }
@@ -161,9 +187,33 @@ public final class FloatingBubbleController {
         }
     }
 
-    private func scheduleSleepTimer() {
+    /// The small hop when the icon is put down or comes back.
+    private func land() {
+        landTask?.cancel()
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            viewModel.landStart = nil
+            return
+        }
+        viewModel.landStart = Date()
+        let seconds = settings.motionSeconds
+        landTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.viewModel.landStart = nil
+        }
+    }
+
+    private func showDismissZone() {
+        let mouse = NSEvent.mouseLocation
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main {
+            dismissZone.show(on: screen)
+        }
+    }
+
+    private func scheduleSleepTimer(force: Bool = false) {
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
+        guard force || settings.hideBubbleWhenIdle else { return }
         guard !viewModel.isHovering && !viewModel.isTargetingText && !suppressedByPopup else { return }
         sleepTimerTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 2_200_000_000)
@@ -180,6 +230,8 @@ public final class FloatingBubbleController {
         dwellOCRTask?.cancel()
         dwellOCRTask = nil
         interactionView?.resetDragState()
+        dismissZone.hide()
+        isOverDismiss = false
         viewModel.isTargetingText = false
         viewModel.hasLockedTarget = false
         viewModel.isHovering = false
@@ -197,10 +249,24 @@ public final class FloatingBubbleController {
     public func restoreAfterDrop() {
         positionAtSavedEdge(animated: false)
         if settings.showFloatingBubble && !suppressedByPopup {
-            panel.alphaValue = 1.0
+            panel.alphaValue = restingAlpha
             panel.orderFrontRegardless()
+            land()
+            scheduleSleepTimer()
         }
         panel.ignoresMouseEvents = suppressedByPopup
+    }
+
+    /// A drop with no text under it: the icon stays at the edge nearest to `point`.
+    public func dockAfterDrop(at point: CGPoint) {
+        guard settings.showFloatingBubble, !suppressedByPopup else { return }
+        panel.setFrameOrigin(CGPoint(x: point.x - panelSize.width / 2, y: point.y - panelSize.height / 2))
+        panel.alphaValue = restingAlpha
+        panel.ignoresMouseEvents = false
+        panel.orderFrontRegardless()
+        snapToNearestEdge(animated: true)
+        land()
+        scheduleSleepTimer()
     }
 
     public var frame: NSRect { panel.frame }
@@ -209,7 +275,7 @@ public final class FloatingBubbleController {
         if visible {
             guard !suppressedByPopup else { return }
             positionAtSavedEdge(animated: false)
-            panel.alphaValue = 1.0
+            panel.alphaValue = restingAlpha
             panel.ignoresMouseEvents = false
             panel.orderFrontRegardless()
             scheduleSleepTimer()
@@ -233,6 +299,7 @@ public final class FloatingBubbleController {
             viewModel.isHovering = false
             viewModel.isSleeping = false
             panel.ignoresMouseEvents = true
+            positionAtSavedEdge(animated: false)
             if reduceMotion || !panel.isVisible {
                 panel.orderOut(nil)
                 panel.alphaValue = 1.0
@@ -251,20 +318,11 @@ public final class FloatingBubbleController {
             }
         } else if settings.showFloatingBubble {
             positionAtSavedEdge(animated: false)
-            scheduleSleepTimer()
             panel.ignoresMouseEvents = false
-            if reduceMotion {
-                panel.alphaValue = 1.0
-                panel.orderFrontRegardless()
-            } else {
-                panel.alphaValue = 0
-                panel.orderFrontRegardless()
-                NSAnimationContext.runAnimationGroup({ ctx in
-                    ctx.duration = 0.16
-                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    panel.animator().alphaValue = 1.0
-                })
-            }
+            panel.alphaValue = restingAlpha
+            panel.orderFrontRegardless()
+            land()
+            scheduleSleepTimer()
         }
     }
 
@@ -294,9 +352,10 @@ public final class FloatingBubbleController {
         let x = settings.bubbleEdge == .right
             ? visible.maxX - panelSize.width
             : visible.minX
-        let minY = visible.minY + 24
-        let maxY = max(minY, visible.maxY - panelSize.height - 24)
-        let y = minY + (maxY - minY) * CGFloat(settings.bubbleVerticalRatio)
+        let minY = visible.minY + 12
+        let maxY = max(minY, visible.maxY - panelSize.height - 12)
+        let ratio = min(max(settings.bubbleVerticalRatio, 0.12), 0.88)
+        let y = minY + (maxY - minY) * CGFloat(ratio)
 
         let target = NSRect(origin: CGPoint(x: x, y: y), size: panelSize)
         let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -310,6 +369,11 @@ public final class FloatingBubbleController {
                 panel.animator().setFrame(target, display: true)
             }
         } else {
+            // Through the animator too, so a snap still running cannot leave the icon mid screen.
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0
+                panel.animator().setFrame(target, display: true)
+            }
             panel.setFrame(target, display: true)
         }
     }
@@ -339,6 +403,11 @@ public final class FloatingBubbleController {
         let flags = NSEvent.modifierFlags
         if flags.contains(.option) { return .word }
         return activeDragScope
+    }
+
+    private var iconNSColor: NSColor {
+        let rgb = settings.effectiveIconRGB
+        return NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
     }
 
     private func probeAtCurrentCursor(force: Bool = false) {
@@ -380,7 +449,7 @@ public final class FloatingBubbleController {
                     cocoaRect: target.cocoaFrame,
                     previewText: target.text,
                     scopeLabel: self.settings.l10n.title(for: target.scopes.activeScope),
-                    accentColor: self.settings.resolvedNSPrimaryColor
+                    accentColor: self.iconNSColor
                 )
                 return
             }
@@ -416,7 +485,7 @@ public final class FloatingBubbleController {
                             cocoaRect: ocrTarget.cocoaFrame,
                             previewText: ocrTarget.text,
                             scopeLabel: self.settings.l10n.scopeOCR,
-                            accentColor: self.settings.resolvedNSPrimaryColor
+                            accentColor: self.iconNSColor
                         )
                     }
                 }
@@ -428,7 +497,8 @@ public final class FloatingBubbleController {
         let mouseLoc = NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { $0.frame.contains(mouseLoc) }) ?? NSScreen.main ?? NSScreen.screens.first
         let isTargeting: Bool
-        if let visible = screen?.visibleFrame {
+        isOverDismiss = dismissZone.hover(mouseLoc)
+        if let visible = screen?.visibleFrame, !isOverDismiss {
             isTargeting = settings.dragBubbleToSelectText && !GeometryMath.isPointInEdgeDockZone(mouseLoc, screenVisibleFrame: visible)
         } else {
             isTargeting = false
@@ -467,6 +537,16 @@ public final class FloatingBubbleController {
         currentHoveredTarget = nil
 
         let dropPoint = NSEvent.mouseLocation
+        let dismissed = dismissZone.hover(dropPoint)
+        dismissZone.hide()
+        isOverDismiss = false
+        if dismissed {
+            preDragSelection = nil
+            preDragApp = nil
+            panel.orderOut(nil)
+            onHideBubble?()
+            return
+        }
         let screen = NSScreen.screens.first(where: { $0.frame.contains(dropPoint) }) ?? NSScreen.main ?? NSScreen.screens.first
         guard let visible = screen?.visibleFrame else {
             snapToNearestEdge(animated: true)
@@ -490,6 +570,7 @@ public final class FloatingBubbleController {
             preDragSelection = nil
             preDragApp = nil
             snapToNearestEdge(animated: true)
+            land()
         }
     }
 
@@ -503,11 +584,12 @@ public final class FloatingBubbleController {
         let edge = GeometryMath.snapBubbleEdge(bubbleMidX: panel.frame.midX, screenVisibleFrame: visible)
         settings.bubbleEdge = edge
 
-        let minY = visible.minY + 24
-        let maxY = max(minY, visible.maxY - panelSize.height - 24)
-        let clampedY = min(max(panel.frame.origin.y, minY), maxY)
-        let ratio = (maxY > minY) ? Double((clampedY - minY) / (maxY - minY)) : 0.5
+        let minY = visible.minY + 12
+        let maxY = max(minY, visible.maxY - panelSize.height - 12)
+        let raw = (maxY > minY) ? Double((panel.frame.origin.y - minY) / (maxY - minY)) : 0.5
+        let ratio = min(max(raw, 0.12), 0.88)
         settings.bubbleVerticalRatio = ratio
+        let clampedY = minY + (maxY - minY) * CGFloat(ratio)
 
         let targetX = edge == .right ? visible.maxX - panelSize.width : visible.minX
         let target = NSRect(origin: CGPoint(x: targetX, y: clampedY), size: panelSize)
@@ -591,9 +673,11 @@ private final class BubbleInteractionView: NSView {
     private let onDragged: (CGSize) -> Void
     private let onDragEnded: () -> Void
     private let onClicked: () -> Void
+    private let onPressBegan: () -> Void
+    private let onLongPress: () -> Void
     private let onScrollGranularity: (CGFloat) -> Void
     private let onHoverChanged: (Bool) -> Void
-    private let isExpandedProvider: () -> Bool
+    private let isCollapsedProvider: () -> Bool
     private let edgeProvider: () -> BubbleEdge
     private let menuProvider: () -> NSMenu?
     private let accessibilityLabelProvider: () -> String
@@ -602,12 +686,15 @@ private final class BubbleInteractionView: NSView {
     private var mouseDownScreenPoint: NSPoint = .zero
     private var lastScreenPoint: NSPoint = .zero
     private var didDrag = false
+    private var didLongPress = false
+    nonisolated(unsafe) private var longPressTask: Task<Void, Never>?
     private var trackingArea: NSTrackingArea?
 
     var isDragging: Bool { didDrag }
 
     func resetDragState() {
         didDrag = false
+        longPressTask?.cancel()
     }
 
     init(
@@ -616,9 +703,11 @@ private final class BubbleInteractionView: NSView {
         onDragged: @escaping (CGSize) -> Void,
         onDragEnded: @escaping () -> Void,
         onClicked: @escaping () -> Void,
+        onPressBegan: @escaping () -> Void,
+        onLongPress: @escaping () -> Void,
         onScrollGranularity: @escaping (CGFloat) -> Void,
         onHoverChanged: @escaping (Bool) -> Void,
-        isExpandedProvider: @escaping () -> Bool,
+        isCollapsedProvider: @escaping () -> Bool,
         edgeProvider: @escaping () -> BubbleEdge,
         menuProvider: @escaping () -> NSMenu?,
         accessibilityLabelProvider: @escaping () -> String,
@@ -628,9 +717,11 @@ private final class BubbleInteractionView: NSView {
         self.onDragged = onDragged
         self.onDragEnded = onDragEnded
         self.onClicked = onClicked
+        self.onPressBegan = onPressBegan
+        self.onLongPress = onLongPress
         self.onScrollGranularity = onScrollGranularity
         self.onHoverChanged = onHoverChanged
-        self.isExpandedProvider = isExpandedProvider
+        self.isCollapsedProvider = isCollapsedProvider
         self.edgeProvider = edgeProvider
         self.menuProvider = menuProvider
         self.accessibilityLabelProvider = accessibilityLabelProvider
@@ -664,25 +755,24 @@ private final class BubbleInteractionView: NSView {
         self.trackingArea = area
     }
 
-    private func isInEdgeSensorZone(_ local: NSPoint) -> Bool {
-        guard abs(local.y - bounds.midY) <= 30 else { return false }
-        let edge = edgeProvider()
-        if isExpandedProvider() {
-            return (edge == .right) ? (local.x >= 14) : (local.x <= bounds.width - 14)
-        }
-        return (edge == .right) ? (local.x >= 22) : (local.x <= bounds.width - 22)
+    /// The part of the window the circle is drawn in: all of it, or the half left while tucked away.
+    private func isOnIcon(_ local: NSPoint) -> Bool {
+        guard hypot(local.x - bounds.midX, local.y - bounds.midY) <= bounds.width / 2
+            || isCollapsedProvider() && bounds.contains(local) else { return false }
+        guard isCollapsedProvider() else { return true }
+        return edgeProvider() == .right ? local.x >= bounds.midX : local.x <= bounds.midX
     }
 
     override func mouseEntered(with event: NSEvent) {
         let local = convert(event.locationInWindow, from: nil)
-        if isInEdgeSensorZone(local) {
+        if isOnIcon(local) {
             onHoverChanged(true)
         }
     }
 
     override func mouseMoved(with event: NSEvent) {
         let local = convert(event.locationInWindow, from: nil)
-        onHoverChanged(isInEdgeSensorZone(local))
+        onHoverChanged(isOnIcon(local))
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -693,20 +783,32 @@ private final class BubbleInteractionView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        return isInEdgeSensorZone(local) ? self : nil
+        return isOnIcon(local) ? self : nil
     }
 
     override func mouseDown(with event: NSEvent) {
         mouseDownScreenPoint = NSEvent.mouseLocation
         lastScreenPoint = mouseDownScreenPoint
         didDrag = false
+        didLongPress = false
+        onPressBegan()
+        longPressTask?.cancel()
+        longPressTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard let self, !Task.isCancelled, !self.didDrag else { return }
+            self.didLongPress = true
+            self.onLongPress()
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
+        // The app is already opening; a shaky hand must not start a drag.
+        if didLongPress { return }
         let current = NSEvent.mouseLocation
         let totalDist = hypot(current.x - mouseDownScreenPoint.x, current.y - mouseDownScreenPoint.y)
         if !didDrag && totalDist >= 5 {
             didDrag = true
+            longPressTask?.cancel()
             onDragBegan()
         }
         if didDrag {
@@ -719,12 +821,13 @@ private final class BubbleInteractionView: NSView {
     override func mouseUp(with event: NSEvent) {
         let wasDrag = didDrag
         didDrag = false
+        longPressTask?.cancel()
         if wasDrag {
             onDragEnded()
-        } else {
+        } else if !didLongPress {
             onClicked()
         }
-        if !isInEdgeSensorZone(convert(event.locationInWindow, from: nil)) {
+        if !isOnIcon(convert(event.locationInWindow, from: nil)) {
             onHoverChanged(false)
         }
     }

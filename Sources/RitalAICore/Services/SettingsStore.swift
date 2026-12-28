@@ -18,7 +18,16 @@ public final class SettingsStore: ObservableObject {
         static let showFloatingBubble = "aura.showFloatingBubble"
         static let bubbleEdge = "aura.bubbleEdge"
         static let bubbleVerticalRatio = "aura.bubbleVerticalRatio"
-        static let bubbleIdleOpacity = "aura.bubbleIdleOpacity"
+        static let uiOpacity = "aura.uiOpacity"
+        static let autoTranslate = "aura.autoTranslate"
+        static let myLanguage = "aura.myLanguage"
+        static let otherLanguage = "aura.otherLanguage"
+        static let uiScale = "aura.uiScale"
+        static let motionSeconds = "aura.motionSeconds"
+        static let hideBubbleWhenIdle = "aura.hideBubbleWhenIdle"
+        static let freeModel = "aura.freeModel"
+        static let menuItems = "aura.menuItems"
+        static let iconColor = "aura.iconColor"
         static let quickPanelHotKey = "aura.quickPanelHotKey"
         static let captureHotKey = "aura.captureHotKey"
         static let customPrompts = "aura.customPrompts"
@@ -95,8 +104,51 @@ public final class SettingsStore: ObservableObject {
         didSet { defaults.set(bubbleVerticalRatio, forKey: Keys.bubbleVerticalRatio) }
     }
 
-    @Published public var bubbleIdleOpacity: Double {
-        didSet { defaults.set(bubbleIdleOpacity, forKey: Keys.bubbleIdleOpacity) }
+    /// Of the floating icon and its popups: 1 is solid, never below half.
+    @Published public var uiOpacity: Double {
+        didSet { defaults.set(uiOpacity, forKey: Keys.uiOpacity) }
+    }
+
+    /// The menu opens on the translation, my language ⇄ the other one.
+    @Published public var autoTranslate: Bool {
+        didSet { defaults.set(autoTranslate, forKey: Keys.autoTranslate) }
+    }
+
+    @Published public var myLanguage: TranslationLanguage {
+        didSet { defaults.set(myLanguage.rawValue, forKey: Keys.myLanguage) }
+    }
+
+    @Published public var otherLanguage: TranslationLanguage {
+        didSet { defaults.set(otherLanguage.rawValue, forKey: Keys.otherLanguage) }
+    }
+
+    /// Menu size in percent.
+    @Published public var uiScale: Int {
+        didSet { defaults.set(uiScale, forKey: Keys.uiScale) }
+    }
+
+    /// Length of the icon motion.
+    @Published public var motionSeconds: Double {
+        didSet { defaults.set(motionSeconds, forKey: Keys.motionSeconds) }
+    }
+
+    @Published public var hideBubbleWhenIdle: Bool {
+        didSet { defaults.set(hideBubbleWhenIdle, forKey: Keys.hideBubbleWhenIdle) }
+    }
+
+    /// A pinned free model id; blank switches between them by itself.
+    @Published public var freeModel: String {
+        didSet { defaults.set(freeModel, forKey: Keys.freeModel) }
+    }
+
+    /// Grid tiles before "More", at most `MenuItem.limit`.
+    @Published public var menuItems: [MenuItem] {
+        didSet { defaults.set(menuItems.map(\.rawValue), forKey: Keys.menuItems) }
+    }
+
+    /// "#rrggbb" for the floating icon; blank follows the accent theme.
+    @Published public var iconColor: String {
+        didSet { defaults.set(iconColor, forKey: Keys.iconColor) }
     }
 
     @Published public var quickPanelHotKey: HotKeySpec {
@@ -304,10 +356,20 @@ public final class SettingsStore: ObservableObject {
         self.bubbleEdge = BubbleEdge(rawValue: edgeRaw) ?? .right
 
         let ratio = defaults.object(forKey: Keys.bubbleVerticalRatio) as? Double ?? 0.5
-        self.bubbleVerticalRatio = min(max(ratio, 0.08), 0.92)
+        self.bubbleVerticalRatio = min(max(ratio, 0.12), 0.88)
 
-        let opacity = defaults.object(forKey: Keys.bubbleIdleOpacity) as? Double ?? 0.84
-        self.bubbleIdleOpacity = min(max(opacity, 0.35), 1.0)
+        let opacity = defaults.object(forKey: Keys.uiOpacity) as? Double ?? 1
+        self.uiOpacity = min(max(opacity, 0.5), 1)
+        self.autoTranslate = defaults.object(forKey: Keys.autoTranslate) as? Bool ?? true
+        self.myLanguage = defaults.string(forKey: Keys.myLanguage).flatMap(TranslationLanguage.init(rawValue:)) ?? .arabic
+        self.otherLanguage = defaults.string(forKey: Keys.otherLanguage).flatMap(TranslationLanguage.init(rawValue:)) ?? .english
+        self.uiScale = min(max(defaults.object(forKey: Keys.uiScale) as? Int ?? 100, 80), 120)
+        self.motionSeconds = min(max(defaults.object(forKey: Keys.motionSeconds) as? Double ?? 0.9, 0.5), 1.5)
+        self.hideBubbleWhenIdle = defaults.object(forKey: Keys.hideBubbleWhenIdle) as? Bool ?? true
+        self.freeModel = defaults.string(forKey: Keys.freeModel) ?? ""
+        let savedItems = defaults.stringArray(forKey: Keys.menuItems)?.compactMap(MenuItem.init(rawValue:))
+        self.menuItems = savedItems.map { Array($0.prefix(MenuItem.limit)) } ?? MenuItem.defaults
+        self.iconColor = defaults.string(forKey: Keys.iconColor) ?? ""
 
         self.quickPanelHotKey = Self.loadCodable(HotKeySpec.self, key: Keys.quickPanelHotKey, defaults: defaults) ?? .defaultQuickPanel
         self.captureHotKey = Self.loadCodable(HotKeySpec.self, key: Keys.captureHotKey, defaults: defaults) ?? .defaultScreenCapture

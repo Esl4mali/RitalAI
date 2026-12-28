@@ -21,13 +21,16 @@ public struct RitalLogoMark: View {
     public let accentTheme: AccentTheme
     public let primaryColorOverride: Color?
     public let circular: Bool
+    /// The mark alone, for surfaces that are already the circle.
+    public let bare: Bool
     @Environment(\.colorScheme) private var colorScheme
 
-    public init(size: CGFloat = 24, accentTheme: AccentTheme = .aura, primaryColorOverride: Color? = nil, circular: Bool = false) {
+    public init(size: CGFloat = 24, accentTheme: AccentTheme = .aura, primaryColorOverride: Color? = nil, circular: Bool = false, bare: Bool = false) {
         self.size = size
         self.accentTheme = accentTheme
         self.primaryColorOverride = primaryColorOverride
         self.circular = circular
+        self.bare = bare
     }
 
     private var waveColor: Color {
@@ -38,18 +41,20 @@ public struct RitalLogoMark: View {
         let shapeCorner = circular ? size * 0.5 : size * 0.24
         let isLight = colorScheme == .light
         ZStack {
-            RoundedRectangle(cornerRadius: shapeCorner, style: .continuous)
-                .fill(isLight ? Color.white : Color.black)
-                .overlay(
-                    RoundedRectangle(cornerRadius: shapeCorner, style: .continuous)
-                        .strokeBorder(
-                            isLight ? Color.black.opacity(0.14) : Color.white.opacity(0.16),
-                            lineWidth: max(0.75, size * 0.025)
-                        )
-                )
+            if !bare {
+                RoundedRectangle(cornerRadius: shapeCorner, style: .continuous)
+                    .fill(isLight ? Color.white : Color.black)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: shapeCorner, style: .continuous)
+                            .strokeBorder(
+                                isLight ? Color.black.opacity(0.14) : Color.white.opacity(0.16),
+                                lineWidth: max(0.75, size * 0.025)
+                            )
+                    )
+            }
 
             Canvas { context, canvasSize in
-                let scale = (min(canvasSize.width, canvasSize.height) / 100.0) * (circular ? 0.85 : 0.90)
+                let scale = (min(canvasSize.width, canvasSize.height) / 100.0) * (bare ? 0.69 : (circular ? 0.85 : 0.90))
                 let ox = (canvasSize.width - 100.0 * scale) * 0.5
                 let oy = (canvasSize.height - 100.0 * scale) * 0.5
                 @inline(__always) func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {

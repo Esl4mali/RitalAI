@@ -34,6 +34,32 @@ public enum ThemeColors {
         return .white
     }
 
+    /// The icon color, moved just far enough towards white or navy to read on `surface` (as on Android).
+    public static func accessibleAccent(_ raw: RitalAICore.RGBColor, isDark: Bool, surface: RitalAICore.RGBColor) -> Color {
+        var best = raw
+        if contrastRatio(raw, surface) < 4.5 {
+            let pole = isDark ? lightText : RitalAICore.RGBColor(r: 2.0 / 255, g: 6.0 / 255, b: 23.0 / 255)
+            var low = 0.0
+            var high = 1.0
+            best = pole
+            for _ in 0..<16 {
+                let mid = (low + high) * 0.5
+                let candidate = RitalAICore.RGBColor(
+                    r: raw.r + (pole.r - raw.r) * mid,
+                    g: raw.g + (pole.g - raw.g) * mid,
+                    b: raw.b + (pole.b - raw.b) * mid
+                )
+                if contrastRatio(candidate, surface) >= 4.5 {
+                    best = candidate
+                    high = mid
+                } else {
+                    low = mid
+                }
+            }
+        }
+        return Color(red: best.r, green: best.g, blue: best.b)
+    }
+
     /// Returns a WCAG-AA (>= 4.5:1) readable accent color for text, icons, and strokes against `colorScheme`.
     public static func readableAccent(
         _ rgb: RitalAICore.RGBColor,

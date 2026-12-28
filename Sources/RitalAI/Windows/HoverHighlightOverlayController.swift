@@ -31,6 +31,7 @@ public final class HoverHighlightOverlayController {
         scopeLabel: String = "",
         accentColor: NSColor = .systemCyan
     ) {
+        let cocoaRect = cocoaRect.insetBy(dx: -6, dy: -6)
         let screen = NSScreen.screens.first(where: { $0.frame.intersects(cocoaRect) }) ?? NSScreen.main ?? NSScreen.screens.first
         let visibleMaxY = screen?.visibleFrame.maxY ?? (cocoaRect.maxY + 100)
         let placeBelow = (cocoaRect.maxY + 46) > visibleMaxY
@@ -179,28 +180,12 @@ private final class HoverHighlightView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard targetRect.width > 2, targetRect.height > 2 else { return }
 
-        NSGraphicsContext.saveGraphicsState()
-        let glow = NSShadow()
-        glow.shadowColor = accentColor.withAlphaComponent(0.55)
-        glow.shadowBlurRadius = 10
-        glow.shadowOffset = .zero
-        glow.set()
-
-        let boxPath = NSBezierPath(roundedRect: targetRect, xRadius: 9, yRadius: 9)
-        accentColor.withAlphaComponent(0.14).setFill()
+        let boxPath = NSBezierPath(roundedRect: targetRect, xRadius: 12, yRadius: 12)
+        accentColor.withAlphaComponent(44.0 / 255).setFill()
         boxPath.fill()
-
-        accentColor.withAlphaComponent(0.95).setStroke()
+        accentColor.withAlphaComponent(220.0 / 255).setStroke()
         boxPath.lineWidth = 2.0
         boxPath.stroke()
-        NSGraphicsContext.restoreGraphicsState()
-
-        // Inner specular top highlight for liquid glass feel
-        let innerRect = targetRect.insetBy(dx: 1.5, dy: 1.5)
-        let innerPath = NSBezierPath(roundedRect: innerRect, xRadius: 7.5, yRadius: 7.5)
-        NSColor.white.withAlphaComponent(0.28).setStroke()
-        innerPath.lineWidth = 0.8
-        innerPath.stroke()
 
         guard !badgeText.isEmpty || !scopeLabel.isEmpty else { return }
 
@@ -234,10 +219,10 @@ private final class HoverHighlightView: NSView {
 
         let pillRect = CGRect(x: pillX, y: pillY, width: pillW, height: pillH)
         let pillPath = NSBezierPath(roundedRect: pillRect, xRadius: pillH / 2, yRadius: pillH / 2)
-        NSColor(calibratedRed: 0.06, green: 0.09, blue: 0.16, alpha: 0.90).setFill()
+        NSColor(srgbRed: 12 / 255, green: 18 / 255, blue: 30 / 255, alpha: 232.0 / 255).setFill()
         pillPath.fill()
 
-        accentColor.withAlphaComponent(0.68).setStroke()
+        accentColor.withAlphaComponent(175.0 / 255).setStroke()
         pillPath.lineWidth = 1.0
         pillPath.stroke()
 
@@ -266,5 +251,81 @@ private final class HoverHighlightView: NSView {
             height: textSize.height
         )
         attrText.draw(in: textRect)
+    }
+}
+
+/// The X at the bottom of the screen: dropping the floating icon on it hides the icon.
+@MainActor
+final class DismissZoneController {
+    private let panel: NSPanel
+    private let zoneView = DismissZoneView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+    private var centre: CGPoint = .zero
+
+    init() {
+        panel = NSPanel(
+            contentRect: zoneView.frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = .statusBar
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.hidesOnDeactivate = false
+        panel.contentView = zoneView
+    }
+
+    func show(on screen: NSScreen) {
+        let visible = screen.visibleFrame
+        centre = CGPoint(x: visible.midX, y: visible.minY + 42)
+        zoneView.isHit = false
+        panel.setFrame(CGRect(x: centre.x - 50, y: centre.y - 50, width: 100, height: 100), display: true)
+        panel.orderFrontRegardless()
+    }
+
+    /// True while `point` is on the X.
+    func hover(_ point: CGPoint) -> Bool {
+        guard panel.isVisible else { return false }
+        let hit = hypot(point.x - centre.x, point.y - centre.y) < 50
+        if hit != zoneView.isHit {
+            zoneView.isHit = hit
+            if hit {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+            }
+        }
+        return hit
+    }
+
+    func hide() {
+        panel.orderOut(nil)
+    }
+}
+
+private final class DismissZoneView: NSView {
+    var isHit = false {
+        didSet { needsDisplay = true }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let x = bounds.midX
+        let y = bounds.midY
+        let r: CGFloat = isHit ? 28 * 1.2 : 28
+        (isHit
+            ? NSColor(srgbRed: 185 / 255, green: 28 / 255, blue: 28 / 255, alpha: 1)
+            : NSColor(srgbRed: 31 / 255, green: 41 / 255, blue: 55 / 255, alpha: 0.8)).setFill()
+        NSBezierPath(ovalIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)).fill()
+
+        let cross = NSBezierPath()
+        cross.lineWidth = 1.8
+        cross.lineCapStyle = .round
+        cross.move(to: CGPoint(x: x - 6, y: y - 6))
+        cross.line(to: CGPoint(x: x + 6, y: y + 6))
+        cross.move(to: CGPoint(x: x - 6, y: y + 6))
+        cross.line(to: CGPoint(x: x + 6, y: y - 6))
+        NSColor.white.setStroke()
+        cross.stroke()
     }
 }

@@ -420,8 +420,8 @@ public struct SettingsView: View {
                 HStack {
                     Text(l10n.bubbleOpacityLabel)
                         .font(.system(size: 12.5, weight: .medium))
-                    Slider(value: $settings.bubbleIdleOpacity, in: 0.35...1.0)
-                    Text("\(Int(settings.bubbleIdleOpacity * 100))%")
+                    Slider(value: $settings.uiOpacity, in: 0.5...1.0, step: 0.05)
+                    Text("\(Int((settings.uiOpacity * 100).rounded()))%")
                         .monospacedDigit()
                         .font(.system(size: 11.5, weight: .semibold))
                         .frame(width: 40)

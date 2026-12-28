@@ -749,6 +749,24 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         runWritingAction(.translate, tone: nil, language: language ?? settings.defaultTranslateTarget)
     }
 
+    /// The main window, from a long press on the floating icon.
+    public func showFullPanel(targetApp: NSRunningApplication?) {
+        if openedFromBubble || isBubbleSuppressed {
+            openedFromBubble = false
+            setBubbleSuppressed(false)
+        }
+        speechManager.stop()
+        state.resetForNewSession(selectedText: nil, capturedRegion: nil, targetApp: targetApp)
+        state.presentationStyle = .fullPanel
+        state.refreshDerivedCache(settings: settings)
+        panel.hasShadow = true
+        let cursor = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) ?? NSScreen.main ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let origin = GeometryMath.anchorPanelNearCursor(cursor: cursor, panelSize: fullPanelSize, visibleFrame: visible)
+        show(at: origin, size: fullPanelSize, takesFocus: true)
+    }
+
     public func showWithCapturedRegion(_ region: CapturedRegion, targetApp: NSRunningApplication?) {
         if openedFromBubble || isBubbleSuppressed {
             openedFromBubble = false
@@ -2092,7 +2110,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                     systemPrompt: systemPrompt,
                     messages: messages,
                     isFastTask: isFastTask,
-                    freeSourceConsent: freeSourceConsent
+                    freeSourceConsent: freeSourceConsent,
+                    freeModel: settings.freeModel
                 )
                 for try await delta in stream {
                     if Task.isCancelled {

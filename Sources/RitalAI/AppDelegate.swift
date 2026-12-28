@@ -207,6 +207,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         bubbleController.onOpenSettings = { [weak self] in
             self?.settingsController.show()
         }
+        bubbleController.onOpenApp = { [weak self] in
+            let front = NSWorkspace.shared.frontmostApplication
+            self?.quickPanelController.showFullPanel(
+                targetApp: front?.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : front
+            )
+        }
         bubbleController.onHideBubble = { [weak self] in
             self?.settings.showFloatingBubble = false
         }
@@ -406,6 +412,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 preDragSelection: preDragSelection,
                 preDragApp: preDragApp
             )
+            if case .noTextAtPoint = result.status {
+                self.bubbleController.dockAfterDrop(at: dropPoint)
+                return
+            }
             self.bubbleController.restoreAfterDrop()
 
             let notice: String?
@@ -417,7 +427,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             case .accessibilityNotGranted:
                 notice = nil
             case .noTextAtPoint:
-                notice = self.settings.l10n.noTextAtDropNotice
+                notice = nil
             }
 
             self.quickPanelController.showPopupNearPoint(
