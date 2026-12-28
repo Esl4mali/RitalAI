@@ -309,3 +309,117 @@ body,
   user-select: text;
   -webkit-user-select: text;
 }
+
+/* The menu and the ask bar: one solid palette, as on Android. */
+:root {
+  --menu-bg: #15171c;
+  --menu-line: rgba(255, 255, 255, 0.071);
+  --menu-text: #e5e7eb;
+  --menu-tile: #cbd5e1;
+  --menu-muted: #9ca3af;
+  --menu-chip: #23262e;
+  --menu-strong: #ffffff;
+}
+
+.theme-light {
+  --menu-bg: #ffffff;
+  --menu-line: rgba(0, 0, 0, 0.078);
+  --menu-text: #1b1e24;
+  --menu-tile: #334155;
+  --menu-muted: #737a86;
+  --menu-chip: #edeff2;
+  --menu-strong: #1b1e24;
+}
+
+.menu-card {
+  background: var(--menu-bg);
+  border: 1px solid var(--menu-line);
+  color: var(--menu-text);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.theme-light .menu-card {
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
+}
+
+.menu-card button {
+  border-style: solid;
+  border-width: 0;
+  cursor: pointer;
+}
+
+.menu-card button:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -2px;
+}
+
+.menu-tap {
+  background: transparent;
+}
+
+.menu-cell {
+  background: var(--menu-bg);
+  color: var(--menu-muted);
+}
+
+.menu-cell-on {
+  background: var(--menu-chip);
+  color: var(--menu-strong);
+}
+
+.popup-field {
+  border: 1px solid var(--menu-line);
+}
+
+.popup-field:focus-within {
+  border-color: var(--accent-primary);
+}
+
+@keyframes tile-grow {
+  from {
+    transform: scale(0.2);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+@keyframes tile-show {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.menu-card .bar-send {
+  background: #e5e7eb;
+  color: #111111;
+}
+
+.theme-light .menu-card .bar-send {
+  background: #1b1e24;
+  color: #ffffff;
+}
+
+@keyframes bar-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+
+@keyframes bar-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+}
+
+@keyframes bar-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}

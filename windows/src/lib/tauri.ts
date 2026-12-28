@@ -404,6 +404,12 @@ export async function beginBubbleDrag(wasHidden: boolean): Promise<void> {
   await invoke("begin_bubble_drag", { wasHidden });
 }
 
+/** Opens Windows' dictation on the focused field. */
+export async function startDictation(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("start_dictation");
+}
+
 export async function setRadialPinned(pinned: boolean): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("set_radial_pinned", { pinned });

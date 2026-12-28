@@ -146,7 +146,7 @@ mod platform {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
         KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VIRTUAL_KEY, VK_C,
-        VK_CONTROL, VK_DOWN, VK_E, VK_END, VK_ESCAPE, VK_HOME, VK_INSERT, VK_LBUTTON, VK_LCONTROL,
+        VK_CONTROL, VK_DOWN, VK_E, VK_END, VK_ESCAPE, VK_H, VK_HOME, VK_INSERT, VK_LBUTTON, VK_LCONTROL,
         VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU,
         VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP, VK_V, VK_X,
     };
@@ -966,6 +966,18 @@ mod platform {
         }
     }
 
+    pub fn send_dictation() {
+        let inputs = [
+            key_input(VK_LWIN, false),
+            key_input(VK_H, false),
+            key_input(VK_H, true),
+            key_input(VK_LWIN, true),
+        ];
+        unsafe {
+            SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+
     pub fn send_triple_click_at(x: i32, y: i32) {
         unsafe {
             let _ = SetCursorPos(x, y);
@@ -1606,7 +1618,7 @@ pub use platform::{
     is_point_interactive_control, is_point_password_field, is_point_terminal_app,
     paste_text_preserving_clipboard, point_is_creative_app, point_is_text_control,
     read_selected_text_via_uia, request_hover_probe, restore_foreground_hwnd,
-    send_triple_click_at, set_launch_at_login, set_window_no_activate, start_global_hooks,
+    send_dictation, send_triple_click_at, set_launch_at_login, set_window_no_activate, start_global_hooks,
     window_is_creative_app,
 };
 
@@ -1692,6 +1704,8 @@ pub fn request_hover_probe(
     _on_result: impl FnOnce(Option<ProbeHit>) + Send + 'static,
 ) {
 }
+#[cfg(not(target_os = "windows"))]
+pub fn send_dictation() {}
 #[cfg(not(target_os = "windows"))]
 pub fn capture_paragraph_at_point(_x: i32, _y: i32) -> Option<ProbeHit> {
     None

@@ -562,6 +562,10 @@ pub struct OpenRadialPayload {
     pub edge: Option<String>,
     pub morph_from: Option<MorphFrom>,
     pub reduce_motion: bool,
+    /// The icon was tapped: show the "ask or write" bar instead of the menu.
+    pub bar: bool,
+    /// Open straight into a translation.
+    pub auto_translate: bool,
 }
 
 #[cfg(test)]

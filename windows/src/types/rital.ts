@@ -278,6 +278,10 @@ export interface OpenRadialPayload {
   edge?: "left" | "right" | null;
   morphFrom?: MorphFrom | null;
   reduceMotion?: boolean;
+  /** The icon was tapped: show the "ask or write" bar instead of the menu. */
+  bar?: boolean;
+  /** Open straight into a translation. */
+  autoTranslate?: boolean;
 }
 
 export interface RadialClosingPayload {

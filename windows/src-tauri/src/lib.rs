@@ -282,6 +282,8 @@ fn capture_selected_text_safely(allow_clipboard: bool) -> String {
 enum Origin {
     Bubble,
     Cursor(i32, i32),
+    /// Text merely got selected somewhere; nothing is sent until the user picks an action.
+    Selection(i32, i32),
     /// Dropped on a paragraph; the popup opens under it when Windows tells where it is.
     Drop(i32, i32, Option<bubble::Area>),
 }
@@ -304,7 +306,7 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
     let settings = state.settings_mgr.get_settings();
     let bubble = window_rect(app, "bubble").filter(|_| origin == Origin::Bubble);
     let (x, y) = match origin {
-        Origin::Cursor(x, y) | Origin::Drop(x, y, _) => (x, y),
+        Origin::Cursor(x, y) | Origin::Selection(x, y) | Origin::Drop(x, y, _) => (x, y),
         Origin::Bubble => bubble
             .map(|r| (r.x + r.w / 2, r.y + r.h / 2))
             .or_else(win_system::get_cursor_pos)
@@ -314,7 +316,7 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
     let work = popup::Rect { x: mx, y: my, w: mw, h: mh };
     let scale = scale_at(app, x, y);
     let anchor = match (bubble, origin) {
-        (Some(rect), _) => popup::beside_bubble(rect, work, scale),
+        (Some(rect), _) => popup::bar_at_bubble(rect, work, scale),
         (None, Origin::Drop(_, _, Some((left, top, w, h)))) => {
             popup::under_target(popup::Rect { x: left, y: top, w, h }, work, scale)
         }
@@ -341,16 +343,16 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
         session.closing = false;
         session.generation
     };
-    let edge = if origin == Origin::Bubble {
-        match anchor.x {
-            popup::EdgeX::Left(_) => Some("left".to_string()),
-            popup::EdgeX::Right(_) => Some("right".to_string()),
-            popup::EdgeX::Center(_) => None,
-        }
-    } else {
-        None
+    // The side of the window the card grows from; centred under a paragraph.
+    let edge = match anchor.x {
+        popup::EdgeX::Left(_) => Some("left".to_string()),
+        popup::EdgeX::Right(_) => Some("right".to_string()),
+        popup::EdgeX::Center(_) => None,
     };
     let (max_width, max_height) = popup::max_size(&anchor);
+    let auto_translate = settings.auto_translate
+        && !text.trim().is_empty()
+        && !matches!(origin, Origin::Bubble | Origin::Selection(..));
     let smart_context = extensions::detect_smart_context(&text, &settings.ui_language);
     let _ = app.emit_to(
         "radial",
@@ -369,6 +371,8 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
             edge,
             morph_from: initial_morph_from,
             reduce_motion,
+            bar: origin == Origin::Bubble,
+            auto_translate,
         },
     );
 
@@ -622,12 +626,14 @@ fn hide_radial_internal(app: &AppHandle, animate: bool, restore_focus: bool) {
             reduce_motion,
         },
     );
+    // The close motion is a fraction of the one in the settings.
+    let close_ms = (state.settings_mgr.get_settings().motion_seconds.clamp(0.5, 1.5) * 220.0) as u64 + 90;
     // `rital://radial-hidden` is emitted inside `finalize_popup_close` alongside `radial.hide()`.
-    // JS invokes `popup_closed(generation)` after reverse-morph finishes; 260ms fallback guarantees
+    // JS invokes `popup_closed(generation)` after its closing motion; the timed fallback guarantees
     // bubble re-shows and radial hides even if the webview drops the animation callback.
     let app_clone = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(260));
+        std::thread::sleep(std::time::Duration::from_millis(close_ms));
         finalize_popup_close(&app_clone, generation);
     });
 }
@@ -1361,6 +1367,13 @@ fn set_launch_at_login(app: AppHandle, enabled: bool) -> Result<bool, String> {
         s.launch_at_login = applied;
     });
     Ok(applied)
+}
+
+/// Windows dictation types into the focused field (Win+H), so the window must hold the focus first.
+#[tauri::command]
+async fn start_dictation() {
+    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+    win_system::send_dictation();
 }
 
 #[tauri::command]
@@ -2105,7 +2118,7 @@ pub fn run() {
                     let text = capture_selected_text_safely(false);
                     if selection_text::should_trigger_auto_popup(&text, smart_converter_enabled) {
                         let editable = win_system::focused_is_editable();
-                        show_popup(&app_work, text, Origin::Cursor(x, y), editable);
+                        show_popup(&app_work, text, Origin::Selection(x, y), editable);
                     }
                 });
             });
@@ -2304,6 +2317,7 @@ pub fn run() {
             open_window,
             hide_window,
             get_app_version,
+            start_dictation,
             set_radial_pinned,
             set_radial_typing,
             popup_layout,
