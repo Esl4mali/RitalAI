@@ -399,7 +399,8 @@ public struct QuickPanelView: View {
         var parts = URLComponents(string: "https://www.google.com/search")
         parts?.queryItems = [URLQueryItem(name: "q", value: text)]
         // A plus sign would reach the search as a space.
-        parts?.percentEncodedQuery = parts?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        let query = parts?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        parts?.percentEncodedQuery = query
         guard !text.isEmpty, let url = parts?.url else { return }
         NSWorkspace.shared.open(url)
     }
