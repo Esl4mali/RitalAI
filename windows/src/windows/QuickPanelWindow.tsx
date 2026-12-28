@@ -909,6 +909,7 @@ export const QuickPanel: React.FC<{
                           aria-label={t.common.modelSearchPlaceholder}
                           className={`flex-1 bg-transparent border-0 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] rounded ${focusRing}`}
                         />
+                        <VoiceButton field={modelSearchRef} label={speak} size={22} />
                       </div>
 
                       <div className="max-h-52 overflow-y-auto space-y-0.5">
