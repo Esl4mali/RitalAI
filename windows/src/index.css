@@ -186,11 +186,22 @@ body,
   backdrop-filter: blur(var(--glass-blur)) saturate(160%);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
   border: 1px solid var(--surface-border);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.30);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.30);
 }
 
 .theme-light .popup-surface {
-  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.14);
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.14);
+}
+
+/* Floating windows have no DWM backdrop behind them, so keep their cards near-opaque. */
+.popup-surface,
+.floating-surface {
+  background: rgba(11, 15, 25, 0.97);
+}
+
+.theme-light .popup-surface,
+.theme-light .floating-surface {
+  background: rgba(248, 250, 253, 0.98);
 }
 
 .popup-morph-pending {
