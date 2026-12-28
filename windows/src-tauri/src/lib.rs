@@ -1,7 +1,9 @@
 pub mod ai;
+pub mod app_ids;
 pub mod ai_error;
 pub mod ai_request;
 pub mod auto_engine;
+mod bubble;
 pub mod catalog;
 pub mod clipboard_watch;
 pub mod extensions;
@@ -212,7 +214,7 @@ fn position_bubble_at_edge(
     };
     let target_scale = scale_at(app, mx + mw / 2, my + mh / 2);
     let src_scale = bubble.scale_factor().ok().filter(|s| *s > 0.2).unwrap_or(target_scale);
-    let cur_size = bubble.outer_size().unwrap_or(PhysicalSize { width: 56, height: 56 });
+    let cur_size = bubble.outer_size().unwrap_or(PhysicalSize { width: 48, height: 48 });
     let logical_w = (cur_size.width as f64 / src_scale).max(16.0);
     let logical_h = (cur_size.height as f64 / src_scale).max(16.0);
     let est_w = (logical_w * target_scale).round() as i32;
@@ -280,7 +282,8 @@ fn capture_selected_text_safely(allow_clipboard: bool) -> String {
 enum Origin {
     Bubble,
     Cursor(i32, i32),
-    Drop(i32, i32),
+    /// Dropped on a paragraph; the popup opens under it when Windows tells where it is.
+    Drop(i32, i32, Option<bubble::Area>),
 }
 
 /// Opens the one popup. The window stays hidden until the page reports its measured size.
@@ -301,7 +304,7 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
     let settings = state.settings_mgr.get_settings();
     let bubble = window_rect(app, "bubble").filter(|_| origin == Origin::Bubble);
     let (x, y) = match origin {
-        Origin::Cursor(x, y) | Origin::Drop(x, y) => (x, y),
+        Origin::Cursor(x, y) | Origin::Drop(x, y, _) => (x, y),
         Origin::Bubble => bubble
             .map(|r| (r.x + r.w / 2, r.y + r.h / 2))
             .or_else(win_system::get_cursor_pos)
@@ -310,9 +313,12 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
     let (mx, my, mw, mh) = work_area_for_point(x, y);
     let work = popup::Rect { x: mx, y: my, w: mw, h: mh };
     let scale = scale_at(app, x, y);
-    let anchor = match bubble {
-        Some(rect) => popup::beside_bubble(rect, work, scale),
-        None => popup::beside_cursor(x, y, work, scale, settings.ui_language == "ar"),
+    let anchor = match (bubble, origin) {
+        (Some(rect), _) => popup::beside_bubble(rect, work, scale),
+        (None, Origin::Drop(_, _, Some((left, top, w, h)))) => {
+            popup::under_target(popup::Rect { x: left, y: top, w, h }, work, scale)
+        }
+        _ => popup::beside_cursor(x, y, work, scale, settings.ui_language == "ar"),
     };
 
     hide_radial_internal(app, false, false);
@@ -325,7 +331,8 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
         let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
         session.generation += 1;
         session.shown = false;
-        session.from_bubble = origin == Origin::Bubble;
+        // The icon leaves the screen while a popup it opened is up.
+        session.from_bubble = origin == Origin::Bubble || is_drop;
         session.anchor = Some(anchor);
         session.morph_from_bubble = bubble;
         session.morph_from = initial_morph_from;
@@ -335,10 +342,11 @@ fn show_popup(app: &AppHandle, text: String, origin: Origin, editable: Option<bo
         session.generation
     };
     let edge = if origin == Origin::Bubble {
-        Some(match anchor.x {
-            popup::EdgeX::Left(_) => "left".to_string(),
-            popup::EdgeX::Right(_) => "right".to_string(),
-        })
+        match anchor.x {
+            popup::EdgeX::Left(_) => Some("left".to_string()),
+            popup::EdgeX::Right(_) => Some("right".to_string()),
+            popup::EdgeX::Center(_) => None,
+        }
     } else {
         None
     };
@@ -425,6 +433,7 @@ fn finalize_popup_close(app: &AppHandle, generation: u64) {
         if show_bubble && state.settings_mgr.get_settings().show_floating_bubble {
             if let Some(b) = app_m.get_webview_window("bubble") {
                 let _ = b.show();
+                let _ = b.emit("rital://bubble-land", ());
             }
         }
         if let Some(radial) = app_m.get_webview_window("radial") {
@@ -593,6 +602,7 @@ fn hide_radial_internal(app: &AppHandle, animate: bool, restore_focus: bool) {
             let _ = app.run_on_main_thread(move || {
                 if let Some(b) = app_m.get_webview_window("bubble") {
                     let _ = b.show();
+                    let _ = b.emit("rital://bubble-land", ());
                 }
             });
         }
@@ -1159,7 +1169,7 @@ async fn execute_ai(
     };
     if target.provider == AIProvider::Auto {
         let prompt = ai::AutoPrompt { system: &system_prompt, user: &user_prompt, fast };
-        ai::stream_auto(&catalog, settings.free_source_consent, prompt, &mut on_event).await?;
+        ai::stream_auto(&catalog, settings.free_source_consent, prompt, &settings.free_model, &mut on_event).await?;
         return Ok(());
     }
     let api_key = state.settings_mgr.first_api_key(&target.key_accounts);
@@ -1570,8 +1580,109 @@ impl Drop for BubbleDragGuard {
     }
 }
 
+const OVERLAY: &str = "overlay";
+
+/// What the overlay draws while the icon is dragged, in its own logical pixels.
+#[derive(Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OverlayState {
+    dismiss_hit: bool,
+    target: Option<OverlayTarget>,
+}
+
+#[derive(Clone, PartialEq, serde::Serialize)]
+struct OverlayTarget {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    preview: String,
+}
+
+fn overlay_state(dismiss_hit: bool, hit: Option<&win_system::ProbeHit>, work: bubble::Area, scale: f64) -> OverlayState {
+    OverlayState {
+        dismiss_hit,
+        target: hit.and_then(|h| {
+            let (x, y, w, height) = h.rect?;
+            let clean = h.text.replace('\n', " ");
+            let clean = clean.trim();
+            let mut preview: String = clean.chars().take(38).collect();
+            if clean.chars().count() > 38 {
+                preview.push('…');
+            }
+            Some(OverlayTarget {
+                x: f64::from(x - work.0) / scale,
+                y: f64::from(y - work.1) / scale,
+                w: f64::from(w) / scale,
+                h: f64::from(height) / scale,
+                preview,
+            })
+        }),
+    }
+}
+
+/// Covers the work area under the icon with the click-through overlay.
+fn show_overlay(app: &AppHandle, work: bubble::Area) {
+    let Some(overlay) = app.get_webview_window(OVERLAY) else {
+        return;
+    };
+    let _ = overlay.set_position(PhysicalPosition::new(work.0, work.1));
+    let _ = overlay.set_size(PhysicalSize::new(work.2.max(1) as u32, work.3.max(1) as u32));
+    let _ = overlay.show();
+    // The icon stays above the overlay.
+    if let Some(state) = app.try_state::<AppState>() {
+        #[cfg(target_os = "windows")]
+        win_system::apply_overlay_styles(state.hooks.bubble_hwnd.load(Ordering::Relaxed));
+        #[cfg(not(target_os = "windows"))]
+        let _ = state;
+    }
+}
+
+fn hide_overlay(app: &AppHandle) {
+    if let Some(overlay) = app.get_webview_window(OVERLAY) {
+        let _ = overlay.hide();
+    }
+}
+
+/// Glides the icon back to where the settings dock it, then pins it there exactly.
+fn snap_bubble(app: &AppHandle, pointer: (i32, i32)) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let settings = state.settings_mgr.get_settings();
+    let work = work_area_for_point(pointer.0, pointer.1);
+    if let (Some(window), false) = (app.get_webview_window("bubble"), win_system::get_system_reduce_motion()) {
+        if let Some(from) = window_rect(app, "bubble") {
+            let to_x = if settings.bubble_edge == "left" { work.0 } else { work.0 + work.2 - from.w };
+            let to_y = work.1 + (f64::from((work.3 - from.h).max(0)) * settings.bubble_vertical_ratio).round() as i32;
+            let started = win_system::now_epoch_ms();
+            loop {
+                let t = win_system::now_epoch_ms().saturating_sub(started) as f64 / bubble::SNAP_MS as f64;
+                let k = bubble::decelerate(t);
+                let _ = window.set_position(PhysicalPosition::new(
+                    from.x + (f64::from(to_x - from.x) * k).round() as i32,
+                    from.y + (f64::from(to_y - from.y) * k).round() as i32,
+                ));
+                if t >= 1.0 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+        }
+    }
+    position_bubble_at_edge(
+        app,
+        &settings.bubble_edge,
+        settings.bubble_vertical_ratio,
+        settings.show_floating_bubble,
+        Some(pointer),
+    );
+}
+
+/// A press on the icon: a tap opens (or first wakes a half hidden icon), a long press opens the
+/// main window, a drag moves it, picks the paragraph under it, or drops it on the X.
 #[tauri::command]
-fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>, was_hidden: bool) -> Result<(), String> {
     if state
         .hooks
         .bubble_drag_active
@@ -1592,159 +1703,166 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
             hooks,
             ignored_cursor: false,
         };
-        let Some(bubble) = app_clone.get_webview_window("bubble") else {
+        let Some(icon) = app_clone.get_webview_window("bubble") else {
             return;
         };
-        let win_size = bubble.outer_size().unwrap_or(PhysicalSize { width: 56, height: 56 });
-        let mut half_w = win_size.width as i32 / 2;
-        let mut half_h = win_size.height as i32 / 2;
+        let Some(origin) = window_rect(&app_clone, "bubble") else {
+            return;
+        };
+        let Some(state) = app_clone.try_state::<AppState>() else {
+            return;
+        };
+        let drag_to_select = state.settings_mgr.get_settings().drag_bubble_to_select_text;
+        let drag_gen = state.bubble_drag_gen.fetch_add(1, Ordering::Relaxed) + 1;
+        // The newest hit test under the pointer, with where it was asked.
+        let hover: Arc<Mutex<Option<(Option<win_system::ProbeHit>, (i32, i32))>>> = Arc::default();
+        let pressed_at = win_system::now_epoch_ms();
         let mut dragged = false;
+        let mut long_pressed = false;
         let mut last = start;
-        let mut last_probe_ms: u64 = 0;
-        let last_has_target = Arc::new(AtomicBool::new(false));
-        let drag_gen = app_clone
-            .try_state::<AppState>()
-            .map(|s| s.bubble_drag_gen.fetch_add(1, Ordering::Relaxed) + 1)
-            .unwrap_or(0);
+        let mut probed_at: Option<(i32, i32)> = None;
+        let mut probe_ms: u64 = 0;
+        let mut overlay_work: Option<bubble::Area> = None;
+        let mut drawn: Option<OverlayState> = None;
 
-        let drag_to_select = app_clone
-            .try_state::<AppState>()
-            .map(|s| s.settings_mgr.get_settings().drag_bubble_to_select_text)
-            .unwrap_or(true);
-
-        loop {
-            if !win_system::is_left_mouse_down() {
-                break;
+        while win_system::is_left_mouse_down() {
+            std::thread::sleep(std::time::Duration::from_millis(8));
+            // The main window is already opening; a shaky hand must not start a drag.
+            if long_pressed {
+                continue;
             }
-            if let Some((cx, cy)) = win_system::get_cursor_pos() {
-                last = (cx, cy);
-                let dist = (((cx - start.0).pow(2) + (cy - start.1).pow(2)) as f64).sqrt();
-                let start_thresh = 8.0 * scale_at(&app_clone, start.0, start.1);
-                if !dragged && dist > start_thresh {
+            let Some((cx, cy)) = win_system::get_cursor_pos() else {
+                continue;
+            };
+            last = (cx, cy);
+            let scale = scale_at(&app_clone, cx, cy);
+            let now = win_system::now_epoch_ms();
+            if !dragged {
+                if f64::from(cx - start.0).hypot(f64::from(cy - start.1)) > bubble::DRAG_SLOP * scale {
                     dragged = true;
                     guard.hooks.bubble_dragging.store(true, Ordering::Relaxed);
                     hide_radial(&app_clone);
-                    let _ = bubble.set_ignore_cursor_events(true);
+                    let _ = icon.set_ignore_cursor_events(true);
                     guard.ignored_cursor = true;
-                    // Resize bubble window to 96x96 logical (scaled by DPI) BEFORE centering on cursor
-                    // so the 44px crosshair stays centered under the cursor without snapping to an edge.
-                    let drag_scale = scale_at(&app_clone, cx, cy);
-                    let drag_px = (96.0 * drag_scale).round().max(48.0) as u32;
-                    let _ = bubble.set_size(PhysicalSize::new(drag_px, drag_px));
-                    let actual = bubble.outer_size().unwrap_or(PhysicalSize {
-                        width: drag_px,
-                        height: drag_px,
-                    });
-                    half_w = actual.width as i32 / 2;
-                    half_h = actual.height as i32 / 2;
-                    let _ = bubble.emit(
-                        "rital://bubble-drag-state",
-                        serde_json::json!({ "dragging": true, "targeting": drag_to_select, "hasTarget": false }),
-                    );
-                }
-                if dragged {
-                    let cur_scale = scale_at(&app_clone, cx, cy);
-                    let desired_px = (96.0 * cur_scale).round().max(48.0) as u32;
-                    if let Ok(cur_sz) = bubble.outer_size() {
-                        if cur_sz.width.abs_diff(desired_px) > 2 || cur_sz.height.abs_diff(desired_px) > 2 {
-                            let _ = bubble.set_size(PhysicalSize::new(desired_px, desired_px));
-                            let updated = bubble.outer_size().unwrap_or(PhysicalSize {
-                                width: desired_px,
-                                height: desired_px,
-                            });
-                            half_w = updated.width as i32 / 2;
-                            half_h = updated.height as i32 / 2;
-                        }
-                    }
-                    let _ = bubble.set_position(PhysicalPosition::new(cx - half_w, cy - half_h));
-                    if drag_to_select {
-                        let now_ms = win_system::now_epoch_ms();
-                        if now_ms.saturating_sub(last_probe_ms) >= 120 {
-                            last_probe_ms = now_ms;
-                            let app_probe = app_clone.clone();
-                            let bubble_probe = bubble.clone();
-                            let hooks_probe = guard.hooks.clone();
-                            let last_target_probe = last_has_target.clone();
-                            win_system::request_hover_probe(cx, cy, move |preview| {
-                                let still_active = app_probe
-                                    .try_state::<AppState>()
-                                    .is_some_and(|s| s.bubble_drag_gen.load(Ordering::Relaxed) == drag_gen)
-                                    && hooks_probe.bubble_dragging.load(Ordering::Relaxed);
-                                if !still_active {
-                                    return;
-                                }
-                                let has_target = preview.is_some();
-                                let prev = last_target_probe.swap(has_target, Ordering::Relaxed);
-                                if has_target != prev || has_target {
-                                    let _ = bubble_probe.emit(
-                                        "rital://bubble-drag-state",
-                                        serde_json::json!({
-                                            "dragging": true,
-                                            "targeting": true,
-                                            "hasTarget": has_target,
-                                            "preview": preview.unwrap_or_default()
-                                        }),
-                                    );
-                                }
-                            });
-                        }
-                    }
+                } else if now.saturating_sub(pressed_at) >= bubble::LONG_PRESS_MS {
+                    long_pressed = true;
+                    let _ = open_window(app_clone.clone(), "settings".into());
+                    continue;
+                } else {
+                    continue;
                 }
             }
-            std::thread::sleep(std::time::Duration::from_millis(8));
+
+            let work = work_area_for_point(cx, cy);
+            if overlay_work != Some(work) {
+                overlay_work = Some(work);
+                drawn = None;
+                show_overlay(&app_clone, work);
+            }
+            let size = icon.outer_size().map_or((origin.w, origin.h), |s| (s.width as i32, s.height as i32));
+            let (x, y) = bubble::drag_position((origin.x, origin.y), (cx - start.0, cy - start.1), size, work, scale);
+            let _ = icon.set_position(PhysicalPosition::new(x, y));
+
+            let over_x = bubble::over_dismiss((cx, cy), work, scale);
+            let targeting = drag_to_select && !over_x && !bubble::in_dock_zone(cx, work, scale);
+            if targeting {
+                let moved = probed_at.map_or(true, |p| {
+                    f64::from(cx - p.0).hypot(f64::from(cy - p.1)) >= bubble::HOVER_STEP * scale
+                });
+                if moved && now.saturating_sub(probe_ms) >= bubble::HOVER_INTERVAL_MS {
+                    probed_at = Some((cx, cy));
+                    probe_ms = now;
+                    let hover = hover.clone();
+                    let app_probe = app_clone.clone();
+                    win_system::request_hover_probe(cx, cy, move |hit| {
+                        let current = app_probe
+                            .try_state::<AppState>()
+                            .is_some_and(|s| s.bubble_drag_gen.load(Ordering::Relaxed) == drag_gen);
+                        if current {
+                            *hover.lock().unwrap_or_else(|e| e.into_inner()) = Some((hit, (cx, cy)));
+                        }
+                    });
+                }
+            } else {
+                probed_at = None;
+                *hover.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+            let next = {
+                let hover = hover.lock().unwrap_or_else(|e| e.into_inner());
+                overlay_state(over_x, hover.as_ref().and_then(|(hit, _)| hit.as_ref()), work, scale)
+            };
+            if drawn.as_ref() != Some(&next) {
+                let _ = app_clone.emit_to(OVERLAY, "rital://bubble-overlay", &next);
+                drawn = Some(next);
+            }
         }
 
-        if let Some(state) = app_clone.try_state::<AppState>() {
-            state.bubble_drag_gen.fetch_add(1, Ordering::Relaxed);
-        }
+        state.bubble_drag_gen.fetch_add(1, Ordering::Relaxed);
         if guard.ignored_cursor {
-            let _ = bubble.set_ignore_cursor_events(false);
+            let _ = icon.set_ignore_cursor_events(false);
             guard.ignored_cursor = false;
         }
         guard.hooks.bubble_dragging.store(false, Ordering::Relaxed);
-        let _ = bubble.emit(
-            "rital://bubble-drag-state",
-            serde_json::json!({ "dragging": false, "targeting": false, "hasTarget": false }),
-        );
+        hide_overlay(&app_clone);
+        let _ = app_clone.emit_to(OVERLAY, "rital://bubble-overlay", OverlayState { dismiss_hit: false, target: None });
+        let _ = icon.emit("rital://bubble-released", ());
 
         let (rx, ry) = last;
-        let (mx, my, mw, mh) = work_area_for_point(rx, ry);
-
         if !dragged {
-            let open = guard.hooks.radial_visible.load(Ordering::Relaxed);
-            if open {
-                hide_radial(&app_clone);
+            if long_pressed {
                 return;
             }
-            let selected = capture_selected_text_safely(true);
-            let editable = win_system::focused_is_editable();
-            show_popup(&app_clone, selected, Origin::Bubble, editable);
+            if guard.hooks.radial_visible.load(Ordering::Relaxed) {
+                hide_radial(&app_clone);
+            } else if was_hidden {
+                // The first tap on a half hidden icon only wakes it, ready to drag.
+                let _ = icon.emit("rital://bubble-land", ());
+            } else {
+                let selected = capture_selected_text_safely(true);
+                let editable = win_system::focused_is_editable();
+                show_popup(&app_clone, selected, Origin::Bubble, editable);
+            }
             return;
         }
 
-        // Dropped near left or right screen edge -> re-dock bubble and save position
-        let edge_dock_px = (76.0 * scale_at(&app_clone, rx, ry)).round() as i32;
-        let near_left = rx <= mx + edge_dock_px;
-        let near_right = rx >= mx + mw - edge_dock_px;
-        if near_left || near_right || !drag_to_select {
-            let new_edge = if rx < mx + mw / 2 { "left" } else { "right" };
-            let new_ratio = ((ry - my) as f64 / mh.max(1) as f64).clamp(0.08, 0.90);
-            let restore_scale = scale_at(&app_clone, rx, ry);
-            let restore_px = (56.0 * restore_scale).round().max(24.0) as u32;
-            let _ = bubble.set_size(PhysicalSize::new(restore_px, restore_px));
+        let work = work_area_for_point(rx, ry);
+        let scale = scale_at(&app_clone, rx, ry);
+        if bubble::over_dismiss((rx, ry), work, scale) {
+            let _ = icon.hide();
+            apply_settings(&app_clone, |s| s.show_floating_bubble = false);
+            snap_bubble(&app_clone, start);
+            return;
+        }
+
+        // Where the pointer left it; also used when there is no text under the drop.
+        let dock_here = || {
+            let rect = window_rect(&app_clone, "bubble").unwrap_or(origin);
+            let (edge, ratio) = bubble::dock(rx, rect.y, rect.h, work);
             apply_settings(&app_clone, |s| {
-                s.bubble_edge = new_edge.to_string();
-                s.bubble_vertical_ratio = new_ratio;
+                s.bubble_edge = edge.to_string();
+                s.bubble_vertical_ratio = ratio;
             });
-            position_bubble_at_edge(&app_clone, new_edge, new_ratio, true, Some((rx, ry)));
+            snap_bubble(&app_clone, (rx, ry));
+            let _ = icon.emit("rital://bubble-land", ());
+        };
+        if !drag_to_select || bubble::in_dock_zone(rx, work, scale) {
+            dock_here();
             return;
         }
 
-        // Dropped over text -> hide bubble briefly so ElementFromPoint hits underlying app
-        let _ = bubble.hide();
-        std::thread::sleep(std::time::Duration::from_millis(24));
+        let cached = hover
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .filter(|(_, at)| f64::from(rx - at.0).hypot(f64::from(ry - at.1)) <= bubble::DROP_REUSE * scale)
+            .and_then(|(hit, _)| hit);
 
-        let mut captured = win_system::capture_paragraph_at_point(rx, ry).unwrap_or_default();
+        // Hide the icon briefly so ElementFromPoint hits the app underneath.
+        let _ = icon.hide();
+        std::thread::sleep(std::time::Duration::from_millis(24));
+        let hit = cached.or_else(|| win_system::capture_paragraph_at_point(rx, ry));
+        let rect = hit.as_ref().and_then(|h| h.rect);
+        let mut captured = hit.map(|h| h.text).unwrap_or_default();
         let mut editable = Some(false);
         // Inspect the window at (rx, ry) AND embedded terminal / password guards BEFORE triple-click / Ctrl+C.
         let safe_to_triple_click = captured.trim().is_empty()
@@ -1768,22 +1886,15 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
             .unwrap_or_default();
             editable = win_system::focused_is_editable();
         }
+        let _ = icon.show();
 
-        let restore_scale = scale_at(&app_clone, start.0, start.1);
-        let restore_px = (56.0 * restore_scale).round().max(24.0) as u32;
-        let _ = bubble.set_size(PhysicalSize::new(restore_px, restore_px));
-        if let Some(state) = app_clone.try_state::<AppState>() {
-            let s = state.settings_mgr.get_settings();
-            position_bubble_at_edge(
-                &app_clone,
-                &s.bubble_edge,
-                s.bubble_vertical_ratio,
-                s.show_floating_bubble,
-                Some(start),
-            );
+        if captured.trim().is_empty() {
+            dock_here();
+            return;
         }
-
-        show_popup(&app_clone, captured, Origin::Drop(rx, ry), editable);
+        // Back to its edge, so it never covers the menu.
+        snap_bubble(&app_clone, start);
+        show_popup(&app_clone, captured, Origin::Drop(rx, ry, rect), editable);
     });
     Ok(())
 }
@@ -1791,7 +1902,7 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
 #[tauri::command]
 async fn capture_paragraph_at_cursor(app: AppHandle, x: i32, y: i32) -> Result<(), String> {
     let (text, editable) = tokio::task::spawn_blocking(move || {
-        let mut t = win_system::capture_paragraph_at_point(x, y).unwrap_or_default();
+        let mut t = win_system::capture_paragraph_at_point(x, y).map(|h| h.text).unwrap_or_default();
         if t.trim().is_empty() {
             t = capture_selected_text_safely(true);
         }
@@ -1848,6 +1959,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            app_ids::init(&app.config().identifier);
             let config_dir = app
                 .path()
                 .app_config_dir()
@@ -1893,6 +2005,15 @@ pub fn run() {
                 hotkey_errors: Mutex::new(Vec::new()),
                 tray: Mutex::new(None),
             });
+
+            // The paragraph highlight and the X never take the mouse.
+            if let Some(overlay) = app.get_webview_window("overlay") {
+                let _ = overlay.set_ignore_cursor_events(true);
+                #[cfg(target_os = "windows")]
+                if let Ok(hwnd) = overlay.hwnd() {
+                    win_system::apply_overlay_styles(hwnd.0 as isize);
+                }
+            }
 
             // Apply Win32 overlay styles & DWM backdrops, and record all window HWNDs
             #[cfg(target_os = "windows")]

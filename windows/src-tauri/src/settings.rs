@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const KEYRING_SERVICE: &str = "com.ritalai.windows";
 
 /// Formats a Unix epoch second timestamp as UTC RFC-3339 (`YYYY-MM-DDTHH:MM:SSZ`) using stdlib only.
 pub fn format_utc_rfc3339(epoch_secs: u64) -> String {
@@ -205,7 +204,7 @@ impl SettingsManager {
         {
             return session_val;
         }
-        if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, account) {
+        if let Ok(entry) = keyring::Entry::new(crate::app_ids::identifier(), account) {
             if let Ok(secret) = entry.get_password() {
                 if !secret.is_empty() {
                     return secret;
@@ -233,7 +232,7 @@ impl SettingsManager {
         }
         self.get_api_key(account).is_empty()
             && matches!(
-                keyring::Entry::new(KEYRING_SERVICE, account).and_then(|e| e.get_password()),
+                keyring::Entry::new(crate::app_ids::identifier(), account).and_then(|e| e.get_password()),
                 Err(keyring::Error::NoEntry)
             )
     }
@@ -268,7 +267,7 @@ impl SettingsManager {
 
     pub fn save_api_key(&self, account: &str, key: &str) -> Result<(), String> {
         let trimmed = key.trim();
-        let keyring_res = keyring::Entry::new(KEYRING_SERVICE, account).and_then(|entry| {
+        let keyring_res = keyring::Entry::new(crate::app_ids::identifier(), account).and_then(|entry| {
             if trimmed.is_empty() {
                 match entry.delete_credential() {
                     Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),

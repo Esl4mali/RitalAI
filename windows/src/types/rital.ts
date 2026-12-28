@@ -183,6 +183,8 @@ export interface SmartContextDetection {
 
 export type SmartContextResult = SmartContextDetection;
 
+export type MenuItem = "translate" | "improve" | "understand" | "reply" | "ask" | "summarize" | "fix";
+
 export interface AppSettings {
   selectedProvider: AIProvider;
   /** The user agreed that "auto" may send text to the free source. */
@@ -226,6 +228,17 @@ export interface AppSettings {
   customServicePrompts: Record<string, string>;
   autoCheckUpdates: boolean;
   launchAtLogin: boolean;
+  autoTranslate: boolean;
+  myLanguage: TranslationLanguage;
+  otherLanguage: TranslationLanguage;
+  menuItems: MenuItem[];
+  /** "#rrggbb" for the floating icon; blank follows the accent theme. */
+  iconColor: string;
+  motionSeconds: number;
+  opacity: number;
+  hideBubbleWhenIdle: boolean;
+  /** A pinned free model id; blank switches between them by itself. */
+  freeModel: string;
 }
 
 export interface UpdateCheckResult {

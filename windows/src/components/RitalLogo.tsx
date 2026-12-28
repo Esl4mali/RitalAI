@@ -9,7 +9,7 @@ interface RitalLogoProps {
   className?: string;
 }
 
-const LOGO_R_PATH =
+export const LOGO_R_PATH =
   "M21 83 L21 31 Q21 17 35 17 L57 17 A22.5 22.5 0 0 1 58.2 61.9 C62 68 70 74 79 74 L79 83 C66 83 54 75 47.6 62 L39.8 62 L30.5 70 L30.5 83 Z M30.5 57.5 L30.5 31 Q30.5 26.5 35 26.5 L56 26.5 A13 13 0 0 1 56 52.5 L40.5 52.5 Q39 52.5 37.8 53.7 L31.8 58.5 Q30.5 59.3 30.5 57.5 Z";
 
 export const RitalLogo: React.FC<RitalLogoProps> = ({

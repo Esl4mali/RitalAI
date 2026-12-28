@@ -4,6 +4,13 @@ use std::sync::{
 };
 use tauri::AppHandle;
 
+/// The text under the pointer and where it is on screen: (x, y, width, height).
+#[derive(Debug, Clone)]
+pub struct ProbeHit {
+    pub text: String,
+    pub rect: Option<(i32, i32, i32, i32)>,
+}
+
 #[derive(Clone)]
 pub struct HookSharedState {
     pub auto_popup_enabled: Arc<AtomicBool>,
@@ -129,10 +136,12 @@ mod platform {
     };
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern,
+        IUIAutomationTextRange,
         IUIAutomationValuePattern, TextUnit_Paragraph, UIA_ButtonControlTypeId,
         UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_HyperlinkControlTypeId,
         UIA_MenuItemControlTypeId, UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ValuePatternId,
     };
+    use windows::Win32::System::Ole::SafeArrayDestroy;
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
@@ -176,7 +185,6 @@ mod platform {
     /// Larger clipboards are left alone instead of being copied around.
     const MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
     const RUN_SUBKEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-    const RUN_VALUE: PCWSTR = w!("RitalAI");
 
     fn system_prefers_dark_mode() -> bool {
         unsafe {
@@ -1163,11 +1171,32 @@ mod platform {
         }
     }
 
+    unsafe fn text_range_rect(range: &IUIAutomationTextRange) -> Option<(i32, i32, i32, i32)> {
+        let array = range.GetBoundingRectangles().ok()?;
+        if array.is_null() {
+            return None;
+        }
+        let data = (*array).pvData as *const f64;
+        let count = (*array).rgsabound[0].cElements as usize;
+        let rect = if data.is_null() {
+            None
+        } else {
+            crate::bubble::union_rects(std::slice::from_raw_parts(data, count))
+        };
+        let _ = SafeArrayDestroy(array);
+        rect
+    }
+
+    unsafe fn element_rect(elem: &IUIAutomationElement) -> Option<(i32, i32, i32, i32)> {
+        let r = elem.CurrentBoundingRectangle().ok()?;
+        (r.right > r.left && r.bottom > r.top).then(|| (r.left, r.top, r.right - r.left, r.bottom - r.top))
+    }
+
     unsafe fn capture_paragraph_with_automation(
         automation: &IUIAutomation,
         x: i32,
         y: i32,
-    ) -> Option<String> {
+    ) -> Option<ProbeHit> {
         let elem = automation.ElementFromPoint(POINT { x, y }).ok()?;
         if is_password_element(&elem) {
             return None;
@@ -1181,7 +1210,8 @@ mod platform {
                 if let Ok(bstr) = range.GetText(2500) {
                     let txt = bstr.to_string().trim().to_string();
                     if txt.chars().count() >= 2 {
-                        return Some(txt);
+                        let rect = text_range_rect(&range).or_else(|| element_rect(&elem));
+                        return Some(ProbeHit { text: txt, rect });
                     }
                 }
             }
@@ -1189,7 +1219,7 @@ mod platform {
                 if let Ok(bstr) = range.GetText(1200) {
                     let txt = bstr.to_string().trim().to_string();
                     if txt.chars().count() >= 2 && txt.chars().count() <= 1150 {
-                        return Some(txt);
+                        return Some(ProbeHit { text: txt, rect: element_rect(&elem) });
                     }
                 }
             }
@@ -1201,7 +1231,7 @@ mod platform {
             if let Ok(bstr) = val_pattern.CurrentValue() {
                 let txt = bstr.to_string().trim().to_string();
                 if txt.chars().count() >= 2 {
-                    return Some(txt);
+                    return Some(ProbeHit { text: txt, rect: element_rect(&elem) });
                 }
             }
         }
@@ -1209,13 +1239,13 @@ mod platform {
         if let Ok(bstr) = elem.CurrentName() {
             let txt = bstr.to_string().trim().to_string();
             if txt.chars().count() >= 3 {
-                return Some(txt);
+                return Some(ProbeHit { text: txt, rect: element_rect(&elem) });
             }
         }
         None
     }
 
-    pub fn capture_paragraph_at_point(x: i32, y: i32) -> Option<String> {
+    pub fn capture_paragraph_at_point(x: i32, y: i32) -> Option<ProbeHit> {
         unsafe {
             let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let _com = ComGuard(hr.is_ok());
@@ -1225,7 +1255,7 @@ mod platform {
         }
     }
 
-    type HoverProbeJob = (i32, i32, Box<dyn FnOnce(Option<String>) + Send>);
+    type HoverProbeJob = (i32, i32, Box<dyn FnOnce(Option<ProbeHit>) + Send>);
 
     struct HoverProbeWorker {
         slot: Arc<(Mutex<Option<HoverProbeJob>>, Condvar)>,
@@ -1258,16 +1288,10 @@ mod platform {
                         automation =
                             CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok();
                     }
-                    let preview = automation.as_ref().and_then(|auto| {
-                        let txt = capture_paragraph_with_automation(auto, x, y)?;
-                        let clean = txt.replace('\n', " ").trim().to_string();
-                        if clean.chars().count() < 2 {
-                            None
-                        } else {
-                            Some(clean.chars().take(48).collect())
-                        }
-                    });
-                    on_result(preview);
+                    let hit = automation
+                        .as_ref()
+                        .and_then(|auto| capture_paragraph_with_automation(auto, x, y));
+                    on_result(hit);
                 }
             });
             HoverProbeWorker { slot }
@@ -1276,7 +1300,7 @@ mod platform {
 
     /// Submits a hover UIA probe to the dedicated persistent STA worker thread.
     /// Newer requests coalesce (replace) any un-started pending probe.
-    pub fn request_hover_probe(x: i32, y: i32, on_result: impl FnOnce(Option<String>) + Send + 'static) {
+    pub fn request_hover_probe(x: i32, y: i32, on_result: impl FnOnce(Option<ProbeHit>) + Send + 'static) {
         let (lock, cvar) = &*hover_probe_worker().slot;
         let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some((x, y, Box::new(on_result)));
@@ -1518,7 +1542,12 @@ mod platform {
         }
     }
 
+    fn run_value_name() -> Vec<u16> {
+        crate::app_ids::run_value().encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
     pub fn get_launch_at_login() -> bool {
+        let name = run_value_name();
         unsafe {
             let mut hkey = HKEY::default();
             if RegOpenKeyExW(HKEY_CURRENT_USER, RUN_SUBKEY, 0, KEY_READ, &mut hkey) != ERROR_SUCCESS {
@@ -1526,11 +1555,12 @@ mod platform {
             }
             let _guard = RegKeyGuard(hkey);
             let mut size = 0u32;
-            RegQueryValueExW(hkey, RUN_VALUE, None, None, None, Some(&mut size)) == ERROR_SUCCESS
+            RegQueryValueExW(hkey, PCWSTR(name.as_ptr()), None, None, None, Some(&mut size)) == ERROR_SUCCESS
         }
     }
 
     pub fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
+        let name = run_value_name();
         unsafe {
             let mut hkey = HKEY::default();
             let open_err = RegOpenKeyExW(
@@ -1549,13 +1579,13 @@ mod platform {
                 let val = format!("\"{}\"", exe.display());
                 let wide: Vec<u16> = val.encode_utf16().chain(std::iter::once(0)).collect();
                 let bytes = std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
-                let set_err = RegSetValueExW(hkey, RUN_VALUE, 0, REG_SZ, Some(bytes));
+                let set_err = RegSetValueExW(hkey, PCWSTR(name.as_ptr()), 0, REG_SZ, Some(bytes));
                 if set_err != ERROR_SUCCESS {
                     return Err(format!("Failed to write startup registry value (error {})", set_err.0));
                 }
                 Ok(true)
             } else {
-                let del_err = RegDeleteValueW(hkey, RUN_VALUE);
+                let del_err = RegDeleteValueW(hkey, PCWSTR(name.as_ptr()));
                 if del_err != ERROR_SUCCESS && del_err != ERROR_FILE_NOT_FOUND {
                     return Err(format!("Failed to delete startup registry value (error {})", del_err.0));
                 }
@@ -1659,11 +1689,11 @@ pub fn is_point_interactive_control(_x: i32, _y: i32) -> bool {
 pub fn request_hover_probe(
     _x: i32,
     _y: i32,
-    _on_result: impl FnOnce(Option<String>) + Send + 'static,
+    _on_result: impl FnOnce(Option<ProbeHit>) + Send + 'static,
 ) {
 }
 #[cfg(not(target_os = "windows"))]
-pub fn capture_paragraph_at_point(_x: i32, _y: i32) -> Option<String> {
+pub fn capture_paragraph_at_point(_x: i32, _y: i32) -> Option<ProbeHit> {
     None
 }
 #[cfg(not(target_os = "windows"))]

@@ -102,6 +102,35 @@ export function readableAccent(rgb: RGBColor, isLight: boolean): string {
   return isLight ? "#0f172a" : "#ffffff";
 }
 
+/** The icon's color: the picked one, or the accent theme while nothing is picked. */
+export function iconColorOf(
+  settings: Pick<AppSettings, "iconColor" | "accentTheme" | "customAccentRgb">
+): RGBColor {
+  return /^#[0-9a-f]{6}$/i.test(settings.iconColor ?? "")
+    ? hexToRgb(settings.iconColor)
+    : resolveAccentColors(settings).primary;
+}
+
+/** Android's `accessibleAccent`: the color, moved towards white or ink until it reads on the surface. */
+export function accessibleAccent(color: RGBColor, isDark: boolean, surface: RGBColor): string {
+  if (contrastRatio(color, surface) >= 4.5) return rgbToHex(color);
+  const pole: RGBColor = isDark ? { r: 255, g: 255, b: 255 } : { r: 2, g: 6, b: 23 };
+  let low = 0;
+  let high = 1;
+  let best = pole;
+  for (let i = 0; i < 16; i++) {
+    const mid = (low + high) / 2;
+    const candidate = mixRgb(color, pole, mid);
+    if (contrastRatio(candidate, surface) >= 4.5) {
+      best = candidate;
+      high = mid;
+    } else {
+      low = mid;
+    }
+  }
+  return rgbToHex(best);
+}
+
 function suppressTransitionsBriefly(root: HTMLElement) {
   if (typeof document === "undefined" || !document.head) return;
   const style = document.createElement("style");

@@ -55,6 +55,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
   glassStyle: "liquidGlass",
   customAccentRgb: { r: 34, g: 211, b: 238 },
   radialPopupScale: 1.0,
+  autoTranslate: true,
+  myLanguage: "arabic",
+  otherLanguage: "english",
+  menuItems: ["translate", "improve", "understand", "reply", "ask"],
+  iconColor: "",
+  motionSeconds: 0.9,
+  opacity: 1,
+  hideBubbleWhenIdle: true,
+  freeModel: "",
   translationEngine: "googleDirect",
   enabledTranslationEngines: ["googleDirect", "myMemory", "aiModel"],
   libreTranslateUrl: "http://localhost:5000",
@@ -376,8 +385,8 @@ export async function setLaunchAtLogin(enabled: boolean): Promise<boolean> {
 }
 
 /**
- * Kept as a no-op compatibility export: Rust owns bubble 56x56 idle sizing/docking and
- * 96x96 drag tracking so JS never races `position_bubble_at_edge` or `begin_bubble_drag`.
+ * Kept as a no-op compatibility export: Rust owns the icon window's size and docking, and
+ * its drag tracking, so JS never races `position_bubble_at_edge` or `begin_bubble_drag`.
  */
 export function setBubbleDraggingState(_active: boolean): void {}
 
@@ -390,9 +399,9 @@ export function resizeBubbleWindow(
   return Promise.resolve();
 }
 
-export async function beginBubbleDrag(): Promise<void> {
+export async function beginBubbleDrag(wasHidden: boolean): Promise<void> {
   if (!isTauriRuntime()) return;
-  await invoke("begin_bubble_drag");
+  await invoke("begin_bubble_drag", { wasHidden });
 }
 
 export async function setRadialPinned(pinned: boolean): Promise<void> {

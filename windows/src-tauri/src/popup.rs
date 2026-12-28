@@ -24,6 +24,7 @@ pub struct Rect {
 pub enum EdgeX {
     Left(i32),
     Right(i32),
+    Center(i32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -95,6 +96,17 @@ pub fn beside_cursor(cx: i32, cy: i32, work: Rect, scale: f64, rtl: bool) -> Anc
     }
 }
 
+/// Under the paragraph the icon was dropped on, or above it when there is no room.
+pub fn under_target(target: Rect, work: Rect, scale: f64) -> Anchor {
+    let gap = px(MARGIN, scale);
+    Anchor {
+        x: EdgeX::Center(target.x + target.w / 2),
+        y: edge_y(target.y + target.h + gap, target.y - gap, work, scale),
+        work,
+        scale,
+    }
+}
+
 /// Largest logical size the popup may take on this screen.
 pub fn max_size(anchor: &Anchor) -> (f64, f64) {
     let width = anchor.work.w as f64 / anchor.scale - 2.0 * MARGIN;
@@ -111,6 +123,7 @@ pub fn place(anchor: &Anchor, width: f64, height: f64) -> Rect {
     let x = match anchor.x {
         EdgeX::Left(edge) => edge,
         EdgeX::Right(edge) => edge - w,
+        EdgeX::Center(middle) => middle - w / 2,
     };
     let y = match anchor.y {
         EdgeY::Top(edge) => edge,
@@ -197,6 +210,14 @@ mod tests {
             beside_cursor(2800, 200, WORK, 1.0, true).x,
             EdgeX::Right(2824)
         );
+    }
+
+    #[test]
+    fn sits_under_the_dropped_paragraph_and_above_a_low_one() {
+        let high = place(&under_target(Rect { x: 2400, y: 100, w: 600, h: 80 }, WORK, 1.0), 300.0, 200.0);
+        assert_eq!((high.x, high.y), (2550, 188));
+        let low = place(&under_target(Rect { x: 2400, y: 900, w: 600, h: 80 }, WORK, 1.0), 300.0, 200.0);
+        assert_eq!(low.y + low.h, 892);
     }
 
     #[test]
