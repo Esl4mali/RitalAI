@@ -22,13 +22,15 @@ import {
 } from "lucide-react";
 import { AuraShimmer, AutoDirText, ObsidianSurface } from "../components/AuraChrome";
 import { AiNotice } from "../components/AiNotice";
-import { ServiceTileGrid, type ServiceTileItem } from "../components/ServiceTileGrid";
 import { ProviderBrandIcon } from "../components/ProviderBrandIcon";
 import { RitalLogo } from "../components/RitalLogo";
 import { SmartLanguagePicker } from "../components/SmartLanguagePicker";
 import { TranslationEngineIcon } from "../components/TranslationEngineIcon";
 import { VoiceButton } from "../components/menu/VoiceButton";
 import { SmartCard } from "../components/menu/cards";
+import { ActionRow } from "../components/app/ActionRow";
+import { containsMostlyArabic } from "../lib/popup/detect";
+import { countUse, rememberLanguage } from "../lib/popup/storage";
 import { HistoryScreen } from "../components/app/History";
 import type { Tool } from "../components/app/Home";
 import { useSpeech } from "../hooks/useSpeech";
@@ -179,12 +181,12 @@ export const QuickPanel: React.FC<{
   const [modelQuery, setModelQuery] = useState("");
   const [modelHighlightIdx, setModelHighlightIdx] = useState(0);
   const [showLangPicker, setShowLangPicker] = useState(false);
-  const [showTonePicker, setShowTonePicker] = useState(false);
   const [activeTone, setActiveTone] = useState<WritingTone>("professional");
   const [activeTargetLang, setActiveTargetLang] = useState<TranslationLanguage>("auto");
   const [smart, setSmart] = useState<SmartContextDetection | null>(null);
   const [smartCopied, setSmartCopied] = useState<string | null>(null);
   const [needsKey, setNeedsKey] = useState(false);
+  const [activeAction, setActiveAction] = useState<WritingAction | null>(null);
   const askRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const [lastWasTranslate, setLastWasTranslate] = useState(false);
@@ -208,8 +210,6 @@ export const QuickPanel: React.FC<{
   showModelMenuRef.current = showModelMenu;
   const showLangPickerRef = useRef(showLangPicker);
   showLangPickerRef.current = showLangPicker;
-  const showTonePickerRef = useRef(showTonePicker);
-  showTonePickerRef.current = showTonePicker;
   const showHistoryRef = useRef(showHistory);
   showHistoryRef.current = showHistory;
 
@@ -266,6 +266,7 @@ export const QuickPanel: React.FC<{
     setIsStreaming(false);
     setLiveAnnouncement("");
     runSeq.current += 1;
+    setActiveAction(null);
     resumeGate.current.beginRun();
     return runSeq.current;
   };
@@ -313,7 +314,6 @@ export const QuickPanel: React.FC<{
         setShowHistory(false);
         setShowModelMenu(false);
         setShowLangPicker(false);
-        setShowTonePicker(false);
 
         if (paintRafRef.current !== null) {
           window.cancelAnimationFrame(paintRafRef.current);
@@ -387,9 +387,6 @@ export const QuickPanel: React.FC<{
       } else if (showLangPickerRef.current) {
         e.preventDefault();
         setShowLangPicker(false);
-      } else if (showTonePickerRef.current) {
-        e.preventDefault();
-        setShowTonePicker(false);
       } else if (showHistoryRef.current) {
         e.preventDefault();
         setShowHistory(false);
@@ -476,6 +473,8 @@ export const QuickPanel: React.FC<{
 
     const seq = beginRun();
     lastRunRef.current = { kind: "action", action, tone, langOverride, engineOverride };
+    setActiveAction(action);
+    countUse(action);
     runInputRef.current = cleanInput;
     const title = s.customServiceTitles?.[action]?.trim() || t.actions[action];
     lastActionTitleRef.current = title;
@@ -483,7 +482,6 @@ export const QuickPanel: React.FC<{
     setOutputText("");
     setShowHistory(false);
     setShowLangPicker(false);
-    setShowTonePicker(false);
     setLastWasTranslate(action === "translate");
 
     if (action === "translate" && effectiveEngine !== "aiModel") {
@@ -535,7 +533,6 @@ export const QuickPanel: React.FC<{
     setOutputText("");
     setShowHistory(false);
     setShowLangPicker(false);
-    setShowTonePicker(false);
     setLastWasTranslate(false);
 
     const reqId = crypto.randomUUID();
@@ -579,7 +576,6 @@ export const QuickPanel: React.FC<{
     setOutputText("");
     setShowHistory(false);
     setShowLangPicker(false);
-    setShowTonePicker(false);
     setLastWasTranslate(false);
 
     const userPrompt = isFollowUp && prevOutput
@@ -637,7 +633,6 @@ export const QuickPanel: React.FC<{
     setOutputText("");
     setShowHistory(false);
     setShowLangPicker(false);
-    setShowTonePicker(false);
     setLastWasTranslate(false);
     setIsStreaming(true);
 
@@ -685,6 +680,26 @@ export const QuickPanel: React.FC<{
     } finally {
       if (runSeq.current === seq) setIsStreaming(false);
     }
+  };
+
+  const swapLanguages = () => {
+    const fallback = settingsRef.current.defaultTranslateTarget;
+    const next: TranslationLanguage =
+      activeTargetLang === "arabic"
+        ? "english"
+        : activeTargetLang === "english"
+        ? "arabic"
+        : activeTargetLang === "auto"
+        ? containsMostlyArabic(inputText)
+          ? "arabic"
+          : "english"
+        : activeTargetLang === fallback
+        ? "english"
+        : fallback;
+    const text = outputText.trim() || inputText;
+    inputTextRef.current = text;
+    setInputText(text);
+    void runAction("translate", undefined, next);
   };
 
   const clearWorkspace = () => {
@@ -766,19 +781,6 @@ export const QuickPanel: React.FC<{
     return enabled.length > 0 ? enabled : ALL_SERVICES;
   })();
   const builtIns = new Set(settings.enabledBuiltInExtensions ?? []);
-  const gridItems: ServiceTileItem[] = enabledServices.map((action) => ({
-    id: action,
-    label: settings.customServiceTitles?.[action]?.trim() || t.actions[action],
-    iconId: action,
-    isActive: action === "toneChange" && showTonePicker,
-    onClick: () => {
-      if (action === "toneChange") {
-        setShowTonePicker((v) => !v);
-        return;
-      }
-      void runAction(action);
-    },
-  }));
   const chips: { id: string; icon: React.ReactNode; label: string; onClick: () => void }[] = [
     ...(builtIns.has("dictionary")
       ? [{ id: "dictionary", icon: <BookOpen size={15} />, label: t.actions.dictionary, onClick: () => void runBuiltInTool("dictionary") }]
@@ -1082,9 +1084,23 @@ export const QuickPanel: React.FC<{
 
           {tool === null && (
             <>
-              <div className="shrink-0">
-                <ServiceTileGrid items={gridItems} columns={4} compact accentColor={accent} />
-              </div>
+              <ActionRow
+                settings={settings}
+                text={inputText}
+                services={enabledServices}
+                tones={TONES_ORDER}
+                activeAction={outputText || isStreaming ? activeAction : null}
+                activeTone={activeTone}
+                activeLang={activeTargetLang}
+                reducedMotion={reducedMotion}
+                onRun={(action) => void runAction(action)}
+                onTone={(tone) => void runAction("toneChange", tone)}
+                onLanguage={(lang) => {
+                  rememberLanguage(lang);
+                  void runAction("translate", undefined, lang);
+                }}
+                onSwap={swapLanguages}
+              />
               {chips.length > 0 && (
                 <div className="shrink-0 flex gap-2 overflow-x-auto pb-0.5">
                   {chips.map((c) => chip(c.id, c.icon, c.label, c.onClick))}
@@ -1093,14 +1109,14 @@ export const QuickPanel: React.FC<{
             </>
           )}
 
-          {(showTonePicker || tool === "toneChange") && (
+          {tool === "toneChange" && (
             <div className="shrink-0 flex flex-wrap gap-1.5" role="group" aria-label={t.actions.toneChange}>
               {TONES_ORDER.map((tone) => (
                 <button
                   key={tone}
                   type="button"
                   aria-pressed={activeTone === tone}
-                  onClick={() => (tool === "toneChange" ? setActiveTone(tone) : void runAction("toneChange", tone))}
+                  onClick={() => setActiveTone(tone)}
                   className={`app-tap px-2.5 py-1 rounded-lg text-[11px] border ${activeTone === tone ? "border-[var(--text-primary)] font-semibold" : "border-[var(--surface-border)]"} ${focusRing}`}
                 >
                   {t.tones[tone]}
