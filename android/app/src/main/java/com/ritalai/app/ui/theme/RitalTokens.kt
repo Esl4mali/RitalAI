@@ -30,8 +30,8 @@ val LocalReduceMotion = staticCompositionLocalOf { false }
 /** Shared radii, spacing, touch targets, haptics and M3-aligned spatial/effects motion tokens. */
 object RitalTokens {
     val PopupShape = RoundedCornerShape(18.dp)
-    val CardShape = RoundedCornerShape(16.dp)
-    val TileShape = RoundedCornerShape(12.dp)
+    val CardShape = RoundedCornerShape(18.dp)
+    val TileShape = RoundedCornerShape(10.dp)
 
     val SpaceXs = 4.dp
     val SpaceS = 8.dp

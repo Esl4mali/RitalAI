@@ -230,8 +230,7 @@ class MainActivity : ComponentActivity() {
                                                     )
                                                     .padding(horizontal = 24.dp, vertical = 10.dp)
                                                     .clip(RoundedCornerShape(24.dp))
-                                                    .background(colors.surface.copy(alpha = 0.94f))
-                                                    .border(1.dp, colors.cardBorder, RoundedCornerShape(24.dp))
+                                                    .background(colors.surface)
                                                     .padding(horizontal = 8.dp, vertical = 6.dp)
                                                     .selectableGroup()
                                                     .fillMaxWidth(),

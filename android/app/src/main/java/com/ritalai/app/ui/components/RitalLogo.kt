@@ -22,7 +22,8 @@ import com.ritalai.app.ui.theme.LocalRitalColors
 fun RitalLogo(
     size: Dp = 36.dp,
     circular: Boolean = false,
-    accentColor: Color = LocalRitalColors.current.accent,
+    /** The brand color: the app logo does not follow the theme. */
+    accentColor: Color = Color(0xFF22D3EE),
     modifier: Modifier = Modifier,
     /** Off draws the mark alone, for surfaces that are already the circle. */
     background: Boolean = true,

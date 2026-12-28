@@ -191,7 +191,7 @@ fun QuickPanelScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    RitalLogo(size = 38.dp, circular = true, accentColor = colors.accent)
+                    RitalLogo(size = 38.dp, circular = true)
                     Column {
                         Text(
                             text = "RitalAI",

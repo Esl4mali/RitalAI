@@ -173,7 +173,7 @@ fun SettingsScreen(
         0 -> l10n.settingsProviders
         1 -> l10n.settingsEngines
         2 -> l10n.settingsServices
-        3 -> l10n.settingsAppearance
+        3 -> l10n.uiLanguage
         4 -> l10n.settingsSystem
         else -> l10n.navSettings
     }
@@ -381,13 +381,13 @@ private fun AdvancedProviderSettings(settings: RitalSettings, ui: WorkbenchUiSta
         ) {
             AIProvider.entries.filter { it != AIProvider.AUTO }.forEach { p ->
                 val selected = p == provider
-                val brand = if (p == AIProvider.XAI && !colors.isDark) Color(0xFF0F172A) else Color(p.brandHex)
+                val brand = colors.textPrimary
                 val interaction = remember { MutableInteractionSource() }
                 Row(
                     modifier = Modifier
                         .defaultMinSize(minWidth = RitalTokens.TouchTarget, minHeight = RitalTokens.TouchTarget)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) brand.copy(alpha = 0.22f) else colors.surfaceElevated)
+                        .background(if (selected) brand.copy(alpha = 0.14f) else colors.surfaceElevated)
                         .border(0.9.dp, if (selected) brand else colors.cardBorder, RoundedCornerShape(10.dp))
                         .clickable(
                             interactionSource = interaction,
@@ -1515,141 +1515,6 @@ private fun AppearanceTabContent(settings: RitalSettings, vm: MainViewModel, l10
             }
         }
 
-        item(key = "accent_theme") {
-            SettingsSectionCard(l10n.accentTheme) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = RitalTokens.TouchTarget)
-                            .padding(bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(l10n.dynamicColorTitle, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Text(l10n.dynamicColorSubtitle, color = colors.textSecondary, fontSize = 11.sp)
-                        }
-                        Switch(
-                            checked = settings.useDynamicColor,
-                            onCheckedChange = vm::setUseDynamicColor,
-                            colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
-                        )
-                    }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
-                    verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
-                ) {
-                    AccentTheme.entries.forEach { theme ->
-                        val active = settings.accentTheme == theme
-                        val swatch = if (theme == AccentTheme.CUSTOM) {
-                            Color(settings.customAccentRGB.r, settings.customAccentRGB.g, settings.customAccentRGB.b)
-                        } else {
-                            Color(theme.primaryRGB.r, theme.primaryRGB.g, theme.primaryRGB.b)
-                        }
-                        val interaction = remember { MutableInteractionSource() }
-                        Row(
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = RitalTokens.TouchTarget, minHeight = RitalTokens.TouchTarget)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.surfaceElevated)
-                                .border(if (active) 1.5.dp else 0.7.dp, if (active) colors.accent else colors.cardBorder, RoundedCornerShape(10.dp))
-                                .clickable(
-                                    interactionSource = interaction,
-                                    indication = LocalIndication.current,
-                                    role = Role.RadioButton,
-                                ) { vm.updateSettings { it.copy(accentTheme = theme) } }
-                                .semantics { selected = active }
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(14.dp).clip(CircleShape).background(swatch).border(0.7.dp, colors.cardBorder, CircleShape))
-                            Spacer(Modifier.width(6.dp))
-                            Text(l10n.accentTitle(theme), color = colors.textPrimary, fontSize = 11.5.sp)
-                        }
-                    }
-                }
-
-                if (settings.accentTheme == AccentTheme.CUSTOM) {
-                    Spacer(Modifier.height(10.dp))
-                    var rVal by remember(settings.customAccentRGB.r) { mutableStateOf(settings.customAccentRGB.r) }
-                    var gVal by remember(settings.customAccentRGB.g) { mutableStateOf(settings.customAccentRGB.g) }
-                    var bVal by remember(settings.customAccentRGB.b) { mutableStateOf(settings.customAccentRGB.b) }
-                    val redDesc = if (isAr) "اللون الأحمر" else "Red channel"
-                    val greenDesc = if (isAr) "اللون الأخضر" else "Green channel"
-                    val blueDesc = if (isAr) "اللون الأزرق" else "Blue channel"
-                    Text("R", color = colors.textSecondary, fontSize = 11.sp)
-                    Slider(
-                        value = rVal,
-                        onValueChange = { rVal = it },
-                        onValueChangeFinished = { vm.updateSettings { it.copy(customAccentRGB = RGBColor(rVal, gVal, bVal)) } },
-                        colors = SliderDefaults.colors(thumbColor = Color.Red, activeTrackColor = Color.Red),
-                        modifier = Modifier.semantics {
-                            contentDescription = redDesc
-                            stateDescription = "${(rVal * 255).toInt()}"
-                        },
-                    )
-                    Text("G", color = colors.textSecondary, fontSize = 11.sp)
-                    Slider(
-                        value = gVal,
-                        onValueChange = { gVal = it },
-                        onValueChangeFinished = { vm.updateSettings { it.copy(customAccentRGB = RGBColor(rVal, gVal, bVal)) } },
-                        colors = SliderDefaults.colors(thumbColor = Color.Green, activeTrackColor = Color.Green),
-                        modifier = Modifier.semantics {
-                            contentDescription = greenDesc
-                            stateDescription = "${(gVal * 255).toInt()}"
-                        },
-                    )
-                    Text("B", color = colors.textSecondary, fontSize = 11.sp)
-                    Slider(
-                        value = bVal,
-                        onValueChange = { bVal = it },
-                        onValueChangeFinished = { vm.updateSettings { it.copy(customAccentRGB = RGBColor(rVal, gVal, bVal)) } },
-                        colors = SliderDefaults.colors(thumbColor = Color.Blue, activeTrackColor = Color.Blue),
-                        modifier = Modifier.semantics {
-                            contentDescription = blueDesc
-                            stateDescription = "${(bVal * 255).toInt()}"
-                        },
-                    )
-                }
-            }
-        }
-
-        item(key = "glass_style") {
-            SettingsSectionCard(l10n.glassStyle) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
-                    verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
-                ) {
-                    GlassStyle.entries.forEach { g ->
-                        val active = settings.glassStyle == g
-                        SettingsChip(
-                            label = l10n.glassTitle(g),
-                            selected = active,
-                            onClick = { vm.updateSettings { it.copy(glassStyle = g) } },
-                        )
-                    }
-                }
-            }
-        }
-
-        item(key = "live_preview") {
-            SettingsSectionCard(l10n.livePreview) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    RitalLogo(size = 42.dp, accentColor = colors.accent)
-                    Column {
-                        Text(
-                            text = if (colors.isDark) "RitalAI • OLED Obsidian" else "RitalAI • Clean Daylight",
-                            color = colors.textPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(l10n.batteryFriendlyNote, color = colors.textSecondary, fontSize = 11.5.sp)
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1974,23 +1839,22 @@ private fun UpdateStatusText(text: String, color: Color) {
 @Composable
 internal fun SettingsSectionCard(title: String, content: @Composable () -> Unit) {
     val colors = LocalRitalColors.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(colors.surface)
-            .border(0.9.dp, colors.cardBorder, RoundedCornerShape(14.dp))
-            .padding(11.dp),
-    ) {
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
         Text(
             text = title,
-            color = colors.accent,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.semantics { heading() },
+            color = colors.textSecondary,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(horizontal = 6.dp).padding(bottom = 6.dp).semantics { heading() },
         )
-        Spacer(Modifier.height(4.dp))
-        content()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RitalTokens.CardShape)
+                .background(colors.surface)
+                .padding(14.dp),
+        ) {
+            content()
+        }
     }
 }
 

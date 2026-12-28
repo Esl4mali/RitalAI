@@ -381,7 +381,7 @@ private fun AdvancedPage(l10n: L10n, onOpen: (Int) -> Unit, onOpenHistory: () ->
         Nav(l10n.text("القواميس والأوامر المخصصة والإضافات", "Glossaries, custom commands, extensions")) { onOpen(2) }
         Nav(l10n.text("الموديلات المحفوظة والمفاتيح", "Saved models and keys")) { onOpen(0) }
         Nav(l10n.text("محركات الترجمة وحزمها", "Translation engines and packs")) { onOpen(1) }
-        Nav(l10n.text("لغة الواجهة والثيمات", "Interface language and themes")) { onOpen(3) }
+        Nav(l10n.text("لغة الواجهة", "Interface language")) { onOpen(3) }
         Nav(l10n.text("الأيقونة والصلاحيات والتحديثات", "Icon, permissions, updates")) { onOpen(4) }
         Nav(l10n.text("السجل", "History"), onClick = onOpenHistory)
     }
@@ -393,7 +393,7 @@ private fun Group(caption: String? = null, content: @Composable ColumnScope.() -
     Column {
         if (caption != null) Caption(caption)
         Column(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.bg).animateContentSize().padding(vertical = 2.dp),
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(LocalRitalColors.current.surface).animateContentSize().padding(vertical = 2.dp),
             content = content,
         )
     }

@@ -191,81 +191,23 @@ fun RitalTheme(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val context = LocalContext.current
-    val dynamicScheme = remember(settings.useDynamicColor, isDark, context) {
-        if (settings.useDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        } else {
-            null
-        }
-    }
-
-    val bg = when {
-        dynamicScheme != null && !isDark -> dynamicScheme.background
-        isDark -> Color(0xFF000000)
-        else -> Color(0xFFF3F6FB)
-    }
-    val baseSurface = when {
-        dynamicScheme != null && isDark -> lerp(Color(0xFF0E1420), dynamicScheme.surface, 0.45f)
-        dynamicScheme != null -> dynamicScheme.surface
-        isDark -> Color(0xFF0E1420)
-        else -> Color(0xFFFFFFFF)
-    }
-    val baseElevated = when {
-        dynamicScheme != null && isDark -> lerp(Color(0xFF161E2E), dynamicScheme.surfaceVariant, 0.45f)
-        dynamicScheme != null -> dynamicScheme.surfaceVariant
-        isDark -> Color(0xFF161E2E)
-        else -> Color(0xFFEEF2F8)
-    }
-
-    val rgb = settings.effectiveAccentRGB()
-    val rawAccent = dynamicScheme?.primary
-        ?: Color(rgb.r.coerceIn(0f, 1f), rgb.g.coerceIn(0f, 1f), rgb.b.coerceIn(0f, 1f))
-    val baseAccent = when {
-        dynamicScheme != null -> accessibleAccent(rawAccent, isDark = isDark, targetSurface = baseElevated)
-        settings.accentTheme == AccentTheme.PURE_BLACK && isDark -> Color(0xFFCBD5E1)
-        settings.accentTheme == AccentTheme.PURE_WHITE && !isDark -> Color(0xFF0F172A)
-        settings.accentTheme == AccentTheme.PURE_WHITE && isDark -> Color(0xFFF8FAFC)
-        else -> accessibleAccent(rawAccent, isDark = isDark, targetSurface = baseElevated)
-    }
-    val secRgb = settings.accentTheme.secondaryRGB
-    val rawSecondary = when {
-        dynamicScheme != null -> accessibleAccent(dynamicScheme.secondary, isDark = isDark, targetSurface = baseElevated)
-        settings.accentTheme == AccentTheme.CUSTOM -> baseAccent
-        else -> accessibleAccent(Color(secRgb.r, secRgb.g, secRgb.b), isDark = isDark, targetSurface = baseElevated)
-    }
-    val darkOnAccent = Color(0xFF020617)
-    val onAccent = if (contrastRatio(darkOnAccent, baseAccent) >= contrastRatio(Color.White, baseAccent)) {
-        darkOnAccent
-    } else {
-        Color.White
-    }
+    // One flat, monochrome look everywhere: the same palette as the menu and the settings home.
+    val bg = if (isDark) Color(0xFF0E1014) else Color(0xFFF2F3F5)
+    val baseSurface = if (isDark) Color(0xFF171A20) else Color.White
+    val baseElevated = if (isDark) Color(0xFF23262E) else Color(0xFFEDEFF2)
+    val baseAccent = if (isDark) Color(0xFFE8EAEE) else Color(0xFF1B1E24)
+    val rawSecondary = if (isDark) Color(0xFFCBD5E1) else Color(0xFF334155)
+    val onAccent = if (isDark) Color(0xFF15171C) else Color.White
 
     // Lighten dark danger (#F87171) so 12sp error text clears 4.5:1 on surfaceElevated.
     val dangerColor = if (isDark) Color(0xFFF87171) else Color(0xFFC62828)
     val successColor = if (isDark) Color(0xFF10B981) else Color(0xFF047857)
-    val onSuccessColor = if (contrastRatio(darkOnAccent, successColor) >= contrastRatio(Color.White, successColor)) {
-        darkOnAccent
-    } else {
-        Color.White
-    }
+    val onSuccessColor = if (isDark) Color(0xFF020617) else Color.White
     val warningColor = if (isDark) Color(0xFFF59E0B) else Color(0xFFB45309)
 
-    val glassAlpha = when (settings.glassStyle) {
-        GlassStyle.LIQUID_GLASS -> if (isDark) 0.78f else 0.86f
-        GlassStyle.GLASS -> if (isDark) 0.86f else 0.90f
-        GlassStyle.TRANSLUCENT -> if (isDark) 0.68f else 0.78f
-        GlassStyle.SOLID -> 1.0f
-    }
-
-    val border = if (isDark) {
-        Color.White.copy(alpha = if (settings.glassStyle == GlassStyle.LIQUID_GLASS) 0.13f else 0.08f)
-    } else {
-        Color(0xFF0F172A).copy(alpha = 0.12f)
-    }
-
-    val textPrimaryBase = if (isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
-    val textSecondaryBase = if (isDark) Color(0xFF94A3B8) else Color(0xFF475569)
+    val border = if (isDark) Color(0x12FFFFFF) else Color(0x0F000000)
+    val textPrimaryBase = if (isDark) Color(0xFFE8EAEE) else Color(0xFF1B1E24)
+    val textSecondaryBase = if (isDark) Color(0xFF868D99) else Color(0xFF5F6673)
 
     val animSpec: FiniteAnimationSpec<Color> = if (reduceMotion) {
         snap()
@@ -273,8 +215,8 @@ fun RitalTheme(
         spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)
     }
     val animBg by animateColorAsState(bg, animSpec, label = "themeBg")
-    val animSurface by animateColorAsState(baseSurface.copy(alpha = glassAlpha), animSpec, label = "themeSurface")
-    val animElevated by animateColorAsState(baseElevated.copy(alpha = minOf(1f, glassAlpha + 0.06f)), animSpec, label = "themeElevated")
+    val animSurface by animateColorAsState(baseSurface, animSpec, label = "themeSurface")
+    val animElevated by animateColorAsState(baseElevated, animSpec, label = "themeElevated")
     val animAccent by animateColorAsState(baseAccent, animSpec, label = "themeAccent")
     val animAccentSec by animateColorAsState(rawSecondary, animSpec, label = "themeAccentSec")
     val animTextPrimary by animateColorAsState(textPrimaryBase, animSpec, label = "themeTextPrimary")
@@ -316,7 +258,6 @@ fun RitalTheme(
 
     val m3Scheme = remember(
         isDark,
-        dynamicScheme,
         baseAccent,
         onAccent,
         rawSecondary,
@@ -329,19 +270,6 @@ fun RitalTheme(
         dangerColor,
     ) {
         when {
-            dynamicScheme != null -> dynamicScheme.copy(
-                primary = baseAccent,
-                onPrimary = onAccent,
-                secondary = rawSecondary,
-                background = bg,
-                surface = baseSurface,
-                surfaceVariant = baseElevated,
-                onBackground = textPrimaryBase,
-                onSurface = textPrimaryBase,
-                onSurfaceVariant = textSecondaryBase,
-                outline = border,
-                error = dangerColor,
-            )
             isDark -> darkColorScheme(
                 primary = baseAccent,
                 onPrimary = onAccent,
