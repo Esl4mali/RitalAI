@@ -1,9 +1,11 @@
 package com.ritalai.app.ui.components
 
+import com.ritalai.app.ui.theme.Springs
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.animation.BoundsTransform
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.animateBounds
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -42,13 +44,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -135,7 +135,6 @@ fun RitalPopup(
  * Full-window host that puts a [RitalPopup] beside the bubble, or at the bottom centre without an [anchor].
  * [content] receives the width it can use.
  */
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun RitalPopupHost(
     anchor: PopupAnchor?,
@@ -146,6 +145,8 @@ fun RitalPopupHost(
     backProgress: Float = 0f,
     onSwipeDismiss: (() -> Unit)? = null,
     menu: MenuColors? = null,
+    /** The motion speed from the settings; opening and closing are fractions of it. */
+    motionSeconds: Float = 0.9f,
     content: @Composable ColumnScope.(availableWidth: Dp) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -153,15 +154,10 @@ fun RitalPopupHost(
     val view = LocalView.current
     val insets = WindowInsets.safeDrawing
     val reduceMotion = LocalReduceMotion.current
-    val spatialFloat = RitalTokens.spatialSpec<Float>(reduceMotion)
-    val exitFloat = RitalTokens.exitSpec<Float>(reduceMotion)
-    val boundsTransform = remember(reduceMotion) {
-        BoundsTransform { _, _ -> RitalTokens.spatialSpec<Rect>(reduceMotion) }
-    }
-
     var dismissRequested by remember(payloadId, anchor, isClosing) { mutableStateOf(false) }
     val closing = dismissRequested || isClosing
-    var shown by remember(payloadId) { mutableStateOf(reduceMotion) }
+    // Runs on a linear clock; opening and closing shape it differently below.
+    val progress = remember(payloadId) { Animatable(if (reduceMotion) 1f else 0f) }
     var dragOffsetY by remember(payloadId, isFullScreen) { mutableFloatStateOf(0f) }
     var isDraggingDown by remember(payloadId, isFullScreen) { mutableStateOf(false) }
     val placementHolder = remember(payloadId) { PopupPlacementHolder() }
@@ -172,24 +168,23 @@ fun RitalPopupHost(
         label = "popupDragY",
     )
 
-    LaunchedEffect(payloadId) {
-        shown = true
-    }
     LaunchedEffect(closing, payloadId) {
         if (closing) {
             if (anchor != null) {
                 FloatingBubbleService.requestPrepareMorphReturn()
             }
-            delay(if (reduceMotion) 95L else 150L)
+            if (reduceMotion) {
+                delay(95L)
+            } else {
+                progress.animateTo(0f, tween((motionSeconds * 220).toInt(), easing = LinearEasing))
+            }
             onDismiss()
+        } else if (!reduceMotion) {
+            // Skip the heavy first composition, so the opening is seen from its first frame.
+            withFrameNanos { }
+            progress.animateTo(1f, tween((motionSeconds * 560).toInt(), easing = LinearEasing))
         }
     }
-
-    val progress by animateFloatAsState(
-        targetValue = if (shown && !closing) 1f else 0f,
-        animationSpec = if (closing) exitFloat else spatialFloat,
-        label = "popupMorph",
-    )
 
     val placeAnchor = anchor.takeUnless { isFullScreen }
     // Only a popup beside the icon grows out of it.
@@ -197,7 +192,7 @@ fun RitalPopupHost(
     val canSwipeDown = sideAnchor == null && !isFullScreen
     val dismissThresholdPx = with(density) { 88.dp.toPx() }
     val clampedBack = backProgress.coerceIn(0f, 1f)
-    val scrimAlpha = (if (isFullScreen) 0.36f else 0.18f) * progress.coerceIn(0f, 1f) * (1f - clampedBack * 0.6f)
+    val scrimAlpha = (if (isFullScreen) 0.36f else 0.18f) * progress.value * (1f - clampedBack * 0.6f)
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         // Sibling scrim sits behind the popup so taps inside never compete with SelectionContainer.
@@ -226,7 +221,6 @@ fun RitalPopupHost(
             ).toDp()
         }
 
-        LookaheadScope {
             Layout(
                 content = {
                     val dragModifier = if (canSwipeDown) {
@@ -259,63 +253,43 @@ fun RitalPopupHost(
                         animateSize = false,
                         menu = menu,
                         modifier = Modifier
-                            .animateBounds(
-                                lookaheadScope = this@LookaheadScope,
-                                boundsTransform = boundsTransform,
-                            )
                             .then(dragModifier)
                             .graphicsLayer {
-                                val clampedAlpha = progress.coerceIn(0f, 1f)
+                                val t = progress.value
                                 val dragFade = if (canSwipeDown) {
                                     (1f - animatedDragY / (dismissThresholdPx * 3.2f)).coerceIn(0.45f, 1f)
                                 } else {
                                     1f
                                 }
                                 if (reduceMotion) {
-                                    alpha = clampedAlpha * (1f - clampedBack * 0.45f)
-                                    scaleX = 1f
-                                    scaleY = 1f
-                                    translationX = 0f
-                                    translationY = 0f
+                                    alpha = 1f - clampedBack * 0.45f
                                 } else {
-                                    val backScale = 1f - 0.12f * clampedBack
-                                    val cornerPx = if (clampedAlpha < 0.999f || clampedBack > 0.001f) {
-                                        val cornerDp = (26f - 8f * clampedAlpha + 10f * clampedBack).coerceIn(18f, 28f)
-                                        cornerDp
-                                    } else {
-                                        18f
-                                    } + if (menu != null) 2f else 0f
-                                    alpha = clampedAlpha * dragFade
-                                    shape = RoundedCornerShape(cornerPx.dp)
-                                    clip = true
-
+                                    // Pops out with a soft overshoot, folds back quickly without one.
+                                    val grown = if (closing) t else Springs.bounce(t)
+                                    val from = if (closing) 0.86f else 0.72f
+                                    val scale = (from + (1f - from) * grown) * (1f - 0.12f * clampedBack)
+                                    scaleX = scale
+                                    scaleY = scale
+                                    alpha = (if (closing) t * t * (3f - 2f * t) else (t * 3f).coerceAtMost(1f)) * dragFade
+                                    val away = 1f - grown
+                                    val target = anchor?.takeIf { it.underTarget && !isFullScreen }
                                     if (sideAnchor != null) {
-                                        val enterScale = (0.82f + 0.18f * progress).coerceAtLeast(0.01f)
-                                        val scale = enterScale * backScale
-                                        scaleX = scale
-                                        scaleY = scale
-                                        val shift = with(density) { 14.dp.toPx() }
+                                        // Out of the icon, from the edge it sits on.
                                         val edgeSign = if (sideAnchor.onRight) 1f else -1f
-                                        translationX = ((1f - clampedAlpha) * shift + clampedBack * shift) * edgeSign
-                                        translationY = 0f
-                                        val bubbleCenterY = sideAnchor.yFraction * placementHolder.windowHeightPx
+                                        translationX = (away * 18.dp.toPx() + clampedBack * 14.dp.toPx()) * edgeSign
                                         val originY = PopupPlacement.morphAnchorYFraction(
-                                            bubbleCenterY = bubbleCenterY,
+                                            bubbleCenterY = sideAnchor.yFraction * placementHolder.windowHeightPx,
                                             popupTopY = placementHolder.topPx,
                                             popupHeight = placementHolder.heightPx,
                                         )
                                         transformOrigin = TransformOrigin(if (sideAnchor.onRight) 1f else 0f, originY)
                                     } else {
-                                        val enterScale = (0.94f + 0.06f * progress).coerceAtLeast(0.01f)
-                                        val scale = enterScale * backScale
-                                        scaleX = scale
-                                        scaleY = scale
-                                        translationX = 0f
-                                        val risePx = with(density) { 24.dp.toPx() }
-                                        translationY = (1f - clampedAlpha) * risePx +
-                                            animatedDragY +
-                                            clampedBack * with(density) { 16.dp.toPx() }
-                                        transformOrigin = TransformOrigin(0.5f, 1f)
+                                        // Out of the paragraph it is about, or up from the bottom.
+                                        val above = target != null && placementHolder.topPx < target.targetTop
+                                        val down = target != null && !above
+                                        translationY = away * 20.dp.toPx() * (if (down) -1f else 1f) +
+                                            animatedDragY + clampedBack * 16.dp.toPx()
+                                        transformOrigin = TransformOrigin(0.5f, if (down) 0f else 1f)
                                     }
                                 }
                             },
@@ -341,7 +315,6 @@ fun RitalPopupHost(
                     popup.place(x, y)
                 }
             }
-        }
     }
 }
 

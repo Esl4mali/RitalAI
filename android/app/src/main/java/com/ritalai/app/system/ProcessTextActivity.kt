@@ -18,7 +18,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.ritalai.app.core.model.GlassStyle
 import kotlin.coroutines.cancellation.CancellationException
 import com.ritalai.app.MainActivity
 import com.ritalai.app.RitalApplication
@@ -132,6 +131,8 @@ open class ProcessTextActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // The dim of the translucent theme pops in and out at once and spoils the card's own motion.
+        window.setDimAmount(0f)
 
         val savedId = savedInstanceState?.getLong(KEY_PAYLOAD_ID, 0L) ?: 0L
         val savedText = savedInstanceState?.getString(KEY_PAYLOAD_TEXT)
@@ -166,11 +167,6 @@ open class ProcessTextActivity : ComponentActivity() {
                     translateTo = start.autoTarget(payload.incomingText)
                         .takeIf { start.autoTranslate && !payload.isBar },
                 )
-            }
-            LaunchedEffect(settingsReady, settings.glassStyle) {
-                if (!settingsReady || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@LaunchedEffect
-                val blurEnabled = windowManager.isCrossWindowBlurEnabled && settings.glassStyle != GlassStyle.SOLID
-                window.setBackgroundBlurRadius(if (blurEnabled) 24 else 0)
             }
             PredictiveBackHandler(enabled = !isClosingState) { progress ->
                 try {
@@ -222,6 +218,7 @@ open class ProcessTextActivity : ComponentActivity() {
                             onSwipeDismiss = ::requestClose,
                             onDismiss = ::finish,
                             menu = menuColors(),
+                        motionSeconds = settings.motionSeconds,
                         ) { availableWidth ->
                             key(payload.id) {
                                 QuickMenu(

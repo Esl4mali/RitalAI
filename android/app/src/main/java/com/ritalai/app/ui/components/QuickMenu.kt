@@ -1,5 +1,6 @@
 package com.ritalai.app.ui.components
 
+import androidx.compose.animation.core.Animatable
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -245,12 +246,31 @@ fun QuickMenu(
         animationSpec = if (reduceMotion) snap() else tween(260, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)),
         label = "menuWidth",
     )
+    // A new view fades and settles in while the card changes size around it.
+    val ease = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
+    val entered = remember { Animatable(1f) }
+    var seen by remember { mutableStateOf(view to pick) }
+    LaunchedEffect(view, pick) {
+        if (seen != view to pick) {
+            seen = view to pick
+            if (!reduceMotion) {
+                entered.snapTo(0f)
+                entered.animateTo(1f, tween(260, easing = ease))
+            }
+        }
+    }
     val density = LocalDensity.current
     CompositionLocalProvider(LocalDensity provides Density(density.density * scale, density.fontScale)) {
         Column(
             modifier = Modifier
                 .width(width.coerceAtMost(availableWidth / scale - 20.dp))
-                .then(if (reduceMotion) Modifier else Modifier.animateContentSize(tween(260))),
+                .then(if (reduceMotion) Modifier else Modifier.animateContentSize(tween(260, easing = ease)))
+                .graphicsLayer {
+                    // Unseen until it has settled, so the old frame never flashes.
+                    val t = if (seen == view to pick) entered.value else 0f
+                    alpha = t
+                    translationY = (1f - t) * 8.dp.toPx()
+                },
         ) {
             val colors = menuColors()
             if (!hasText && dropProblem != DropProblem.NONE) {
