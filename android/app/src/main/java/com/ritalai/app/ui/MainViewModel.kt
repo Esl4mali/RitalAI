@@ -505,6 +505,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Shows a past answer under its own text, never under the text of the last run. */
+    fun openHistory(item: HistoryItem) {
+        clearWorkspace()
+        lastTask = null
+        _streamingOutput.value = item.outputText
+        _popup.update { it.showResult() }
+        _ui.update {
+            it.copy(
+                inputText = item.inputText,
+                outputText = item.outputText,
+                activeAction = WritingAction.fromRaw(item.actionRaw),
+                smartContext = SmartContextDetector.detect(item.inputText, settings.value.uiLanguage),
+            )
+        }
+    }
+
     fun cancelActive() {
         activeJob?.cancel()
         activeJob = null

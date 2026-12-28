@@ -294,17 +294,17 @@ class MainActivity : ComponentActivity() {
                                         1 -> Column {
                                             BackRow("", l10n.back) { navIndex = 0 }
                                             Box(Modifier.weight(1f)) {
-                                                                                    HistoryScreen(
-                                            items = history,
-                                            l10n = l10n,
-                                            onSelect = { item ->
-                                                vm.setInputText(item.inputText)
-                                                workspaceTool = ""
-                                                navIndex = 3
-                                            },
-                                            onDelete = vm::deleteHistory,
-                                            onClearAll = vm::clearHistory,
-                                        )
+                                                HistoryScreen(
+                                                    items = history,
+                                                    l10n = l10n,
+                                                    onSelect = { item ->
+                                                        vm.openHistory(item)
+                                                        workspaceTool = ""
+                                                        navIndex = 3
+                                                    },
+                                                    onDelete = vm::deleteHistory,
+                                                    onClearAll = vm::clearHistory,
+                                                )
                                             }
                                         }
                                         else -> Column {
