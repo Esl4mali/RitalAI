@@ -49,7 +49,7 @@ public struct RitalLogoMark: View {
                 )
 
             Canvas { context, canvasSize in
-                let scale = (min(canvasSize.width, canvasSize.height) / 100.0) * 0.90
+                let scale = (min(canvasSize.width, canvasSize.height) / 100.0) * (circular ? 0.85 : 0.90)
                 let ox = (canvasSize.width - 100.0 * scale) * 0.5
                 let oy = (canvasSize.height - 100.0 * scale) * 0.5
                 @inline(__always) func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
