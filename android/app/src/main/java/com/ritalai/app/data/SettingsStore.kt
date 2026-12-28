@@ -8,9 +8,11 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.ritalai.app.RitalApplication
+import com.ritalai.app.core.model.MenuItem
 import com.ritalai.app.core.model.AIProvider
 import com.ritalai.app.core.model.AccentTheme
 import com.ritalai.app.core.model.AppLanguage
@@ -133,11 +135,26 @@ data class RitalSettings(
     val showFloatingBubble: Boolean = false,
     val bubbleEdge: BubbleEdge = BubbleEdge.RIGHT,
     val bubbleVerticalRatio: Float = 0.36f,
-    val bubbleIdleOpacity: Float = 0.72f,
+    val bubbleIdleOpacity: Float = 0.75f,
     val startBubbleOnBoot: Boolean = false,
     val dragBubbleToSelectText: Boolean = true,
     /** Off by default, so dropping the bubble never sends text by itself. */
     val translateAfterDrop: Boolean = false,
+    /** The menu opens on the translation, Arabic ⇄ the other language. */
+    val autoTranslate: Boolean = true,
+    val myLanguage: TranslationLanguage = TranslationLanguage.ARABIC,
+    val otherLanguage: TranslationLanguage = TranslationLanguage.ENGLISH,
+    /** Menu size in percent. */
+    val uiScale: Int = 100,
+    /** Length of the icon-to-bar motion. */
+    val motionSeconds: Float = 0.9f,
+    val hideBubbleWhenIdle: Boolean = true,
+    /** A pinned free model id; blank switches between them by itself. */
+    val freeModel: String = "",
+    /** Grid tiles before "More", at most [MenuItem.LIMIT]. */
+    val menuItems: List<MenuItem> = MenuItem.defaults,
+    /** "#rrggbb" for the floating icon; blank follows the accent theme. */
+    val iconColor: String = "",
     /** How often each popup tool was used. Counts only, kept on this device. */
     val actionUseCounts: Map<String, Int> = emptyMap(),
 ) {
@@ -167,6 +184,11 @@ data class RitalSettings(
             WritingAction.customizableServices.filterNot { it in serviceOrder }
         return merged.filterNot { it in disabledServices }
     }
+
+    fun effectiveIconRGB(): RGBColor = iconColor.removePrefix("#").takeIf { it.length == 6 }
+        ?.toIntOrNull(16)
+        ?.let { RGBColor((it shr 16 and 255) / 255f, (it shr 8 and 255) / 255f, (it and 255) / 255f) }
+        ?: effectiveAccentRGB()
 
     fun effectiveAccentRGB(): RGBColor =
         if (accentTheme == AccentTheme.CUSTOM) customAccentRGB else accentTheme.primaryRGB
@@ -215,6 +237,15 @@ class SettingsStore(private val context: Context) {
         val dragBubbleToSelectText = booleanPreferencesKey("drag_bubble_to_select_text")
         val translateAfterDrop = booleanPreferencesKey("translate_after_drop")
         val actionUseCounts = stringPreferencesKey("action_use_counts")
+        val autoTranslate = booleanPreferencesKey("auto_translate")
+        val myLanguage = stringPreferencesKey("my_language")
+        val otherLanguage = stringPreferencesKey("other_language")
+        val uiScale = intPreferencesKey("ui_scale")
+        val motionSeconds = floatPreferencesKey("motion_seconds")
+        val hideBubbleWhenIdle = booleanPreferencesKey("hide_bubble_when_idle")
+        val freeModel = stringPreferencesKey("free_model")
+        val menuItems = stringPreferencesKey("menu_items")
+        val iconColor = stringPreferencesKey("icon_color")
     }
 
     private fun readSettings(p: Preferences): RitalSettings = RitalSettings(
@@ -268,13 +299,23 @@ class SettingsStore(private val context: Context) {
         showFloatingBubble = p[Keys.showFloatingBubble] ?: false,
         bubbleEdge = BubbleEdge.fromRaw(p[Keys.bubbleEdge]),
         bubbleVerticalRatio = (p[Keys.bubbleVerticalRatio] ?: 0.36f).coerceIn(0.12f, 0.88f),
-        bubbleIdleOpacity = (p[Keys.bubbleIdleOpacity] ?: 0.72f).coerceIn(0.25f, 1.0f),
+        bubbleIdleOpacity = (p[Keys.bubbleIdleOpacity] ?: 0.75f).coerceIn(0.25f, 1.0f),
         startBubbleOnBoot = p[Keys.startBubbleOnBoot] ?: false,
         dragBubbleToSelectText = p[Keys.dragBubbleToSelectText] ?: true,
         translateAfterDrop = p[Keys.translateAfterDrop] ?: false,
         actionUseCounts = decodeStringMap(p[Keys.actionUseCounts])
             .mapNotNull { (id, count) -> count.toIntOrNull()?.let { id to it } }
             .toMap(),
+        autoTranslate = p[Keys.autoTranslate] ?: true,
+        myLanguage = p[Keys.myLanguage]?.let { TranslationLanguage.fromRaw(it) } ?: TranslationLanguage.ARABIC,
+        otherLanguage = p[Keys.otherLanguage]?.let { TranslationLanguage.fromRaw(it) } ?: TranslationLanguage.ENGLISH,
+        uiScale = (p[Keys.uiScale] ?: 100).coerceIn(80, 120),
+        motionSeconds = (p[Keys.motionSeconds] ?: 0.9f).coerceIn(0.5f, 1.5f),
+        hideBubbleWhenIdle = p[Keys.hideBubbleWhenIdle] ?: true,
+        freeModel = p[Keys.freeModel].orEmpty(),
+        menuItems = p[Keys.menuItems]?.let { raw -> decodeStringList(raw).mapNotNull(MenuItem::fromRaw).distinct().take(MenuItem.LIMIT) }
+            ?: MenuItem.defaults,
+        iconColor = p[Keys.iconColor].orEmpty(),
     )
 
     val settings: Flow<RitalSettings> = context.ritalDataStore.data.map { readSettings(it) }
@@ -320,6 +361,15 @@ class SettingsStore(private val context: Context) {
             p[Keys.dragBubbleToSelectText] = next.dragBubbleToSelectText
             p[Keys.translateAfterDrop] = next.translateAfterDrop
             p[Keys.actionUseCounts] = encodeStringMap(next.actionUseCounts.mapValues { it.value.toString() })
+            p[Keys.autoTranslate] = next.autoTranslate
+            p[Keys.myLanguage] = next.myLanguage.rawValue
+            p[Keys.otherLanguage] = next.otherLanguage.rawValue
+            p[Keys.uiScale] = next.uiScale.coerceIn(80, 120)
+            p[Keys.motionSeconds] = next.motionSeconds.coerceIn(0.5f, 1.5f)
+            p[Keys.hideBubbleWhenIdle] = next.hideBubbleWhenIdle
+            p[Keys.freeModel] = next.freeModel
+            p[Keys.menuItems] = encodeStringList(next.menuItems.map { it.rawValue })
+            p[Keys.iconColor] = next.iconColor
         }
     }
 

@@ -64,10 +64,12 @@ class AIService(
         messages: List<ChatMessage>,
         isFastTask: Boolean = false,
         freeSourceConsent: Boolean = false,
+        /** Pins the free source to one model; blank tries them in turn. */
+        freeModel: String = "",
         onModelResolved: (String) -> Unit = {},
     ): Flow<String> = flow {
         if (provider == AIProvider.AUTO) {
-            streamAuto(systemPrompt, messages, isFastTask, freeSourceConsent, onModelResolved) { emit(it) }
+            streamAuto(systemPrompt, messages, isFastTask, freeSourceConsent, freeModel, onModelResolved) { emit(it) }
         } else {
             onModelResolved(model)
             var shown = false
@@ -88,6 +90,7 @@ class AIService(
         messages: List<ChatMessage>,
         isFastTask: Boolean,
         freeSourceConsent: Boolean,
+        freeModel: String,
         onModelResolved: (String) -> Unit,
         onDelta: suspend (String) -> Unit,
     ) {
@@ -97,7 +100,10 @@ class AIService(
         }
         val failures = mutableListOf<AIServiceException>()
         val rejected = mutableListOf<AutoEntry>()
-        for (entry in fallback.candidates(catalog().auto)) {
+        val all = catalog().auto
+        // A pinned model the catalogue no longer lists falls back to the whole list.
+        val entries = all.filter { it.model == freeModel }.ifEmpty { all }
+        for (entry in fallback.candidates(entries)) {
             var shown = false
             try {
                 openStream(

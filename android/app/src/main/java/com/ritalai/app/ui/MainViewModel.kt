@@ -1109,6 +1109,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 messages = request.messages,
                 isFastTask = request.isFastTask,
                 freeSourceConsent = s.freeSourceConsent,
+                freeModel = s.freeModel,
                 onModelResolved = { usedModelRef.set(it) },
             ).collect { delta ->
                 sb.append(delta)
