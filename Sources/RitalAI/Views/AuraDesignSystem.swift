@@ -39,53 +39,80 @@ public struct RitalLogoMark: View {
         let isLight = colorScheme == .light
         ZStack {
             RoundedRectangle(cornerRadius: shapeCorner, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 18.0 / 255.0, green: 25.0 / 255.0, blue: 40.0 / 255.0),
-                            Color(red: 12.0 / 255.0, green: 17.0 / 255.0, blue: 28.0 / 255.0)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+                .fill(isLight ? Color.white : Color.black)
                 .overlay(
                     RoundedRectangle(cornerRadius: shapeCorner, style: .continuous)
                         .strokeBorder(
-                            isLight ? Color.black.opacity(0.20) : Color.white.opacity(0.14),
+                            isLight ? Color.black.opacity(0.14) : Color.white.opacity(0.16),
                             lineWidth: max(0.75, size * 0.025)
                         )
                 )
 
             Canvas { context, canvasSize in
-                let scale = min(canvasSize.width, canvasSize.height) / 100.0
+                let scale = (min(canvasSize.width, canvasSize.height) / 100.0) * 0.78
                 let ox = (canvasSize.width - 100.0 * scale) * 0.5
                 let oy = (canvasSize.height - 100.0 * scale) * 0.5
                 @inline(__always) func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
                     CGPoint(x: ox + x * scale, y: oy + y * scale)
                 }
-                @inline(__always) func drawFacet(_ points: [(CGFloat, CGFloat)], overlay: Color) {
-                    guard let first = points.first else { return }
-                    var path = Path()
-                    path.move(to: pt(first.0, first.1))
-                    for p in points.dropFirst() {
-                        path.addLine(to: pt(p.0, p.1))
-                    }
-                    path.closeSubpath()
-                    context.fill(path, with: .color(waveColor))
-                    context.fill(path, with: .color(overlay))
-                }
 
-                // Back right return
-                drawFacet([(58, 29), (70, 29), (70, 54), (58, 49)], overlay: Color.black.opacity(0.30))
-                // Tucked lower fold
-                drawFacet([(41, 53), (58, 44), (70, 54), (49, 62)], overlay: Color.black.opacity(0.42))
-                // Front top ribbon
-                drawFacet([(24, 27), (38, 16), (64, 16), (70, 29), (38, 29)], overlay: Color.white.opacity(0.22))
-                // Front left stem
-                drawFacet([(24, 27), (38, 16), (38, 84), (24, 84)], overlay: Color.black.opacity(0.06))
-                // Front diagonal leg
-                drawFacet([(41, 53), (52, 46), (78, 84), (61, 84)], overlay: Color.white.opacity(0.12))
+                // Speech-bubble R outer + inner cutout (even-odd)
+                var path = Path()
+                path.move(to: pt(21, 83))
+                path.addLine(to: pt(21, 31))
+                path.addQuadCurve(to: pt(35, 17), control: pt(21, 17))
+                path.addLine(to: pt(57, 17))
+                path.addArc(
+                    center: pt(57, 39.5),
+                    radius: 22.5 * scale,
+                    startAngle: .degrees(-90),
+                    endAngle: .degrees(87),
+                    clockwise: false
+                )
+                path.addCurve(to: pt(79, 74), control1: pt(62, 68), control2: pt(70, 74))
+                path.addLine(to: pt(79, 83))
+                path.addCurve(to: pt(47.6, 62), control1: pt(66, 83), control2: pt(54, 75))
+                path.addLine(to: pt(39.8, 62))
+                path.addLine(to: pt(30.5, 70))
+                path.addLine(to: pt(30.5, 83))
+                path.closeSubpath()
+
+                // Inner speech-bubble counter
+                path.move(to: pt(30.5, 57.5))
+                path.addLine(to: pt(30.5, 31))
+                path.addQuadCurve(to: pt(35, 26.5), control: pt(30.5, 26.5))
+                path.addLine(to: pt(56, 26.5))
+                path.addArc(
+                    center: pt(56, 39.5),
+                    radius: 13.0 * scale,
+                    startAngle: .degrees(-90),
+                    endAngle: .degrees(90),
+                    clockwise: false
+                )
+                path.addLine(to: pt(40.5, 52.5))
+                path.addQuadCurve(to: pt(37.8, 53.7), control: pt(39, 52.5))
+                path.addLine(to: pt(31.8, 58.5))
+                path.addQuadCurve(to: pt(30.5, 57.5), control: pt(30.5, 59.3))
+                path.closeSubpath()
+
+                context.fill(path, with: .color(waveColor), style: FillStyle(eoFill: true))
+                context.stroke(
+                    path,
+                    with: .color(waveColor),
+                    style: StrokeStyle(lineWidth: 3.0 * scale, lineJoin: .round)
+                )
+
+                // 3 chat dots
+                let r = 3.6 * scale
+                for cx in [40.0, 50.0, 60.0] {
+                    let dot = Path(ellipseIn: CGRect(
+                        x: ox + cx * scale - r,
+                        y: oy + 39.5 * scale - r,
+                        width: r * 2,
+                        height: r * 2
+                    ))
+                    context.fill(dot, with: .color(waveColor))
+                }
             }
         }
         .frame(width: size, height: size)

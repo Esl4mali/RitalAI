@@ -5,16 +5,34 @@ interface RitalLogoProps {
   circular?: boolean;
   frameless?: boolean;
   accentColor?: string;
+  isDark?: boolean;
   className?: string;
 }
+
+const LOGO_R_PATH =
+  "M21 83 L21 31 Q21 17 35 17 L57 17 A22.5 22.5 0 0 1 58.2 61.9 C62 68 70 74 79 74 L79 83 C66 83 54 75 47.6 62 L39.8 62 L30.5 70 L30.5 83 Z M30.5 57.5 L30.5 31 Q30.5 26.5 35 26.5 L56 26.5 A13 13 0 0 1 56 52.5 L40.5 52.5 Q39 52.5 37.8 53.7 L31.8 58.5 Q30.5 59.3 30.5 57.5 Z";
 
 export const RitalLogo: React.FC<RitalLogoProps> = ({
   size = 40,
   circular = false,
   frameless = false,
-  accentColor = "#22D3EE",
+  accentColor = "var(--accent, #22D3EE)",
+  isDark,
   className = "",
 }) => {
+  const bgFill =
+    isDark === undefined
+      ? "var(--logo-bg, #000000)"
+      : isDark
+        ? "#000000"
+        : "#FFFFFF";
+  const borderStroke =
+    isDark === undefined
+      ? "var(--logo-border, rgba(255,255,255,0.14))"
+      : isDark
+        ? "rgba(255,255,255,0.14)"
+        : "rgba(15,23,42,0.12)";
+
   return (
     <svg
       width={size}
@@ -28,43 +46,45 @@ export const RitalLogo: React.FC<RitalLogoProps> = ({
     >
       {circular ? (
         frameless ? (
-          <circle cx="50" cy="50" r="50" fill="#0B1120" />
+          <circle cx="50" cy="50" r="50" fill={bgFill} />
         ) : (
-          <circle cx="50" cy="50" r="48" fill="#0B1120" stroke="rgba(255,255,255,0.14)" strokeWidth="2" />
+          <circle
+            cx="50"
+            cy="50"
+            r="48"
+            fill={bgFill}
+            stroke={borderStroke}
+            strokeWidth="2"
+          />
         )
       ) : (
         <rect
-          width="100"
-          height="100"
+          x="1"
+          y="1"
+          width="98"
+          height="98"
           rx="22"
-          fill="#0B1120"
+          fill={bgFill}
+          stroke={frameless ? "none" : borderStroke}
+          strokeWidth={frameless ? 0 : 2}
         />
       )}
 
-      {/* 1. Back/inner vertical right return */}
-      <path d="M58 29H70V54L58 49Z" fill={accentColor} />
-      <path d="M58 29H70V54L58 49Z" fill="#000000" fillOpacity="0.30" />
-
-      {/* 2. Tucked lower diagonal return */}
-      <path d="M41 53L58 44L70 54L49 62Z" fill={accentColor} />
-      <path d="M41 53L58 44L70 54L49 62Z" fill="#000000" fillOpacity="0.42" />
-
-      {/* 3. Front top horizontal ribbon fold */}
-      <path d="M24 27L38 16H64L70 29H38Z" fill={accentColor} />
-      <path d="M24 27L38 16H64L70 29H38Z" fill="#FFFFFF" fillOpacity="0.22" />
-
-      {/* 4. Front vertical left stem */}
-      <path d="M24 27L38 16V84H24Z" fill={accentColor} />
-      <path d="M24 27L38 16V84H24Z" fill="#000000" fillOpacity="0.06" />
-
-      {/* 5. Front diagonal bottom-right leg */}
-      <path d="M41 53L52 46L78 84H61Z" fill={accentColor} />
-      <path d="M41 53L52 46L78 84H61Z" fill="#FFFFFF" fillOpacity="0.12" />
-
-      {/* 6. Crisp fold-seam shadow bevels at overlap corners */}
-      <path d="M58 29H70V32.5H58Z" fill="#000000" fillOpacity="0.32" />
-      <path d="M38 16V29H35.2V18.2Z" fill="#000000" fillOpacity="0.32" />
-      <path d="M41 53L52 46L54.1 49.1L43.2 56.1Z" fill="#000000" fillOpacity="0.32" />
+      {/* Centered, slightly smaller with bolder weight & comfortable padding */}
+      <g transform="translate(50 50) scale(0.78) translate(-50 -50)">
+        <path
+          d={LOGO_R_PATH}
+          fill={accentColor}
+          stroke={accentColor}
+          strokeWidth="3"
+          strokeLinejoin="round"
+          fillRule="evenodd"
+          clipRule="evenodd"
+        />
+        <circle cx="40" cy="39.5" r="3.6" fill={accentColor} />
+        <circle cx="50" cy="39.5" r="3.6" fill={accentColor} />
+        <circle cx="60" cy="39.5" r="3.6" fill={accentColor} />
+      </g>
     </svg>
   );
 };
