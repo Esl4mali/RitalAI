@@ -865,9 +865,11 @@ class FloatingBubbleService : Service() {
             strokeWidth = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 0.8f, resources.displayMetrics)
         }
         private val pillRect = RectF()
-        private val rPath = Path()
-        private val legPath = Path()
-        private val bevelPath = Path()
+        private val backReturnPath = Path()
+        private val lowerFoldPath = Path()
+        private val topRibbonPath = Path()
+        private val leftStemPath = Path()
+        private val diagonalLegPath = Path()
         private val shaderMatrix = Matrix()
         private val cachedBgShader = LinearGradient(
             0f, 0f, 1f, 1f,
@@ -881,16 +883,28 @@ class FloatingBubbleService : Service() {
             strokeWidth = 3.5f
             strokeCap = Paint.Cap.ROUND
         }
-        private val letterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(241, 245, 249)
-            style = Paint.Style.FILL
-        }
-        private val legPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val accentFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(34, 211, 238)
             style = Paint.Style.FILL
         }
-        private val bevelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(41, 11, 17, 32)
+        private val shadeBackReturnPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((0.30f * 255).toInt(), 0, 0, 0)
+            style = Paint.Style.FILL
+        }
+        private val shadeLowerFoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((0.42f * 255).toInt(), 0, 0, 0)
+            style = Paint.Style.FILL
+        }
+        private val litTopRibbonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((0.22f * 255).toInt(), 255, 255, 255)
+            style = Paint.Style.FILL
+        }
+        private val shadeLeftStemPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((0.06f * 255).toInt(), 0, 0, 0)
+            style = Paint.Style.FILL
+        }
+        private val litDiagonalLegPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((0.12f * 255).toInt(), 255, 255, 255)
             style = Paint.Style.FILL
         }
         private val sparkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -910,7 +924,7 @@ class FloatingBubbleService : Service() {
             val g = Color.green(color)
             val b = Color.blue(color)
             borderPaint.color = Color.argb(145, r, g, b)
-            legPaint.color = color
+            accentFillPaint.color = color
             sparkPaint.color = color
             if (!isTargeting) invalidate()
         }
@@ -955,49 +969,46 @@ class FloatingBubbleService : Service() {
             fun x(v: Float) = (v - 50f) * s
             fun y(v: Float) = (v - 50f) * s
 
-            // D1 — Mobius Fold R: Primary Ribbon (stem + upper arch + EVEN_ODD counter)
-            rPath.rewind()
-            rPath.fillType = Path.FillType.EVEN_ODD
-            rPath.moveTo(x(26.5f), y(20f))
-            rPath.lineTo(x(55f), y(20f))
-            rPath.cubicTo(x(67.6f), y(20f), x(76f), y(28f), x(76f), y(39f))
-            rPath.cubicTo(x(76f), y(49.4f), x(68.8f), y(56f), x(57.6f), y(56f))
-            rPath.lineTo(x(38.5f), y(56f))
-            rPath.lineTo(x(38.5f), y(77.5f))
-            rPath.cubicTo(x(38.5f), y(78.88f), x(37.38f), y(80f), x(36f), y(80f))
-            rPath.lineTo(x(26.5f), y(80f))
-            rPath.cubicTo(x(25.12f), y(80f), x(24f), y(78.88f), x(24f), y(77.5f))
-            rPath.lineTo(x(24f), y(22.5f))
-            rPath.cubicTo(x(24f), y(21.12f), x(25.12f), y(20f), x(26.5f), y(20f))
-            rPath.close()
+            // Back right return: (58,29)->(70,29)->(70,54)->(58,49)
+            backReturnPath.rewind()
+            backReturnPath.moveTo(x(58f), y(29f))
+            backReturnPath.lineTo(x(70f), y(29f))
+            backReturnPath.lineTo(x(70f), y(54f))
+            backReturnPath.lineTo(x(58f), y(49f))
+            backReturnPath.close()
 
-            // Inner counter cutout
-            rPath.moveTo(x(38.5f), y(32.8f))
-            rPath.lineTo(x(54.6f), y(32.8f))
-            rPath.cubicTo(x(58.35f), y(32.8f), x(61.4f), y(35.48f), x(61.4f), y(38.9f))
-            rPath.cubicTo(x(61.4f), y(42.32f), x(58.35f), y(45f), x(54.6f), y(45f))
-            rPath.lineTo(x(38.5f), y(45f))
-            rPath.close()
+            // Tucked lower fold: (41,53)->(58,44)->(70,54)->(49,62)
+            lowerFoldPath.rewind()
+            lowerFoldPath.moveTo(x(41f), y(53f))
+            lowerFoldPath.lineTo(x(58f), y(44f))
+            lowerFoldPath.lineTo(x(70f), y(54f))
+            lowerFoldPath.lineTo(x(49f), y(62f))
+            lowerFoldPath.close()
 
-            // Secondary Ribbon: Folded Leg
-            legPath.rewind()
-            legPath.moveTo(x(46f), y(62.5f))
-            legPath.lineTo(x(61.5f), y(62.5f))
-            legPath.lineTo(x(75.4f), y(76.9f))
-            legPath.cubicTo(x(76.5f), y(78.1f), x(75.7f), y(80f), x(74.1f), y(80f))
-            legPath.lineTo(x(61.2f), y(80f))
-            legPath.cubicTo(x(60.4f), y(80f), x(59.6f), y(79.6f), x(59.1f), y(79f))
-            legPath.lineTo(x(46f), y(62.5f))
-            legPath.close()
+            // Front top ribbon: (24,27)->(38,16)->(64,16)->(70,29)->(38,29)
+            topRibbonPath.rewind()
+            topRibbonPath.moveTo(x(24f), y(27f))
+            topRibbonPath.lineTo(x(38f), y(16f))
+            topRibbonPath.lineTo(x(64f), y(16f))
+            topRibbonPath.lineTo(x(70f), y(29f))
+            topRibbonPath.lineTo(x(38f), y(29f))
+            topRibbonPath.close()
 
-            // Subtle flat fold-depth bevel
-            bevelPath.rewind()
-            bevelPath.moveTo(x(46f), y(62.5f))
-            bevelPath.lineTo(x(61.5f), y(62.5f))
-            bevelPath.lineTo(x(64.1f), y(65.2f))
-            bevelPath.lineTo(x(48.1f), y(65.2f))
-            bevelPath.lineTo(x(46f), y(62.5f))
-            bevelPath.close()
+            // Front left stem: (24,27)->(38,16)->(38,84)->(24,84)
+            leftStemPath.rewind()
+            leftStemPath.moveTo(x(24f), y(27f))
+            leftStemPath.lineTo(x(38f), y(16f))
+            leftStemPath.lineTo(x(38f), y(84f))
+            leftStemPath.lineTo(x(24f), y(84f))
+            leftStemPath.close()
+
+            // Front diagonal leg: (41,53)->(52,46)->(78,84)->(61,84)
+            diagonalLegPath.rewind()
+            diagonalLegPath.moveTo(x(41f), y(53f))
+            diagonalLegPath.lineTo(x(52f), y(46f))
+            diagonalLegPath.lineTo(x(78f), y(84f))
+            diagonalLegPath.lineTo(x(61f), y(84f))
+            diagonalLegPath.close()
         }
 
         override fun onDetachedFromWindow() {
@@ -1064,11 +1075,16 @@ class FloatingBubbleService : Service() {
             canvas.save()
             canvas.translate(curCx, cy)
             canvas.scale(logoScale, logoScale)
-            canvas.drawPath(rPath, letterPaint)
-            canvas.drawPath(legPath, legPaint)
-            if (curH > 20f * resources.displayMetrics.density) {
-                canvas.drawPath(bevelPath, bevelPaint)
-            }
+            canvas.drawPath(backReturnPath, accentFillPaint)
+            canvas.drawPath(backReturnPath, shadeBackReturnPaint)
+            canvas.drawPath(lowerFoldPath, accentFillPaint)
+            canvas.drawPath(lowerFoldPath, shadeLowerFoldPaint)
+            canvas.drawPath(topRibbonPath, accentFillPaint)
+            canvas.drawPath(topRibbonPath, litTopRibbonPaint)
+            canvas.drawPath(leftStemPath, accentFillPaint)
+            canvas.drawPath(leftStemPath, shadeLeftStemPaint)
+            canvas.drawPath(diagonalLegPath, accentFillPaint)
+            canvas.drawPath(diagonalLegPath, litDiagonalLegPaint)
             canvas.restore()
         }
     }

@@ -64,62 +64,28 @@ public struct RitalLogoMark: View {
                 @inline(__always) func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
                     CGPoint(x: ox + x * scale, y: oy + y * scale)
                 }
-
-                // 1. Primary Ribbon: Stem + Upper Arch with true optical counter (evenodd)
-                var primary = Path()
-                primary.move(to: pt(26.5, 20))
-                primary.addLine(to: pt(55, 20))
-                primary.addCurve(to: pt(76, 39), control1: pt(67.6, 20), control2: pt(76, 28))
-                primary.addCurve(to: pt(57.6, 56), control1: pt(76, 49.4), control2: pt(68.8, 56))
-                primary.addLine(to: pt(38.5, 56))
-                primary.addLine(to: pt(38.5, 77.5))
-                primary.addCurve(to: pt(36, 80), control1: pt(38.5, 78.88), control2: pt(37.38, 80))
-                primary.addLine(to: pt(26.5, 80))
-                primary.addCurve(to: pt(24, 77.5), control1: pt(25.12, 80), control2: pt(24, 78.88))
-                primary.addLine(to: pt(24, 22.5))
-                primary.addCurve(to: pt(26.5, 20), control1: pt(24, 21.12), control2: pt(25.12, 20))
-                primary.closeSubpath()
-
-                // Inner counter (evenodd cutout)
-                primary.move(to: pt(38.5, 32.8))
-                primary.addLine(to: pt(54.6, 32.8))
-                primary.addCurve(to: pt(61.4, 38.9), control1: pt(58.35, 32.8), control2: pt(61.4, 35.48))
-                primary.addCurve(to: pt(54.6, 45), control1: pt(61.4, 42.32), control2: pt(58.35, 45))
-                primary.addLine(to: pt(38.5, 45))
-                primary.closeSubpath()
-
-                context.fill(
-                    primary,
-                    with: .color(Color(red: 241.0 / 255.0, green: 245.0 / 255.0, blue: 249.0 / 255.0)),
-                    style: FillStyle(eoFill: true)
-                )
-
-                // 2. Secondary Ribbon: Folded Leg (6.5u horizontal / 7.5u stem negative-space crease)
-                var leg = Path()
-                leg.move(to: pt(46, 62.5))
-                leg.addLine(to: pt(61.5, 62.5))
-                leg.addLine(to: pt(75.4, 76.9))
-                leg.addCurve(to: pt(74.1, 80), control1: pt(76.5, 78.1), control2: pt(75.7, 80))
-                leg.addLine(to: pt(61.2, 80))
-                leg.addCurve(to: pt(59.1, 79), control1: pt(60.4, 80), control2: pt(59.6, 79.6))
-                leg.addLine(to: pt(46, 62.5))
-                leg.closeSubpath()
-                context.fill(leg, with: .color(waveColor))
-
-                // 3. Subtle flat fold-depth bevel (pure flat shape, zero blur; omitted at <=20px tray sizes)
-                if size > 20 {
-                    var bevel = Path()
-                    bevel.move(to: pt(46, 62.5))
-                    bevel.addLine(to: pt(61.5, 62.5))
-                    bevel.addLine(to: pt(64.1, 65.2))
-                    bevel.addLine(to: pt(48.1, 65.2))
-                    bevel.addLine(to: pt(46, 62.5))
-                    bevel.closeSubpath()
-                    context.fill(
-                        bevel,
-                        with: .color(Color(red: 11.0 / 255.0, green: 17.0 / 255.0, blue: 32.0 / 255.0).opacity(0.16))
-                    )
+                @inline(__always) func drawFacet(_ points: [(CGFloat, CGFloat)], overlay: Color) {
+                    guard let first = points.first else { return }
+                    var path = Path()
+                    path.move(to: pt(first.0, first.1))
+                    for p in points.dropFirst() {
+                        path.addLine(to: pt(p.0, p.1))
+                    }
+                    path.closeSubpath()
+                    context.fill(path, with: .color(waveColor))
+                    context.fill(path, with: .color(overlay))
                 }
+
+                // Back right return
+                drawFacet([(58, 29), (70, 29), (70, 54), (58, 49)], overlay: Color.black.opacity(0.30))
+                // Tucked lower fold
+                drawFacet([(41, 53), (58, 44), (70, 54), (49, 62)], overlay: Color.black.opacity(0.42))
+                // Front top ribbon
+                drawFacet([(24, 27), (38, 16), (64, 16), (70, 29), (38, 29)], overlay: Color.white.opacity(0.22))
+                // Front left stem
+                drawFacet([(24, 27), (38, 16), (38, 84), (24, 84)], overlay: Color.black.opacity(0.06))
+                // Front diagonal leg
+                drawFacet([(41, 53), (52, 46), (78, 84), (61, 84)], overlay: Color.white.opacity(0.12))
             }
         }
         .frame(width: size, height: size)

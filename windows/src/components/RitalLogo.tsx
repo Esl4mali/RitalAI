@@ -41,28 +41,30 @@ export const RitalLogo: React.FC<RitalLogoProps> = ({
         />
       )}
 
-      {/* 1. Primary Ribbon: Stem + Upper Arch with true optical counter (evenodd) */}
-      <path
-        fillRule="evenodd"
-        clipRule="evenodd"
-        d="M26.5 20H55C67.6 20 76 28 76 39C76 49.4 68.8 56 57.6 56H38.5V77.5C38.5 78.88 37.38 80 36 80H26.5C25.12 80 24 78.88 24 77.5V22.5C24 21.12 25.12 20 26.5 20ZM38.5 32.8H54.6C58.35 32.8 61.4 35.48 61.4 38.9C61.4 42.32 58.35 45 54.6 45H38.5Z"
-        fill="#F1F5F9"
-      />
+      {/* 1. Back/inner vertical right return */}
+      <path d="M58 29H70V54L58 49Z" fill={accentColor} />
+      <path d="M58 29H70V54L58 49Z" fill="#000000" fillOpacity="0.30" />
 
-      {/* 2. Secondary Ribbon: Folded Leg (6.5u horizontal / 7.5u stem negative-space crease) */}
-      <path
-        d="M46 62.5H61.5L75.4 76.9C76.5 78.1 75.7 80 74.1 80H61.2C60.4 80 59.6 79.6 59.1 79L46 62.5Z"
-        fill={accentColor}
-      />
+      {/* 2. Tucked lower diagonal return */}
+      <path d="M41 53L58 44L70 54L49 62Z" fill={accentColor} />
+      <path d="M41 53L58 44L70 54L49 62Z" fill="#000000" fillOpacity="0.42" />
 
-      {/* 3. Subtle flat fold-depth bevel (pure flat shape, omitted at <= 20px tray sizes) */}
-      {size > 20 && (
-        <path
-          d="M46 62.5H61.5L64.1 65.2H48.1L46 62.5Z"
-          fill="#0B1120"
-          fillOpacity="0.16"
-        />
-      )}
+      {/* 3. Front top horizontal ribbon fold */}
+      <path d="M24 27L38 16H64L70 29H38Z" fill={accentColor} />
+      <path d="M24 27L38 16H64L70 29H38Z" fill="#FFFFFF" fillOpacity="0.22" />
+
+      {/* 4. Front vertical left stem */}
+      <path d="M24 27L38 16V84H24Z" fill={accentColor} />
+      <path d="M24 27L38 16V84H24Z" fill="#000000" fillOpacity="0.06" />
+
+      {/* 5. Front diagonal bottom-right leg */}
+      <path d="M41 53L52 46L78 84H61Z" fill={accentColor} />
+      <path d="M41 53L52 46L78 84H61Z" fill="#FFFFFF" fillOpacity="0.12" />
+
+      {/* 6. Crisp fold-seam shadow bevels at overlap corners */}
+      <path d="M58 29H70V32.5H58Z" fill="#000000" fillOpacity="0.32" />
+      <path d="M38 16V29H35.2V18.2Z" fill="#000000" fillOpacity="0.32" />
+      <path d="M41 53L52 46L54.1 49.1L43.2 56.1Z" fill="#000000" fillOpacity="0.32" />
     </svg>
   );
 };

@@ -10,7 +10,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -31,9 +30,11 @@ fun RitalLogo(
     } else {
         Color(0xFF0F172A).copy(alpha = 0.12f)
     }
-    val letterColor = if (isDark) Color(0xFFF1F5F9) else Color(0xFF0F172A)
-    val bevelColor = Color(0xFF0B1120).copy(alpha = 0.16f)
-    val showBevel = size > 20.dp
+    val shadeBackReturn = Color.Black.copy(alpha = 0.30f)
+    val shadeLowerFold = Color.Black.copy(alpha = 0.42f)
+    val litTopRibbon = Color.White.copy(alpha = 0.22f)
+    val shadeLeftStem = Color.Black.copy(alpha = 0.06f)
+    val litDiagonalLeg = Color.White.copy(alpha = 0.12f)
 
     Box(
         modifier = modifier
@@ -46,50 +47,49 @@ fun RitalLogo(
                 val rectSize = Size(92f * s, 92f * s)
                 val rectRadius = CornerRadius(22f * s, 22f * s)
 
-                // D1 — Mobius Fold R: Primary Ribbon (stem + upper arch + evenodd counter)
-                val rPath = Path().apply {
-                    fillType = PathFillType.EvenOdd
-                    moveTo(26.5f * s, 20f * s)
-                    lineTo(55f * s, 20f * s)
-                    cubicTo(67.6f * s, 20f * s, 76f * s, 28f * s, 76f * s, 39f * s)
-                    cubicTo(76f * s, 49.4f * s, 68.8f * s, 56f * s, 57.6f * s, 56f * s)
-                    lineTo(38.5f * s, 56f * s)
-                    lineTo(38.5f * s, 77.5f * s)
-                    cubicTo(38.5f * s, 78.88f * s, 37.38f * s, 80f * s, 36f * s, 80f * s)
-                    lineTo(26.5f * s, 80f * s)
-                    cubicTo(25.12f * s, 80f * s, 24f * s, 78.88f * s, 24f * s, 77.5f * s)
-                    lineTo(24f * s, 22.5f * s)
-                    cubicTo(24f * s, 21.12f * s, 25.12f * s, 20f * s, 26.5f * s, 20f * s)
-                    close()
-
-                    // Inner counter cutout
-                    moveTo(38.5f * s, 32.8f * s)
-                    lineTo(54.6f * s, 32.8f * s)
-                    cubicTo(58.35f * s, 32.8f * s, 61.4f * s, 35.48f * s, 61.4f * s, 38.9f * s)
-                    cubicTo(61.4f * s, 42.32f * s, 58.35f * s, 45f * s, 54.6f * s, 45f * s)
-                    lineTo(38.5f * s, 45f * s)
+                // Back right return: (58,29)->(70,29)->(70,54)->(58,49)
+                val backReturnPath = Path().apply {
+                    moveTo(58f * s, 29f * s)
+                    lineTo(70f * s, 29f * s)
+                    lineTo(70f * s, 54f * s)
+                    lineTo(58f * s, 49f * s)
                     close()
                 }
 
-                // Secondary Ribbon: Folded Leg
-                val legPath = Path().apply {
-                    moveTo(46f * s, 62.5f * s)
-                    lineTo(61.5f * s, 62.5f * s)
-                    lineTo(75.4f * s, 76.9f * s)
-                    cubicTo(76.5f * s, 78.1f * s, 75.7f * s, 80f * s, 74.1f * s, 80f * s)
-                    lineTo(61.2f * s, 80f * s)
-                    cubicTo(60.4f * s, 80f * s, 59.6f * s, 79.6f * s, 59.1f * s, 79f * s)
-                    lineTo(46f * s, 62.5f * s)
+                // Tucked lower fold: (41,53)->(58,44)->(70,54)->(49,62)
+                val lowerFoldPath = Path().apply {
+                    moveTo(41f * s, 53f * s)
+                    lineTo(58f * s, 44f * s)
+                    lineTo(70f * s, 54f * s)
+                    lineTo(49f * s, 62f * s)
                     close()
                 }
 
-                // Subtle flat fold-depth bevel
-                val bevelPath = Path().apply {
-                    moveTo(46f * s, 62.5f * s)
-                    lineTo(61.5f * s, 62.5f * s)
-                    lineTo(64.1f * s, 65.2f * s)
-                    lineTo(48.1f * s, 65.2f * s)
-                    lineTo(46f * s, 62.5f * s)
+                // Front top ribbon: (24,27)->(38,16)->(64,16)->(70,29)->(38,29)
+                val topRibbonPath = Path().apply {
+                    moveTo(24f * s, 27f * s)
+                    lineTo(38f * s, 16f * s)
+                    lineTo(64f * s, 16f * s)
+                    lineTo(70f * s, 29f * s)
+                    lineTo(38f * s, 29f * s)
+                    close()
+                }
+
+                // Front left stem: (24,27)->(38,16)->(38,84)->(24,84)
+                val leftStemPath = Path().apply {
+                    moveTo(24f * s, 27f * s)
+                    lineTo(38f * s, 16f * s)
+                    lineTo(38f * s, 84f * s)
+                    lineTo(24f * s, 84f * s)
+                    close()
+                }
+
+                // Front diagonal leg: (41,53)->(52,46)->(78,84)->(61,84)
+                val diagonalLegPath = Path().apply {
+                    moveTo(41f * s, 53f * s)
+                    lineTo(52f * s, 46f * s)
+                    lineTo(78f * s, 84f * s)
+                    lineTo(61f * s, 84f * s)
                     close()
                 }
 
@@ -101,11 +101,17 @@ fun RitalLogo(
                         drawRoundRect(color = bgFill, topLeft = rectTopLeft, size = rectSize, cornerRadius = rectRadius)
                         drawRoundRect(color = borderColor, topLeft = rectTopLeft, size = rectSize, cornerRadius = rectRadius, style = borderStroke)
                     }
-                    drawPath(rPath, color = letterColor)
-                    drawPath(legPath, color = accentColor)
-                    if (showBevel) {
-                        drawPath(bevelPath, color = bevelColor)
-                    }
+                    // Theme-reactive folded-ribbon R: base accentColor + translucent shading layers
+                    drawPath(backReturnPath, color = accentColor)
+                    drawPath(backReturnPath, color = shadeBackReturn)
+                    drawPath(lowerFoldPath, color = accentColor)
+                    drawPath(lowerFoldPath, color = shadeLowerFold)
+                    drawPath(topRibbonPath, color = accentColor)
+                    drawPath(topRibbonPath, color = litTopRibbon)
+                    drawPath(leftStemPath, color = accentColor)
+                    drawPath(leftStemPath, color = shadeLeftStem)
+                    drawPath(diagonalLegPath, color = accentColor)
+                    drawPath(diagonalLegPath, color = litDiagonalLeg)
                 }
             },
     )
