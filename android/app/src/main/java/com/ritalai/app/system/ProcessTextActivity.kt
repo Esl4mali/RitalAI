@@ -188,19 +188,22 @@ open class ProcessTextActivity : ComponentActivity() {
                 if (vm.handledPayloadId != payload.id) return@RitalTheme
                 val anchor = payload.anchor
                 if (payload.isBar && anchor != null) {
-                    AskBar(
-                        vm = vm,
-                        ui = ui,
-                        settings = settings,
-                        l10n = l10n,
-                        anchor = anchor,
-                        startHidden = payload.iconHidden,
-                        isClosing = isClosingState,
-                        onShown = ::suppressBubble,
-                        onSignIn = ::signInWithOpenRouter,
-                        onClose = ::requestClose,
-                        onDismissed = ::finish,
-                    )
+                    // A new tap is a new bar, with its own motion.
+                    key(payload.id) {
+                        AskBar(
+                            vm = vm,
+                            ui = ui,
+                            settings = settings,
+                            l10n = l10n,
+                            anchor = anchor,
+                            startHidden = payload.iconHidden,
+                            isClosing = isClosingState,
+                            onShown = ::suppressBubble,
+                            onSignIn = ::signInWithOpenRouter,
+                            onClose = ::requestClose,
+                            onDismissed = ::finish,
+                        )
+                    }
                 } else {
                     val dropProblem = when {
                         !payload.dragDropMode || payload.incomingText.isNotEmpty() -> DropProblem.NONE

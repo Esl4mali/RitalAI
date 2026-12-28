@@ -359,6 +359,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
+    /** The menu moved to another tool, so the previous answer must not follow it. */
+    fun resetResult() {
+        dismissResult()
+        _ui.update { it.copy(activeAction = null) }
+    }
+
     private fun dismissResult() {
         cancelActive()
         _streamingOutput.value = ""

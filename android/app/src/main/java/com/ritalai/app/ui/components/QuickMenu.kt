@@ -201,7 +201,7 @@ fun QuickMenu(
 
     fun open(next: MenuView) {
         // A new tool starts from a clean card; going back keeps the text.
-        if (next != MenuView.GRID && next != MenuView.MORE) vm.cancelActive()
+        if (next != MenuView.MORE) vm.resetResult()
         view = next
         pick = null
         sub = 0
@@ -233,7 +233,7 @@ fun QuickMenu(
     val morph = {
         view = MenuView.GRID
         pick = null
-        vm.cancelActive()
+        vm.resetResult()
     }
     BackHandler(enabled = view != MenuView.GRID) { if (pick != null) pick = null else morph() }
 
