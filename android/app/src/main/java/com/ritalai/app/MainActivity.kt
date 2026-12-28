@@ -347,7 +347,6 @@ class MainActivity : ComponentActivity() {
                                             l10n = l10n,
                                             activeTab = settingsTab,
                                             onTabChange = { settingsTab = it },
-                                            onOpenHistory = { navIndex = 1 },
                                         )
                                     }
                                 }

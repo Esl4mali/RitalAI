@@ -78,16 +78,14 @@ import com.ritalai.app.ui.components.menuColors
 import com.ritalai.app.ui.theme.LocalRitalColors
 import com.ritalai.app.ui.theme.accessibleAccent
 
-/** Pages of the one-page settings. 0..4 are the older detailed sections, reached from "Advanced". */
+/** One page per subject, each holding everything about it. */
 object SettingsPage {
     const val HOME = -1
-    const val TRANSLATION = 10
-    const val AI = 11
-    const val MENU = 12
-    const val LOOK = 13
-    const val ADVANCED = 14
-
-    fun parent(page: Int): Int = if (page in 0..4) ADVANCED else HOME
+    const val AI = 0
+    const val TRANSLATION = 1
+    const val MENU = 2
+    const val LOOK = 3
+    const val SYSTEM = 4
 }
 
 private val IconColors = listOf("#21d4ed", "#3b82f5", "#0fba82", "#fa7317", "#8c5cf5")
@@ -100,26 +98,25 @@ private val NamedFreeModels = listOf(
 )
 
 @Composable
-internal fun SettingsPageContent(
-    page: Int,
-    settings: RitalSettings,
-    ui: WorkbenchUiState,
-    vm: MainViewModel,
-    l10n: L10n,
-    onOpen: (Int) -> Unit,
-    onOpenHistory: () -> Unit,
-) {
+internal fun SettingsHomePage(settings: RitalSettings, vm: MainViewModel, l10n: L10n, onOpen: (Int) -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        HomePage(settings, vm, l10n, onOpen)
+    }
+}
+
+/** The everyday choices of a page; its detailed sections follow in the same list. */
+@Composable
+internal fun SettingsHeader(page: Int, settings: RitalSettings, ui: WorkbenchUiState, vm: MainViewModel, l10n: L10n) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(bottom = 6.dp)) {
         when (page) {
-            SettingsPage.TRANSLATION -> TranslationPage(settings, ui, vm, l10n)
-            SettingsPage.AI -> AiPage(settings, vm, l10n, onOpen)
+            SettingsPage.AI -> AiPage(settings, vm, l10n)
+            SettingsPage.TRANSLATION -> TranslationPage(settings, vm, l10n)
             SettingsPage.MENU -> MenuPage(settings, vm, l10n)
             SettingsPage.LOOK -> LookPage(settings, vm, l10n)
-            SettingsPage.ADVANCED -> AdvancedPage(l10n, onOpen, onOpenHistory)
-            else -> HomePage(settings, vm, l10n, onOpen)
+            else -> Unit
         }
     }
 }
@@ -140,16 +137,16 @@ private fun HomePage(settings: RitalSettings, vm: MainViewModel, l10n: L10n, onO
         }
         Toggle(l10n.text("الأيقونة العائمة", "Floating icon"), settings.showFloatingBubble) { on ->
             // Without the overlay permission, the system page has the steps to grant it.
-            if (on && !SystemHelpers.canDrawOverlays(context)) onOpen(4) else vm.setFloatingBubbleEnabled(on)
+            if (on && !SystemHelpers.canDrawOverlays(context)) onOpen(SettingsPage.SYSTEM) else vm.setFloatingBubbleEnabled(on)
         }
     }
     Group {
         Nav(l10n.text("الترجمة", "Translation"), l10n.engineTitle(settings.translationEngine)) { onOpen(SettingsPage.TRANSLATION) }
         Nav(l10n.text("الذكاء الاصطناعي", "AI"), l10n.providerName(settings.selectedProvider)) { onOpen(SettingsPage.AI) }
-        Nav(l10n.text("أزرار القايمة", "Menu buttons"), settings.menuItems.size.toString()) { onOpen(SettingsPage.MENU) }
-        Nav(l10n.text("الشكل والحركة", "Look and motion"), l10n.themeName(settings.appearanceMode)) { onOpen(SettingsPage.LOOK) }
+        Nav(l10n.text("القايمة والأدوات", "Menu and tools")) { onOpen(SettingsPage.MENU) }
+        Nav(l10n.text("الشكل والواجهة", "Look and interface"), l10n.themeName(settings.appearanceMode)) { onOpen(SettingsPage.LOOK) }
+        Nav(l10n.text("الأيقونة والنظام", "Icon and system")) { onOpen(SettingsPage.SYSTEM) }
     }
-    Group { Nav(l10n.text("متقدم", "Advanced")) { onOpen(SettingsPage.ADVANCED) } }
 }
 
 private fun L10n.themeName(mode: AppearanceMode) = when (mode) {
@@ -159,7 +156,7 @@ private fun L10n.themeName(mode: AppearanceMode) = when (mode) {
 }
 
 @Composable
-private fun TranslationPage(settings: RitalSettings, ui: WorkbenchUiState, vm: MainViewModel, l10n: L10n) {
+private fun TranslationPage(settings: RitalSettings, vm: MainViewModel, l10n: L10n) {
     var open by rememberSaveable { mutableStateOf("") }
     fun toggle(key: String) {
         open = if (open == key) "" else key
@@ -183,32 +180,11 @@ private fun TranslationPage(settings: RitalSettings, ui: WorkbenchUiState, vm: M
                 it.copy(translationEngine = pick, enabledTranslationEngines = (it.enabledTranslationEngines + pick).distinct())
             }
         }
-        if (settings.translationEngine == TranslationEngine.MLKIT_ON_DEVICE) {
-            val pair = listOf(settings.myLanguage, settings.otherLanguage)
-            val ready = pair.all { it.isoCode in ui.downloadedMlKitCodes }
-            val busy = pair.any { it.isoCode in ui.downloadingMlKitCodes }
-            Line(
-                l10n.text("حزمة اللغة (من غير إنترنت)", "Offline language pack"),
-                value = when {
-                    busy -> l10n.downloading
-                    ready -> l10n.text("جاهزة", "Ready")
-                    else -> l10n.text("تنزيل", "Download")
-                },
-            ) { if (!ready && !busy) pair.forEach(vm::downloadMlKitModel) }
-            ui.mlKitError?.let { Caption(it) }
-        }
-        if (settings.translationEngine == TranslationEngine.LIBRE_TRANSLATE) {
-            var url by remember { mutableStateOf(settings.libreTranslateURL) }
-            Field(url, l10n.text("رابط خادم LibreTranslate", "LibreTranslate server")) {
-                url = it
-                vm.setLibreTranslateUrlDebounced(it)
-            }
-        }
     }
 }
 
 @Composable
-private fun AiPage(settings: RitalSettings, vm: MainViewModel, l10n: L10n, onOpen: (Int) -> Unit) {
+private fun AiPage(settings: RitalSettings, vm: MainViewModel, l10n: L10n) {
     var choosing by rememberSaveable { mutableStateOf(false) }
     val provider = settings.selectedProvider
     Group {
@@ -228,36 +204,6 @@ private fun AiPage(settings: RitalSettings, vm: MainViewModel, l10n: L10n, onOpe
                 val note = if (id == listed.firstOrNull()) "$vendor · " + l10n.text("الافتراضي", "default") else vendor
                 Choice(name, note, settings.freeModel == id) { vm.updateSettings { it.copy(freeModel = id) } }
             }
-        }
-        Group {
-            Toggle(l10n.text("موافق على الخدمة المجانية", "Allow the free service"), settings.freeSourceConsent) { on ->
-                vm.updateSettings { it.copy(freeSourceConsent = on) }
-            }
-        }
-        Caption(l10n.text("النص بيتبعت لخدمة Kilo، وممكن مزود الموديل يسجله. متبعتش بيانات حساسة.", "Text is sent to Kilo and the model host may log it. Don't send sensitive data."))
-    } else {
-        Group {
-            val needsKey = provider.apiKeyURL != null || provider == AIProvider.CUSTOM
-            if (provider == AIProvider.CUSTOM) {
-                var url by remember(provider) { mutableStateOf(settings.customBaseURL) }
-                Field(url, l10n.text("رابط الخادم", "Server URL")) {
-                    url = it
-                    vm.setCustomBaseUrlDebounced(it)
-                }
-            }
-            if (needsKey) {
-                val base = settings.baseUrlFor(provider)
-                var key by remember(provider, base) { mutableStateOf("") }
-                LaunchedEffect(provider, base) { key = vm.loadApiKey(provider, base) }
-                Field(
-                    value = key,
-                    hint = l10n.text("مفتاح API (بيتحفظ مشفر)", "API key (stored encrypted)"),
-                    secret = true,
-                    onDone = { vm.setApiKey(provider, key.trim(), base) },
-                ) { key = it }
-            }
-            // Model list, connection test, sign-in and saved profiles live on the detailed page.
-            Nav(l10n.text("الموديل وباقي الخيارات", "Model and more"), settings.activeModelFor(provider)) { onOpen(0) }
         }
     }
 }
@@ -372,18 +318,6 @@ private fun LookPage(settings: RitalSettings, vm: MainViewModel, l10n: L10n) {
         Toggle(l10n.text("الأيقونة تستخبى وقت الخمول", "Hide half of the icon when idle"), settings.hideBubbleWhenIdle) { on ->
             vm.updateSettings { it.copy(hideBubbleWhenIdle = on) }
         }
-    }
-}
-
-@Composable
-private fun AdvancedPage(l10n: L10n, onOpen: (Int) -> Unit, onOpenHistory: () -> Unit) {
-    Group {
-        Nav(l10n.text("القواميس والأوامر المخصصة والإضافات", "Glossaries, custom commands, extensions")) { onOpen(2) }
-        Nav(l10n.text("الموديلات المحفوظة والمفاتيح", "Saved models and keys")) { onOpen(0) }
-        Nav(l10n.text("محركات الترجمة وحزمها", "Translation engines and packs")) { onOpen(1) }
-        Nav(l10n.text("لغة الواجهة", "Interface language")) { onOpen(3) }
-        Nav(l10n.text("الأيقونة والصلاحيات والتحديثات", "Icon, permissions, updates")) { onOpen(4) }
-        Nav(l10n.text("السجل", "History"), onClick = onOpenHistory)
     }
 }
 
@@ -527,35 +461,6 @@ private fun Choice(title: String, note: String, selected: Boolean, onClick: () -
 @Composable
 private fun Check() {
     Icon(Lucide.Check, contentDescription = null, tint = menuColors().text, modifier = Modifier.size(16.dp))
-}
-
-@Composable
-private fun Field(
-    value: String,
-    hint: String,
-    secret: Boolean = false,
-    onDone: () -> Unit = {},
-    onChange: (String) -> Unit,
-) {
-    var hadFocus by remember { mutableStateOf(false) }
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        placeholder = { Text(hint, fontSize = 13.sp) },
-        singleLine = true,
-        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { onDone() }),
-        colors = settingsFieldColors(),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            // Leaving the field saves too.
-            .onFocusChanged {
-                if (hadFocus && !it.isFocused) onDone()
-                hadFocus = it.isFocused
-            },
-    )
 }
 
 @Composable
