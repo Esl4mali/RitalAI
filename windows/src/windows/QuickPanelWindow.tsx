@@ -5,11 +5,14 @@ import {
   Check,
   ClipboardPaste,
   Copy,
+  ExternalLink,
   Globe,
   History,
+  Languages,
   Minimize2,
   Puzzle,
   Replace,
+  RotateCcw,
   Search,
   Send,
   Settings,
@@ -30,7 +33,7 @@ import { VoiceButton } from "../components/menu/VoiceButton";
 import { SmartCard } from "../components/menu/cards";
 import { ActionRow } from "../components/app/ActionRow";
 import { containsMostlyArabic } from "../lib/popup/detect";
-import { countUse, rememberLanguage } from "../lib/popup/storage";
+import { countUse, loadRecentLanguages, rememberLanguage } from "../lib/popup/storage";
 import { HistoryScreen } from "../components/app/History";
 import type { Tool } from "../components/app/Home";
 import { useSpeech } from "../hooks/useSpeech";
@@ -44,8 +47,8 @@ import {
   morphTransition,
 } from "../lib/motion";
 import { activeModelLabel, getProviderMeta, providerName, useCatalog } from "../lib/providers";
-import { ALL_SERVICES, getLanguageMeta } from "../lib/languages";
-import { createResumeGate } from "../lib/popup/core";
+import { ALL_LANGUAGES, ALL_SERVICES, getLanguageMeta } from "../lib/languages";
+import { createResumeGate, targetLanguages } from "../lib/popup/core";
 import { isArabicText } from "../lib/themes";
 import {
   addHistory,
@@ -187,6 +190,8 @@ export const QuickPanel: React.FC<{
   const [smartCopied, setSmartCopied] = useState<string | null>(null);
   const [needsKey, setNeedsKey] = useState(false);
   const [activeAction, setActiveAction] = useState<WritingAction | null>(null);
+  /** The dictionary's or Wikipedia's own page. */
+  const [sourceUrl, setSourceUrl] = useState<string | null>(null);
   const askRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const [lastWasTranslate, setLastWasTranslate] = useState(false);
@@ -266,6 +271,8 @@ export const QuickPanel: React.FC<{
     setIsStreaming(false);
     setLiveAnnouncement("");
     runSeq.current += 1;
+    lastRunRef.current = null;
+    setSourceUrl(null);
     setActiveAction(null);
     resumeGate.current.beginRun();
     return runSeq.current;
@@ -643,6 +650,7 @@ export const QuickPanel: React.FC<{
           : await lookupWikipedia(cleanInput);
       if (runSeq.current !== seq) return;
       const formatted = formatDictionaryOutput(result);
+      setSourceUrl(result.externalUrl?.trim() || null);
       setOutputText(formatted);
       setLiveAnnouncement(`${title}: ${formatted.slice(0, 160)}`);
       if (formatted) {
@@ -700,6 +708,28 @@ export const QuickPanel: React.FC<{
     inputTextRef.current = text;
     setInputText(text);
     void runAction("translate", undefined, next);
+  };
+
+  const translateOutput = () => {
+    const text = outputText.trim();
+    if (!text) return;
+    inputTextRef.current = text;
+    setInputText(text);
+    const [target] = targetLanguages({
+      text: text.slice(0, 512),
+      defaultTarget: settings.defaultTranslateTarget,
+      recent: loadRecentLanguages(),
+      pinned: settings.pinnedTranslationLanguages,
+      all: ALL_LANGUAGES,
+    });
+    void runAction("translate", undefined, target);
+  };
+
+  /** Keeps what was asked, so it can be asked again. */
+  const stopRun = () => {
+    const last = lastRunRef.current;
+    beginRun();
+    lastRunRef.current = last;
   };
 
   const clearWorkspace = () => {
@@ -1030,8 +1060,8 @@ export const QuickPanel: React.FC<{
           {needsKey && (
             <button type="button" onClick={() => void openProviderSettings()} className={`app-tap shrink-0 rounded-xl px-3 py-2 flex items-center gap-2 text-[12px] text-start ${focusRing}`} style={{ border: "1px solid var(--status-warning)" }}>
               <TriangleAlert size={17} className="shrink-0" style={{ color: "var(--status-warning)" }} />
-              <span className="flex-1">{tr("مفيش مفتاح للمزود المختار.", "The selected provider has no key.")}</span>
-              <span className="font-bold" style={{ color: "var(--status-warning)" }}>{tr("ظبّطه", "Set up")}</span>
+              <span className="flex-1">{tr("مفتاح API غير مضبوط لهذا المزوّد", "API key is not configured for this provider")}</span>
+              <span className="font-bold" style={{ color: "var(--status-warning)" }}>{tr("ضبط الآن", "Configure")}</span>
             </button>
           )}
 
@@ -1247,6 +1277,21 @@ export const QuickPanel: React.FC<{
                     </div>
 
                     <div className="flex items-center gap-1.5">
+                      {!isStreaming && outputText && !lastWasTranslate && (
+                        <button type="button" onClick={translateOutput} aria-label={t.actions.translate} title={t.actions.translate} className={headerIconBtn}>
+                          <Languages size={13} />
+                        </button>
+                      )}
+                      {sourceUrl && (
+                        <button type="button" onClick={() => void openExternalUrl(sourceUrl)} aria-label={t.common.openInBrowser} title={t.common.openInBrowser} className={headerIconBtn}>
+                          <ExternalLink size={13} />
+                        </button>
+                      )}
+                      {!isStreaming && (outputText || error) && lastRunRef.current && (
+                        <button type="button" onClick={() => rerunRef.current()} aria-label={t.common.regenerate} title={t.common.regenerate} className={headerIconBtn}>
+                          <RotateCcw size={13} />
+                        </button>
+                      )}
                       {readAloudEnabled && (
                         <button
                           type="button"
@@ -1300,7 +1345,7 @@ export const QuickPanel: React.FC<{
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (isStreaming) beginRun();
+            if (isStreaming) stopRun();
             else submitAsk();
           }}
           className="shrink-0 flex items-center gap-1 rounded-2xl bg-[var(--surface-elevated)] border border-[var(--surface-border)] ps-3 pe-1 py-1"

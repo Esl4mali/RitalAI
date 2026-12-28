@@ -1,5 +1,26 @@
 # Changelog — سجل التحديثات
 
+## [2.0.0] — 2026-12-28
+
+### تصميم جديد موحّد على Android وWindows وmacOS / One new design on Android, Windows and macOS
+- **الأيقونة والشريط:** الضغط على الأيقونة العائمة يفتح شريط «اسأل أو اكتب» الذي يخرج من مكان الأيقونة وبحجمها ويرجع إليها عند الإغلاق، مع احترام إعداد تقليل الحركة.
+- **القائمة:** سحب الأيقونة فوق فقرة يفتح قائمة صغيرة: ترجمة وتحسين وفهم ورد وسؤال، وتختار أنت ما يظهر فيها. الترجمة التلقائية تنتقل بين لغتين تحددهما.
+- **الشاشة الرئيسية:** حالة الخدمة وبطاقة لكل أداة. صفحة المحادثة ترتب الأدوات حسب النص واستخدامك.
+- **السجل:** بحث ونسخ وحذف لكل عنصر على المنصات الثلاث، وحفظ النص المدخل كاملًا حتى 10 آلاف حرف و200 عنصر على Windows وmacOS.
+- **الإعدادات:** صفحة لكل موضوع، ولون للأيقونة وحجم وشفافية وسرعة حركة.
+- **الإملاء:** زر «اتكلم» في حقول الكتابة والبحث.
+- **الموديل المجاني:** اختيار موديل مجاني بعينه أو ترك التبديل تلقائيًا.
+- **الترقية:** الإعدادات ومفاتيح API محفوظة عند الترقية من 1.4.5. إعداد «شفافية الأيقونة وقت الخمول» حلّت محله شفافية واحدة للأيقونة والنوافذ.
+
+- **Icon and bar:** tapping the floating icon opens the "ask or write" bar, which grows out of the icon and folds back into it. Reduce Motion is respected.
+- **Menu:** dragging the icon over a paragraph opens a small menu whose tiles you choose. Auto translate switches between two languages you set.
+- **Home and chat:** service status, one card per tool, and tools ranked by the text and by your use.
+- **History:** search, copy and delete on all three platforms. Windows and macOS keep the entered text up to 10,000 characters, and 200 items.
+- **Settings:** one page per subject, with icon color, size, opacity and motion speed.
+- **Dictation:** a mic in the text and search fields.
+- **Free model:** pin one free model or let the app switch by itself.
+- **Upgrade:** settings and API keys carry over from 1.4.5. One opacity setting for the icon and its popups replaces "idle icon opacity".
+
 ## [1.4.5] — 2026-12-28
 
 ### أيقونات التطبيق بالشعار الجديد (macOS وWindows وAndroid)

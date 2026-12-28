@@ -172,62 +172,6 @@ public struct QuickPanelView: View {
         #endif
     }
 
-    // MARK: - Balanced 4-Column Services Grid (4×3 for 12 default tools, honors custom order & names)
-    private func servicesGrid(includeExtraBuiltins: Bool) -> some View {
-        let services = settings.orderedEnabledServices.filter { includeExtraBuiltins || $0 != .expand }
-        return LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4),
-            spacing: 8
-        ) {
-            ForEach(Array(services.enumerated()), id: \.element.id) { idx, action in
-                configuredServiceTile(action, index: idx)
-            }
-
-            ServiceActionTileView(
-                title: l10n.title(for: .visionSearch),
-                writingAction: .visionSearch,
-                compact: true,
-                index: services.count,
-                accentColor: readablePrimary,
-                action: actions.circleToSearch
-            )
-
-            ForEach(Array(settings.customPrompts.enumerated()), id: \.element.id) { offset, prompt in
-                ServiceActionTileView(
-                    title: prompt.title,
-                    systemImage: prompt.symbolName,
-                    compact: true,
-                    index: services.count + 1 + offset,
-                    accentColor: readablePrimary
-                ) {
-                    actions.runCustom(prompt)
-                }
-            }
-        }
-    }
-
-    private func configuredServiceTile(_ action: WritingAction, index: Int) -> some View {
-        ServiceActionTileView(
-            title: settings.displayTitle(for: action),
-            writingAction: action == .tone ? nil : action,
-            systemImage: action == .tone ? "paintpalette" : action.symbolName,
-            isMulticolor: false,
-            isHighlighted: (action == .translate && state.showLanguagePicker) || (action == .tone && state.showTonePicker),
-            compact: true,
-            index: index,
-            accentColor: readablePrimary
-        ) {
-            if action == .translate {
-                actions.run(.translate, nil, settings.defaultTranslateTarget)
-            } else if action == .tone {
-                state.showLanguagePicker = false
-                state.showTonePicker.toggle()
-            } else {
-                actions.run(action, nil, nil)
-            }
-        }
-    }
-
     private func serviceTile(
         title: String,
         systemImage: String,
@@ -322,7 +266,14 @@ public struct QuickPanelView: View {
                 }
 
                 if state.showHistory {
-                    historyDrawer
+                    HistoryListView(history: history, settings: settings) { item in
+                        actions.resetResult()
+                        state.clearCapturedImage()
+                        state.workspaceTool = nil
+                        state.inputText = item.inputPreview
+                        state.outputText = item.outputText
+                        state.showHistory = false
+                    }
                         .transition(
                             reduceMotion
                                 ? .opacity
@@ -339,7 +290,7 @@ public struct QuickPanelView: View {
                             singleToolButton(tool)
                         }
                     } else {
-                        servicesGrid(includeExtraBuiltins: true)
+                        WorkspaceActionRow(state: state, settings: settings, actions: actions)
                         extensionsQuickStrip
                     }
                     if state.showTonePicker {
@@ -357,7 +308,9 @@ public struct QuickPanelView: View {
                     outputSection
                 }
 
-                bottomInputBar
+                if !state.showHistory {
+                    bottomInputBar
+                }
             }
             .padding(14)
             }
@@ -377,58 +330,91 @@ public struct QuickPanelView: View {
     }
 
     private var extensionsQuickStrip: some View {
-        let enabledExt = settings.externalExtensions.filter { $0.isEnabled }
-        let showSmart = settings.isBuiltInExtensionEnabled(.smartConverter) && state.smartContextDetection != nil
-        let showDict = settings.isBuiltInExtensionEnabled(.dictionary)
-        let showWiki = settings.isBuiltInExtensionEnabled(.wikipedia)
-        return Group {
-            if showSmart || showDict || showWiki || !enabledExt.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        if showSmart, let detection = state.smartContextDetection {
-                            serviceTile(
-                                title: detection.title,
-                                systemImage: detection.symbolName,
-                                iconAccent: readablePrimary,
-                                isPrimaryTint: true,
-                                isHighlighted: state.showingSmartCard
-                            ) {
-                                actions.convert()
-                            }
-                        }
-                        if showDict {
-                            serviceTile(
-                                title: l10n.title(for: .dictionary),
-                                systemImage: BuiltInExtensionID.dictionary.symbolName,
-                                iconAccent: readablePrimary,
-                                isHighlighted: state.activeExtensionID == "dictionary"
-                            ) {
-                                actions.dictionary()
-                            }
-                        }
-                        if showWiki {
-                            serviceTile(
-                                title: l10n.title(for: .wikipedia),
-                                systemImage: BuiltInExtensionID.wikipedia.symbolName,
-                                iconAccent: readableSecondary,
-                                isHighlighted: state.activeExtensionID == "wikipedia"
-                            ) {
-                                actions.wikipedia()
-                            }
-                        }
-                        ForEach(enabledExt) { ext in
-                            serviceTile(
-                                title: ext.name,
-                                systemImage: ext.symbolName,
-                                isHighlighted: state.activeExtensionID == ext.id.uuidString
-                            ) {
-                                actions.external(ext)
-                            }
-                        }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                if settings.isBuiltInExtensionEnabled(.smartConverter), let detection = state.smartContextDetection {
+                    serviceTile(
+                        title: detection.title,
+                        systemImage: detection.symbolName,
+                        iconAccent: readablePrimary,
+                        isPrimaryTint: true,
+                        isHighlighted: state.showingSmartCard
+                    ) {
+                        actions.convert()
+                    }
+                }
+                if settings.isBuiltInExtensionEnabled(.dictionary) {
+                    serviceTile(
+                        title: l10n.title(for: .dictionary),
+                        systemImage: BuiltInExtensionID.dictionary.symbolName,
+                        iconAccent: readablePrimary,
+                        isHighlighted: state.activeExtensionID == "dictionary"
+                    ) {
+                        actions.dictionary()
+                    }
+                }
+                if settings.isBuiltInExtensionEnabled(.wikipedia) {
+                    serviceTile(
+                        title: l10n.title(for: .wikipedia),
+                        systemImage: BuiltInExtensionID.wikipedia.symbolName,
+                        iconAccent: readableSecondary,
+                        isHighlighted: state.activeExtensionID == "wikipedia"
+                    ) {
+                        actions.wikipedia()
+                    }
+                }
+                if settings.isBuiltInExtensionEnabled(.webSearch) {
+                    serviceTile(
+                        title: l10n.title(for: .webSearch),
+                        systemImage: BuiltInExtensionID.webSearch.symbolName,
+                        iconAccent: readablePrimary,
+                        action: searchTheWeb
+                    )
+                }
+                serviceTile(
+                    title: l10n.title(for: .visionSearch),
+                    systemImage: WritingAction.visionSearch.symbolName,
+                    action: actions.circleToSearch
+                )
+                ForEach(settings.externalExtensions.filter { $0.isEnabled }) { ext in
+                    serviceTile(
+                        title: ext.name,
+                        systemImage: ext.symbolName,
+                        isHighlighted: state.activeExtensionID == ext.id.uuidString
+                    ) {
+                        actions.external(ext)
+                    }
+                }
+                ForEach(settings.customPrompts) { prompt in
+                    serviceTile(title: prompt.title, systemImage: prompt.symbolName) {
+                        actions.runCustom(prompt)
                     }
                 }
             }
         }
+    }
+
+    private func searchTheWeb() {
+        let text = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var parts = URLComponents(string: "https://www.google.com/search")
+        parts?.queryItems = [URLQueryItem(name: "q", value: text)]
+        // A plus sign would reach the search as a space.
+        parts?.percentEncodedQuery = parts?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard !text.isEmpty, let url = parts?.url else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    private func pasteText() {
+        guard let text = NSPasteboard.general.string(forType: .string),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        state.inputText = text
+    }
+
+    private func clearWorkspace() {
+        actions.resetResult()
+        state.clearCapturedImage()
+        state.inputText = ""
+        state.followUpInput = ""
     }
 
     // MARK: - Header
@@ -798,6 +784,17 @@ public struct QuickPanelView: View {
                 RoundedRectangle(cornerRadius: 10)
                     .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.14), lineWidth: 1)
             )
+
+            HStack(spacing: 5) {
+                serviceTile(title: l10n.paste, systemImage: "doc.on.clipboard", action: pasteText)
+                if !state.inputText.isEmpty || state.capturedImage != nil {
+                    serviceTile(title: l10n.clear, systemImage: "xmark", action: clearWorkspace)
+                }
+                Spacer()
+                Text("\(state.inputText.count)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -1003,6 +1000,28 @@ public struct QuickPanelView: View {
                             .accessibilityLabel(l10n.regenerate)
                         }
 
+                        if state.hasOutput && !state.lastActionWasTranslate && state.dictionaryResult == nil {
+                            Button(action: actions.translateOutput) {
+                                LucideIcon(icon: .languages, size: 14, color: Color.primary)
+                                    .frame(width: 26, height: 26)
+                                    .background(Circle().fill(Color.primary.opacity(0.08)))
+                            }
+                            .buttonStyle(AuraTileButtonStyle())
+                            .help(l10n.title(for: .translate))
+                            .accessibilityLabel(l10n.title(for: .translate))
+                        }
+
+                        if state.hasOutput {
+                            ShareLink(item: state.outputText) {
+                                LucideIcon(icon: .share, size: 13, color: Color.primary)
+                                    .frame(width: 26, height: 26)
+                                    .background(Circle().fill(Color.primary.opacity(0.08)))
+                            }
+                            .buttonStyle(AuraTileButtonStyle())
+                            .help(l10n.text("مشاركة", "Share"))
+                            .accessibilityLabel(l10n.text("مشاركة", "Share"))
+                        }
+
                         if settings.isBuiltInExtensionEnabled(.readAloud) {
                             let spoken = state.dictionaryResult?.word ?? (state.outputText.isEmpty ? state.inputText : state.outputText)
                             if !spoken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1166,68 +1185,6 @@ public struct QuickPanelView: View {
         )
         .shadow(color: Color.black.opacity(0.12), radius: 8, x: 0, y: 4)
         .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
-    }
-
-    // MARK: - History Drawer
-    private var historyDrawer: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Text(l10n.history)
-                    .font(.system(size: 12.5, weight: .semibold))
-                Spacer()
-                if !history.items.isEmpty {
-                    Button(l10n.clearHistory) {
-                        history.clear()
-                    }
-                    .font(.system(size: 11))
-                    .buttonStyle(.link)
-                }
-            }
-
-            if history.items.isEmpty {
-                Spacer()
-                Text(l10n.noHistoryYet)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                Spacer()
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 6) {
-                        ForEach(history.items) { item in
-                            Button {
-                                state.dictionaryResult = nil
-                                state.showingSmartCard = false
-                                state.outputText = item.outputText
-                                state.showHistory = false
-                            } label: {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack {
-                                        Text(item.actionTitle)
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .foregroundStyle(readablePrimary)
-                                        Spacer()
-                                        Text(item.timestamp, style: .time)
-                                            .font(.system(size: 11))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Text(item.outputText)
-                                        .font(.system(size: 11.5))
-                                        .lineLimit(2)
-                                        .multilineTextAlignment(.leading)
-                                        .foregroundStyle(.primary)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .environment(\.layoutDirection, layoutDirection(for: item.outputText))
-                                }
-                                .padding(8)
-                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
-                            }
-                            .buttonStyle(AuraTileButtonStyle())
-                        }
-                    }
-                }
-            }
-        }
-        .frame(maxHeight: .infinity)
     }
 
     // MARK: - Single Mode-Aware Input Bar (Follow-up or Ask AI)

@@ -225,6 +225,29 @@ public struct SettingsView: View {
             LuxurySettingsCard(title: l10n.bubbleSectionTitle, icon: "sparkles", iconColor: themeSecondary) {
                 LuxuryToggleRow(title: l10n.showFloatingBubble, isOn: $settings.showFloatingBubble)
                 Divider().opacity(0.4)
+                Picker(l10n.text("حافة الشاشة", "Screen edge"), selection: Binding(
+                    get: { settings.bubbleEdge },
+                    set: {
+                        settings.bubbleEdge = $0
+                        NotificationCenter.default.post(name: .floatingIconPlaceChanged, object: nil)
+                    }
+                )) {
+                    Text(l10n.text("يسار", "Left")).tag(BubbleEdge.left)
+                    Text(l10n.text("يمين", "Right")).tag(BubbleEdge.right)
+                }
+                .font(.system(size: 12.5, weight: .medium))
+                .pickerStyle(.segmented)
+                // Counted from the top; the stored ratio counts from the bottom.
+                sliderRow(l10n.text("الارتفاع", "Height"), value: "\(Int(((1 - settings.bubbleVerticalRatio) * 100).rounded()))%") {
+                    Slider(value: Binding(
+                        get: { 1 - settings.bubbleVerticalRatio },
+                        set: {
+                            settings.bubbleVerticalRatio = 1 - $0
+                            NotificationCenter.default.post(name: .floatingIconPlaceChanged, object: nil)
+                        }
+                    ), in: 0.12...0.88)
+                }
+                Divider().opacity(0.4)
                 LuxuryToggleRow(title: l10n.dragToSelectLabel, isOn: $settings.dragBubbleToSelectText)
             }
 

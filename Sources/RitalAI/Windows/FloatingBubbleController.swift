@@ -8,6 +8,11 @@ public final class FloatingBubblePanel: NSPanel {
     public override var canBecomeMain: Bool { false }
 }
 
+extension Notification.Name {
+    /// The settings page moved the icon; dragging it doesn't post this.
+    static let floatingIconPlaceChanged = Notification.Name("ritalFloatingIconPlaceChanged")
+}
+
 @MainActor
 public final class FloatingBubbleController {
     private let settings: SettingsStore
@@ -144,6 +149,11 @@ public final class FloatingBubbleController {
             guard let self else { return }
             self.wakeFromSleep()
             if hide { self.scheduleSleepTimer(force: true) }
+        }.store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: .floatingIconPlaceChanged).sink { [weak self] _ in
+            self?.wakeFromSleep()
+            self?.positionAtSavedEdge(animated: false)
         }.store(in: &cancellables)
 
         resignActiveObserver = NotificationCenter.default.addObserver(

@@ -349,6 +349,22 @@ struct SecurityAndContractTests {
         #expect(perms == 0o600)
     }
 
+    @Test func historyKeepsTheWholeTextAndDeletesOneItem() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rital-hist-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let fileURL = dir.appendingPathComponent("history.json")
+        let store = HistoryStore(fileURL: fileURL)
+        let long = String(repeating: "a", count: 500)
+        store.add(actionTitle: "Translate", inputText: long, outputText: "one")
+        store.add(actionTitle: "Translate", inputText: "Hi", outputText: "two")
+        #expect(store.items.last?.inputPreview == long)
+
+        store.delete(store.items[0].id)
+        #expect(HistoryStore(fileURL: fileURL).items.map(\.outputText) == ["one"])
+    }
+
     // MARK: - 9. LoopbackCallbackServer Host Check & Slow Client Deadline
 
     @Test func loopbackServerRejectsBadHostAndSurvivesSlowClient() async throws {
