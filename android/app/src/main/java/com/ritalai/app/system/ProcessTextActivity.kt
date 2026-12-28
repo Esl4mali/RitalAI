@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,7 +27,10 @@ import com.ritalai.app.core.popup.PopupEntry
 import com.ritalai.app.core.popup.Relaunch
 import com.ritalai.app.ui.MainViewModel
 import com.ritalai.app.ui.components.DropProblem
-import com.ritalai.app.ui.components.PopupContent
+import com.ritalai.app.ui.components.AskBar
+import com.ritalai.app.ui.components.QuickMenu
+import com.ritalai.app.ui.components.autoTarget
+import com.ritalai.app.ui.components.menuColors
 import com.ritalai.app.ui.components.RitalPopupHost
 import com.ritalai.app.ui.theme.RitalTheme
 
@@ -53,6 +57,9 @@ open class ProcessTextActivity : ComponentActivity() {
         val canReplaceAccessibility: Boolean,
         /** Null without a bubble, which puts the popup at the bottom centre. */
         val anchor: PopupAnchor?,
+        /** A tap on the floating icon, which becomes the ask bar. */
+        val isBar: Boolean,
+        val iconHidden: Boolean,
     )
 
     /** Covered or left since it was last in front. Android delivers a new intent before resuming. */
@@ -109,10 +116,14 @@ open class ProcessTextActivity : ComponentActivity() {
                 PopupAnchor(
                     onRight = intent.getBooleanExtra(EXTRA_ANCHOR_ON_RIGHT, true),
                     yFraction = intent.getFloatExtra(EXTRA_ANCHOR_Y, 0f),
+                    targetTop = intent.getIntExtra(EXTRA_TARGET_TOP, 0),
+                    targetBottom = intent.getIntExtra(EXTRA_TARGET_BOTTOM, 0),
                 )
             } else {
                 null
             },
+            isBar = fromBubble && !dragDropMode && intent?.hasExtra(EXTRA_ANCHOR_Y) == true,
+            iconHidden = trustedInternal && intent?.getBooleanExtra(EXTRA_BUBBLE_HIDDEN, false) == true,
         )
     }
 
@@ -147,9 +158,11 @@ open class ProcessTextActivity : ComponentActivity() {
             LaunchedEffect(payload.id, settingsReady) {
                 if (!settingsReady || vm.handledPayloadId == payload.id) return@LaunchedEffect
                 vm.handledPayloadId = payload.id
+                val start = vm.settings.value
                 vm.startPopup(
                     text = payload.incomingText,
-                    translateNow = payload.dragDropMode && vm.settings.value.translateAfterDrop,
+                    translateTo = start.autoTarget(payload.incomingText)
+                        .takeIf { start.autoTranslate && !payload.isBar },
                 )
             }
             LaunchedEffect(settingsReady, settings.glassStyle) {
@@ -172,38 +185,58 @@ open class ProcessTextActivity : ComponentActivity() {
             if (!settingsReady) return@setContent
 
             RitalTheme(settings = settings, isTranslucentPopup = true) {
-                if (vm.handledPayloadId == payload.id) {
+                if (vm.handledPayloadId != payload.id) return@RitalTheme
+                val anchor = payload.anchor
+                if (payload.isBar && anchor != null) {
+                    AskBar(
+                        vm = vm,
+                        ui = ui,
+                        settings = settings,
+                        l10n = l10n,
+                        anchor = anchor,
+                        startHidden = payload.iconHidden,
+                        isClosing = isClosingState,
+                        onShown = ::suppressBubble,
+                        onSignIn = ::signInWithOpenRouter,
+                        onClose = ::requestClose,
+                        onDismissed = ::finish,
+                    )
+                } else {
+                    val dropProblem = when {
+                        !payload.dragDropMode || payload.incomingText.isNotEmpty() -> DropProblem.NONE
+                        payload.a11yMissing -> DropProblem.ACCESSIBILITY_OFF
+                        else -> DropProblem.NO_TEXT
+                    }
                     RitalPopupHost(
-                        anchor = payload.anchor,
-                        isFullScreen = popup.isFullScreen,
+                        anchor = anchor,
+                        isFullScreen = false,
                         isClosing = isClosingState,
                         payloadId = payload.id,
                         backProgress = backProgress,
                         onSwipeDismiss = ::requestClose,
                         onDismiss = ::finish,
+                        menu = menuColors(),
                     ) { availableWidth ->
-                        PopupContent(
-                            vm = vm,
-                            ui = ui,
-                            popup = popup,
-                            settings = settings,
-                            isSpeaking = isSpeaking,
-                            l10n = l10n,
-                            availableWidth = availableWidth,
-                            dropProblem = when {
-                                !payload.dragDropMode || payload.incomingText.isNotEmpty() -> DropProblem.NONE
-                                payload.a11yMissing -> DropProblem.ACCESSIBILITY_OFF
-                                else -> DropProblem.NO_TEXT
-                            },
-                            onReplace = if (payload.canReplaceProcessText || payload.canReplaceAccessibility) {
-                                { replaceText(payload, ui.outputText) }
-                            } else {
-                                null
-                            },
-                            onSignIn = ::signInWithOpenRouter,
-                            onOpenFullApp = { openFullApp(ui.inputText) },
-                            onClose = ::requestClose,
-                        )
+                        key(payload.id) {
+                            QuickMenu(
+                                vm = vm,
+                                ui = ui,
+                                settings = settings,
+                                l10n = l10n,
+                                isSpeaking = isSpeaking,
+                                availableWidth = availableWidth,
+                                dropProblem = dropProblem,
+                                startsTranslating = settings.autoTranslate && payload.incomingText.isNotBlank(),
+                                onReplace = if (payload.canReplaceProcessText || payload.canReplaceAccessibility) {
+                                    { replaceText(payload, it) }
+                                } else {
+                                    null
+                                },
+                                onSignIn = ::signInWithOpenRouter,
+                                onOpenSettings = ::openSettings,
+                                onOpenFullApp = { openFullApp(ui.inputText) },
+                            )
+                        }
                     }
                 }
             }
@@ -225,8 +258,28 @@ open class ProcessTextActivity : ComponentActivity() {
     }
 
     private fun requestClose() {
-        FloatingBubbleService.requestPrepareMorphReturn()
+        // The bar folds back into the icon first; finishing then brings the icon back.
+        if (payloadState?.isBar != true) FloatingBubbleService.requestPrepareMorphReturn()
         isClosingState = true
+    }
+
+    private fun suppressBubble() {
+        if (!suppressedBubble) {
+            suppressedBubble = true
+            FloatingBubbleService.setSuppressedByPopup(true)
+        }
+    }
+
+    private fun openSettings() {
+        val token = (application as RitalApplication).createHandoffToken(openSettings = true)
+        runCatching {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .putExtra(RitalApplication.EXTRA_HANDOFF_TOKEN, token)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
+        }
+        requestClose()
     }
 
     private fun releaseBubbleSuppression() {
@@ -290,10 +343,8 @@ open class ProcessTextActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         leftScreen = false
-        if (payloadState?.fromBubble == true && !suppressedBubble) {
-            suppressedBubble = true
-            FloatingBubbleService.setSuppressedByPopup(true)
-        }
+        // The bar hides the icon itself, once it is drawn on top of it.
+        if (payloadState?.fromBubble == true && payloadState?.isBar != true) suppressBubble()
     }
 
     override fun onStop() {
@@ -328,5 +379,8 @@ open class ProcessTextActivity : ComponentActivity() {
         const val EXTRA_A11Y_MISSING = "extra_a11y_missing"
         const val EXTRA_ANCHOR_ON_RIGHT = "extra_anchor_on_right"
         const val EXTRA_ANCHOR_Y = "extra_anchor_y"
+        const val EXTRA_TARGET_TOP = "extra_target_top"
+        const val EXTRA_TARGET_BOTTOM = "extra_target_bottom"
+        const val EXTRA_BUBBLE_HIDDEN = "extra_bubble_hidden"
     }
 }

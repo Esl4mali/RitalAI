@@ -93,18 +93,20 @@ fun RitalPopup(
     inline: Boolean = false,
     scrollable: Boolean = !inline,
     animateSize: Boolean = true,
+    /** The solid card of the quick menu, instead of the themed glass surface. */
+    menu: MenuColors? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LocalRitalColors.current
     val reduceMotion = LocalReduceMotion.current
-    val shape = RitalTokens.PopupShape
+    val shape = if (menu != null) RoundedCornerShape(20.dp) else RitalTokens.PopupShape
     Box(
         modifier = modifier
             .shadow(if (inline) 0.dp else 12.dp, shape)
             .clip(shape)
             // Keep only the semantic surface color so Glass/Liquid Glass translucency shows through.
-            .background(colors.surface)
-            .border(1.dp, colors.cardBorder, shape)
+            .background(menu?.bg ?: colors.surface)
+            .border(1.dp, menu?.line ?: colors.cardBorder, shape)
             .then(
                 if (animateSize && !reduceMotion) {
                     Modifier.animateContentSize(RitalTokens.spatialSpec(false))
@@ -116,8 +118,8 @@ fun RitalPopup(
         Column(
             modifier = Modifier
                 .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                .padding(RitalTokens.SpaceS),
-            verticalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
+                .padding(if (menu != null) 10.dp else RitalTokens.SpaceS),
+            verticalArrangement = Arrangement.spacedBy(if (menu != null) 0.dp else RitalTokens.SpaceS),
             content = content,
         )
     }
@@ -137,6 +139,7 @@ fun RitalPopupHost(
     onDismiss: () -> Unit,
     backProgress: Float = 0f,
     onSwipeDismiss: (() -> Unit)? = null,
+    menu: MenuColors? = null,
     content: @Composable ColumnScope.(availableWidth: Dp) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -182,7 +185,9 @@ fun RitalPopupHost(
         label = "popupMorph",
     )
 
-    val sideAnchor = anchor.takeUnless { isFullScreen }
+    val placeAnchor = anchor.takeUnless { isFullScreen }
+    // Only a popup beside the icon grows out of it.
+    val sideAnchor = placeAnchor?.takeUnless { it.underTarget }
     val canSwipeDown = sideAnchor == null && !isFullScreen
     val dismissThresholdPx = with(density) { 88.dp.toPx() }
     val clampedBack = backProgress.coerceIn(0f, 1f)
@@ -193,7 +198,7 @@ fun RitalPopupHost(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = scrimAlpha))
+                .background(Color.Black.copy(alpha = if (menu != null) 0f else scrimAlpha))
                 .pointerInput(onDismiss, reduceMotion, anchor) {
                     detectTapGestures {
                         if (reduceMotion) {
@@ -210,7 +215,7 @@ fun RitalPopupHost(
         val availableWidth = with(density) {
             PopupPlacement.maxWidth(
                 popupBounds(insets, direction, constraints.maxWidth, constraints.maxHeight),
-                sideAnchor,
+                placeAnchor,
                 cap,
             ).toDp()
         }
@@ -246,6 +251,7 @@ fun RitalPopupHost(
 
                     RitalPopup(
                         animateSize = false,
+                        menu = menu,
                         modifier = Modifier
                             .animateBounds(
                                 lookaheadScope = this@LookaheadScope,
@@ -272,9 +278,9 @@ fun RitalPopupHost(
                                         cornerDp
                                     } else {
                                         18f
-                                    }
+                                    } + if (menu != null) 2f else 0f
                                     alpha = clampedAlpha * dragFade
-                                    shape = if (cornerPx != 18f) RoundedCornerShape(cornerPx.dp) else RitalTokens.PopupShape
+                                    shape = RoundedCornerShape(cornerPx.dp)
                                     clip = true
 
                                     if (sideAnchor != null) {
@@ -311,7 +317,7 @@ fun RitalPopupHost(
                 },
             ) { measurables, outer ->
                 val bounds = popupBounds(insets, direction, outer.maxWidth, outer.maxHeight)
-                val maxWidth = PopupPlacement.maxWidth(bounds, sideAnchor, cap)
+                val maxWidth = PopupPlacement.maxWidth(bounds, placeAnchor, cap)
                 val maxHeight = PopupPlacement.maxHeight(bounds)
                 val popup = measurables.first().measure(
                     Constraints(
@@ -322,7 +328,7 @@ fun RitalPopupHost(
                     )
                 )
                 layout(outer.maxWidth, outer.maxHeight) {
-                    val (x, y) = PopupPlacement.place(bounds, sideAnchor, popup.width, popup.height)
+                    val (x, y) = PopupPlacement.place(bounds, placeAnchor, popup.width, popup.height)
                     placementHolder.windowHeightPx = outer.maxHeight.toFloat().coerceAtLeast(1f)
                     placementHolder.topPx = y.toFloat()
                     placementHolder.heightPx = popup.height.toFloat().coerceAtLeast(1f)

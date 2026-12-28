@@ -1,7 +1,15 @@
 package com.ritalai.app.core.popup
 
 /** Where the bubble is docked. Kept relative to the screen so it still fits after a rotation. */
-data class PopupAnchor(val onRight: Boolean, val yFraction: Float)
+data class PopupAnchor(
+    val onRight: Boolean,
+    val yFraction: Float,
+    /** Screen edges of the paragraph the icon was dropped on; the popup then opens under it. */
+    val targetTop: Int = 0,
+    val targetBottom: Int = 0,
+) {
+    val underTarget: Boolean get() = targetBottom > targetTop
+}
 
 /** Window size, safe-area insets and gaps, all in pixels. */
 data class PopupBounds(
@@ -29,11 +37,22 @@ object PopupPlacement {
     }
 
     fun maxWidth(b: PopupBounds, anchor: PopupAnchor?, cap: Int): Int =
-        (rightLimit(b, anchor) - leftLimit(b, anchor)).coerceIn(0, cap)
+        anchor?.takeUnless { it.underTarget }.let { side ->
+            (rightLimit(b, side) - leftLimit(b, side)).coerceIn(0, cap)
+        }
 
     fun maxHeight(b: PopupBounds): Int = (b.height - b.top - b.bottom - 2 * b.margin).coerceAtLeast(0)
 
     fun place(b: PopupBounds, anchor: PopupAnchor?, popupWidth: Int, popupHeight: Int): Pair<Int, Int> {
+        if (anchor != null && anchor.underTarget) {
+            val x = (b.left + b.width - b.right - popupWidth) / 2
+            val minY = b.top + b.margin
+            val maxY = (b.height - b.bottom - b.margin - popupHeight).coerceAtLeast(minY)
+            val below = anchor.targetBottom + b.margin
+            // Above the paragraph when there is no room under it.
+            val y = if (below <= maxY) below else anchor.targetTop - b.margin - popupHeight
+            return x.coerceAtLeast(b.left + b.margin) to y.coerceIn(minY, maxY)
+        }
         val left = leftLimit(b, anchor)
         val right = rightLimit(b, anchor)
         val x = when {

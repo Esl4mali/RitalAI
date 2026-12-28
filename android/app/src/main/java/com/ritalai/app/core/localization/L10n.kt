@@ -5,6 +5,7 @@ import com.ritalai.app.core.model.AccentTheme
 import com.ritalai.app.core.model.AppLanguage
 import com.ritalai.app.core.model.AppearanceMode
 import com.ritalai.app.core.model.GlassStyle
+import com.ritalai.app.core.model.MenuItem
 import com.ritalai.app.core.model.OfflineProblem
 import com.ritalai.app.core.model.TranslationEngine
 import com.ritalai.app.core.model.WritingAction
@@ -13,6 +14,32 @@ import com.ritalai.app.core.service.AIErrorKind
 
 class L10n(val lang: AppLanguage) {
     private fun t(ar: String, en: String): String = if (lang == AppLanguage.ARABIC) ar else en
+
+    // Menu, bar and one-page settings
+    fun menuItem(item: MenuItem): String = when (item) {
+        MenuItem.TRANSLATE -> t("ترجمة", "Translate")
+        MenuItem.IMPROVE -> t("تحسين", "Improve")
+        MenuItem.UNDERSTAND -> t("فهم", "Understand")
+        MenuItem.REPLY -> t("رد", "Reply")
+        MenuItem.ASK -> t("اسأل", "Ask")
+        MenuItem.SUMMARIZE -> t("تلخيص", "Summarize")
+        MenuItem.FIX -> t("تصحيح", "Fix")
+    }
+    val bullets get() = t("نقاط", "Bullets")
+    val translateTo get() = t("لغة الترجمة", "Translate to")
+    val translationProvider get() = t("مقدم الخدمة", "Provider")
+    val visual get() = t("بصري", "Visual")
+    val settingsTitle get() = t("الإعدادات", "Settings")
+    val searchShort get() = t("بحث", "Search")
+    val tones get() = t("النبرة", "Tone")
+    val fixShort get() = t("تصحيح", "Fix")
+    val formal get() = t("رسمي", "Formal")
+    val shorter get() = t("أقصر", "Shorter")
+    val explainShort get() = t("شرح", "Explain")
+    val summarizeShort get() = t("تلخيص", "Summary")
+    val replyNeedsAi get() = t("الرد الذكي محتاج مزود ذكاء اصطناعي.", "Smart replies need an AI provider.")
+    val switchToAuto get() = t("حوّل لتلقائي", "Switch to automatic")
+    val askBarHint get() = t("اسأل أو اكتب اللي انت عايزه…", "Ask or type anything…")
 
     // Brand & Common
     val appName = "RitalAI"

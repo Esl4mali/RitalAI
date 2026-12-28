@@ -110,6 +110,7 @@ class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
     private var openQuickCounter by mutableIntStateOf(0)
     private var openProvidersCounter by mutableIntStateOf(0)
+    private var openSettingsCounter by mutableIntStateOf(0)
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -133,7 +134,13 @@ class MainActivity : ComponentActivity() {
             val l10n = remember(settings.uiLanguage) { L10n(settings.uiLanguage) }
 
             var navIndex by rememberSaveable { mutableIntStateOf(0) }
-            var settingsTab by rememberSaveable { mutableIntStateOf(0) }
+            var settingsTab by rememberSaveable { mutableIntStateOf(-1) }
+            LaunchedEffect(openSettingsCounter) {
+                if (openSettingsCounter > 0) {
+                    settingsTab = -1
+                    navIndex = 2
+                }
+            }
 
             LaunchedEffect(openQuickCounter) {
                 if (openQuickCounter > 0) navIndex = 0
@@ -380,6 +387,7 @@ class MainActivity : ComponentActivity() {
         val token = intent?.getStringExtra(RitalApplication.EXTRA_HANDOFF_TOKEN) ?: return
         val handoff = (application as RitalApplication).consumeHandoffToken(token) ?: return
         if (handoff.openProviders) openProvidersCounter++
+        if (handoff.openSettings) openSettingsCounter++
         if (handoff.openQuick) openQuickCounter++
         val prefill = handoff.prefillText?.trim()?.take(12_000)
         if (!prefill.isNullOrEmpty()) {

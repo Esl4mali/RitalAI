@@ -24,6 +24,8 @@ fun RitalLogo(
     circular: Boolean = false,
     accentColor: Color = LocalRitalColors.current.accent,
     modifier: Modifier = Modifier,
+    /** Off draws the mark alone, for surfaces that are already the circle. */
+    background: Boolean = true,
 ) {
     val colors = LocalRitalColors.current
     val isDark = colors.isDark
@@ -39,7 +41,7 @@ fun RitalLogo(
             .size(size)
             .drawWithCache {
                 val base = this.size.minDimension / 100f
-                val s = base * if (circular) 0.85f else 0.90f
+                val s = base * if (!background) 0.69f else if (circular) 0.85f else 0.90f
                 val ox = (this.size.width - 100f * s) * 0.5f
                 val oy = (this.size.height - 100f * s) * 0.5f
                 val borderStroke = Stroke(width = 2f * base)
@@ -108,7 +110,9 @@ fun RitalLogo(
                 )
 
                 onDrawBehind {
-                    if (circular) {
+                    if (!background) {
+                        // The caller's surface is the background.
+                    } else if (circular) {
                         drawCircle(color = bgFill, radius = 48f * base)
                         drawCircle(color = borderColor, radius = 48f * base, style = borderStroke)
                     } else {

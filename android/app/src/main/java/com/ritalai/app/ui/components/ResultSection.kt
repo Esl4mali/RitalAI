@@ -89,7 +89,7 @@ import com.ritalai.app.ui.theme.RitalTokens
 import kotlinx.coroutines.delay
 
 /** Errors that signing in with OpenRouter solves. */
-private val SIGN_IN_KINDS = setOf(
+internal val SIGN_IN_KINDS = setOf(
     AIErrorKind.FREE_EXHAUSTED,
     AIErrorKind.FREE_UNAVAILABLE,
     AIErrorKind.IMAGE_UNSUPPORTED,
@@ -98,7 +98,7 @@ private val SIGN_IN_KINDS = setOf(
 
 private val PACK_CODE_REGEX = Regex("\\(([^)]+)\\)")
 
-private fun missingPackCodesFor(ui: WorkbenchUiState): List<String> {
+internal fun missingPackCodesFor(ui: WorkbenchUiState): List<String> {
     if (ui.activeEngine != TranslationEngine.MLKIT_ON_DEVICE || ui.errorMessage == null) return emptyList()
     val parsedCodes = PACK_CODE_REGEX.find(ui.errorMessage)
         ?.groupValues
@@ -539,7 +539,7 @@ fun ErrorDetails(details: String, l10n: L10n) {
 /** Asked once, inside the same popup, before anything is sent to the free source. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FreeSourceConsent(
+internal fun FreeSourceConsent(
     l10n: L10n,
     onUseFree: () -> Unit,
     onSignIn: () -> Unit,
