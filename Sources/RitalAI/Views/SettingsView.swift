@@ -415,8 +415,6 @@ public struct SettingsView: View {
                 Divider().opacity(0.4)
                 LuxuryToggleRow(title: l10n.dragToSelectLabel, isOn: $settings.dragBubbleToSelectText)
                 Divider().opacity(0.4)
-                LuxuryToggleRow(title: l10n.translateOnDropLabel, isOn: $settings.translateOnDrop)
-                Divider().opacity(0.4)
                 HStack {
                     Text(l10n.bubbleOpacityLabel)
                         .font(.system(size: 12.5, weight: .medium))

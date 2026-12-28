@@ -86,6 +86,36 @@ public struct L10n {
 
     // MARK: - Brand & Common
     public var appName: String { "RitalAI" }
+    /// A one-off label that needs no key of its own.
+    public func text(_ ar: String, _ en: String) -> String { t(ar, en) }
+
+    // MARK: - Menu and bar
+    public func menuItem(_ item: MenuItem) -> String {
+        switch item {
+        case .translate: return t("ترجمة", "Translate")
+        case .improve: return t("تحسين", "Improve")
+        case .understand: return t("فهم", "Understand")
+        case .reply: return t("رد", "Reply")
+        case .ask: return t("اسأل", "Ask")
+        case .summarize: return t("تلخيص", "Summarize")
+        case .fix: return t("تصحيح", "Fix")
+        }
+    }
+    public var bullets: String { t("نقاط", "Bullets") }
+    public var translateTo: String { t("لغة الترجمة", "Translate to") }
+    public var translationProvider: String { t("مقدم الخدمة", "Provider") }
+    public var visual: String { t("بصري", "Visual") }
+    public var searchShort: String { t("بحث", "Search") }
+    public var tones: String { t("النبرة", "Tone") }
+    public var fixShort: String { t("تصحيح", "Fix") }
+    public var formal: String { t("رسمي", "Formal") }
+    public var shorter: String { t("أقصر", "Shorter") }
+    public var explainShort: String { t("شرح", "Explain") }
+    public var summarizeShort: String { t("تلخيص", "Summary") }
+    public var replyNeedsAi: String { t("الرد الذكي محتاج مزود ذكاء اصطناعي.", "Smart replies need an AI provider.") }
+    public var switchToAuto: String { t("حوّل لتلقائي", "Switch to automatic") }
+    public var askBarHint: String { t("اسأل أو اكتب اللي انت عايزه…", "Ask or type anything…") }
+
     public var close: String { t("إغلاق", "Close") }
     public var copy: String { t("نسخ", "Copy") }
     public var copied: String { t("تم النسخ", "Copied") }

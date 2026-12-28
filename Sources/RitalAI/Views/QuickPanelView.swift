@@ -89,13 +89,9 @@ public struct QuickPanelView: View {
         appleTranslationHost(
             Group {
                 if state.presentationStyle == .popup {
-                    PopupView(
-                        state: state,
-                        settings: settings,
-                        actions: actions,
-                        panelNamespace: panelNS,
-                        inPanelWindow: true
-                    )
+                    QuickMenuView(state: state, settings: settings, actions: actions)
+                } else if state.presentationStyle == .askBar {
+                    AskBarView(state: state, settings: settings, actions: actions)
                 } else {
                     fullPanelBody
                 }

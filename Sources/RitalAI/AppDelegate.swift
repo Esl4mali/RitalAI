@@ -56,7 +56,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 targetApp: app,
                 isReplaceable: isEditable,
                 scopes: CapturedTextScopes(sentence: text, activeScope: .sentence),
-                takesFocus: false
+                takesFocus: false,
+                autoStart: false
             )
         }
         selectionMonitor.setEnabled(settings.autoPopupOnTextSelection)
@@ -93,12 +94,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             settingsController.show(tab: 0)
         } else {
             bubbleController.setVisible(settings.showFloatingBubble)
-            quickPanelController.showPopupBesideBubble(
-                bubbleFrame: bubbleController.frame,
-                selectedText: nil,
-                targetApp: nil,
-                isBubbleClick: false
-            )
+            quickPanelController.showFullPanel(targetApp: nil)
         }
     }
 
@@ -108,12 +104,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if !settings.hasConfiguredActiveKey {
             settingsController.show(tab: 0)
         } else {
-            quickPanelController.showPopupBesideBubble(
-                bubbleFrame: bubbleController.frame,
-                selectedText: nil,
-                targetApp: nil,
-                isBubbleClick: false
-            )
+            quickPanelController.showFullPanel(targetApp: nil)
         }
         return true
     }
@@ -376,11 +367,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                         isDrop: true,
                         notice: nil,
                         scopes: CapturedTextScopes(sentence: cleanPreDrag, activeScope: .sentence),
-                        takesFocus: false
+                        takesFocus: false,
+                        target: hoveredTarget?.cocoaFrame
                     )
-                    if self.settings.translateOnDrop {
-                        self.quickPanelController.runImmediateTranslation()
-                    }
                     return
                 }
             }
@@ -399,11 +388,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     isDrop: true,
                     notice: nil,
                     scopes: hovered.scopes,
-                    takesFocus: false
+                    takesFocus: false,
+                    target: hovered.cocoaFrame
                 )
-                if self.settings.translateOnDrop {
-                    self.quickPanelController.runImmediateTranslation()
-                }
                 return
             }
 
@@ -440,10 +427,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 needsAccessibility: result.status == .accessibilityNotGranted,
                 takesFocus: false
             )
-            if self.settings.translateOnDrop,
-               !(result.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                self.quickPanelController.runImmediateTranslation()
-            }
         }
     }
 
@@ -451,11 +434,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let frontApp = NSWorkspace.shared.frontmostApplication
         let targetApp = (frontApp?.bundleIdentifier == Bundle.main.bundleIdentifier) ? nil : frontApp
         let snapshot = TextSelectionService.captureSelectedTextAXOnly(for: targetApp)
-        quickPanelController.showPopupBesideBubble(
+        quickPanelController.showAskBar(
             bubbleFrame: bubbleFrame,
             selectedText: snapshot.text,
             targetApp: targetApp,
-            isBubbleClick: true,
             isReplaceable: snapshot.isEditable
         )
     }
