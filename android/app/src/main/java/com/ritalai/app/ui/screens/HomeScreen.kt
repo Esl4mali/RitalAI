@@ -24,7 +24,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.FormatQuote
-import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Mood
 import androidx.compose.material.icons.outlined.ShortText
 import androidx.compose.material.icons.outlined.Spellcheck
@@ -61,7 +61,8 @@ import com.ritalai.app.system.SystemHelpers
 import com.ritalai.app.ui.components.Lucide
 import com.ritalai.app.ui.theme.LocalRitalColors
 
-private class Tool(val action: WritingAction, val icon: ImageVector, val ar: String, val en: String)
+/** A null action is the history card. */
+private class Tool(val action: WritingAction?, val icon: ImageVector, val ar: String, val en: String)
 
 private val Tools = listOf(
     Tool(WritingAction.FIX_GRAMMAR, Icons.Outlined.Spellcheck, "صحّح الأخطاء الإملائية والنحوية", "Find and correct typos and grammar"),
@@ -74,6 +75,7 @@ private val Tools = listOf(
     Tool(WritingAction.SUMMARIZE, Icons.Outlined.ShortText, "لخّص نص طويل في سطور", "Condense a longer piece of writing"),
     Tool(WritingAction.EXPLAIN, Lucide.Lightbulb, "اشرح النص ببساطة", "Explain the text simply"),
     Tool(WritingAction.TONE, Icons.Outlined.Mood, "غيّر نبرة الكلام", "Change the tone"),
+    Tool(null, Icons.Outlined.History, "ارجع للي عملته قبل كده", "See what you did before"),
 )
 
 private val Card = RoundedCornerShape(16.dp)
@@ -95,7 +97,6 @@ fun HomeScreen(
     val arabic = l10n.lang == AppLanguage.ARABIC
     fun t(ar: String, en: String) = if (arabic) ar else en
 
-    var menu by rememberSaveable { mutableStateOf(false) }
     var help by rememberSaveable { mutableStateOf(false) }
     // Permissions are granted in system settings, so look again on every return.
     var accessibility by remember { mutableStateOf(RitalAccessibilityService.isEnabled(context)) }
@@ -122,16 +123,10 @@ fun HomeScreen(
                 )
                 Box(
                     Modifier.size(44.dp).clip(Card).background(colors.surfaceElevated)
-                        .clickable(onClickLabel = t("القايمة", "Menu"), role = Role.Button) { menu = !menu },
+                        .clickable(role = Role.Button, onClick = onSettings),
                     Alignment.Center,
                 ) {
-                    Icon(Icons.Outlined.Menu, contentDescription = t("القايمة", "Menu"), tint = colors.textPrimary)
-                }
-            }
-            if (menu) {
-                Column(Modifier.fillMaxWidth().clip(Card).background(colors.surfaceElevated)) {
-                    Line(l10n.navHistory) { menu = false; onHistory() }
-                    Line(l10n.navSettings) { menu = false; onSettings() }
+                    Icon(Lucide.Settings, contentDescription = l10n.navSettings, tint = colors.textPrimary, modifier = Modifier.size(22.dp))
                 }
             }
 
@@ -185,14 +180,16 @@ fun HomeScreen(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Tools.filterNot { it.action in settings.disabledServices }.chunked(3).forEach { row ->
+                Tools.filterNot { it.action != null && it.action in settings.disabledServices }.chunked(3).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                         row.forEach { tool ->
-                            val title = settings.customServiceTitles[tool.action.rawValue]?.takeIf { it.isNotBlank() }
-                                ?: l10n.actionTitle(tool.action)
+                            val action = tool.action
+                            val title = if (action == null) l10n.navHistory else {
+                                settings.customServiceTitles[action.rawValue]?.takeIf { it.isNotBlank() } ?: l10n.actionTitle(action)
+                            }
                             Column(
                                 Modifier.weight(1f).heightIn(min = 104.dp).clip(Card).background(colors.surfaceElevated)
-                                    .clickable(role = Role.Button) { onTool(tool.action) }
+                                    .clickable(role = Role.Button) { if (action == null) onHistory() else onTool(action) }
                                     .padding(10.dp),
                             ) {
                                 Icon(tool.icon, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(19.dp))
