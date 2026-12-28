@@ -348,5 +348,7 @@ export interface ProviderCatalog {
 
 export interface Catalog {
   updated: string;
+  /** Free models tried by "automatic", in order. */
+  auto?: { model: string }[];
   providers: Partial<Record<AIProvider, ProviderCatalog>>;
 }

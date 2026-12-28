@@ -1306,6 +1306,11 @@ fn add_history(
 }
 
 #[tauri::command]
+fn delete_history_item(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.settings_mgr.delete_history_item(&id)
+}
+
+#[tauri::command]
 fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
     state.settings_mgr.clear_history()
 }
@@ -2313,6 +2318,7 @@ pub fn run() {
             parse_glossary_cmd,
             get_history,
             add_history,
+            delete_history_item,
             clear_history,
             open_window,
             hide_window,

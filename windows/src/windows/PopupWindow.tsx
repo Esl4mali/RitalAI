@@ -44,7 +44,7 @@ import { targetLanguages, createResumeGate } from "../lib/popup/core";
 import { autoTarget, bulletsInstruction, parseReplies, replyInstruction } from "../lib/popup/menu";
 import { loadRecentLanguages, rememberLanguage } from "../lib/popup/storage";
 import { BOUNCE_EASING } from "../lib/springs";
-import { iconColorOf, accessibleAccent, resolveIsLight, rgbToHex, resolveAccentColors } from "../lib/themes";
+import { iconColorOf, accessibleAccent, resolveIsLight } from "../lib/themes";
 import {
   addHistory,
   buildSystemPrompt,
@@ -769,7 +769,7 @@ export const PopupWindow: React.FC = () => {
     }
   };
 
-  const accentHex = rgbToHex(resolveAccentColors(settings).primary);
+  const accentHex = "var(--accent-primary)";
   const notice = error && (
     <div className="max-h-[200px] overflow-y-auto">
       {view === "reply" && (

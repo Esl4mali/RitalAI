@@ -1,20 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from "framer-motion";
 import {
+  BookOpen,
   Check,
-  ChevronDown,
+  ClipboardPaste,
   Copy,
+  Globe,
   History,
   Minimize2,
+  Puzzle,
   Replace,
   Search,
   Send,
   Settings,
   Sparkles,
   Square,
-  Trash2,
+  TriangleAlert,
   Volume2,
   X,
+  Zap,
 } from "lucide-react";
 import { AuraShimmer, AutoDirText, ObsidianSurface } from "../components/AuraChrome";
 import { AiNotice } from "../components/AiNotice";
@@ -23,6 +27,10 @@ import { ProviderBrandIcon } from "../components/ProviderBrandIcon";
 import { RitalLogo } from "../components/RitalLogo";
 import { SmartLanguagePicker } from "../components/SmartLanguagePicker";
 import { TranslationEngineIcon } from "../components/TranslationEngineIcon";
+import { VoiceButton } from "../components/menu/VoiceButton";
+import { SmartCard } from "../components/menu/cards";
+import { HistoryScreen } from "../components/app/History";
+import type { Tool } from "../components/app/Home";
 import { useSpeech } from "../hooks/useSpeech";
 import { useSyncedSettings } from "../hooks/useSyncedSettings";
 import { useStrings } from "../lib/i18n";
@@ -31,21 +39,23 @@ import {
   MORPH_EXIT,
   MORPH_REDUCED,
   MORPH_SNAP,
-  MORPH_SURFACE,
   morphTransition,
 } from "../lib/motion";
-import { activeModelLabel, providerName, useCatalog } from "../lib/providers";
+import { activeModelLabel, getProviderMeta, providerName, useCatalog } from "../lib/providers";
 import { ALL_SERVICES, getLanguageMeta } from "../lib/languages";
 import { createResumeGate } from "../lib/popup/core";
-import { isArabicText, resolveAccentColors, rgbToHex } from "../lib/themes";
+import { isArabicText } from "../lib/themes";
 import {
   addHistory,
   buildSystemPrompt,
   cancelAiStream,
-  clearHistory,
   collapseQuickToPopup,
   copyToClipboard,
-  getHistory,
+  detectSmartContext,
+  hasProviderKey,
+  openProviderSettings,
+  readFromClipboard,
+  runJsonExtension,
   getSystemReduceMotion,
   hideCurrentWindow,
   lookupDictionary,
@@ -64,6 +74,8 @@ import type {
   AIProvider,
   CustomPrompt,
   DictionaryResult,
+  ExternalExtension,
+  SmartContextDetection,
   HistoryItem,
   MorphRect,
   OpenQuickPayload,
@@ -129,7 +141,13 @@ function computeFlipFrom(fromRect?: MorphRect | null) {
   return { x, y, scaleX, scaleY };
 }
 
-export const QuickPanelWindow: React.FC = () => {
+/** The workspace: the quick window shows it alone, the main window inside a tool's page. */
+export const QuickPanel: React.FC<{
+  embedded?: boolean;
+  /** Opened from one card: only that tool is offered. */
+  tool?: Tool | null;
+  seed?: HistoryItem;
+}> = ({ embedded = false, tool = null, seed }) => {
   const { settings, settingsRef, updateSettings } = useSyncedSettings({
     onLoaded: (loaded) => {
       setActiveTargetLang(loaded.defaultTranslateTarget || "auto");
@@ -149,10 +167,9 @@ export const QuickPanelWindow: React.FC = () => {
   const copyTimerRef = useRef<number | null>(null);
 
   const [windowVisible, setWindowVisible] = useState(true);
-  const [inputText, setInputText] = useState("");
+  const [inputText, setInputText] = useState(seed?.inputPreview ?? "");
   const [askText, setAskText] = useState("");
-  const [followUpMode, setFollowUpMode] = useState(false);
-  const [outputText, setOutputText] = useState("");
+  const [outputText, setOutputText] = useState(seed?.outputText ?? "");
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<AiError | null>(null);
@@ -165,7 +182,11 @@ export const QuickPanelWindow: React.FC = () => {
   const [showTonePicker, setShowTonePicker] = useState(false);
   const [activeTone, setActiveTone] = useState<WritingTone>("professional");
   const [activeTargetLang, setActiveTargetLang] = useState<TranslationLanguage>("auto");
-  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [smart, setSmart] = useState<SmartContextDetection | null>(null);
+  const [smartCopied, setSmartCopied] = useState<string | null>(null);
+  const [needsKey, setNeedsKey] = useState(false);
+  const askRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const [lastWasTranslate, setLastWasTranslate] = useState(false);
 
   const activeReqId = useRef<string | null>(null);
@@ -222,9 +243,7 @@ export const QuickPanelWindow: React.FC = () => {
   const t = useStrings(settings.uiLanguage);
   const tRef = useRef(t);
   tRef.current = t;
-  const primaryHex = rgbToHex(resolveAccentColors(settings).primary);
-  const secondaryHex = rgbToHex(resolveAccentColors(settings).secondary);
-  const accentGrad = `linear-gradient(135deg, ${primaryHex}, ${secondaryHex})`;
+  const accent = "var(--accent-primary)";
 
   const bindAiError = (aiErr: AiError) => {
     resumeGate.current.bindError();
@@ -252,19 +271,20 @@ export const QuickPanelWindow: React.FC = () => {
   };
 
   useEffect(() => {
-    getHistory().then(setHistory).catch(() => {});
     getSystemReduceMotion()
       .then((val) => {
         setSystemReduceMotion(Boolean(val));
       })
       .catch(() => {});
 
-    paintRafRef.current = window.requestAnimationFrame(() => {
-      paintRafRef.current = null;
-      void quickPainted();
-    });
+    if (!embedded) {
+      paintRafRef.current = window.requestAnimationFrame(() => {
+        paintRafRef.current = null;
+        void quickPainted();
+      });
+    }
 
-    const subs = [
+    const quickSubs = embedded ? [] : [
       onEvent<OpenQuickPayload>("rital://open-quick", (payload) => {
         setWindowVisible(true);
         if (typeof payload?.reduceMotion === "boolean") {
@@ -327,6 +347,9 @@ export const QuickPanelWindow: React.FC = () => {
         // Removes a waiting consent question or sign-in; a running answer continues.
         resumeGate.current.invalidate(() => setError(null));
       }),
+    ];
+    const subs = [
+      ...quickSubs,
       onEvent<{ requestId: string; chunk: string }>("rital://ai-chunk", ({ requestId, chunk }) => {
         if (activeReqId.current === requestId) {
           streamOutputRef.current += chunk;
@@ -340,12 +363,9 @@ export const QuickPanelWindow: React.FC = () => {
           activeReqId.current = null;
           if (finalOut) {
             setLiveAnnouncement(`${lastActionTitleRef.current}: ${finalOut.slice(0, 160)}`);
-            void addHistory(lastActionTitleRef.current, runInputRef.current, finalOut).then(() =>
-              getHistory().then(setHistory).catch(() => {})
-            );
+            void addHistory(lastActionTitleRef.current, runInputRef.current, finalOut).catch(() => {});
           } else {
             setLiveAnnouncement(tRef.current.common.resultReady);
-            getHistory().then(setHistory).catch(() => {});
           }
         }
       }),
@@ -359,7 +379,7 @@ export const QuickPanelWindow: React.FC = () => {
     ];
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
       if (showModelMenuRef.current) {
         e.preventDefault();
         setShowModelMenu(false);
@@ -373,19 +393,55 @@ export const QuickPanelWindow: React.FC = () => {
       } else if (showHistoryRef.current) {
         e.preventDefault();
         setShowHistory(false);
-      } else {
+      } else if (!embedded) {
         stopSpeechRef.current();
         void hideCurrentWindow("quick");
       }
     };
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       if (paintRafRef.current !== null) window.cancelAnimationFrame(paintRafRef.current);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       subs.forEach((p) => p.then((fn) => fn()));
+      // Leaving the page ends its run.
+      if (embedded && activeReqId.current) void cancelAiStream(activeReqId.current);
     };
-  }, [surfaceControls]);
+  }, [surfaceControls, embedded]);
+
+  const converterOn = settings.enabledBuiltInExtensions.includes("smartConverter");
+  useEffect(() => {
+    let live = true;
+    setSmartCopied(null);
+    if (!converterOn || !inputText.trim()) {
+      setSmart(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void detectSmartContext(inputText, settingsRef.current.uiLanguage)
+        .then((found) => live && setSmart(found))
+        .catch(() => {});
+    }, 350);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [inputText, converterOn]);
+
+  useEffect(() => {
+    let live = true;
+    const provider = settings.selectedProvider;
+    if (!getProviderMeta(provider).requiresApiKey || settings.activeSavedModelId) {
+      setNeedsKey(false);
+      return;
+    }
+    void hasProviderKey(provider)
+      .then((has) => live && setNeedsKey(!has))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [settings.selectedProvider, settings.activeSavedModelId, windowVisible]);
 
   const prepareResume = () =>
     resumeGate.current.prepareResume(
@@ -438,7 +494,6 @@ export const QuickPanelWindow: React.FC = () => {
         setOutputText(res);
         setLiveAnnouncement(`${title}: ${res.slice(0, 160)}`);
         await addHistory(title, cleanInput, res).catch(() => {});
-        setHistory(await getHistory().catch(() => []));
       } catch (err) {
         if (runSeq.current === seq) bindAiError(toAiError(err));
       } finally {
@@ -597,13 +652,54 @@ export const QuickPanelWindow: React.FC = () => {
       setLiveAnnouncement(`${title}: ${formatted.slice(0, 160)}`);
       if (formatted) {
         await addHistory(title, cleanInput, formatted).catch(() => {});
-        setHistory(await getHistory().catch(() => []));
       }
     } catch (err) {
       if (runSeq.current === seq) bindAiError(toAiError(err));
     } finally {
       if (runSeq.current === seq) setIsStreaming(false);
     }
+  };
+
+  const runExtension = async (ext: ExternalExtension) => {
+    const text = inputTextRef.current.trim();
+    if (!text) return;
+    if (ext.kind === "urlTemplate") {
+      await openExternalUrl(ext.endpoint.replace("{text}", encodeURIComponent(text)));
+      return;
+    }
+    const seq = beginRun();
+    runInputRef.current = text;
+    lastActionTitleRef.current = ext.name;
+    setError(null);
+    setOutputText("");
+    setLastWasTranslate(false);
+    setIsStreaming(true);
+    try {
+      const res = await runJsonExtension(ext.id, text);
+      if (runSeq.current !== seq) return;
+      setOutputText(res);
+      setLiveAnnouncement(`${ext.name}: ${res.slice(0, 160)}`);
+      await addHistory(ext.name, text, res).catch(() => {});
+    } catch (err) {
+      if (runSeq.current === seq) bindAiError(toAiError(err));
+    } finally {
+      if (runSeq.current === seq) setIsStreaming(false);
+    }
+  };
+
+  const clearWorkspace = () => {
+    beginRun();
+    setInputText("");
+    setOutputText("");
+    setError(null);
+    setLastWasTranslate(false);
+  };
+
+  const submitAsk = () => {
+    const question = askText.trim();
+    if (!question) return;
+    setAskText("");
+    void runAsk(question, Boolean(outputText.trim()));
   };
 
   const switchEngine = async (engine: TranslationEngine) => {
@@ -660,47 +756,105 @@ export const QuickPanelWindow: React.FC = () => {
   const focusRing = "outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
   const headerIconBtn = `w-7 h-7 rounded-lg border border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] flex items-center justify-center cursor-pointer transition-colors duration-150 ${focusRing}`;
 
-  return (
-    <div className="w-screen h-screen p-2.5 bg-transparent">
-      <div className="sr-only" aria-live="polite" aria-atomic="true">
-        {liveAnnouncement}
-      </div>
-
-      <motion.div
-        animate={surfaceControls}
-        style={{ transformOrigin: "center center" }}
-        className="w-full h-full"
-      >
-        <ObsidianSurface
-          streaming={isStreaming}
-          visible={windowVisible}
-          className="w-full h-full flex flex-col p-3 gap-2 overflow-hidden"
+  const tileBtn = `app-tap w-9 h-9 shrink-0 rounded-xl bg-[var(--surface-elevated)] flex items-center justify-center ${focusRing}`;
+  const tr = (arabic: string, english: string) => (isRtl ? arabic : english);
+  const speak = tr("تكلّم", "Speak");
+  const enabledServices = (() => {
+    const base = settings.serviceOrder?.length ? settings.serviceOrder : ALL_SERVICES;
+    const disabled = new Set(settings.disabledServices ?? []);
+    const enabled = base.filter((a) => !disabled.has(a));
+    return enabled.length > 0 ? enabled : ALL_SERVICES;
+  })();
+  const builtIns = new Set(settings.enabledBuiltInExtensions ?? []);
+  const gridItems: ServiceTileItem[] = enabledServices.map((action) => ({
+    id: action,
+    label: settings.customServiceTitles?.[action]?.trim() || t.actions[action],
+    iconId: action,
+    isActive: action === "toneChange" && showTonePicker,
+    onClick: () => {
+      if (action === "toneChange") {
+        setShowTonePicker((v) => !v);
+        return;
+      }
+      void runAction(action);
+    },
+  }));
+  const chips: { id: string; icon: React.ReactNode; label: string; onClick: () => void }[] = [
+    ...(builtIns.has("dictionary")
+      ? [{ id: "dictionary", icon: <BookOpen size={15} />, label: t.actions.dictionary, onClick: () => void runBuiltInTool("dictionary") }]
+      : []),
+    ...(builtIns.has("wikipedia")
+      ? [{ id: "wikipedia", icon: <Globe size={15} />, label: t.actions.wikipedia, onClick: () => void runBuiltInTool("wikipedia") }]
+      : []),
+    ...(builtIns.has("webSearch")
+      ? [{ id: "webSearch", icon: <Search size={15} />, label: t.actions.webSearch, onClick: () => void runBuiltInTool("webSearch") }]
+      : []),
+    ...settings.externalExtensions
+      .filter((ext) => ext.isEnabled)
+      .map((ext) => ({ id: ext.id, icon: <Puzzle size={15} />, label: ext.name, onClick: () => void runExtension(ext) })),
+    ...settings.customPrompts.map((cp) => ({
+      id: cp.id,
+      icon: <Sparkles size={15} />,
+      label: cp.title,
+      onClick: () => void runCustomPrompt(cp),
+    })),
+  ];
+  const chip = (id: string, icon: React.ReactNode, label: string, onClick: () => void) => (
+    <button key={id} type="button" onClick={onClick} className={`app-tap shrink-0 min-h-9 rounded-[10px] bg-[var(--surface-elevated)] border border-[var(--surface-border)] px-3 flex items-center gap-1.5 text-[12px] font-medium ${focusRing}`}>
+      {icon}
+      <span>{label}</span>
+    </button>
+  );
+  const notice = error && (
+    <>
+      <AiNotice
+        error={error}
+        lang={settings.uiLanguage}
+        accent={accent}
+        onAgree={() => void agreeToFreeSource()}
+        prepareResume={prepareResume}
+      />
+      {settings.freeModel && settings.selectedProvider === "auto" && error.class !== "consentRequired" && (
+        <button
+          type="button"
+          onClick={() => void updateSettings({ freeModel: "" }).then(() => rerunRef.current())}
+          className={`app-tap mt-2 rounded-lg px-3 py-1.5 text-xs font-semibold bg-[var(--surface-elevated)] ${focusRing}`}
         >
-          {/* Draggable Top Bar */}
-          <div data-tauri-drag-region className="flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing">
-            <div className="flex items-center gap-2">
-              <RitalLogo size={24} />
-              <span className="font-bold text-sm tracking-tight">RitalAI</span>
-            </div>
+          {tr("حوّل لتلقائي", "Switch to automatic")}
+        </button>
+      )}
+    </>
+  );
+  const showResult = Boolean(outputText || error || isStreaming || lastWasTranslate);
 
-            <div className="flex items-center gap-1.5 relative">
+  const content = (
+    <>
+      {/* Header */}
+      <div data-tauri-drag-region={embedded ? undefined : true} className={`shrink-0 flex items-center justify-between gap-2 ${embedded ? "" : "cursor-grab active:cursor-grabbing"}`}>
+        <div data-tauri-drag-region={embedded ? undefined : true} className="flex items-center gap-2.5 min-w-0">
+          <RitalLogo size={38} circular />
+          <div data-tauri-drag-region={embedded ? undefined : true} className="min-w-0">
+            <div className="text-[18px] font-bold leading-tight">RitalAI</div>
+            <div className="text-[11px] text-[var(--text-muted)] truncate">
+              {providerName(activeProvider, isRtl)} • <bdi>{activeLabel}</bdi>
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5 relative">
+          {settings.savedModels.length > 0 && (
               {/* Saved Model Switcher */}
               <div ref={modelMenuWrapRef} className="relative">
                 <button
                   ref={modelButtonRef}
                   type="button"
                   aria-label={t.common.selectModel}
+                  title={t.common.selectModel}
                   aria-expanded={showModelMenu}
                   aria-haspopup="menu"
                   onClick={() => setShowModelMenu((v) => !v)}
-                  className={`border border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] px-2.5 py-1 rounded-full flex items-center gap-1.5 text-[11px] cursor-pointer max-w-[175px] transition-colors duration-150 ${focusRing}`}
+                  className={tileBtn}
                 >
-                  <ProviderBrandIcon provider={activeProvider} size={14} />
-                  <span className="truncate">{activeLabel}</span>
-                  <ChevronDown
-                    size={11}
-                    className={`shrink-0 transition-transform duration-200 motion-reduce:transition-none ${showModelMenu ? "rotate-180" : ""}`}
-                  />
+                  <Zap size={16} />
                 </button>
 
                 <AnimatePresence>
@@ -795,34 +949,26 @@ export const QuickPanelWindow: React.FC = () => {
                   )}
                 </AnimatePresence>
               </div>
-
-              <button
-                type="button"
-                onClick={() => void collapseQuickToPopup(inputText)}
-                aria-label={t.common.collapseToCompact}
-                className={headerIconBtn}
-                title={t.common.collapseToCompact}
-              >
+          )}
+          <button
+            type="button"
+            aria-label={t.common.searchLanguages}
+            title={isRtl ? getLanguageMeta(activeTargetLang).ar : getLanguageMeta(activeTargetLang).en}
+            aria-expanded={showLangPicker}
+            onClick={() => setShowLangPicker((v) => !v)}
+            className={tileBtn}
+          >
+            {getLanguageMeta(activeTargetLang).flag}
+          </button>
+          {!embedded && (
+            <>
+              <button type="button" onClick={() => void collapseQuickToPopup(inputText)} aria-label={t.common.collapseToCompact} title={t.common.collapseToCompact} className={headerIconBtn}>
                 <Minimize2 size={13} />
               </button>
-              <button
-                type="button"
-                onClick={() => setShowHistory((v) => !v)}
-                aria-label={t.common.history}
-                aria-pressed={showHistory}
-                className={headerIconBtn}
-                style={showHistory ? { color: "var(--accent-text)", borderColor: "var(--accent-text)" } : undefined}
-                title={t.common.history}
-              >
+              <button type="button" onClick={() => setShowHistory((v) => !v)} aria-label={t.common.history} aria-pressed={showHistory} title={t.common.history} className={headerIconBtn}>
                 <History size={14} />
               </button>
-              <button
-                type="button"
-                onClick={() => void openAppWindow("settings")}
-                aria-label={t.common.settings}
-                className={headerIconBtn}
-                title={t.common.settings}
-              >
+              <button type="button" onClick={() => void openAppWindow("settings")} aria-label={t.common.settings} title={t.common.settings} className={headerIconBtn}>
                 <Settings size={14} />
               </button>
               <button
@@ -832,266 +978,155 @@ export const QuickPanelWindow: React.FC = () => {
                   void hideCurrentWindow("quick");
                 }}
                 aria-label={t.common.close}
-                className={headerIconBtn}
                 title={t.common.close}
+                className={headerIconBtn}
               >
                 <X size={14} />
               </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {showHistory ? (
+        <HistoryScreen
+          settings={settings}
+          onPick={(item) => {
+            beginRun();
+            setError(null);
+            setInputText(item.inputPreview);
+            setOutputText(item.outputText);
+            setLastWasTranslate(false);
+            setShowHistory(false);
+          }}
+        />
+      ) : (
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3">
+          {showLangPicker && (
+            <SmartLanguagePicker
+              uiLanguage={settings.uiLanguage}
+              selectedLanguage={activeTargetLang}
+              pinnedLanguages={settings.pinnedTranslationLanguages}
+              reducedMotion={reducedMotion}
+              onSelect={(lang) => {
+                setActiveTargetLang(lang);
+                setShowLangPicker(false);
+                if (lastWasTranslate || tool === "translate") void runAction("translate", undefined, lang);
+              }}
+              onTogglePin={async (lang) => {
+                const cur = settings.pinnedTranslationLanguages ?? [];
+                const next = cur.includes(lang)
+                  ? cur.length > 1
+                    ? cur.filter((x) => x !== lang)
+                    : cur
+                  : [...cur, lang];
+                await updateSettings({ pinnedTranslationLanguages: next });
+              }}
+            />
+          )}
+
+          {needsKey && (
+            <button type="button" onClick={() => void openProviderSettings()} className={`app-tap shrink-0 rounded-xl px-3 py-2 flex items-center gap-2 text-[12px] text-start ${focusRing}`} style={{ border: "1px solid var(--status-warning)" }}>
+              <TriangleAlert size={17} className="shrink-0" style={{ color: "var(--status-warning)" }} />
+              <span className="flex-1">{tr("مفيش مفتاح للمزود المختار.", "The selected provider has no key.")}</span>
+              <span className="font-bold" style={{ color: "var(--status-warning)" }}>{tr("ظبّطه", "Set up")}</span>
+            </button>
+          )}
+
+          {/* Input card */}
+          <div className="app-card shrink-0 rounded-[18px] p-2.5 space-y-1.5">
+            <div className="flex items-start gap-1">
+              <textarea
+                ref={inputRef}
+                dir={inputDir}
+                rows={3}
+                value={inputText}
+                onChange={(e) => {
+                  invalidateOnTextEdit();
+                  setInputText(e.target.value);
+                }}
+                placeholder={t.common.inputPlaceholder}
+                aria-label={t.common.inputPlaceholder}
+                className="flex-1 min-w-0 min-h-[72px] max-h-[168px] [field-sizing:content] resize-none border-0 bg-transparent outline-none p-1.5 text-[14px] selectable text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+              />
+              <VoiceButton field={inputRef} label={speak} />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex gap-2">
+                {chip("paste", <ClipboardPaste size={15} />, tr("لصق", "Paste"), () => {
+                  void readFromClipboard()
+                    .then((text) => {
+                      if (!text.trim()) return;
+                      invalidateOnTextEdit();
+                      setInputText(text);
+                    })
+                    .catch(() => {});
+                })}
+                {inputText && chip("clear", <X size={15} />, tr("مسح", "Clear"), clearWorkspace)}
+              </div>
+              <span className="text-[11px] text-[var(--text-muted)]">{inputText.length}</span>
             </div>
           </div>
 
-          <AnimatePresence mode="wait" initial={false}>
-            {showHistory ? (
-              <motion.div
-                key="quick-history"
-                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, x: isRtl ? -14 : 14 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={
-                  reducedMotion
-                    ? { opacity: 0, transition: morphTransition(MORPH_EXIT, true) }
-                    : { opacity: 0, x: isRtl ? -10 : 10, transition: morphTransition(MORPH_EXIT, false) }
-                }
-                transition={morphTransition(MORPH_SURFACE, reducedMotion)}
-                className="flex-1 flex flex-col gap-2 overflow-hidden"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[var(--text-secondary)]">{t.common.history}</span>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await clearHistory();
-                      setHistory([]);
-                    }}
-                    className={`text-xs flex items-center gap-1 cursor-pointer bg-transparent border-0 rounded ${focusRing}`}
-                    style={{ color: "var(--status-danger)" }}
-                  >
-                    <Trash2 size={12} />
-                    {t.common.clearHistory}
-                  </button>
+          {smart && (
+            <div className="shrink-0">
+              <SmartCard
+                effectiveSmartCtx={smart}
+                lang={settings.uiLanguage}
+                copiedKey={smartCopied}
+                reducedMotion={reducedMotion}
+                onCopy={(key, value) => copyToClipboard(value).then(() => setSmartCopied(key))}
+              />
+            </div>
+          )}
+
+          {tool === null && (
+            <>
+              <div className="shrink-0">
+                <ServiceTileGrid items={gridItems} columns={4} compact accentColor={accent} />
+              </div>
+              {chips.length > 0 && (
+                <div className="shrink-0 flex gap-2 overflow-x-auto pb-0.5">
+                  {chips.map((c) => chip(c.id, c.icon, c.label, c.onClick))}
                 </div>
-                <div className="flex-1 overflow-y-auto space-y-2 pe-1">
-                  {history.length === 0 ? (
-                    <div className="text-center text-xs text-[var(--text-muted)] py-10">{t.common.emptyHistory}</div>
-                  ) : (
-                    history.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          beginRun();
-                          setError(null);
-                          setInputText(item.inputPreview);
-                          setOutputText(item.outputText);
-                          setShowHistory(false);
-                        }}
-                        className={`w-full text-start border border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] p-2.5 rounded-xl space-y-1 cursor-pointer transition-colors duration-150 ${focusRing}`}
-                      >
-                        <div className="text-[11px] font-semibold" style={{ color: "var(--accent-text)" }}>
-                          {item.actionTitle}
-                        </div>
-                        <div className="text-xs text-[var(--text-muted)] truncate">{item.inputPreview}</div>
-                        <div className="text-xs line-clamp-2">{item.outputText}</div>
-                      </button>
-                    ))
-                  )}
-                </div>
-              </motion.div>
-            ) : (
-              <motion.div
-                key="quick-main"
-                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, x: isRtl ? 14 : -14 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={
-                  reducedMotion
-                    ? { opacity: 0, transition: morphTransition(MORPH_EXIT, true) }
-                    : { opacity: 0, x: isRtl ? 10 : -10, transition: morphTransition(MORPH_EXIT, false) }
-                }
-                transition={morphTransition(MORPH_SURFACE, reducedMotion)}
-                className="flex-1 flex flex-col gap-2 overflow-hidden"
-              >
-                {/* Input Area */}
-                <textarea
-                  dir={inputDir}
-                  value={inputText}
-                  onChange={(e) => {
-                    invalidateOnTextEdit();
-                    setInputText(e.target.value);
-                  }}
-                  placeholder={t.common.inputPlaceholder}
-                  aria-label={t.common.inputPlaceholder}
-                  className={`w-full h-20 shrink-0 rounded-xl border border-[var(--control-border)] bg-[var(--input-bg)] p-2.5 text-sm resize-none selectable text-[var(--text-primary)] placeholder:text-[var(--text-muted)] ${focusRing}`}
-                />
+              )}
+            </>
+          )}
 
-                {/* Balanced 4x3 Rounded Tile Grid */}
-                {(() => {
-                  const base = settings.serviceOrder?.length ? settings.serviceOrder : ALL_SERVICES;
-                  const disabled = new Set(settings.disabledServices ?? []);
-                  const enabled = base.filter((a) => !disabled.has(a));
-                  const list = enabled.length > 0 ? enabled : ALL_SERVICES;
-                  const items: ServiceTileItem[] = list.map((action) => ({
-                    id: action,
-                    label: settings.customServiceTitles?.[action]?.trim() || t.actions[action],
-                    iconId: action,
-                    isActive: action === "toneChange" && showTonePicker,
-                    onClick: () => {
-                      if (action === "toneChange") {
-                        setShowTonePicker((v) => !v);
-                        return;
-                      }
-                      void runAction(action);
-                    },
-                  }));
-                  const builtIns = new Set(settings.enabledBuiltInExtensions ?? []);
-                  if (builtIns.has("dictionary")) {
-                    items.push({
-                      id: "dictionary",
-                      label: t.actions.dictionary,
-                      iconId: "dictionary",
-                      onClick: () => void runBuiltInTool("dictionary"),
-                    });
-                  }
-                  if (builtIns.has("wikipedia")) {
-                    items.push({
-                      id: "wikipedia",
-                      label: t.actions.wikipedia,
-                      iconId: "wikipedia",
-                      onClick: () => void runBuiltInTool("wikipedia"),
-                    });
-                  }
-                  if (builtIns.has("webSearch")) {
-                    items.push({
-                      id: "webSearch",
-                      label: t.actions.webSearch,
-                      customIcon: <Search size={17} strokeWidth={1.85} />,
-                      onClick: () => void runBuiltInTool("webSearch"),
-                    });
-                  }
-                  return <ServiceTileGrid items={items} columns={4} compact accentColor={primaryHex} />;
-                })()}
-
-                {/* Tone chips when Tone is expanded */}
-                <AnimatePresence initial={false}>
-                  {showTonePicker && (
-                    <motion.div
-                      key="quick-tone-picker"
-                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.97 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={
-                        reducedMotion
-                          ? { opacity: 0, transition: morphTransition(MORPH_EXIT, true) }
-                          : { opacity: 0, y: -6, scale: 0.98, transition: morphTransition(MORPH_EXIT, false) }
-                      }
-                      transition={morphTransition(MORPH_SNAP, reducedMotion)}
-                      style={{ transformOrigin: "top center" }}
-                      className="flex items-center gap-1.5 flex-wrap border border-[var(--control-border)] bg-[var(--control-bg)] rounded-xl p-2 shrink-0"
-                      role="group"
-                      aria-label={t.actions.toneChange}
-                    >
-                      {TONES_ORDER.map((tone) => (
-                        <button
-                          key={tone}
-                          type="button"
-                          onClick={() => void runAction("toneChange", tone)}
-                          className={`px-2 py-1 rounded-lg text-[11px] cursor-pointer border transition-colors duration-150 ${focusRing} ${
-                            activeTone === tone
-                              ? "border-[var(--accent-text)] bg-[var(--control-bg-active)] text-[var(--text-primary)] font-semibold"
-                              : "border-transparent bg-transparent hover:bg-[var(--control-bg-hover)] text-[var(--text-secondary)]"
-                          }`}
-                        >
-                          {t.tones[tone]}
-                        </button>
-                      ))}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-
-                {/* Custom Prompts strip (fast: false) */}
-                {settings.customPrompts.length > 0 && (
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 shrink-0">
-                    {settings.customPrompts.map((cp) => (
-                      <button
-                        key={cp.id}
-                        type="button"
-                        onClick={() => void runCustomPrompt(cp)}
-                        className={`shrink-0 px-2.5 py-1 rounded-full border border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] text-[11px] flex items-center gap-1 cursor-pointer transition-colors duration-150 ${focusRing}`}
-                      >
-                        <Sparkles size={11} style={{ color: "var(--accent-text)" }} />
-                        <span>{cp.title}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {/* Ask AI / Follow-up Bar */}
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!askText.trim()) return;
-                    const q = askText.trim();
-                    setAskText("");
-                    void runAsk(q, Boolean(followUpMode && outputText.trim()));
-                  }}
-                  className="flex items-center gap-2 border border-[var(--control-border)] bg-[var(--input-bg)] rounded-xl px-3 py-1.5 shrink-0"
+          {(showTonePicker || tool === "toneChange") && (
+            <div className="shrink-0 flex flex-wrap gap-1.5" role="group" aria-label={t.actions.toneChange}>
+              {TONES_ORDER.map((tone) => (
+                <button
+                  key={tone}
+                  type="button"
+                  aria-pressed={activeTone === tone}
+                  onClick={() => (tool === "toneChange" ? setActiveTone(tone) : void runAction("toneChange", tone))}
+                  className={`app-tap px-2.5 py-1 rounded-lg text-[11px] border ${activeTone === tone ? "border-[var(--text-primary)] font-semibold" : "border-[var(--surface-border)]"} ${focusRing}`}
                 >
-                  {outputText.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => setFollowUpMode((v) => !v)}
-                      aria-pressed={followUpMode}
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border cursor-pointer shrink-0 transition-colors duration-150 ${focusRing} ${
-                        followUpMode
-                          ? "border-[var(--accent-text)] bg-[var(--control-bg-active)] text-[var(--text-primary)]"
-                          : "border-transparent bg-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                      }`}
-                    >
-                      {t.common.followUpToggle}
-                    </button>
-                  )}
-                  <input
-                    value={askText}
-                    onChange={(e) => {
-                      invalidateOnTextEdit();
-                      setAskText(e.target.value);
-                    }}
-                    placeholder={followUpMode && outputText.trim() ? t.common.followUpPlaceholder : t.common.askPlaceholder}
-                    aria-label={followUpMode && outputText.trim() ? t.common.followUpPlaceholder : t.common.askPlaceholder}
-                    className={`flex-1 bg-transparent border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] rounded ${focusRing}`}
-                  />
-                  <motion.button
-                    type="submit"
-                    disabled={!askText.trim()}
-                    whileTap={reducedMotion || !askText.trim() ? undefined : { scale: 0.96 }}
-                    aria-label={t.common.sendAsk}
-                    title={t.common.sendAsk}
-                    className={`w-6 h-6 rounded-lg flex items-center justify-center border border-[var(--control-border)] cursor-pointer shrink-0 disabled:opacity-45 ${focusRing}`}
-                    style={{ background: accentGrad, color: "var(--accent-on-primary)" }}
-                  >
-                    <Send size={12} />
-                  </motion.button>
-                </form>
+                  {t.tones[tone]}
+                </button>
+              ))}
+            </div>
+          )}
 
-                {/* Output Card */}
-                <div className="flex-1 min-h-0 obsidian-card rounded-xl p-2.5 flex flex-col gap-2 overflow-hidden">
+          {tool !== null && tool !== "ask" && (
+            <button
+              type="button"
+              disabled={!inputText.trim() || isStreaming}
+              onClick={() => void runAction(tool)}
+              className={`app-tap shrink-0 h-12 rounded-xl text-[14px] font-bold disabled:opacity-45 ${focusRing}`}
+              style={{ background: accent, color: "var(--accent-on-primary)" }}
+            >
+              {settings.customServiceTitles?.[tool]?.trim() || t.actions[tool]}
+            </button>
+          )}
+
+          {/* Result card */}
+          {showResult && (
+            <div className="app-card shrink-0 rounded-2xl p-2.5 flex flex-col gap-2">
                   {lastWasTranslate && (
                     <div className="space-y-1.5 shrink-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <button
-                          type="button"
-                          aria-expanded={showLangPicker}
-                          onClick={() => setShowLangPicker((v) => !v)}
-                          className={`px-2 py-1 rounded-lg flex items-center gap-1 text-[11px] cursor-pointer border border-[var(--accent-text)] bg-[var(--control-bg-active)] font-semibold transition-colors duration-150 ${focusRing}`}
-                        >
-                          <span>{getLanguageMeta(activeTargetLang).flag}</span>
-                          <span>
-                            {isRtl
-                              ? getLanguageMeta(activeTargetLang).ar
-                              : getLanguageMeta(activeTargetLang).en}
-                          </span>
-                          <ChevronDown
-                            size={11}
-                            className={`transition-transform duration-200 motion-reduce:transition-none ${showLangPicker ? "rotate-180" : ""}`}
-                          />
-                        </button>
                         {settings.enabledTranslationEngines.map((eng) => (
                           <button
                             key={eng}
@@ -1109,71 +1144,19 @@ export const QuickPanelWindow: React.FC = () => {
                           </button>
                         ))}
                       </div>
-                      <AnimatePresence initial={false}>
-                        {showLangPicker && (
-                          <motion.div
-                            key="quick-lang-picker"
-                            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.97 }}
-                            animate={{ opacity: 1, y: 0, scale: 1 }}
-                            exit={
-                              reducedMotion
-                                ? { opacity: 0, transition: morphTransition(MORPH_EXIT, true) }
-                                : { opacity: 0, y: -6, scale: 0.98, transition: morphTransition(MORPH_EXIT, false) }
-                            }
-                            transition={morphTransition(MORPH_SNAP, reducedMotion)}
-                            style={{ transformOrigin: "top center" }}
-                          >
-                            <SmartLanguagePicker
-                              uiLanguage={settings.uiLanguage}
-                              selectedLanguage={activeTargetLang}
-                              pinnedLanguages={settings.pinnedTranslationLanguages}
-                              reducedMotion={reducedMotion}
-                              onSelect={(lang) => void runAction("translate", undefined, lang)}
-                              onTogglePin={async (lang) => {
-                                const cur = settings.pinnedTranslationLanguages ?? [];
-                                const next = cur.includes(lang)
-                                  ? cur.length > 1
-                                    ? cur.filter((x) => x !== lang)
-                                    : cur
-                                  : [...cur, lang];
-                                await updateSettings({ pinnedTranslationLanguages: next });
-                              }}
-                            />
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
                     </div>
                   )}
-
-                  <div className="flex-1 min-h-[58px] overflow-y-auto pe-1">
-                    {error && !outputText ? (
-                      <AiNotice
-                        error={error}
-                        lang={settings.uiLanguage}
-                        accent={accentGrad}
-                        onAgree={() => void agreeToFreeSource()}
-                        prepareResume={prepareResume}
-                      />
-                    ) : isStreaming && !outputText ? (
-                      <AuraShimmer lines={4} />
-                    ) : (
-                      <AutoDirText text={outputText} className="text-sm" fallbackDir={inputDir} />
-                    )}
-                  </div>
-
-                  {/* The part that arrived before the error stays above it */}
-                  {error && outputText && (
-                    <div className="shrink-0 max-h-[110px] overflow-y-auto">
-                      <AiNotice
-                        error={error}
-                        lang={settings.uiLanguage}
-                        accent={accentGrad}
-                        onAgree={() => void agreeToFreeSource()}
-                        prepareResume={prepareResume}
-                      />
-                    </div>
-                  )}
-
+              <div className="min-h-[58px]">
+                {error && !outputText ? (
+                  notice
+                ) : isStreaming && !outputText ? (
+                  <AuraShimmer lines={4} />
+                ) : (
+                  <AutoDirText text={outputText} className="text-sm" fallbackDir={inputDir} />
+                )}
+              </div>
+              {/* The part that arrived before the error stays above it */}
+              {error && outputText && <div>{notice}</div>}
                   <div className="flex items-center justify-between pt-2 border-t border-[var(--surface-border)] shrink-0">
                     <div className="flex items-center gap-2">
                       <motion.button
@@ -1229,6 +1212,7 @@ export const QuickPanelWindow: React.FC = () => {
                         </span>
                       </motion.button>
 
+                      {!embedded && (
                       <motion.button
                         type="button"
                         disabled={!outputText}
@@ -1238,11 +1222,12 @@ export const QuickPanelWindow: React.FC = () => {
                           void replaceSelectedText(outputText).catch((err) => bindAiError(toAiError(err)))
                         }
                         className={`px-3.5 py-1.5 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer border border-[var(--control-border)] font-semibold shadow-sm disabled:opacity-45 ${focusRing}`}
-                        style={{ background: accentGrad, color: "var(--accent-on-primary)" }}
+                        style={{ background: accent, color: "var(--accent-on-primary)" }}
                       >
                         <Replace size={13} />
                         <span>{t.common.replace}</span>
                       </motion.button>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1.5">
@@ -1287,26 +1272,76 @@ export const QuickPanelWindow: React.FC = () => {
                           </AnimatePresence>
                         </button>
                       )}
-                      {isStreaming && (
-                        <button
-                          type="button"
-                          onClick={beginRun}
-                          aria-label={t.common.stop}
-                          title={t.common.stop}
-                          className={headerIconBtn}
-                          style={{ color: "var(--status-danger)" }}
-                        >
-                          <Square size={12} />
-                        </button>
-                      )}
                     </div>
                   </div>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Follow-up / ask bar */}
+      {!showHistory && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (isStreaming) beginRun();
+            else submitAsk();
+          }}
+          className="shrink-0 flex items-center gap-1 rounded-2xl bg-[var(--surface-elevated)] border border-[var(--surface-border)] ps-3 pe-1 py-1"
+        >
+          <input
+            ref={askRef}
+            dir="auto"
+            value={askText}
+            onChange={(e) => {
+              invalidateOnTextEdit();
+              setAskText(e.target.value);
+            }}
+            placeholder={outputText.trim() ? t.common.followUpPlaceholder : t.common.askPlaceholder}
+            aria-label={outputText.trim() ? t.common.followUpPlaceholder : t.common.askPlaceholder}
+            className="flex-1 min-w-0 h-9 border-0 bg-transparent outline-none text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+          />
+          <VoiceButton field={askRef} label={speak} />
+          <button
+            type="submit"
+            disabled={!isStreaming && !askText.trim()}
+            aria-label={isStreaming ? t.common.stop : t.common.sendAsk}
+            title={isStreaming ? t.common.stop : t.common.sendAsk}
+            className={`app-tap w-9 h-9 shrink-0 rounded-full flex items-center justify-center disabled:opacity-45 ${focusRing}`}
+            style={isStreaming ? { color: "var(--status-danger)" } : undefined}
+          >
+            {isStreaming ? <Square size={15} /> : <Send size={16} className="rtl:-scale-x-100" />}
+          </button>
+        </form>
+      )}
+    </>
+  );
+
+  const announcer = (
+    <div className="sr-only" aria-live="polite" aria-atomic="true">
+      {liveAnnouncement}
+    </div>
+  );
+
+  if (embedded) {
+    return (
+      <div className="h-full min-h-0 flex flex-col gap-3 px-4 py-3">
+        {announcer}
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-screen h-screen p-2.5 bg-transparent">
+      {announcer}
+      <motion.div animate={surfaceControls} style={{ transformOrigin: "center center" }} className="w-full h-full">
+        <ObsidianSurface streaming={isStreaming} visible={windowVisible} className="w-full h-full flex flex-col p-3 gap-3 overflow-hidden">
+          {content}
         </ObsidianSurface>
       </motion.div>
     </div>
   );
 };
+
+export const QuickPanelWindow: React.FC = () => <QuickPanel />;

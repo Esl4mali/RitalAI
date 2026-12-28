@@ -168,15 +168,8 @@ export function resolveIsLight(settings: Pick<AppSettings, "appearanceMode">): b
 export function applyThemeToDocument(settings: AppSettings, titleOverride?: string) {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
-  const { primary, secondary } = resolveAccentColors(settings);
+  // The colors themselves are fixed and live in index.css; only light or dark is chosen here.
   const isLight = resolveIsLight(settings);
-
-  root.style.setProperty("--accent-primary", rgbToHex(primary));
-  root.style.setProperty("--accent-secondary", rgbToHex(secondary));
-  root.style.setProperty("--accent-primary-rgb", `${Math.round(primary.r)}, ${Math.round(primary.g)}, ${Math.round(primary.b)}`);
-  root.style.setProperty("--accent-secondary-rgb", `${Math.round(secondary.r)}, ${Math.round(secondary.g)}, ${Math.round(secondary.b)}`);
-  root.style.setProperty("--accent-on-primary", gradientForeground(primary, secondary));
-  root.style.setProperty("--accent-text", readableAccent(primary, isLight));
 
   const wasLight = root.classList.contains("theme-light");
   if (root.dataset.themeReady === "1" && wasLight !== isLight) {
@@ -184,12 +177,6 @@ export function applyThemeToDocument(settings: AppSettings, titleOverride?: stri
   }
   root.classList.toggle("theme-light", isLight);
   root.dataset.themeReady = "1";
-  root.classList.remove("glass-liquid", "glass-glass", "glass-translucent", "glass-solid");
-  if (settings.glassStyle === "liquidGlass") root.classList.add("glass-liquid");
-  else if (settings.glassStyle === "glass") root.classList.add("glass-glass");
-  else if (settings.glassStyle === "translucent") root.classList.add("glass-translucent");
-  else root.classList.add("glass-solid");
-
   root.setAttribute("dir", settings.uiLanguage === "ar" ? "rtl" : "ltr");
   root.setAttribute("lang", settings.uiLanguage);
 

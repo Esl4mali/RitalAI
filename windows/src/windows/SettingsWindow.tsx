@@ -1,29 +1,20 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import {
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Cpu,
-  Edit3,
-  Keyboard,
-  Palette,
-  Plus,
-  Power,
-  Puzzle,
-  Sparkles,
-  Trash2,
-} from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronUp, Edit3, Plus, Power, Trash2 } from "lucide-react";
 import { ProvidersTab } from "../components/ProvidersTab";
-import { RitalLogo } from "../components/RitalLogo";
+import { LOGO_R_PATH } from "../components/RitalLogo";
 import { TranslationEngineIcon } from "../components/TranslationEngineIcon";
 import { ExpressiveServiceIcon } from "../components/ExpressiveServiceIcon";
+import { Choice, Group, MicField, Nav, Segmented, Slide, Toggle, Unfold } from "../components/app/ui";
+import { Home, toolTitle, type Tool } from "../components/app/Home";
+import { HistoryScreen } from "../components/app/History";
+import { QuickPanel } from "./QuickPanelWindow";
 import { useSyncedSettings } from "../hooks/useSyncedSettings";
 import { useStrings } from "../lib/i18n";
 import { MORPH_EXIT, MORPH_SNAP, MORPH_SURFACE, morphTransition } from "../lib/motion";
-import { activeModelLabel, useCatalog } from "../lib/providers";
-import { ALL_LANGUAGES, ALL_SERVICES } from "../lib/languages";
-import { ACCENT_THEMES, contrastForeground, hexToRgb, resolveAccentColors, rgbToHex } from "../lib/themes";
+import { PROVIDERS, providerName as catalogProviderName, useCatalog } from "../lib/providers";
+import { ALL_LANGUAGES, ALL_SERVICES, getLanguageMeta } from "../lib/languages";
+import { accessibleAccent, hexToRgb, iconColorOf, resolveIsLight, rgbToHex } from "../lib/themes";
 import {
   checkForUpdates,
   getAppVersion,
@@ -38,10 +29,12 @@ import {
 } from "../lib/tauri";
 import { clearPopupHabits } from "../lib/popup/storage";
 import type {
+  AIProvider,
   AppearanceMode,
   BuiltInExtensionID,
   ExternalExtension,
-  GlassStyle,
+  HistoryItem,
+  MenuItem,
   TranslationEngine,
   TranslationLanguage,
   UpdateCheckResult,
@@ -96,6 +89,55 @@ function normalizeImportedExtension(raw: unknown): { valid?: ExternalExtension; 
   };
 }
 
+/** Settings pages, numbered like Android's. -1 is the settings home. */
+const AI = 0;
+const TRANSLATION = 1;
+const MENU = 2;
+const LOOK = 3;
+const SYSTEM = 4;
+const MENU_LIMIT = 5;
+const MENU_ITEMS: MenuItem[] = ["translate", "improve", "understand", "reply", "ask", "summarize", "fix"];
+const ICON_COLORS = ["#21d4ed", "#3b82f5", "#0fba82", "#fa7317", "#8c5cf5"];
+const NAMED_FREE_MODELS = [
+  ["nvidia/nemotron-3.5-super-vl:free", "Nemotron Super", "nvidia"],
+  ["upstage/solar-mini-4-5-free", "Solar Mini", "upstage"],
+  ["nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "Nemotron Nano", "nvidia"],
+];
+const PROVIDER_IDS: AIProvider[] = PROVIDERS.map((p) => p.id);
+
+type View =
+  | { name: "home" }
+  | { name: "work"; tool: Tool | null; seed?: HistoryItem; key: number }
+  | { name: "history" }
+  | { name: "settings"; page: number };
+
+const BackRow: React.FC<{ title: string; onBack: () => void; label: string }> = ({ title, onBack, label }) => (
+  <div className="shrink-0 flex items-center gap-2 px-3.5 pt-3">
+    <button type="button" aria-label={label} title={label} onClick={onBack} className="app-tap w-11 h-11 rounded-full flex items-center justify-center bg-[var(--surface-elevated)]">
+      <ArrowRight size={20} className="ltr:rotate-180" />
+    </button>
+    <span className="text-[16px] font-bold">{title}</span>
+  </div>
+);
+
+function hslToHex(h: number, s: number, l: number): string {
+  const a = s * Math.min(l, 1 - l);
+  const f = (n: number) => {
+    const k = (n + h / 30) % 12;
+    return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+  };
+  return rgbToHex({ r: f(0), g: f(8), b: f(4) });
+}
+
+function hueOf(hex: string): number {
+  const { r, g, b } = hexToRgb(hex);
+  const max = Math.max(r, g, b);
+  const d = max - Math.min(r, g, b);
+  if (!d) return 0;
+  const h = max === r ? (g - b) / d : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return Math.round(((h * 60) + 360) % 360);
+}
+
 export const SettingsWindow: React.FC = () => {
   const { settings, latestSettings, updateSettings } = useSyncedSettings({
     getTitle: (s) => useStrings(s.uiLanguage).settingsTitle,
@@ -109,56 +151,21 @@ export const SettingsWindow: React.FC = () => {
   const prefersReduced = useReducedMotion();
   const [systemReduceMotion, setSystemReduceMotion] = useState(false);
   const reduced = Boolean(prefersReduced || systemReduceMotion);
-  const [tab, setTab] = useState<number>(0);
-  const [tabDirection, setTabDirection] = useState<1 | -1>(1);
-  const tabButtonRefs = useRef<(HTMLButtonElement | null)[]>([]);
-
-  const selectTab = (next: number, moveFocus = false) => {
-    setTab((cur) => {
-      if (next !== cur) setTabDirection(next > cur ? 1 : -1);
-      return next;
-    });
-    if (moveFocus) {
-      window.requestAnimationFrame(() => tabButtonRefs.current[next]?.focus());
-    }
-  };
-
+  const [view, setView] = useState<View>({ name: "home" });
+  const [open, setOpen] = useState("");
+  const toggleOpen = (key: string) => setOpen((cur) => (cur === key ? "" : key));
   // Debounced local drafts for URL, slider & color picker so rapid changes never drop keystrokes
   const [libreDraft, setLibreDraft] = useState(settings.libreTranslateUrl);
   const libreFocusedRef = useRef(false);
   const libreTimerRef = useRef<number | null>(null);
-
-  const [opacityDraft, setOpacityDraft] = useState(settings.bubbleIdleOpacity);
-  const opacityTimerRef = useRef<number | null>(null);
-
-  const [scaleDraft, setScaleDraft] = useState(settings.radialPopupScale);
-  const scaleTimerRef = useRef<number | null>(null);
-
-  const [colorDraft, setColorDraft] = useState(rgbToHex(settings.customAccentRgb));
-  const colorTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!libreFocusedRef.current) setLibreDraft(settings.libreTranslateUrl);
   }, [settings.libreTranslateUrl]);
 
   useEffect(() => {
-    if (opacityTimerRef.current === null) setOpacityDraft(settings.bubbleIdleOpacity);
-  }, [settings.bubbleIdleOpacity]);
-
-  useEffect(() => {
-    if (scaleTimerRef.current === null) setScaleDraft(settings.radialPopupScale);
-  }, [settings.radialPopupScale]);
-
-  useEffect(() => {
-    if (colorTimerRef.current === null) setColorDraft(rgbToHex(settings.customAccentRgb));
-  }, [settings.customAccentRgb]);
-
-  useEffect(() => {
     return () => {
       if (libreTimerRef.current !== null) window.clearTimeout(libreTimerRef.current);
-      if (opacityTimerRef.current !== null) window.clearTimeout(opacityTimerRef.current);
-      if (colorTimerRef.current !== null) window.clearTimeout(colorTimerRef.current);
-      if (scaleTimerRef.current !== null) window.clearTimeout(scaleTimerRef.current);
     };
   }, []);
 
@@ -188,11 +195,10 @@ export const SettingsWindow: React.FC = () => {
 
   const t = useStrings(settings.uiLanguage);
   const ar = settings.uiLanguage === "ar";
-  const colors = resolveAccentColors(settings);
-  const primaryHex = rgbToHex(colors.primary);
-  const secondaryHex = rgbToHex(colors.secondary);
-  const accentGrad = `linear-gradient(135deg, ${primaryHex}, ${secondaryHex})`;
+  const accentGrad = "var(--accent-primary)";
   const focusRing = "outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
+  const tr = (arabic: string, english: string) => (ar ? arabic : english);
+  const speak = tr("تكلّم", "Speak");
 
   useEffect(() => {
     getAppVersion().then(setAppVersion).catch(() => {});
@@ -202,7 +208,10 @@ export const SettingsWindow: React.FC = () => {
       .catch(() => {});
     const subs = [
       onEvent<void>("rital://open-updates-tab", () => {
-        selectTab(1);
+        setView({ name: "settings", page: SYSTEM });
+      }),
+      onEvent<void>("rital://open-providers", () => {
+        setView({ name: "settings", page: AI });
       }),
       onEvent<UpdateCheckResult>("rital://update-available", (res) => {
         setUpdateResult(res);
@@ -216,14 +225,6 @@ export const SettingsWindow: React.FC = () => {
     };
   }, []);
 
-  const navItems = [
-    { idx: 0, label: t.tabs.providers, Icon: Cpu, bg: "from-indigo-500 to-cyan-500" },
-    { idx: 1, label: t.tabs.shortcuts, Icon: Keyboard, bg: "from-sky-500 to-blue-600" },
-    { idx: 2, label: t.tabs.prompts, Icon: Sparkles, bg: "from-violet-500 to-fuchsia-500" },
-    { idx: 3, label: t.tabs.appearance, Icon: Palette, bg: "from-cyan-500 to-emerald-500" },
-    { idx: 4, label: t.tabs.extensions, Icon: Puzzle, bg: "from-emerald-500 to-teal-500" },
-  ];
-
   const triggerDownload = (filename: string, content: string) => {
     const blob = new Blob([content], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -234,317 +235,106 @@ export const SettingsWindow: React.FC = () => {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  return (
-    <div className="obsidian-surface w-screen h-screen flex overflow-hidden">
-      {/* Sidebar */}
-      <aside className="w-[225px] shrink-0 border-e border-[var(--surface-border)] p-3 flex flex-col gap-5 bg-[var(--input-bg)]">
-        <div className="flex items-center gap-2 px-1">
-          <RitalLogo size={38} />
-          <div>
-            <div className="font-bold text-base leading-tight">RitalAI</div>
-            <div className="text-[11px] text-[var(--text-muted)]">
-              {ar ? "ويندوز · إصدار سطح المكتب" : "Windows · Desktop"}
-            </div>
-          </div>
-        </div>
+  const backLabel = tr("رجوع", "Back");
+  const goHome = () => setView({ name: "home" });
+  const openWork = (tool: Tool | null, seed?: HistoryItem) => setView({ name: "work", tool, seed, key: Date.now() });
+  const openPage = (page: number) => {
+    setOpen("");
+    setView({ name: "settings", page });
+  };
+  const back = () => (view.name === "settings" && view.page >= 0 ? openPage(-1) : goHome());
 
-        <nav
-          role="tablist"
-          aria-orientation="vertical"
-          aria-label={t.common.settings}
-          className="flex flex-col gap-1.5 flex-1"
-          onKeyDown={(e) => {
-            if (e.key === "ArrowDown") {
-              e.preventDefault();
-              selectTab((tab + 1) % navItems.length, true);
-            } else if (e.key === "ArrowUp") {
-              e.preventDefault();
-              selectTab((tab - 1 + navItems.length) % navItems.length, true);
-            } else if (e.key === "Home") {
-              e.preventDefault();
-              selectTab(0, true);
-            } else if (e.key === "End") {
-              e.preventDefault();
-              selectTab(navItems.length - 1, true);
-            }
+  // Esc goes one screen up, unless something inside the screen used it first.
+  const backRef = useRef(back);
+  backRef.current = back;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) backRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const pageTitles = [
+    tr("الذكاء الاصطناعي", "AI"),
+    tr("الترجمة", "Translation"),
+    tr("القايمة والأدوات", "Menu and tools"),
+    tr("الشكل والواجهة", "Look and interface"),
+    tr("الأيقونة والنظام", "Icon and system"),
+  ];
+  const providerName = (id: AIProvider) =>
+    id === "auto" ? tr("مجاني تلقائي", "Free automatic") : catalogProviderName(id, ar);
+  const themeName = (mode: AppearanceMode) =>
+    mode === "light" ? tr("فاتح", "Light") : mode === "dark" ? tr("غامق", "Dark") : tr("تلقائي", "System");
+  const languageName = (id: TranslationLanguage) => {
+    const meta = getLanguageMeta(id);
+    return ar ? meta.ar : meta.en;
+  };
+  const languages = ALL_LANGUAGES.map((l) => l.id).filter((id) => id !== "auto");
+  const menuLabels: Record<MenuItem, string> = {
+    translate: tr("ترجمة", "Translate"),
+    improve: tr("تحسين", "Improve"),
+    understand: tr("فهم", "Understand"),
+    reply: tr("رد", "Reply"),
+    ask: tr("اسأل", "Ask"),
+    summarize: tr("تلخيص", "Summarize"),
+    fix: tr("تصحيح", "Fix"),
+  };
+
+  const renderHomeSettings = () => (
+    <>
+      <Group>
+        <Toggle title={tr("ترجمة تلقائية", "Auto translate")} checked={settings.autoTranslate} onChange={(autoTranslate) => void updateSettings({ autoTranslate })} />
+        <Toggle title={tr("الأيقونة العائمة", "Floating icon")} checked={settings.showFloatingBubble} onChange={(showFloatingBubble) => void updateSettings({ showFloatingBubble })} />
+      </Group>
+      <Group>
+        <Nav title={pageTitles[TRANSLATION]} value={t.engines[settings.translationEngine]} onClick={() => openPage(TRANSLATION)} />
+        <Nav title={pageTitles[AI]} value={providerName(settings.selectedProvider)} onClick={() => openPage(AI)} />
+        <Nav title={pageTitles[MENU]} onClick={() => openPage(MENU)} />
+        <Nav title={pageTitles[LOOK]} value={themeName(settings.appearanceMode)} onClick={() => openPage(LOOK)} />
+        <Nav title={pageTitles[SYSTEM]} onClick={() => openPage(SYSTEM)} />
+      </Group>
+    </>
+  );
+
+  const renderTranslation = () => (
+    <>
+      <Group caption={tr("الترجمة التلقائية بتتنقل بينهم", "Auto translate switches between these")}>
+        <Unfold title={tr("لغتي", "My language")} selected={settings.myLanguage} options={languages} open={open === "my"} label={languageName} onToggle={() => toggleOpen("my")} onPick={(myLanguage) => { setOpen(""); void updateSettings({ myLanguage }); }} />
+        <Unfold title={tr("اللغة التانية", "Other language")} selected={settings.otherLanguage} options={languages} open={open === "other"} label={languageName} onToggle={() => toggleOpen("other")} onPick={(otherLanguage) => { setOpen(""); void updateSettings({ otherLanguage }); }} />
+      </Group>
+      <Group>
+        <Unfold
+          title={tr("المحرك", "Engine")}
+          selected={settings.translationEngine}
+          options={ALL_ENGINES}
+          open={open === "engine"}
+          label={(e) => t.engines[e]}
+          onToggle={() => toggleOpen("engine")}
+          onPick={(engine) => {
+            setOpen("");
+            void updateSettings({
+              translationEngine: engine,
+              enabledTranslationEngines: [...new Set([...settings.enabledTranslationEngines, engine])],
+            });
           }}
+        />
+      </Group>
+      <div className="app-card rounded-[18px] px-4 py-3 flex items-center justify-between text-[13px]">
+        <span>{t.common.defaultTarget}</span>
+        <select
+          aria-label={t.common.defaultTarget}
+          value={settings.defaultTranslateTarget}
+          onChange={(e) => void updateSettings({ defaultTranslateTarget: e.target.value as TranslationLanguage })}
+          className={`app-field px-3 py-1.5 text-xs bg-[var(--surface-card)] text-[var(--text-primary)] ${focusRing}`}
         >
-          {navItems.map(({ idx, label, Icon, bg }) => {
-            const active = tab === idx;
-            return (
-              <button
-                key={idx}
-                ref={(el) => {
-                  tabButtonRefs.current[idx] = el;
-                }}
-                id={`settings-tab-${idx}`}
-                role="tab"
-                tabIndex={active ? 0 : -1}
-                aria-selected={active}
-                aria-controls="settings-tabpanel"
-                type="button"
-                onClick={() => selectTab(idx)}
-                className={`relative w-full px-3 py-1.5 rounded-xl flex items-center gap-2 text-xs font-medium cursor-pointer border border-transparent transition-colors duration-150 ${focusRing} ${
-                  active
-                    ? "bg-transparent text-[var(--text-primary)]"
-                    : "bg-transparent text-[var(--text-secondary)] hover:bg-[var(--control-bg-hover)]"
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="settings-active-tab"
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 rounded-xl bg-[var(--control-bg-active)] border border-[var(--control-border-active)]"
-                    transition={morphTransition(MORPH_SNAP, reduced)}
-                  />
-                )}
-                <span className={`relative z-10 w-7 h-7 rounded-lg bg-gradient-to-br ${bg} flex items-center justify-center text-white shrink-0`}>
-                  <Icon size={14} />
-                </span>
-                <span className="relative z-10 truncate">{label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="obsidian-card p-2.5 rounded-xl flex items-center gap-2">
-          <TranslationEngineIcon engine={settings.translationEngine} size={22} />
-          <div className="min-w-0">
-            <div className="text-[11px] font-semibold truncate">{t.engines[settings.translationEngine]}</div>
-            <div className="text-[11px] text-[var(--text-muted)] truncate">
-              {activeModelLabel(settings, catalog)}
-            </div>
-          </div>
-        </div>
-      </aside>
-
-      {/* Main Content */}
-      <main
-        id="settings-tabpanel"
-        role="tabpanel"
-        aria-labelledby={`settings-tab-${tab}`}
-        className="flex-1 overflow-y-auto p-6 space-y-3"
-      >
-        <header>
-          <h1 className="text-xl font-bold">{navItems[tab].label}</h1>
-          <p className="text-xs text-[var(--text-muted)] mt-0.5">{t.subtitle}</p>
-        </header>
-
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={tab}
-            initial={reduced ? { opacity: 0 } : { opacity: 0, y: tabDirection * 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={
-              reduced
-                ? { opacity: 0, transition: morphTransition(MORPH_EXIT, true) }
-                : { opacity: 0, y: tabDirection * -6, transition: morphTransition(MORPH_EXIT, false) }
-            }
-            transition={morphTransition(MORPH_SURFACE, reduced)}
-            className="space-y-2.5"
-          >
-        {/* TAB 0: AI Providers */}
-        {tab === 0 && (
-          <ProvidersTab
-            settings={settings}
-            latestSettings={latestSettings}
-            updateSettings={updateSettings}
-            catalog={catalog}
-            accent={accentGrad}
-            reducedMotion={reduced}
-          />
-        )}
-
-        {/* TAB 1: Shortcuts & Translation Engines */}
-        {tab === 1 && (
-          <div className="space-y-2.5">
-            <div className="obsidian-card p-3 rounded-2xl space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span>{t.common.uiLanguage}</span>
-                <div className="flex gap-1.5">
-                  {(["ar", "en"] as const).map((lang) => (
-                    <button
-                      key={lang}
-                      type="button"
-                      aria-pressed={settings.uiLanguage === lang}
-                      onClick={() => void updateSettings({ uiLanguage: lang })}
-                      className={`px-3 py-1.5 rounded-lg text-xs cursor-pointer border transition-colors duration-150 ${focusRing} ${
-                        settings.uiLanguage === lang
-                          ? "border-[var(--accent-text)] bg-[var(--control-bg-active)] font-semibold"
-                          : "border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)]"
-                      }`}
-                    >
-                      {lang === "ar" ? "العربية" : "English"}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between text-xs">
-                <span>{t.common.defaultTarget}</span>
-                <select
-                  aria-label={t.common.defaultTarget}
-                  value={settings.defaultTranslateTarget}
-                  onChange={(e) => void updateSettings({ defaultTranslateTarget: e.target.value as TranslationLanguage })}
-                  className={`obsidian-card rounded-lg px-3 py-1.5 text-xs bg-[var(--surface-bg)] text-[var(--text-primary)] ${focusRing}`}
-                >
-                  {ALL_LANGUAGES.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.flag} {ar ? l.ar : l.en}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <label className="flex items-center justify-between text-xs cursor-pointer pt-1">
-                <span>{t.common.autoPopupLabel}</span>
-                <input
-                  type="checkbox"
-                  checked={settings.autoPopupOnTextSelection}
-                  onChange={(e) => void updateSettings({ autoPopupOnTextSelection: e.target.checked })}
-                  className={`accent-cyan-400 w-4 h-4 rounded ${focusRing}`}
-                />
-              </label>
-
-              <label className="flex items-center justify-between text-xs cursor-pointer">
-                <span>{t.common.dragBubbleLabel}</span>
-                <input
-                  type="checkbox"
-                  checked={settings.dragBubbleToSelectText}
-                  onChange={(e) => void updateSettings({ dragBubbleToSelectText: e.target.checked })}
-                  className={`accent-cyan-400 w-4 h-4 rounded ${focusRing}`}
-                />
-              </label>
-
-              <label className="flex items-center justify-between text-xs cursor-pointer">
-                <span>{t.common.translateOnDropLabel}</span>
-                <input
-                  type="checkbox"
-                  checked={settings.translateOnDrop}
-                  onChange={(e) => void updateSettings({ translateOnDrop: e.target.checked })}
-                  className={`accent-cyan-400 w-4 h-4 rounded ${focusRing}`}
-                />
-              </label>
-
-              <label className="flex items-center justify-between text-xs cursor-pointer">
-                <span>{ar ? "إظهار الأيقونة العائمة الجانبية" : "Show Floating Edge Bubble"}</span>
-                <input
-                  type="checkbox"
-                  checked={settings.showFloatingBubble}
-                  onChange={(e) => void updateSettings({ showFloatingBubble: e.target.checked })}
-                  className={`accent-cyan-400 w-4 h-4 rounded ${focusRing}`}
-                />
-              </label>
-
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs">
-                  <span>{t.common.bubbleOpacityLabel}</span>
-                  <span style={{ color: "var(--accent-text)" }}>{Math.round(opacityDraft * 100)}%</span>
-                </div>
-                <input
-                  type="range"
-                  aria-label={t.common.bubbleOpacityLabel}
-                  min={0.35}
-                  max={1.0}
-                  step={0.05}
-                  value={opacityDraft}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    setOpacityDraft(val);
-                    if (opacityTimerRef.current !== null) window.clearTimeout(opacityTimerRef.current);
-                    opacityTimerRef.current = window.setTimeout(() => {
-                      opacityTimerRef.current = null;
-                      void updateSettings({ bubbleIdleOpacity: val });
-                    }, CONTROL_DEBOUNCE_MS);
-                  }}
-                  onPointerUp={() => {
-                    if (opacityTimerRef.current !== null) {
-                      window.clearTimeout(opacityTimerRef.current);
-                      opacityTimerRef.current = null;
-                    }
-                    void updateSettings({ bubbleIdleOpacity: opacityDraft });
-                  }}
-                  className={`w-full accent-cyan-400 rounded ${focusRing}`}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs">
-                  <span>{ar ? "حجم النافذة المنبثقة" : "Popup Size"}</span>
-                  <span style={{ color: "var(--accent-text)" }}>{Math.round(scaleDraft * 100)}%</span>
-                </div>
-                <input
-                  type="range"
-                  aria-label={ar ? "حجم النافذة المنبثقة" : "Popup Size"}
-                  min={0.85}
-                  max={1.25}
-                  step={0.05}
-                  value={scaleDraft}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    setScaleDraft(val);
-                    if (scaleTimerRef.current !== null) window.clearTimeout(scaleTimerRef.current);
-                    scaleTimerRef.current = window.setTimeout(() => {
-                      scaleTimerRef.current = null;
-                      void updateSettings({ radialPopupScale: val });
-                    }, CONTROL_DEBOUNCE_MS);
-                  }}
-                  className={`w-full accent-cyan-400 rounded ${focusRing}`}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--surface-border)]">
-                <div className="space-y-1">
-                  <div className="text-[11px] text-[var(--text-muted)]">
-                    {ar ? "اختصار اللوحة السريعة" : "Quick Panel Hotkey"}
-                  </div>
-                  <select
-                    dir="ltr"
-                    aria-label={ar ? "اختصار اللوحة السريعة" : "Quick Panel Hotkey"}
-                    value={settings.quickPanelHotkey}
-                    onChange={(e) => void updateSettings({ quickPanelHotkey: e.target.value })}
-                    className={`w-full obsidian-card rounded-lg px-2.5 py-1.5 text-xs font-mono bg-[var(--surface-bg)] text-[var(--text-primary)] ${focusRing}`}
-                  >
-                    {["Ctrl+Shift+Space", "Alt+Q", "Alt+Space", "Ctrl+Alt+Space"].map((k) => (
-                      <option key={k} value={k}>
-                        {k}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <div className="text-[11px] text-[var(--text-muted)]">
-                    {ar ? "اختصار القائمة الدائرية" : "Radial Orbit Hotkey"}
-                  </div>
-                  <select
-                    dir="ltr"
-                    aria-label={ar ? "اختصار القائمة الدائرية" : "Radial Orbit Hotkey"}
-                    value={settings.radialHotkey}
-                    onChange={(e) => void updateSettings({ radialHotkey: e.target.value })}
-                    className={`w-full obsidian-card rounded-lg px-2.5 py-1.5 text-xs font-mono bg-[var(--surface-bg)] text-[var(--text-primary)] ${focusRing}`}
-                  >
-                    {["Alt+Shift+T", "Ctrl+Shift+T", "Alt+Shift+R", "Ctrl+Alt+T"].map((k) => (
-                      <option key={k} value={k}>
-                        {k}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              {hotkeyErrors.length > 0 && (
-                <div
-                  role="alert"
-                  className="rounded-lg px-2.5 py-1.5 bg-amber-500/12 border border-amber-500/30 text-[11px] space-y-0.5"
-                  style={{ color: "var(--status-warning)" }}
-                >
-                  <div>{t.common.hotkeyConflict}</div>
-                  {hotkeyErrors.map((err, i) => (
-                    <div key={i} dir="ltr" className="font-mono break-words">{err}</div>
-                  ))}
-                </div>
-              )}
-            </div>
-
+          {ALL_LANGUAGES.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.flag} {ar ? l.ar : l.en}
+            </option>
+          ))}
+        </select>
+      </div>
             <div className="obsidian-card p-3 rounded-2xl space-y-2">
               <div className="text-xs font-semibold">
                 {ar ? "محركات الترجمة السريعة" : "Translation Engines"}
@@ -587,7 +377,7 @@ export const SettingsWindow: React.FC = () => {
                               : next[0],
                           });
                         }}
-                        className={`accent-cyan-400 w-4 h-4 rounded ${focusRing}`}
+                        className={`accent-[var(--accent-primary)] w-4 h-4 rounded ${focusRing}`}
                       />
                     </div>
                   </div>
@@ -628,143 +418,147 @@ export const SettingsWindow: React.FC = () => {
                 />
               </div>
             </div>
-
-            {/* Startup & GitHub Auto-Updates */}
             <div className="obsidian-card p-3 rounded-2xl space-y-2">
-              <div className="flex items-center gap-2 text-xs font-semibold">
-                <Power size={14} style={{ color: "var(--status-success)" }} />
-                <span>{ar ? "النظام والتحديثات التلقائية" : "Startup & Auto-Updates"}</span>
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-semibold">
+                  {ar ? "القاموس المخصّص" : "Custom Glossary"}
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="px-2.5 py-1 rounded-lg obsidian-card text-[11px] cursor-pointer focus-within:ring-2 focus-within:ring-[var(--accent-primary)]">
+                    {t.common.importGlossary}
+                    <input
+                      type="file"
+                      accept=".csv,.json"
+                      className="sr-only"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!file) return;
+                        const text = await file.text();
+                        const entries = await parseGlossary(text).catch(() => []);
+                        if (entries.length > 0) {
+                          void updateSettings({
+                            customGlossaries: [...latestSettings().customGlossaries, ...entries],
+                          });
+                        }
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerDownload(
+                        "ritalai-glossary.json",
+                        JSON.stringify(settings.customGlossaries, null, 2)
+                      )
+                    }
+                    className={`px-2.5 py-1 rounded-lg obsidian-card text-[11px] cursor-pointer ${focusRing}`}
+                  >
+                    {t.common.exportGlossary}
+                  </button>
+                </div>
               </div>
-
-              <label className="flex items-center justify-between text-xs cursor-pointer">
-                <span>
-                  {ar ? "التشغيل تلقائياً مع بدء Windows" : "Launch automatically on Windows startup"}
-                </span>
-                <input
-                  type="checkbox"
-                  checked={settings.launchAtLogin}
-                  onChange={async (e) => {
-                    const applied = await setLaunchAtLogin(e.target.checked).catch(() => e.target.checked);
-                    void updateSettings({ launchAtLogin: applied });
-                  }}
-                  className={`accent-cyan-400 w-4 h-4 rounded ${focusRing}`}
-                />
-              </label>
-
-              <label className="flex items-center justify-between text-xs cursor-pointer">
-                <span>
-                  {ar
-                    ? "التحقق التلقائي من تحديثات GitHub عند التشغيل"
-                    : "Automatically check GitHub for updates on launch"}
-                </span>
-                <input
-                  type="checkbox"
-                  checked={settings.autoCheckUpdates}
-                  onChange={(e) => void updateSettings({ autoCheckUpdates: e.target.checked })}
-                  className={`accent-cyan-400 w-4 h-4 rounded ${focusRing}`}
-                />
-              </label>
-
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--surface-border)]">
-                <span className="text-[11px] text-[var(--text-muted)]">
-                  {ar ? `الإصدار الحالي: v${appVersion}` : `Current version: v${appVersion}`}
-                </span>
+              <div className="flex gap-2">
+                <MicField value={newTerm} onChange={setNewTerm} hint={ar ? "المصطلح..." : "Term..."} speakLabel={speak} className="w-1/3" />
+                <MicField value={newDef} onChange={setNewDef} hint={ar ? "المعنى / التعريف..." : "Definition..."} speakLabel={speak} className="flex-1" />
                 <button
                   type="button"
-                  disabled={checkingUpdate}
-                  onClick={async () => {
-                    setCheckingUpdate(true);
-                    setUpdateError(null);
-                    try {
-                      const res = await checkForUpdates();
-                      setUpdateResult(res);
-                    } catch (err) {
-                      setUpdateError(String(err));
-                    } finally {
-                      setCheckingUpdate(false);
-                    }
+                  onClick={() => {
+                    if (!newTerm.trim() || !newDef.trim()) return;
+                    void updateSettings({
+                      customGlossaries: [
+                        ...settings.customGlossaries,
+                        { id: crypto.randomUUID(), term: newTerm.trim(), definition: newDef.trim() },
+                      ],
+                    });
+                    setNewTerm("");
+                    setNewDef("");
                   }}
-                  className={`px-3 py-1.5 rounded-xl obsidian-card text-xs font-semibold cursor-pointer ${focusRing}`}
+                  className={`px-3 rounded-xl text-xs font-semibold border border-[var(--control-border)] cursor-pointer ${focusRing}`}
+                  style={{ background: accentGrad, color: "var(--accent-on-primary)" }}
                 >
-                  {checkingUpdate
-                    ? ar
-                      ? "جارٍ التحقق..."
-                      : "Checking..."
-                    : ar
-                    ? "التحقق من التحديثات"
-                    : "Check for Updates"}
+                  {t.common.add}
                 </button>
               </div>
-
-              {updateError && (
-                <div role="alert" className="text-[11px]" style={{ color: "var(--status-warning)" }}>
-                  {updateError}
-                </div>
-              )}
-              {updateResult && (
-                <div className="obsidian-card p-2.5 rounded-xl space-y-2">
-                  {updateResult.hasUpdate ? (
-                    <>
-                      <div className="text-xs font-bold" style={{ color: "var(--accent-text)" }}>
-                        {ar
-                          ? `تحديث جديد متاح: v${updateResult.latestVersion}`
-                          : `Update available: v${updateResult.latestVersion}`}
-                      </div>
-                      <div className="flex gap-2">
-                        {updateResult.downloadUrl && (
-                          <button
-                            type="button"
-                            disabled={installing}
-                            onClick={async () => {
-                              setInstalling(true);
-                              setUpdateError(null);
-                              try {
-                                await installUpdate(updateResult.downloadUrl!);
-                              } catch (err) {
-                                setUpdateError(
-                                  ar
-                                    ? `لم يكتمل التحديث. جرّب التنزيل من صفحة الإصدار. (${String(err)})`
-                                    : `The update did not finish. Try the release page. (${String(err)})`
-                                );
-                              } finally {
-                                setInstalling(false);
-                              }
-                            }}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--control-border)] cursor-pointer disabled:opacity-60 ${focusRing}`}
-                            style={{ background: accentGrad, color: "var(--accent-on-primary)" }}
-                          >
-                            {installing
-                              ? ar
-                                ? "جارٍ التنزيل..."
-                                : "Downloading..."
-                              : ar
-                              ? "تنزيل وتثبيت"
-                              : "Download & Install"}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => void openExternalUrl(updateResult.htmlUrl)}
-                          className={`px-3 py-1.5 rounded-lg obsidian-card text-xs cursor-pointer ${focusRing}`}
-                        >
-                          {ar ? "صفحة الإصدار" : "Release Page"}
-                        </button>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="text-xs" style={{ color: "var(--status-success)" }}>
-                      {ar ? "أنت تستخدم أحدث إصدار ✓" : "You are up to date ✓"}
-                    </div>
-                  )}
-                </div>
-              )}
+              <div className="space-y-1.5">
+                {settings.customGlossaries.map((g) => (
+                  <div key={g.id} className="obsidian-card px-3 py-1.5 rounded-xl flex items-center justify-between text-xs">
+                    <span>
+                      <strong>{g.term}:</strong> {g.definition}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`${t.common.delete} ${g.term}`}
+                      onClick={() =>
+                        void updateSettings({
+                          customGlossaries: settings.customGlossaries.filter((x) => x.id !== g.id),
+                        })
+                      }
+                      className={`bg-transparent border-0 cursor-pointer rounded ${focusRing}`}
+                      style={{ color: "var(--status-danger)" }}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
-        )}
+    </>
+  );
 
-        {/* TAB 2: Services Customization & Custom Prompts */}
-        {tab === 2 && (
-          <div className="space-y-2.5">
+  const renderAi = () => {
+    const listed = (catalog.auto ?? []).map((e) => e.model);
+    return (
+      <>
+        <Group>
+          <Unfold
+            title={tr("المزود", "Provider")}
+            selected={settings.selectedProvider}
+            options={PROVIDER_IDS}
+            open={open === "provider"}
+            label={providerName}
+            onToggle={() => toggleOpen("provider")}
+            onPick={(selectedProvider) => {
+              setOpen("");
+              void updateSettings({ selectedProvider, activeSavedModelId: null });
+            }}
+          />
+        </Group>
+        {settings.selectedProvider === "auto" && (
+          <Group caption={tr("الموديل المجاني (من غير مفتاح ولا تسجيل)", "Free model (no key, no account)")}>
+            <Choice title={tr("تلقائي", "Automatic")} note={tr("لو موديل وقع بيبدل لوحده", "Switches by itself when one fails")} selected={!settings.freeModel} onClick={() => void updateSettings({ freeModel: "" })} />
+            {NAMED_FREE_MODELS.filter(([id]) => listed.includes(id)).map(([id, name, vendor]) => (
+              <Choice key={id} title={name} note={id === listed[0] ? `${vendor} · ${tr("الافتراضي", "default")}` : vendor} selected={settings.freeModel === id} onClick={() => void updateSettings({ freeModel: id })} />
+            ))}
+          </Group>
+        )}
+        <ProvidersTab
+          settings={settings}
+          latestSettings={latestSettings}
+          updateSettings={updateSettings}
+          catalog={catalog}
+          accent={accentGrad}
+          reducedMotion={reduced}
+        />
+      </>
+    );
+  };
+
+  const renderMenu = () => (
+    <>
+      <Group caption={tr(`بحد أقصى ${MENU_LIMIT} (مختار ${settings.menuItems.length}). الباقي تحت "المزيد".`, `Up to ${MENU_LIMIT} (${settings.menuItems.length} picked). The rest is under "More".`)}>
+        {MENU_ITEMS.map((item) => (
+          <Toggle
+            key={item}
+            title={menuLabels[item]}
+            checked={settings.menuItems.includes(item)}
+            onChange={(on) => {
+              const next = on ? [...new Set([...settings.menuItems, item])] : settings.menuItems.filter((x) => x !== item);
+              if (next.length <= MENU_LIMIT) void updateSettings({ menuItems: next });
+            }}
+          />
+        ))}
+      </Group>
             <div className="obsidian-card p-3 rounded-2xl space-y-2">
               <div className="text-xs font-semibold">
                 {ar ? "تخصيص الخدمات وترتيبها" : "Customize & Reorder Services"}
@@ -837,7 +631,7 @@ export const SettingsWindow: React.FC = () => {
                               : [...cur, action];
                             void updateSettings({ disabledServices: next });
                           }}
-                          className={`accent-cyan-400 w-4 h-4 rounded ${focusRing}`}
+                          className={`accent-[var(--accent-primary)] w-4 h-4 rounded ${focusRing}`}
                         />
                       </div>
                     </div>
@@ -856,20 +650,8 @@ export const SettingsWindow: React.FC = () => {
                           transition={morphTransition(MORPH_SNAP, reduced)}
                           className="space-y-1.5 pt-1 border-t border-[var(--surface-border)]"
                         >
-                          <input
-                            value={editServiceTitle}
-                            onChange={(e) => setEditServiceTitle(e.target.value)}
-                            placeholder={ar ? "اسم مخصص للخدمة..." : "Custom title..."}
-                            aria-label={ar ? "اسم مخصص للخدمة" : "Custom title"}
-                            className={`w-full rounded-lg px-2.5 py-1.5 text-xs border border-[var(--control-border)] bg-[var(--input-bg)] ${focusRing}`}
-                          />
-                          <input
-                            value={editServicePrompt}
-                            onChange={(e) => setEditServicePrompt(e.target.value)}
-                            placeholder={ar ? "تعليمات مخصصة..." : "Custom instruction..."}
-                            aria-label={ar ? "تعليمات مخصصة" : "Custom instruction"}
-                            className={`w-full rounded-lg px-2.5 py-1.5 text-xs border border-[var(--control-border)] bg-[var(--input-bg)] ${focusRing}`}
-                          />
+                          <MicField value={editServiceTitle} onChange={setEditServiceTitle} hint={ar ? "اسم مخصص للخدمة..." : "Custom title..."} speakLabel={speak} />
+                          <MicField value={editServicePrompt} onChange={setEditServicePrompt} hint={ar ? "تعليمات مخصصة..." : "Custom instruction..."} speakLabel={speak} />
                           <div className="flex gap-1.5">
                             <button
                               type="button"
@@ -926,20 +708,8 @@ export const SettingsWindow: React.FC = () => {
             </div>
 
             <div className="obsidian-card p-3 rounded-2xl space-y-2">
-              <input
-                value={newPromptTitle}
-                onChange={(e) => setNewPromptTitle(e.target.value)}
-                placeholder={ar ? "عنوان الأمر المخصّص..." : "Prompt title..."}
-                aria-label={ar ? "عنوان الأمر المخصّص" : "Prompt title"}
-                className={`w-full obsidian-card rounded-xl px-3 py-1.5 text-xs bg-transparent ${focusRing}`}
-              />
-              <textarea
-                value={newPromptBody}
-                onChange={(e) => setNewPromptBody(e.target.value)}
-                placeholder={ar ? "التعليمات المرسلة للذكاء الاصطناعي..." : "Instruction..."}
-                aria-label={ar ? "التعليمات المرسلة للذكاء الاصطناعي" : "Instruction"}
-                className={`w-full h-20 obsidian-card rounded-xl px-3 py-1.5 text-xs bg-transparent resize-none ${focusRing}`}
-              />
+              <MicField value={newPromptTitle} onChange={setNewPromptTitle} hint={ar ? "عنوان الأمر المخصّص..." : "Prompt title..."} speakLabel={speak} />
+              <MicField value={newPromptBody} onChange={setNewPromptBody} hint={ar ? "التعليمات المرسلة للذكاء الاصطناعي..." : "Instruction..."} speakLabel={speak} multiline />
               <button
                 type="button"
                 onClick={() => {
@@ -982,210 +752,6 @@ export const SettingsWindow: React.FC = () => {
                 </div>
               ))}
             </div>
-          </div>
-        )}
-
-        {/* TAB 3: Appearance Studio */}
-        {tab === 3 && (
-          <div className="space-y-2.5">
-            {/* Live Preview of the unified single-row popup */}
-            <div className="obsidian-card p-5 rounded-2xl relative overflow-hidden">
-              <div className="text-[11px] text-[var(--text-muted)] mb-3">{t.common.livePreview}</div>
-              <div className="flex items-center justify-center">
-                <div className="popup-surface flex items-center gap-[var(--popup-space)]">
-                  {((settings.serviceOrder?.length ? settings.serviceOrder : ALL_SERVICES)
-                    .filter((a) => !(settings.disabledServices ?? []).includes(a))
-                    .slice(0, 3)
-                  ).map((act, idx) => (
-                    <div
-                      key={act}
-                      className={`inline-flex items-center gap-1.5 h-[32px] px-2.5 rounded-[var(--tile-radius)] text-[12px] font-medium border ${
-                        idx === 0
-                          ? "bg-[rgba(var(--accent-primary-rgb),0.18)] border-[rgba(var(--accent-primary-rgb),0.45)]"
-                          : "bg-[var(--tile-bg)] border-[var(--tile-border)]"
-                      }`}
-                    >
-                      <ExpressiveServiceIcon id={act} size={13} />
-                      <span>{settings.customServiceTitles?.[act]?.trim() || t.actions[act]}</span>
-                    </div>
-                  ))}
-                  <div className="inline-flex items-center gap-1 h-[32px] px-2.5 rounded-[var(--tile-radius)] text-[12px] text-[var(--text-secondary)]">
-                    <span>⋯</span>
-                    <span>{t.actions.more}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="obsidian-card p-3 rounded-2xl space-y-2.5">
-              {/* Appearance Mode */}
-              <div className="space-y-2">
-                <div className="text-xs font-semibold">{t.common.appearanceMode}</div>
-                <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      { id: "system", label: t.common.appearanceSystem },
-                      { id: "dark", label: t.common.appearanceDark },
-                      { id: "light", label: t.common.appearanceLight },
-                    ] as { id: AppearanceMode; label: string }[]
-                  ).map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      aria-pressed={settings.appearanceMode === m.id}
-                      onClick={() => void updateSettings({ appearanceMode: m.id })}
-                      className={`py-1.5 rounded-xl text-xs cursor-pointer border transition-colors duration-150 ${focusRing} ${
-                        settings.appearanceMode === m.id
-                          ? "border-[var(--accent-text)] bg-[var(--control-bg-active)] font-semibold"
-                          : "border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)]"
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Accent Colors + Pure White + Pure Black + Custom Color Picker */}
-              <div className="space-y-2">
-                <div className="text-xs font-semibold">{t.common.accentColor}</div>
-                <div className="grid grid-cols-3 gap-2">
-                  {ACCENT_THEMES.map((th) => {
-                    const active = settings.accentTheme === th.id;
-                    const rgb = th.id === "custom" ? hexToRgb(colorDraft) : th.primary;
-                    const hex = rgbToHex(rgb);
-                    const label = ar ? th.labelAr : th.labelEn;
-                    const checkFg = contrastForeground(rgb);
-                    return (
-                      <button
-                        key={th.id}
-                        type="button"
-                        aria-label={label}
-                        aria-pressed={active}
-                        onClick={() => void updateSettings({ accentTheme: th.id })}
-                        className={`flex flex-col items-center gap-1.5 bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] border border-[var(--control-border)] cursor-pointer rounded-xl py-1.5 px-2 transition-colors duration-150 ${focusRing}`}
-                      >
-                        <span className="relative w-9 h-9 inline-flex items-center justify-center">
-                          {active && (
-                            <motion.span
-                              layoutId="accent-active-ring"
-                              aria-hidden="true"
-                              className="pointer-events-none absolute -inset-1 rounded-full border-2"
-                              style={{ borderColor: "var(--accent-text)" }}
-                              transition={morphTransition(MORPH_SNAP, reduced)}
-                            />
-                          )}
-                          <span
-                            className={`w-9 h-9 rounded-full flex items-center justify-center border border-[var(--control-border)] transition-transform duration-150 motion-reduce:transition-none ${
-                              active ? "scale-105 motion-reduce:scale-100 shadow-md" : ""
-                            }`}
-                            style={{
-                              background:
-                                th.id === "custom"
-                                  ? "conic-gradient(#f43f5e, #f59e0b, #10b981, #22d3ee, #6366f1, #f43f5e)"
-                                  : hex,
-                              color: th.id === "custom" ? "#ffffff" : checkFg,
-                            }}
-                          >
-                            {active && <Check size={14} />}
-                          </span>
-                        </span>
-                        <span className="text-[11px] text-[var(--text-secondary)]">{label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {settings.accentTheme === "custom" && (
-                  <div className="flex items-center gap-2 pt-2">
-                    <input
-                      type="color"
-                      aria-label={t.common.accentColor}
-                      value={colorDraft}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setColorDraft(val);
-                        if (colorTimerRef.current !== null) window.clearTimeout(colorTimerRef.current);
-                        colorTimerRef.current = window.setTimeout(() => {
-                          colorTimerRef.current = null;
-                          void updateSettings({ customAccentRgb: hexToRgb(val) });
-                        }, CONTROL_DEBOUNCE_MS);
-                      }}
-                      onBlur={() => {
-                        if (colorTimerRef.current !== null) {
-                          window.clearTimeout(colorTimerRef.current);
-                          colorTimerRef.current = null;
-                        }
-                        void updateSettings({ customAccentRgb: hexToRgb(colorDraft) });
-                      }}
-                      className={`w-10 h-8 rounded cursor-pointer border-0 bg-transparent ${focusRing}`}
-                    />
-                    <span className="text-xs font-mono" dir="ltr">
-                      {colorDraft.toUpperCase()}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {/* Glass Style */}
-              <div className="space-y-2">
-                <div className="text-xs font-semibold">{t.common.glassStyle}</div>
-                <div className="grid grid-cols-4 gap-2">
-                  {(
-                    [
-                      { id: "liquidGlass", label: t.common.glassLiquid },
-                      { id: "glass", label: t.common.glassStandard },
-                      { id: "translucent", label: t.common.glassBlur },
-                      { id: "solid", label: t.common.glassSolid },
-                    ] as { id: GlassStyle; label: string }[]
-                  ).map((g) => (
-                    <button
-                      key={g.id}
-                      type="button"
-                      aria-pressed={settings.glassStyle === g.id}
-                      onClick={() => void updateSettings({ glassStyle: g.id })}
-                      className={`py-1.5 rounded-xl text-[11px] cursor-pointer border transition-colors duration-150 ${focusRing} ${
-                        settings.glassStyle === g.id
-                          ? "border-[var(--accent-text)] bg-[var(--control-bg-active)] font-semibold"
-                          : "border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)]"
-                      }`}
-                    >
-                      {g.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Bubble Controls */}
-              <div className="space-y-2 pt-2 border-t border-[var(--surface-border)]">
-                <div className="flex items-center justify-between text-xs">
-                  <span>{t.common.bubbleEdgeLabel}</span>
-                  <div className="flex gap-1.5">
-                    {(["right", "left"] as const).map((edge) => (
-                      <button
-                        key={edge}
-                        type="button"
-                        aria-pressed={settings.bubbleEdge === edge}
-                        onClick={() => void updateSettings({ bubbleEdge: edge })}
-                        className={`px-3 py-1 rounded-lg text-xs cursor-pointer border transition-colors duration-150 ${focusRing} ${
-                          settings.bubbleEdge === edge
-                            ? "border-[var(--accent-text)] bg-[var(--control-bg-active)] font-semibold"
-                            : "border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)]"
-                        }`}
-                      >
-                        {edge === "right" ? t.common.right : t.common.left}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 4: Extensions & Dictionaries */}
-        {tab === 4 && (
-          <div className="space-y-2.5">
             <div className="obsidian-card p-3 rounded-2xl space-y-2">
               <div className="text-xs font-semibold">
                 {ar ? "الأدوات المدمجة" : "Built-in Tools"}
@@ -1205,7 +771,7 @@ export const SettingsWindow: React.FC = () => {
                             : settings.enabledBuiltInExtensions.filter((x) => x !== b.id),
                         })
                       }
-                      className={`accent-cyan-400 w-4 h-4 rounded ${focusRing}`}
+                      className={`accent-[var(--accent-primary)] w-4 h-4 rounded ${focusRing}`}
                     />
                   </label>
                 );
@@ -1356,7 +922,7 @@ export const SettingsWindow: React.FC = () => {
                           ),
                         })
                       }
-                      className={`accent-cyan-400 w-4 h-4 rounded ${focusRing}`}
+                      className={`accent-[var(--accent-primary)] w-4 h-4 rounded ${focusRing}`}
                     />
                     <button
                       type="button"
@@ -1376,13 +942,7 @@ export const SettingsWindow: React.FC = () => {
               ))}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[var(--surface-border)]">
-                <input
-                  value={newExtName}
-                  onChange={(e) => setNewExtName(e.target.value)}
-                  placeholder={ar ? "اسم الإضافة..." : "Extension name..."}
-                  aria-label={ar ? "اسم الإضافة" : "Extension name"}
-                  className={`obsidian-card rounded-xl px-3 py-1.5 text-xs bg-transparent ${focusRing}`}
-                />
+                <MicField value={newExtName} onChange={setNewExtName} hint={ar ? "اسم الإضافة..." : "Extension name..."} speakLabel={speak} />
                 <input
                   dir="ltr"
                   value={newExtEndpoint}
@@ -1446,109 +1006,333 @@ export const SettingsWindow: React.FC = () => {
                 </div>
               )}
             </div>
+    </>
+  );
 
-            <div className="obsidian-card p-3 rounded-2xl space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-semibold">
-                  {ar ? "القاموس المخصّص" : "Custom Glossary"}
-                </div>
-                <div className="flex items-center gap-2">
-                  <label className="px-2.5 py-1 rounded-lg obsidian-card text-[11px] cursor-pointer focus-within:ring-2 focus-within:ring-[var(--accent-primary)]">
-                    {t.common.importGlossary}
-                    <input
-                      type="file"
-                      accept=".csv,.json"
-                      className="sr-only"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        e.target.value = "";
-                        if (!file) return;
-                        const text = await file.text();
-                        const entries = await parseGlossary(text).catch(() => []);
-                        if (entries.length > 0) {
-                          void updateSettings({
-                            customGlossaries: [...latestSettings().customGlossaries, ...entries],
-                          });
-                        }
-                      }}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      triggerDownload(
-                        "ritalai-glossary.json",
-                        JSON.stringify(settings.customGlossaries, null, 2)
-                      )
-                    }
-                    className={`px-2.5 py-1 rounded-lg obsidian-card text-[11px] cursor-pointer ${focusRing}`}
-                  >
-                    {t.common.exportGlossary}
-                  </button>
-                </div>
-              </div>
-              <div className="flex gap-2">
-                <input
-                  value={newTerm}
-                  onChange={(e) => setNewTerm(e.target.value)}
-                  placeholder={ar ? "المصطلح..." : "Term..."}
-                  aria-label={ar ? "المصطلح" : "Term"}
-                  className={`w-1/3 obsidian-card rounded-xl px-3 py-1.5 text-xs bg-transparent ${focusRing}`}
-                />
-                <input
-                  value={newDef}
-                  onChange={(e) => setNewDef(e.target.value)}
-                  placeholder={ar ? "المعنى / التعريف..." : "Definition..."}
-                  aria-label={ar ? "المعنى أو التعريف" : "Definition"}
-                  className={`flex-1 obsidian-card rounded-xl px-3 py-1.5 text-xs bg-transparent ${focusRing}`}
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!newTerm.trim() || !newDef.trim()) return;
-                    void updateSettings({
-                      customGlossaries: [
-                        ...settings.customGlossaries,
-                        { id: crypto.randomUUID(), term: newTerm.trim(), definition: newDef.trim() },
-                      ],
-                    });
-                    setNewTerm("");
-                    setNewDef("");
-                  }}
-                  className={`px-3 rounded-xl text-xs font-semibold border border-[var(--control-border)] cursor-pointer ${focusRing}`}
-                  style={{ background: accentGrad, color: "var(--accent-on-primary)" }}
-                >
-                  {t.common.add}
-                </button>
-              </div>
-              <div className="space-y-1.5">
-                {settings.customGlossaries.map((g) => (
-                  <div key={g.id} className="obsidian-card px-3 py-1.5 rounded-xl flex items-center justify-between text-xs">
-                    <span>
-                      <strong>{g.term}:</strong> {g.definition}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={`${t.common.delete} ${g.term}`}
-                      onClick={() =>
-                        void updateSettings({
-                          customGlossaries: settings.customGlossaries.filter((x) => x.id !== g.id),
-                        })
-                      }
-                      className={`bg-transparent border-0 cursor-pointer rounded ${focusRing}`}
-                      style={{ color: "var(--status-danger)" }}
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                ))}
-              </div>
+  const renderLook = () => {
+    const current = rgbToHex(iconColorOf(settings));
+    const currentHex = (settings.iconColor || current).toLowerCase();
+    const custom = !ICON_COLORS.includes(currentHex);
+    const isDark = !resolveIsLight(settings);
+    const mark = (color: string) => (
+      <svg width={40} height={40} viewBox="0 0 100 100" aria-hidden="true">
+        <path d={LOGO_R_PATH} fill={color} fillRule="evenodd" />
+      </svg>
+    );
+    const swatch = (label: string, selected: boolean, background: string, onClick: () => void) => (
+      <button
+        key={label}
+        type="button"
+        aria-label={label}
+        aria-pressed={selected}
+        onClick={onClick}
+        className={`w-[34px] h-[34px] rounded-full border-2 p-[3px] bg-transparent cursor-pointer ${focusRing}`}
+        style={{ borderColor: selected ? "var(--text-primary)" : "transparent" }}
+      >
+        <span className="block w-full h-full rounded-full" style={{ background }} />
+      </button>
+    );
+    return (
+      <>
+        <Group caption={tr("لون الأيقونة", "Icon color")}>
+          <div className="flex justify-center gap-6 pt-3.5">
+            <div className="flex flex-col items-center gap-1">
+              <span className="w-[52px] h-[52px] rounded-full flex items-center justify-center bg-[var(--surface-bg)] border-[1.5px]" style={{ borderColor: current }}>
+                {mark(accessibleAccent(iconColorOf(settings), isDark, hexToRgb(isDark ? "#0E1014" : "#F2F3F5")))}
+              </span>
+              <span className="text-[10px] text-[var(--text-muted)]">{tr("العائمة", "Floating")}</span>
+            </div>
+            <div className="flex flex-col items-center gap-1">
+              <span className="w-[52px] h-[52px] rounded-[14px] flex items-center justify-center bg-black">{mark("#22D3EE")}</span>
+              <span className="text-[10px] text-[var(--text-muted)]">{tr("التطبيق", "App")}</span>
             </div>
           </div>
-        )}
-          </motion.div>
-        </AnimatePresence>
-      </main>
+          <div className="flex justify-center gap-3.5 p-3">
+            {ICON_COLORS.map((c) => swatch(c, currentHex === c, c, () => void updateSettings({ iconColor: c })))}
+            {swatch(tr("لون مخصص", "Custom color"), custom, "conic-gradient(red, yellow, lime, cyan, blue, magenta, red)", () => void updateSettings({ iconColor: hslToHex(188, 0.8, 0.55) }))}
+          </div>
+          {custom && (
+            <div className="px-4 pb-3">
+              <input
+                type="range"
+                min={0}
+                max={359}
+                aria-label={tr("اختار اللون", "Pick the color")}
+                value={hueOf(currentHex)}
+                onChange={(e) => void updateSettings({ iconColor: hslToHex(Number(e.target.value), 0.8, 0.55) })}
+                className="hue-slider w-full"
+              />
+            </div>
+          )}
+        </Group>
+        <Group caption={tr("المظهر", "Appearance")}>
+          <Segmented<AppearanceMode> options={["system", "dark", "light"]} selected={settings.appearanceMode} label={themeName} onPick={(appearanceMode) => void updateSettings({ appearanceMode })} />
+          <Slide title={tr("الحجم", "Size")} min={80} max={120} step={5} value={Math.round(settings.radialPopupScale * 100)} label={(v) => `${v}%`} onChange={(v) => void updateSettings({ radialPopupScale: v / 100 })} />
+          <Slide title={tr("الحركة", "Motion")} min={0.5} max={1.5} step={0.1} value={settings.motionSeconds} label={(v) => `${v.toFixed(1)}${tr("ث", "s")}`} onChange={(motionSeconds) => void updateSettings({ motionSeconds })} />
+          <Slide title={tr("الشفافية", "Opacity")} min={50} max={100} step={5} value={Math.round(settings.opacity * 100)} label={(v) => `${v}%`} onChange={(v) => void updateSettings({ opacity: v / 100 })} />
+        </Group>
+        <Group caption={tr("الأيقونة العائمة", "Floating icon")}>
+          <Toggle title={tr("الأيقونة تستخبى وقت الخمول", "Hide half of the icon when idle")} checked={settings.hideBubbleWhenIdle} onChange={(hideBubbleWhenIdle) => void updateSettings({ hideBubbleWhenIdle })} />
+        </Group>
+        <Group caption={t.common.uiLanguage}>
+          <Segmented<"ar" | "en"> options={["ar", "en"]} selected={settings.uiLanguage} label={(l) => (l === "ar" ? "العربية" : "English")} onPick={(uiLanguage) => void updateSettings({ uiLanguage })} />
+        </Group>
+      </>
+    );
+  };
+
+  const renderSystem = () => (
+    <>
+      <Group>
+        <Toggle title={tr("الأيقونة العائمة", "Floating icon")} checked={settings.showFloatingBubble} onChange={(showFloatingBubble) => void updateSettings({ showFloatingBubble })} />
+        <Toggle title={t.common.autoPopupLabel} checked={settings.autoPopupOnTextSelection} onChange={(autoPopupOnTextSelection) => void updateSettings({ autoPopupOnTextSelection })} />
+        <Toggle title={t.common.dragBubbleLabel} checked={settings.dragBubbleToSelectText} onChange={(dragBubbleToSelectText) => void updateSettings({ dragBubbleToSelectText })} />
+      </Group>
+      <Group caption={tr("مكان الأيقونة", "Icon side")}>
+        <Segmented<"left" | "right"> options={["right", "left"]} selected={settings.bubbleEdge === "left" ? "left" : "right"} label={(e) => (e === "left" ? tr("يسار", "Left") : tr("يمين", "Right"))} onPick={(bubbleEdge) => void updateSettings({ bubbleEdge })} />
+      </Group>
+      <div className="app-card rounded-[18px] p-3 space-y-2">
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--surface-border)]">
+                <div className="space-y-1">
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    {ar ? "اختصار اللوحة السريعة" : "Quick Panel Hotkey"}
+                  </div>
+                  <select
+                    dir="ltr"
+                    aria-label={ar ? "اختصار اللوحة السريعة" : "Quick Panel Hotkey"}
+                    value={settings.quickPanelHotkey}
+                    onChange={(e) => void updateSettings({ quickPanelHotkey: e.target.value })}
+                    className={`w-full obsidian-card rounded-lg px-2.5 py-1.5 text-xs font-mono bg-[var(--surface-bg)] text-[var(--text-primary)] ${focusRing}`}
+                  >
+                    {["Ctrl+Shift+Space", "Alt+Q", "Alt+Space", "Ctrl+Alt+Space"].map((k) => (
+                      <option key={k} value={k}>
+                        {k}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    {ar ? "اختصار القائمة الدائرية" : "Radial Orbit Hotkey"}
+                  </div>
+                  <select
+                    dir="ltr"
+                    aria-label={ar ? "اختصار القائمة الدائرية" : "Radial Orbit Hotkey"}
+                    value={settings.radialHotkey}
+                    onChange={(e) => void updateSettings({ radialHotkey: e.target.value })}
+                    className={`w-full obsidian-card rounded-lg px-2.5 py-1.5 text-xs font-mono bg-[var(--surface-bg)] text-[var(--text-primary)] ${focusRing}`}
+                  >
+                    {["Alt+Shift+T", "Ctrl+Shift+T", "Alt+Shift+R", "Ctrl+Alt+T"].map((k) => (
+                      <option key={k} value={k}>
+                        {k}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              {hotkeyErrors.length > 0 && (
+                <div
+                  role="alert"
+                  className="rounded-lg px-2.5 py-1.5 bg-amber-500/12 border border-amber-500/30 text-[11px] space-y-0.5"
+                  style={{ color: "var(--status-warning)" }}
+                >
+                  <div>{t.common.hotkeyConflict}</div>
+                  {hotkeyErrors.map((err, i) => (
+                    <div key={i} dir="ltr" className="font-mono break-words">{err}</div>
+                  ))}
+                </div>
+              )}
+      </div>
+            {/* Startup & GitHub Auto-Updates */}
+            <div className="obsidian-card p-3 rounded-2xl space-y-2">
+              <div className="flex items-center gap-2 text-xs font-semibold">
+                <Power size={14} style={{ color: "var(--status-success)" }} />
+                <span>{ar ? "النظام والتحديثات التلقائية" : "Startup & Auto-Updates"}</span>
+              </div>
+
+              <label className="flex items-center justify-between text-xs cursor-pointer">
+                <span>
+                  {ar ? "التشغيل تلقائياً مع بدء Windows" : "Launch automatically on Windows startup"}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.launchAtLogin}
+                  onChange={async (e) => {
+                    const applied = await setLaunchAtLogin(e.target.checked).catch(() => e.target.checked);
+                    void updateSettings({ launchAtLogin: applied });
+                  }}
+                  className={`accent-[var(--accent-primary)] w-4 h-4 rounded ${focusRing}`}
+                />
+              </label>
+
+              <label className="flex items-center justify-between text-xs cursor-pointer">
+                <span>
+                  {ar
+                    ? "التحقق التلقائي من تحديثات GitHub عند التشغيل"
+                    : "Automatically check GitHub for updates on launch"}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.autoCheckUpdates}
+                  onChange={(e) => void updateSettings({ autoCheckUpdates: e.target.checked })}
+                  className={`accent-[var(--accent-primary)] w-4 h-4 rounded ${focusRing}`}
+                />
+              </label>
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--surface-border)]">
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  {ar ? `الإصدار الحالي: v${appVersion}` : `Current version: v${appVersion}`}
+                </span>
+                <button
+                  type="button"
+                  disabled={checkingUpdate}
+                  onClick={async () => {
+                    setCheckingUpdate(true);
+                    setUpdateError(null);
+                    try {
+                      const res = await checkForUpdates();
+                      setUpdateResult(res);
+                    } catch (err) {
+                      setUpdateError(String(err));
+                    } finally {
+                      setCheckingUpdate(false);
+                    }
+                  }}
+                  className={`px-3 py-1.5 rounded-xl obsidian-card text-xs font-semibold cursor-pointer ${focusRing}`}
+                >
+                  {checkingUpdate
+                    ? ar
+                      ? "جارٍ التحقق..."
+                      : "Checking..."
+                    : ar
+                    ? "التحقق من التحديثات"
+                    : "Check for Updates"}
+                </button>
+              </div>
+
+              {updateError && (
+                <div role="alert" className="text-[11px]" style={{ color: "var(--status-warning)" }}>
+                  {updateError}
+                </div>
+              )}
+              {updateResult && (
+                <div className="obsidian-card p-2.5 rounded-xl space-y-2">
+                  {updateResult.hasUpdate ? (
+                    <>
+                      <div className="text-xs font-bold" style={{ color: "var(--accent-text)" }}>
+                        {ar
+                          ? `تحديث جديد متاح: v${updateResult.latestVersion}`
+                          : `Update available: v${updateResult.latestVersion}`}
+                      </div>
+                      <div className="flex gap-2">
+                        {updateResult.downloadUrl && (
+                          <button
+                            type="button"
+                            disabled={installing}
+                            onClick={async () => {
+                              setInstalling(true);
+                              setUpdateError(null);
+                              try {
+                                await installUpdate(updateResult.downloadUrl!);
+                              } catch (err) {
+                                setUpdateError(
+                                  ar
+                                    ? `لم يكتمل التحديث. جرّب التنزيل من صفحة الإصدار. (${String(err)})`
+                                    : `The update did not finish. Try the release page. (${String(err)})`
+                                );
+                              } finally {
+                                setInstalling(false);
+                              }
+                            }}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--control-border)] cursor-pointer disabled:opacity-60 ${focusRing}`}
+                            style={{ background: accentGrad, color: "var(--accent-on-primary)" }}
+                          >
+                            {installing
+                              ? ar
+                                ? "جارٍ التنزيل..."
+                                : "Downloading..."
+                              : ar
+                              ? "تنزيل وتثبيت"
+                              : "Download & Install"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void openExternalUrl(updateResult.htmlUrl)}
+                          className={`px-3 py-1.5 rounded-lg obsidian-card text-xs cursor-pointer ${focusRing}`}
+                        >
+                          {ar ? "صفحة الإصدار" : "Release Page"}
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-xs" style={{ color: "var(--status-success)" }}>
+                      {ar ? "أنت تستخدم أحدث إصدار ✓" : "You are up to date ✓"}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+    </>
+  );
+
+  const screen = () => {
+    switch (view.name) {
+      case "home":
+        return (
+          <Home
+            settings={settings}
+            onTool={(tool) => openWork(tool)}
+            onChat={() => openWork(null)}
+            onHistory={() => setView({ name: "history" })}
+            onSettings={() => openPage(-1)}
+            onToggleIcon={() => void updateSettings({ showFloatingBubble: !settings.showFloatingBubble })}
+          />
+        );
+      case "work":
+        return (
+          <>
+            <BackRow title={view.tool ? toolTitle(settings, view.tool) : tr("اسأل الذكاء الاصطناعي", "Chat with AI")} onBack={goHome} label={backLabel} />
+            <div className="flex-1 min-h-0">
+              <QuickPanel key={view.key} embedded tool={view.tool} seed={view.seed} />
+            </div>
+          </>
+        );
+      case "history":
+        return (
+          <>
+            <BackRow title={t.common.history} onBack={goHome} label={backLabel} />
+            <HistoryScreen settings={settings} onPick={(item) => openWork(null, item)} />
+          </>
+        );
+      case "settings": {
+        const pages = [renderAi, renderTranslation, renderMenu, renderLook, renderSystem];
+        return (
+          <>
+            {view.page < 0 && <BackRow title={t.common.settings} onBack={goHome} label={backLabel} />}
+            {view.page >= 0 && <BackRow title={pageTitles[view.page]} onBack={() => openPage(-1)} label={backLabel} />}
+            <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3.5 space-y-3.5">
+              {view.page < 0 ? renderHomeSettings() : pages[view.page]()}
+            </div>
+          </>
+        );
+      }
+    }
+  };
+
+  const screenKey = view.name === "settings" ? `settings${view.page}` : view.name === "work" ? `work${view.key}` : view.name;
+
+  return (
+    <div className="w-screen h-screen overflow-hidden bg-[var(--surface-bg)]">
+      <motion.div
+        key={screenKey}
+        initial={reduced ? false : { opacity: 0, x: ar ? -16 : 16 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={morphTransition(MORPH_SURFACE, reduced)}
+        className="h-full mx-auto max-w-[520px] flex flex-col"
+      >
+        {screen()}
+      </motion.div>
     </div>
   );
 };

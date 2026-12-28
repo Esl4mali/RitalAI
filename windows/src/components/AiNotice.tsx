@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useStrings } from "../lib/i18n";
 import {
-  openAppWindow,
+  openProviderSettings,
   openRouterManualFinish,
   openRouterManualStart,
   openRouterSignIn,
@@ -261,7 +261,7 @@ export const AiNotice: React.FC<AiNoticeProps> = ({
               </>
             )}
             {offerSettings && (
-              <button type="button" onClick={() => void openAppWindow("settings")} className={secondary}>
+              <button type="button" onClick={() => void openProviderSettings()} className={secondary}>
                 {t.common.settings}
               </button>
             )}

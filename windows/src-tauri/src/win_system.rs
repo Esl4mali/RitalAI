@@ -175,7 +175,6 @@ mod platform {
     const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
     const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
     const DWMSBT_NONE: i32 = 1;
-    const DWMSBT_MAINWINDOW: i32 = 2;
 
     const PERSONALIZE_SUBKEY: PCWSTR =
         w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
@@ -217,7 +216,7 @@ mod platform {
         hwnd_raw: isize,
         window_label: &str,
         appearance_mode: &str,
-        glass_style: &str,
+        _glass_style: &str,
     ) {
         if hwnd_raw == 0 || window_label == "bubble" {
             return;
@@ -231,13 +230,8 @@ mod platform {
         };
         let dark_attr: i32 = if is_dark { 1 } else { 0 };
         // A DWM backdrop or rounded corners paint the whole window rect, including the
-        // transparent padding around the card, so only the decorated settings window gets one.
-        let backdrop_attr: i32 =
-            if window_label == "settings" && !glass_style.eq_ignore_ascii_case("solid") {
-                DWMSBT_MAINWINDOW
-            } else {
-                DWMSBT_NONE
-            };
+        // transparent padding around the card. Every surface is flat, so no window gets one.
+        let backdrop_attr: i32 = DWMSBT_NONE;
         unsafe {
             let hwnd = hwnd_raw as *mut core::ffi::c_void;
             // Ignore unsupported HRESULTs gracefully on Windows 10.

@@ -303,6 +303,11 @@ export async function addHistory(actionTitle: string, inputText: string, outputT
   await invoke("add_history", { actionTitle, inputText, outputText });
 }
 
+export async function deleteHistoryItem(id: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("delete_history_item", { id });
+}
+
 export async function clearHistory(): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("clear_history");
@@ -311,6 +316,12 @@ export async function clearHistory(): Promise<void> {
 export async function openAppWindow(label: "bubble" | "radial" | "quick" | "settings"): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("open_window", { label });
+}
+
+/** The main window, on the AI page. */
+export async function openProviderSettings(): Promise<void> {
+  await openAppWindow("settings");
+  if (isTauriRuntime()) await emit("rital://open-providers");
 }
 
 export async function hideCurrentWindow(label: string): Promise<void> {

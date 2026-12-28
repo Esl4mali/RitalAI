@@ -1,38 +1,37 @@
 @import "tailwindcss";
 
 :root {
-  --accent-primary: #22d3ee;
-  --accent-secondary: #6366f1;
-  --accent-primary-rgb: 34, 211, 238;
-  --accent-secondary-rgb: 99, 102, 241;
-  --accent-on-primary: #0f172a;
-  --accent-text: #22d3ee;
-  --surface-bg: rgba(11, 15, 25, 0.86);
-  --surface-card: rgba(255, 255, 255, 0.055);
-  --surface-card-hover: rgba(255, 255, 255, 0.095);
-  --surface-border: rgba(255, 255, 255, 0.11);
-  --control-bg: rgba(255, 255, 255, 0.06);
-  --control-bg-hover: rgba(255, 255, 255, 0.11);
-  --control-bg-active: rgba(var(--accent-primary-rgb), 0.18);
-  --control-border: rgba(255, 255, 255, 0.12);
-  --control-border-active: rgba(var(--accent-primary-rgb), 0.55);
-  --input-bg: rgba(255, 255, 255, 0.055);
+  --accent-primary: #e8eaee;
+  --accent-secondary: #cbd5e1;
+  --accent-primary-rgb: 232, 234, 238;
+  --accent-secondary-rgb: 203, 213, 225;
+  --accent-on-primary: #15171c;
+  --accent-text: #e8eaee;
+  --surface-bg: #0e1014;
+  --surface-card: #171a20;
+  --surface-card-hover: #171a20;
+  --surface-border: rgba(255, 255, 255, 0.07);
+  --control-bg: #23262e;
+  --control-bg-hover: color-mix(in srgb, #23262e, #e8eaee 7%);
+  --control-bg-active: color-mix(in srgb, #23262e, #e8eaee 14%);
+  --control-border: rgba(255, 255, 255, 0.07);
+  --control-border-active: rgba(232, 234, 238, 0.55);
+  --input-bg: #23262e;
   --overlay-scrim: rgba(6, 10, 18, 0.48);
-  --text-primary: #f5f7fb;
-  --text-secondary: rgba(226, 232, 240, 0.80);
-  --text-muted: rgba(186, 198, 214, 0.82);
-  --status-success: #34d399;
-  --status-warning: #fbbf24;
-  --status-danger: #fda4af;
-  --glass-blur: 24px;
-  --tile-tray-bg: rgba(30, 31, 34, 0.96);
-  --tile-bg: #2b2d31;
-  --tile-bg-hover: #3a3c42;
-  --tile-border: rgba(255, 255, 255, 0.055);
+  --text-primary: #e8eaee;
+  --text-secondary: #868d99;
+  --text-muted: #868d99;
+  --status-success: #10b981;
+  --status-warning: #f59e0b;
+  --status-danger: #f87171;
+  --tile-tray-bg: #171a20;
+  --tile-bg: #23262e;
+  --tile-bg-hover: color-mix(in srgb, #23262e, #e8eaee 7%);
+  --tile-border: rgba(255, 255, 255, 0.07);
   --tile-border-hover: rgba(255, 255, 255, 0.16);
-  --tile-icon: rgba(245, 247, 251, 0.92);
-  --tile-label: rgba(255, 255, 255, 0.72);
-  --tile-label-hover: #ffffff;
+  --tile-icon: #e8eaee;
+  --tile-label: #868d99;
+  --tile-label-hover: #e8eaee;
   --popup-radius: 18px;
   --card-radius: 12px;
   --tile-radius: 10px;
@@ -41,65 +40,44 @@
   --popup-max-width: 430px;
   --logo-bg: #000000;
   --logo-border: rgba(255, 255, 255, 0.14);
+  --surface-elevated: #23262e;
 }
 
 .theme-light {
-  --surface-bg: rgba(248, 250, 253, 0.90);
-  --surface-card: rgba(15, 23, 42, 0.045);
-  --surface-card-hover: rgba(15, 23, 42, 0.085);
-  --surface-border: rgba(15, 23, 42, 0.14);
-  --control-bg: rgba(15, 23, 42, 0.055);
-  --control-bg-hover: rgba(15, 23, 42, 0.105);
-  --control-bg-active: rgba(var(--accent-primary-rgb), 0.16);
-  --control-border: rgba(15, 23, 42, 0.13);
-  --control-border-active: rgba(var(--accent-primary-rgb), 0.62);
-  --input-bg: rgba(15, 23, 42, 0.045);
+  --surface-bg: #f2f3f5;
+  --surface-card: #ffffff;
+  --surface-card-hover: #ffffff;
+  --surface-border: rgba(0, 0, 0, 0.06);
+  --control-bg: #edeff2;
+  --control-bg-hover: color-mix(in srgb, #edeff2, #1b1e24 7%);
+  --control-bg-active: color-mix(in srgb, #edeff2, #1b1e24 14%);
+  --control-border: rgba(0, 0, 0, 0.06);
+  --control-border-active: rgba(27, 30, 36, 0.55);
+  --input-bg: #edeff2;
   --overlay-scrim: rgba(15, 23, 42, 0.22);
-  --text-primary: #0f172a;
-  --text-secondary: rgba(30, 41, 59, 0.86);
-  --text-muted: #475569;
+  --text-primary: #1b1e24;
+  --text-secondary: #5f6673;
+  --text-muted: #5f6673;
   --status-success: #047857;
   --status-warning: #b45309;
-  --status-danger: #be123c;
-  --tile-tray-bg: rgba(244, 246, 250, 0.96);
-  --tile-bg: rgba(15, 23, 42, 0.055);
-  --tile-bg-hover: rgba(15, 23, 42, 0.105);
-  --tile-border: rgba(15, 23, 42, 0.09);
+  --status-danger: #c62828;
+  --tile-tray-bg: #ffffff;
+  --tile-bg: #edeff2;
+  --tile-bg-hover: color-mix(in srgb, #edeff2, #1b1e24 7%);
+  --tile-border: rgba(0, 0, 0, 0.06);
   --tile-border-hover: rgba(15, 23, 42, 0.22);
-  --tile-icon: rgba(15, 23, 42, 0.90);
-  --tile-label: #334155;
-  --tile-label-hover: #0f172a;
+  --tile-icon: #1b1e24;
+  --tile-label: #5f6673;
+  --tile-label-hover: #1b1e24;
   --logo-bg: #ffffff;
   --logo-border: rgba(15, 23, 42, 0.12);
-}
-
-.glass-liquid {
-  --glass-blur: 28px;
-  --surface-bg: rgba(11, 15, 25, 0.84);
-}
-.theme-light.glass-liquid {
-  --surface-bg: rgba(248, 250, 253, 0.88);
-}
-.glass-glass {
-  --glass-blur: 18px;
-  --surface-bg: rgba(11, 15, 25, 0.89);
-}
-.theme-light.glass-glass {
-  --surface-bg: rgba(248, 250, 253, 0.92);
-}
-.glass-translucent {
-  --glass-blur: 10px;
-  --surface-bg: rgba(11, 15, 25, 0.93);
-}
-.theme-light.glass-translucent {
-  --surface-bg: rgba(248, 250, 253, 0.95);
-}
-.glass-solid {
-  --glass-blur: 0px;
-  --surface-bg: rgba(10, 14, 23, 0.99);
-}
-.theme-light.glass-solid {
-  --surface-bg: #f8fafc;
+  --accent-primary: #1b1e24;
+  --accent-secondary: #334155;
+  --accent-primary-rgb: 27, 30, 36;
+  --accent-secondary-rgb: 51, 65, 85;
+  --accent-on-primary: #ffffff;
+  --accent-text: #1b1e24;
+  --surface-elevated: #edeff2;
 }
 
 html,
@@ -124,18 +102,12 @@ body,
 
 .obsidian-surface {
   background: var(--surface-bg);
-  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
   border: 1px solid var(--surface-border);
 }
 
 .obsidian-card {
   background: var(--surface-card);
   border: 1px solid var(--surface-border);
-}
-
-.obsidian-card:hover {
-  background: var(--surface-card-hover);
 }
 
 @property --aura-angle {
@@ -183,25 +155,12 @@ body,
   border-radius: var(--popup-radius);
   padding: var(--popup-pad);
   background: var(--surface-bg);
-  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
   border: 1px solid var(--surface-border);
   box-shadow: 0 4px 10px rgba(0, 0, 0, 0.30);
 }
 
 .theme-light .popup-surface {
   box-shadow: 0 4px 10px rgba(15, 23, 42, 0.14);
-}
-
-/* Floating windows have no DWM backdrop behind them, so keep their cards near-opaque. */
-.popup-surface,
-.floating-surface {
-  background: rgba(11, 15, 25, 0.97);
-}
-
-.theme-light .popup-surface,
-.theme-light .floating-surface {
-  background: rgba(248, 250, 253, 0.98);
 }
 
 .popup-morph-pending {
@@ -422,4 +381,75 @@ body,
     opacity: 0;
     transform: scale(0.4);
   }
+}
+
+/* The main window and the workspace. Layered, so Tailwind utilities still override. */
+@layer components {
+.app-group {
+  border-radius: 18px;
+  background: var(--surface-card);
+  padding: 2px 0;
+}
+
+.app-group > * + * {
+  border-top: 1px solid var(--surface-border);
+}
+
+.app-card {
+  background: var(--surface-card);
+  border: 1px solid var(--surface-border);
+}
+
+.app-field {
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--surface-border);
+}
+
+.app-field:focus-within {
+  border-color: var(--control-border-active);
+}
+
+.app-tap {
+  border: 0;
+  cursor: pointer;
+  color: var(--text-primary);
+  background-color: transparent;
+  transition: transform 120ms ease;
+}
+
+.app-tap:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.app-tap:disabled {
+  cursor: default;
+}
+
+.app-tap:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -2px;
+}
+
+.hue-slider {
+  appearance: none;
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(to right, red, yellow, lime, cyan, blue, magenta, red);
+}
+
+.hue-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-tap {
+    transition: none;
+  }
+}
 }

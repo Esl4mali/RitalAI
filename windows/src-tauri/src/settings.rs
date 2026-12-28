@@ -186,6 +186,16 @@ impl SettingsManager {
         Ok(())
     }
 
+    pub fn delete_history_item(&self, id: &str) -> Result<(), String> {
+        let mut guard = self.history.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = guard.clone();
+        next.retain(|item| item.id != id);
+        let data = serde_json::to_string(&next).map_err(|e| e.to_string())?;
+        Self::atomic_write(&self.history_path, &data)?;
+        *guard = next;
+        Ok(())
+    }
+
     pub fn clear_history(&self) -> Result<(), String> {
         let mut guard = self.history.lock().unwrap_or_else(|e| e.into_inner());
         Self::atomic_write(&self.history_path, "[]")?;
