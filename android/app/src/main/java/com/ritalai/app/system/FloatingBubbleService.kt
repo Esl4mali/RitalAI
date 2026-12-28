@@ -996,7 +996,7 @@ class FloatingBubbleService : Service() {
                 duration = (seconds * 1000).toLong()
                 interpolator = TimeInterpolator { Springs.bounce(it) }
                 addUpdateListener { anim ->
-                    landScale = 0.7f + 0.3f * (anim.animatedValue as Float)
+                    landScale = 0.4f + 0.6f * (anim.animatedValue as Float)
                     invalidate()
                 }
                 start()

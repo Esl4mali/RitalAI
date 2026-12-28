@@ -1,5 +1,7 @@
 package com.ritalai.app.ui.components
 
+import com.ritalai.app.ui.theme.Springs
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Animatable
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -315,6 +317,7 @@ fun QuickMenu(
                 }
                 view == MenuView.GRID -> Grid(
                     settings.menuItems.map(::itemTile) + Tile(l10n.more, Lucide.Ellipsis) { view = MenuView.MORE },
+                    settings.motionSeconds,
                 )
                 view == MenuView.MORE -> {
                     Header(l10n.more, onBack = morph)
@@ -354,7 +357,7 @@ fun QuickMenu(
                         )
                         add(Tile(l10n.openFullApp, Icons.Outlined.Apps, onOpenFullApp))
                     }
-                    Box(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) { Grid(tiles) }
+                    Box(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) { Grid(tiles, settings.motionSeconds) }
                 }
                 view == MenuView.TONES -> {
                     Header(l10n.tones, onBack = { view = MenuView.MORE })
@@ -622,21 +625,40 @@ private fun HeaderButton(icon: ImageVector, label: String, onClick: () -> Unit) 
 
 /** Cells separated by hairlines, three to a row. */
 @Composable
-private fun Grid(tiles: List<Tile>) {
+private fun Grid(tiles: List<Tile>, motionSeconds: Float) {
     val colors = menuColors()
+    // The icons pop on one after the other.
+    val reduceMotion = LocalReduceMotion.current
+    val clock = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!reduceMotion) clock.animateTo(1f, tween((motionSeconds * 800).toInt(), easing = LinearEasing))
+    }
     Column(
         modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(colors.line),
         verticalArrangement = Arrangement.spacedBy(1.dp),
     ) {
-        tiles.chunked(3).forEach { row ->
+        tiles.chunked(3).forEachIndexed { line, row ->
             Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                row.forEach { tile ->
+                row.forEachIndexed { column, tile ->
+                    // Long lists still finish together: later tiles stop queueing.
+                    val start = minOf(line * 3 + column, 8) * 0.05f
                     Column(
                         modifier = Modifier.weight(1f).height(54.dp).background(colors.bg).tap(onClick = tile.onClick),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                     ) {
-                        Icon(tile.icon, contentDescription = null, tint = colors.tile, modifier = Modifier.size(18.dp))
+                        Icon(
+                            tile.icon,
+                            contentDescription = null,
+                            tint = colors.tile,
+                            modifier = Modifier.size(18.dp).graphicsLayer {
+                                val t = ((clock.value - start) / 0.6f).coerceIn(0f, 1f)
+                                val grown = 0.2f + 0.8f * Springs.bounce(t)
+                                scaleX = grown
+                                scaleY = grown
+                                alpha = (t * 3f).coerceAtMost(1f)
+                            },
+                        )
                         Text(tile.label, color = colors.tile, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }

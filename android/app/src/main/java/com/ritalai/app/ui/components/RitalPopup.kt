@@ -266,7 +266,7 @@ fun RitalPopupHost(
                                 } else {
                                     // Pops out with a soft overshoot, folds back quickly without one.
                                     val grown = if (closing) t else Springs.bounce(t)
-                                    val from = if (closing) 0.86f else 0.72f
+                                    val from = if (closing) 0.7f else 0.5f
                                     val scale = (from + (1f - from) * grown) * (1f - 0.12f * clampedBack)
                                     scaleX = scale
                                     scaleY = scale
