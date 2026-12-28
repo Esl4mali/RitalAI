@@ -842,7 +842,6 @@ export const QuickPanel: React.FC<{
         </div>
         <div className="flex items-center gap-1.5 relative">
           {settings.savedModels.length > 0 && (
-              {/* Saved Model Switcher */}
               <div ref={modelMenuWrapRef} className="relative">
                 <button
                   ref={modelButtonRef}
