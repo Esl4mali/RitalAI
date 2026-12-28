@@ -70,16 +70,16 @@ if cargo_lock.exists():
     )
     cargo_lock.write_text(lock_text, encoding="utf-8")
 
-readme = root / "README.md"
-if readme.exists():
-    rd = readme.read_text(encoding="utf-8")
-    rd = re.sub(r"/releases/download/v[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?/", f"/releases/download/v{ver}/", rd)
-    rd = re.sub(r"RitalAI-[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?\.dmg", f"RitalAI-{ver}.dmg", rd)
-    rd = re.sub(r"RitalAI_[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?_x64-setup\.exe", f"RitalAI_{ver}_x64-setup.exe", rd)
-    rd = re.sub(r"RitalAI_[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?_x64_en-US\.msi", f"RitalAI_{ver}_x64_en-US.msi", rd)
-    rd = re.sub(r"RitalAI-[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?-arm64-v8a\.apk", f"RitalAI-{ver}-arm64-v8a.apk", rd)
-    rd = re.sub(r"RitalAI-[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?-armeabi-v7a\.apk", f"RitalAI-{ver}-armeabi-v7a.apk", rd)
-    readme.write_text(rd, encoding="utf-8")
+for readme in (root / "README.md", root / "README.en.md"):
+    if readme.exists():
+        rd = readme.read_text(encoding="utf-8")
+        rd = re.sub(r"/releases/download/v[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?/", f"/releases/download/v{ver}/", rd)
+        rd = re.sub(r"RitalAI-[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?\.dmg", f"RitalAI-{ver}.dmg", rd)
+        rd = re.sub(r"RitalAI_[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?_x64-setup\.exe", f"RitalAI_{ver}_x64-setup.exe", rd)
+        rd = re.sub(r"RitalAI_[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?_x64_en-US\.msi", f"RitalAI_{ver}_x64_en-US.msi", rd)
+        rd = re.sub(r"RitalAI-[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?-arm64-v8a\.apk", f"RitalAI-{ver}-arm64-v8a.apk", rd)
+        rd = re.sub(r"RitalAI-[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?-armeabi-v7a\.apk", f"RitalAI-{ver}-armeabi-v7a.apk", rd)
+        readme.write_text(rd, encoding="utf-8")
 PY
 
 echo "2. Staging versioned release files and creating tag ${TAG}..."
@@ -90,6 +90,7 @@ STAGE_FILES=(
   "windows/src-tauri/tauri.conf.json"
   "windows/src-tauri/Cargo.toml"
   "README.md"
+  "README.en.md"
 )
 if [[ -f "$ROOT_DIR/windows/src-tauri/Cargo.lock" ]]; then
   STAGE_FILES+=("windows/src-tauri/Cargo.lock")
