@@ -26,72 +26,63 @@ public final class StatusBarController {
     }
 
     private static func makeRitalMenuBarIcon() -> NSImage {
-        let size = NSSize(width: 18, height: 18)
-        let image = NSImage(size: size, flipped: false) { rect in
+        // Template version of the mark in docs/logo.svg (flipped: same y-down coordinates).
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { rect in
+            let scale = rect.width / 72
+            func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+                NSPoint(x: rect.midX + (x - 50) * scale, y: rect.midY + (y - 50) * scale)
+            }
+            let path = NSBezierPath()
+            func quad(_ to: NSPoint, _ c: NSPoint) {
+                let from = path.currentPoint
+                path.curve(to: to,
+                           controlPoint1: NSPoint(x: from.x + (c.x - from.x) * 2 / 3, y: from.y + (c.y - from.y) * 2 / 3),
+                           controlPoint2: NSPoint(x: to.x + (c.x - to.x) * 2 / 3, y: to.y + (c.y - to.y) * 2 / 3))
+            }
+
+            path.move(to: pt(21, 83))
+            path.line(to: pt(21, 31))
+            quad(pt(35, 17), pt(21, 17))
+            path.line(to: pt(57, 17))
+            path.appendArc(withCenter: pt(57, 39.5), radius: 22.5 * scale, startAngle: -90, endAngle: 87, clockwise: false)
+            path.curve(to: pt(79, 74), controlPoint1: pt(62, 68), controlPoint2: pt(70, 74))
+            path.line(to: pt(79, 83))
+            path.curve(to: pt(47.6, 62), controlPoint1: pt(66, 83), controlPoint2: pt(54, 75))
+            path.line(to: pt(39.8, 62))
+            path.line(to: pt(30.5, 70))
+            path.line(to: pt(30.5, 83))
+            path.close()
+
+            path.move(to: pt(30.5, 57.5))
+            path.line(to: pt(30.5, 31))
+            quad(pt(35, 26.5), pt(30.5, 26.5))
+            path.line(to: pt(56, 26.5))
+            path.appendArc(withCenter: pt(56, 39.5), radius: 13 * scale, startAngle: -90, endAngle: 90, clockwise: false)
+            path.line(to: pt(40.5, 52.5))
+            quad(pt(37.8, 53.7), pt(39, 52.5))
+            path.line(to: pt(31.8, 58.5))
+            quad(pt(30.5, 57.5), pt(30.5, 59.3))
+            path.close()
+
             NSColor.black.setFill()
             NSColor.black.setStroke()
-            let w = rect.width
-            let h = rect.height
-            let cx = rect.midX
-            let cy = rect.midY
+            path.windingRule = .evenOdd
+            path.fill()
+            path.lineWidth = 3 * scale
+            path.lineJoinStyle = .round
+            path.stroke()
 
-            // Flat geometric "R" (bottom-left origin)
-            let rH = h * 0.56
-            let rBottom = cy - h * 0.36
-            let rTop = rBottom + rH
-            let rLeft = cx - w * 0.30
-            let stemW = w * 0.145
-            let bowlH = rH * 0.56
-            let bowlBottom = rTop - bowlH
-            let bowlCY = (rTop + bowlBottom) * 0.5
-            let bowlOuterR = bowlH * 0.5
-            let bowlCX = rLeft + w * 0.28
-
-            let outer = NSBezierPath()
-            outer.move(to: NSPoint(x: rLeft, y: rBottom))
-            outer.line(to: NSPoint(x: rLeft + stemW, y: rBottom))
-            outer.line(to: NSPoint(x: rLeft + stemW, y: bowlBottom))
-            outer.line(to: NSPoint(x: bowlCX, y: bowlBottom))
-            outer.appendArc(withCenter: NSPoint(x: bowlCX, y: bowlCY), radius: bowlOuterR, startAngle: -90, endAngle: 90, clockwise: false)
-            outer.line(to: NSPoint(x: rLeft, y: rTop))
-            outer.close()
-
-            let innerR = max(0.8, bowlOuterR - stemW * 0.88)
-            let inner = NSBezierPath()
-            inner.move(to: NSPoint(x: rLeft + stemW, y: bowlBottom + stemW * 0.88))
-            inner.line(to: NSPoint(x: bowlCX, y: bowlBottom + stemW * 0.88))
-            inner.appendArc(withCenter: NSPoint(x: bowlCX, y: bowlCY), radius: innerR, startAngle: -90, endAngle: 90, clockwise: false)
-            inner.line(to: NSPoint(x: rLeft + stemW, y: rTop - stemW * 0.88))
-            inner.close()
-
-            let rPath = NSBezierPath()
-            rPath.windingRule = .evenOdd
-            rPath.append(outer)
-            rPath.append(inner)
-            rPath.fill()
-
-            let leg = NSBezierPath()
-            leg.move(to: NSPoint(x: rLeft + w * 0.23, y: bowlBottom + stemW * 0.25))
-            leg.line(to: NSPoint(x: rLeft + w * 0.23 + stemW * 1.05, y: bowlBottom + stemW * 0.25))
-            leg.line(to: NSPoint(x: rLeft + w * 0.58, y: rBottom))
-            leg.line(to: NSPoint(x: rLeft + w * 0.58 - stemW * 1.1, y: rBottom))
-            leg.close()
-            leg.fill()
-
-            // Maddah wave (~) above "R"
-            let waveY = rTop + h * 0.16
-            let waveL = cx - w * 0.26
-            let waveM = cx - w * 0.02
-            let waveR = cx + w * 0.22
-            let amp = h * 0.075
-            let wave = NSBezierPath()
-            wave.move(to: NSPoint(x: waveL, y: waveY - amp * 0.25))
-            wave.curve(to: NSPoint(x: waveM, y: waveY), controlPoint1: NSPoint(x: waveL + w * 0.06, y: waveY + amp * 1.35), controlPoint2: NSPoint(x: waveM - w * 0.06, y: waveY + amp * 1.1))
-            wave.curve(to: NSPoint(x: waveR, y: waveY + amp * 0.25), controlPoint1: NSPoint(x: waveM + w * 0.06, y: waveY - amp * 1.1), controlPoint2: NSPoint(x: waveR - w * 0.06, y: waveY - amp * 1.35))
-            wave.lineWidth = 1.4
-            wave.lineCapStyle = .round
-            wave.stroke()
-
+            path.removeAllPoints()
+            for (cx, cy, r) in [(41.0, 39.5, 3.5), (50.0, 39.5, 4.9), (59.0, 39.5, 3.5)] as [(CGFloat, CGFloat, CGFloat)] {
+                let k = r * 0.24
+                path.move(to: pt(cx, cy - r))
+                quad(pt(cx + r, cy), pt(cx + k, cy - k))
+                quad(pt(cx, cy + r), pt(cx + k, cy + k))
+                quad(pt(cx - r, cy), pt(cx - k, cy + k))
+                quad(pt(cx, cy - r), pt(cx - k, cy - k))
+                path.close()
+            }
+            path.fill()
             return true
         }
         image.isTemplate = true

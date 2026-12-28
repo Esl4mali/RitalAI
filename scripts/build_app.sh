@@ -56,7 +56,7 @@ fi
 echo "2. Generating AppIcon.icns..."
 rm -rf "$ICONSET_DIR" "$APP_BUNDLE"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
-swift "$ROOT_DIR/scripts/generate_icon.swift" "$ICONSET_DIR"
+python3 "$ROOT_DIR/scripts/generate_icons.py" "$ICONSET_DIR"
 iconutil -c icns "$ICONSET_DIR" -o "$RESOURCES_DIR/AppIcon.icns"
 rm -rf "$ICONSET_DIR"
 
