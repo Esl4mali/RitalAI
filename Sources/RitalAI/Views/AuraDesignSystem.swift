@@ -49,7 +49,7 @@ public struct RitalLogoMark: View {
                 )
 
             Canvas { context, canvasSize in
-                let scale = (min(canvasSize.width, canvasSize.height) / 100.0) * 0.78
+                let scale = (min(canvasSize.width, canvasSize.height) / 100.0) * 0.82
                 let ox = (canvasSize.width - 100.0 * scale) * 0.5
                 let oy = (canvasSize.height - 100.0 * scale) * 0.5
                 @inline(__always) func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
@@ -114,9 +114,9 @@ public struct RitalLogoMark: View {
                     star.closeSubpath()
                     context.fill(star, with: .color(waveColor))
                 }
-                drawStar(cx: 39.5, cy: 39.5, r: 4.3)
-                drawStar(cx: 50.0, cy: 39.5, r: 5.8)
-                drawStar(cx: 60.5, cy: 39.5, r: 4.3)
+                drawStar(cx: 41.0, cy: 39.5, r: 3.5)
+                drawStar(cx: 50.0, cy: 39.5, r: 4.9)
+                drawStar(cx: 59.0, cy: 39.5, r: 3.5)
             }
         }
         .frame(width: size, height: size)

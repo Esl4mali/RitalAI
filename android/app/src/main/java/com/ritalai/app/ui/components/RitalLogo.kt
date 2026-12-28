@@ -39,7 +39,7 @@ fun RitalLogo(
             .size(size)
             .drawWithCache {
                 val base = this.size.minDimension / 100f
-                val s = base * 0.78f
+                val s = base * 0.82f
                 val ox = (this.size.width - 100f * s) * 0.5f
                 val oy = (this.size.height - 100f * s) * 0.5f
                 val borderStroke = Stroke(width = 2f * base)
@@ -102,9 +102,9 @@ fun RitalLogo(
                     }
                 }
                 val stars = listOf(
-                    buildStar(39.5f, 39.5f, 4.3f),
-                    buildStar(50.0f, 39.5f, 5.8f),
-                    buildStar(60.5f, 39.5f, 4.3f),
+                    buildStar(41.0f, 39.5f, 3.5f),
+                    buildStar(50.0f, 39.5f, 4.9f),
+                    buildStar(59.0f, 39.5f, 3.5f),
                 )
 
                 onDrawBehind {
