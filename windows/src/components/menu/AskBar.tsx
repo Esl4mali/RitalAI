@@ -9,6 +9,8 @@ import { Working } from "./parts";
 const CLOSE_EASING = "cubic-bezier(0.45, 0, 0.2, 1)";
 /** The 46px icon's mark over the 34px one in the bar, so the first frame is the icon. */
 const ICON_MARK_SCALE = (46 * 0.76 * 0.9) / (34 * 0.69);
+/** Android's bar is 276; Segoe UI needs a little more for the whole Arabic hint. */
+export const BAR_WIDTH = 304;
 /** Room past the bar for the overshoot of its opening. */
 export const BAR_OVERSHOOT = 0.13;
 
@@ -144,7 +146,7 @@ export const AskBar: React.FC<{
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.nativeEvent.isComposing) send();
           }}
-          className="flex-1 min-w-0 border-0 bg-transparent outline-none text-ellipsis px-2.5 py-1.5 text-[13px] text-[var(--menu-text)] placeholder:text-[var(--menu-muted)]"
+          className="flex-1 min-w-0 border-0 bg-transparent outline-none px-2.5 py-1.5 text-[13px] text-[var(--menu-text)] placeholder:text-[var(--menu-muted)]"
           style={arrive(0.45, 0.5, onRight ? "bar-in-right" : "bar-in-left")}
         />
         <VoiceButton
