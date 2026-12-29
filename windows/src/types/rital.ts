@@ -201,7 +201,6 @@ export interface AppSettings {
   showFloatingBubble: boolean;
   bubbleEdge: BubbleEdge;
   bubbleVerticalRatio: number;
-  bubbleIdleOpacity: number;
   quickPanelHotkey: string;
   radialHotkey: string;
   /** Reads the text in a part of the screen; empty turns it off. */
@@ -301,6 +300,8 @@ export interface ImageText {
   text: string;
   /** Windows has no Arabic recogniser installed. */
   arabicMissing: boolean;
+  /** It came from the screen snip, whose picture `getLastSnip` returns. */
+  captured?: boolean;
   error?: string;
 }
 
@@ -331,6 +332,7 @@ export type ErrorClass =
   | "blocked"
   | "freeExhausted"
   | "freeUnavailable"
+  | "imageUnsupported"
   | "cancelled"
   | "signInFailed";
 

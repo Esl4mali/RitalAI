@@ -51,6 +51,7 @@ import { activeModelLabel, getProviderMeta, providerName, useCatalog } from "../
 import { ALL_LANGUAGES, ALL_SERVICES, getLanguageMeta } from "../lib/languages";
 import { createResumeGate, targetLanguages } from "../lib/popup/core";
 import { isArabicText } from "../lib/themes";
+import { toJpegBase64, visionPrompt } from "../lib/vision";
 import {
   addHistory,
   buildSystemPrompt,
@@ -62,6 +63,7 @@ import {
   openProviderSettings,
   readFromClipboard,
   runJsonExtension,
+  getLastSnip,
   getSystemReduceMotion,
   hideCurrentWindow,
   lookupDictionary,
@@ -115,6 +117,7 @@ const TONES_ORDER: WritingTone[] = [
 
 type LastQuickRun =
   | { kind: "action"; action: WritingAction; tone?: WritingTone; langOverride?: TranslationLanguage; engineOverride?: TranslationEngine }
+  | { kind: "image"; image: Blob }
   | { kind: "custom"; prompt: CustomPrompt; userInput: string }
   | { kind: "ask"; question: string; isFollowUp: boolean; baseText: string; prevOutput: string };
 
@@ -197,6 +200,8 @@ export const QuickPanel: React.FC<{
   /** What to say about the last image that was read. */
   const [imageNote, setImageNote] = useState<ImageText | null>(null);
   const imageRef = useRef<HTMLInputElement | null>(null);
+  /** The image last read, which can also be analysed. "snip" stays on the Rust side until then. */
+  const [image, setImage] = useState<Blob | "snip" | null>(null);
   /** The dictionary's or Wikipedia's own page. */
   const [sourceUrl, setSourceUrl] = useState<string | null>(null);
   const askRef = useRef<HTMLInputElement | null>(null);
@@ -326,6 +331,7 @@ export const QuickPanel: React.FC<{
           setError(null);
         }
         setImageNote(payload?.ocr ?? null);
+        setImage(payload?.ocr?.captured ? "snip" : null);
         setShowHistory(false);
         setShowModelMenu(false);
         setShowLangPicker(false);
@@ -620,12 +626,43 @@ export const QuickPanel: React.FC<{
     }
   };
 
+  /** Sends the image itself to the chosen AI provider. */
+  const runImageAnalysis = async (source: Blob | "snip") => {
+    const seq = beginRun();
+    runInputRef.current = tr("صورة", "Image");
+    lastActionTitleRef.current = tr("تحليل صورة", "Vision");
+    setError(null);
+    setOutputText("");
+    setShowHistory(false);
+    setShowLangPicker(false);
+    setLastWasTranslate(false);
+    setIsStreaming(true);
+    const reqId = crypto.randomUUID();
+    streamOutputRef.current = "";
+    try {
+      const picture = source === "snip" ? await getLastSnip() : source;
+      const jpeg = await toJpegBase64(picture);
+      if (runSeq.current !== seq) return;
+      lastRunRef.current = { kind: "image", image: picture };
+      activeReqId.current = reqId;
+      const prompt = visionPrompt(settingsRef.current.uiLanguage);
+      await runAiStream({ requestId: reqId, systemPrompt: prompt.system, userPrompt: prompt.user, image: jpeg, fast: false });
+    } catch (err) {
+      if (runSeq.current !== seq) return;
+      bindAiError(toAiError(err));
+      setIsStreaming(false);
+      activeReqId.current = null;
+    }
+  };
+
   // Renewed on every render so a resumed action reads current state.
   rerunRef.current = () => {
     const last = lastRunRef.current;
     if (!last) return;
     if (last.kind === "action") {
       void runAction(last.action, last.tone, last.langOverride, last.engineOverride);
+    } else if (last.kind === "image") {
+      void runImageAnalysis(last.image);
     } else if (last.kind === "custom") {
       void runCustomPrompt(last.prompt, last.userInput);
     } else {
@@ -743,6 +780,7 @@ export const QuickPanel: React.FC<{
   const clearWorkspace = () => {
     beginRun();
     setImageNote(null);
+    setImage(null);
     setInputText("");
     setOutputText("");
     setError(null);
@@ -750,12 +788,13 @@ export const QuickPanel: React.FC<{
   };
 
   /** The text in a picked or pasted image takes the place of the input. */
-  const readImage = async (image: Blob) => {
+  const readImage = async (picked: Blob) => {
     setReadingImage(true);
     setImageNote(null);
+    setImage(null);
     let read: ImageText;
     try {
-      read = await readImageText(image);
+      read = await readImageText(picked);
     } catch (e) {
       read = { text: "", arabicMissing: false, error: String(e) };
     }
@@ -765,6 +804,7 @@ export const QuickPanel: React.FC<{
       setInputText(read.text);
     }
     setImageNote(read);
+    setImage(picked);
   };
 
   const submitAsk = () => {
@@ -1148,6 +1188,13 @@ export const QuickPanel: React.FC<{
               </div>
               <span className="text-[11px] text-[var(--text-muted)]">{inputText.length}</span>
             </div>
+            {image && (
+              <div className="flex">
+                {chip("vision", <Sparkles size={15} />, tr("تحليل الصورة بالذكاء", "Analyze Image (AI)"), () => {
+                  if (!isStreaming) void runImageAnalysis(image);
+                })}
+              </div>
+            )}
             {imageNote && (!imageNote.text || imageNote.arabicMissing) && (
               <p role="status" className="px-1.5 text-[11.5px] leading-5 text-[var(--text-muted)]">
                 {imageNote.error

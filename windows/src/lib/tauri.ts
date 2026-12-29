@@ -45,7 +45,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showFloatingBubble: true,
   bubbleEdge: "right",
   bubbleVerticalRatio: 0.48,
-  bubbleIdleOpacity: 0.86,
   quickPanelHotkey: "Ctrl+Shift+Space",
   radialHotkey: "Alt+Shift+T",
   ocrHotkey: "Alt+Shift+O",
@@ -237,6 +236,8 @@ export async function runAiStream(params: {
   requestId: string;
   systemPrompt: string;
   userPrompt: string;
+  /** A base64 JPEG that goes with the prompt. */
+  image?: string;
   /** Translate and fix need no long reasoning. */
   fast: boolean;
 }): Promise<void> {
@@ -266,6 +267,10 @@ export async function readImageText(image: Blob): Promise<ImageText> {
     reader.readAsDataURL(image);
   });
   return invoke<ImageText>("read_image_text", { image: url.slice(url.indexOf(",") + 1) });
+}
+
+export async function getLastSnip(): Promise<Blob> {
+  return new Blob([await invoke<ArrayBuffer>("last_snip")], { type: "image/bmp" });
 }
 
 export async function lookupDictionary(word: string): Promise<DictionaryResult> {

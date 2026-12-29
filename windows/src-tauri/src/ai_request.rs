@@ -13,10 +13,14 @@ pub struct AiRequest {
     pub model: String,
     pub system_prompt: String,
     pub user_prompt: String,
+    /// A base64 JPEG that goes with the prompt.
+    pub image: Option<String>,
     /// Translate / fix: turn reasoning down where supported.
     pub fast: bool,
     pub reasoning_effort: Option<String>,
 }
+
+const IMAGE_MIME: &str = "image/jpeg";
 
 /// Optional parameters left out after the server rejected them by name.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -86,9 +90,11 @@ impl AiRequest {
         let has_system = !self.system_prompt.trim().is_empty();
         match self.provider {
             AIProvider::Gemini => {
-                let mut body = json!({
-                    "contents": [{ "role": "user", "parts": [{ "text": self.user_prompt }] }]
-                });
+                let mut parts = vec![json!({ "text": self.user_prompt })];
+                if let Some(image) = &self.image {
+                    parts.push(json!({ "inline_data": { "mime_type": IMAGE_MIME, "data": image } }));
+                }
+                let mut body = json!({ "contents": [{ "role": "user", "parts": parts }] });
                 if has_system {
                     body["systemInstruction"] =
                         json!({ "parts": [{ "text": self.system_prompt }] });
@@ -107,11 +113,18 @@ impl AiRequest {
                 body
             }
             AIProvider::Anthropic => {
+                let content = match &self.image {
+                    Some(image) => json!([
+                        { "type": "image", "source": { "type": "base64", "media_type": IMAGE_MIME, "data": image } },
+                        { "type": "text", "text": self.user_prompt }
+                    ]),
+                    None => json!(self.user_prompt),
+                };
                 let mut body = json!({
                     "model": self.model,
                     "max_tokens": 4096,
                     "stream": true,
-                    "messages": [{ "role": "user", "content": self.user_prompt }]
+                    "messages": [{ "role": "user", "content": content }]
                 });
                 if has_system {
                     body["system"] = json!(self.system_prompt);
@@ -123,7 +136,14 @@ impl AiRequest {
                 if has_system {
                     messages.push(json!({ "role": "system", "content": self.system_prompt }));
                 }
-                messages.push(json!({ "role": "user", "content": self.user_prompt }));
+                let content = match &self.image {
+                    Some(image) => json!([
+                        { "type": "text", "text": self.user_prompt },
+                        { "type": "image_url", "image_url": { "url": format!("data:{IMAGE_MIME};base64,{image}") } }
+                    ]),
+                    None => json!(self.user_prompt),
+                };
+                messages.push(json!({ "role": "user", "content": content }));
                 let mut body = json!({ "model": self.model, "stream": true, "messages": messages });
 
                 let openai_reasoning = is_openai_reasoning(&self.model);
@@ -358,9 +378,29 @@ mod tests {
             model: model.into(),
             system_prompt: "sys".into(),
             user_prompt: "hi".into(),
+            image: None,
             fast,
             reasoning_effort: None,
         }
+    }
+
+    #[test]
+    fn an_image_travels_in_each_providers_own_shape() {
+        let body = |provider| {
+            let mut r = req(provider, "m", false);
+            assert!(!r.body(Omit::default()).to_string().contains("image"));
+            r.image = Some("QUJD".into());
+            r.body(Omit::default())
+        };
+        let gemini = body(AIProvider::Gemini);
+        assert_eq!(gemini["contents"][0]["parts"][0]["text"], "hi");
+        assert_eq!(gemini["contents"][0]["parts"][1]["inline_data"]["data"], "QUJD");
+        let claude = body(AIProvider::Anthropic);
+        assert_eq!(claude["messages"][0]["content"][0]["source"]["media_type"], "image/jpeg");
+        assert_eq!(claude["messages"][0]["content"][1]["text"], "hi");
+        let openai = body(AIProvider::Openai);
+        assert_eq!(openai["messages"][1]["content"][0]["text"], "hi");
+        assert_eq!(openai["messages"][1]["content"][1]["image_url"]["url"], "data:image/jpeg;base64,QUJD");
     }
 
     #[test]

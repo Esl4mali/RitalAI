@@ -119,8 +119,8 @@ export const AiNotice: React.FC<AiNoticeProps> = ({
   }, []);
 
   const consent = error.class === "consentRequired";
-  const offerSignIn = consent || ["freeExhausted", "freeUnavailable", "missingKey"].includes(error.class);
-  const offerSettings = ["missingKey", "badKey", "noCredit", "modelUnavailable"].includes(error.class);
+  const offerSignIn = consent || ["freeExhausted", "freeUnavailable", "imageUnsupported", "missingKey"].includes(error.class);
+  const offerSettings = ["imageUnsupported", "missingKey", "badKey", "noCredit", "modelUnavailable"].includes(error.class);
 
   const startSignIn = async () => {
     const resume = prepareResume();
