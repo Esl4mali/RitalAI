@@ -192,6 +192,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 hoveredTarget: hoveredTarget
             )
         }
+        bubbleController.onOpenMenu = { [weak self] bubbleFrame in
+            guard let self else { return }
+            if self.quickPanelController.isVisible { self.quickPanelController.dismiss() }
+            self.openQuickPanelBesideBubble(bubbleFrame: bubbleFrame)
+        }
         bubbleController.onCircleToSearch = { [weak self] in
             self?.startCircleToSearch()
         }

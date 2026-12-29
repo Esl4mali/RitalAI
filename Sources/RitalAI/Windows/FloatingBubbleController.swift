@@ -48,6 +48,8 @@ public final class FloatingBubbleController {
     public var onCircleToSearch: (() -> Void)?
     public var onOpenSettings: (() -> Void)?
     public var onOpenApp: (() -> Void)?
+    /// Always shows the menu, unlike a click, which also closes it.
+    public var onOpenMenu: ((NSRect) -> Void)?
     public var onHideBubble: (() -> Void)?
     public var onQuit: (() -> Void)?
 
@@ -650,7 +652,7 @@ public final class FloatingBubbleController {
         appItem.target = menuTarget
         menu.addItem(appItem)
 
-        let openItem = NSMenuItem(title: l10n.mainMenu, action: #selector(MenuTarget.openPanel), keyEquivalent: "")
+        let openItem = NSMenuItem(title: l10n.mainMenu, action: #selector(MenuTarget.openMenu), keyEquivalent: "")
         openItem.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
         openItem.target = menuTarget
         menu.addItem(openItem)
@@ -693,9 +695,9 @@ public final class FloatingBubbleController {
     private final class MenuTarget: NSObject {
         weak var controller: FloatingBubbleController?
         init(controller: FloatingBubbleController) { self.controller = controller }
-        @objc func openPanel() {
+        @objc func openMenu() {
             guard let controller else { return }
-            controller.onBubbleClicked?(controller.panel.frame)
+            controller.onOpenMenu?(controller.panel.frame)
         }
         @objc func openApp() { controller?.onOpenApp?() }
         @objc func capture() { controller?.onCircleToSearch?() }
@@ -723,6 +725,8 @@ private final class BubbleInteractionView: NSView {
     private var mouseDownScreenPoint: NSPoint = .zero
     private var lastScreenPoint: NSPoint = .zero
     private var didDrag = false
+    /// A double click swallows the press, so its release must not count as a click.
+    private var isPressed = false
     private var trackingArea: NSTrackingArea?
 
     var isDragging: Bool { didDrag }
@@ -822,6 +826,7 @@ private final class BubbleInteractionView: NSView {
         mouseDownScreenPoint = NSEvent.mouseLocation
         lastScreenPoint = mouseDownScreenPoint
         didDrag = false
+        isPressed = true
         onPressBegan()
     }
 
@@ -840,6 +845,8 @@ private final class BubbleInteractionView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard isPressed else { return }
+        isPressed = false
         let wasDrag = didDrag
         didDrag = false
         if wasDrag {

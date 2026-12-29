@@ -919,7 +919,12 @@ mod platform {
     }
 
     pub fn is_left_mouse_down() -> bool {
-        unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 }
+        // This reads the physical button; with swapped buttons the primary one is on the right.
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+            let key = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { 0x02 } else { VK_LBUTTON.0 as i32 };
+            GetAsyncKeyState(key) < 0
+        }
     }
 
     pub fn double_click_ms() -> u64 {

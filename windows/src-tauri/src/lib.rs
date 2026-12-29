@@ -1400,6 +1400,7 @@ fn open_window(app: AppHandle, label: String) -> Result<(), String> {
         return Ok(());
     }
     if let Some(win) = app.get_webview_window(&label) {
+        let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
     }
@@ -1776,28 +1777,32 @@ fn snap_bubble(app: &AppHandle, pointer: (i32, i32)) {
 enum SecondPress {
     None,
     Click,
-    Drag,
+    Restart,
 }
 
 /// Waits out the system's double-click time for a second press where the first one was. With the
-/// icon still on screen, a press that moves is a drag; under an open menu it can only be a click.
-fn second_press(at: (i32, i32), reach: f64, can_drag: bool) -> SecondPress {
-    let near = |reach: f64| {
-        win_system::get_cursor_pos().is_some_and(|p| f64::from(p.0 - at.0).hypot(f64::from(p.1 - at.1)) <= reach)
-    };
+/// icon still on screen (`icon`), a press that moves, or lands elsewhere on it, starts over as a new
+/// gesture; under an open menu it can only be a click.
+fn second_press(at: (i32, i32), reach: f64, icon: Option<popup::Rect>) -> SecondPress {
     let until = win_system::now_epoch_ms() + win_system::double_click_ms();
     while win_system::now_epoch_ms() < until {
         std::thread::sleep(std::time::Duration::from_millis(8));
         if !win_system::is_left_mouse_down() {
             continue;
         }
-        if !near(reach) {
+        let Some(down) = win_system::get_cursor_pos() else {
             break;
+        };
+        let apart = |a: (i32, i32), b: (i32, i32)| f64::from(a.0 - b.0).hypot(f64::from(a.1 - b.1));
+        if apart(down, at) > reach {
+            let on_icon = icon.is_some_and(|r| down.0 >= r.x && down.0 < r.x + r.w && down.1 >= r.y && down.1 < r.y + r.h);
+            return if on_icon { SecondPress::Restart } else { SecondPress::None };
         }
-        while can_drag && win_system::is_left_mouse_down() {
+        while icon.is_some() && win_system::is_left_mouse_down() {
             std::thread::sleep(std::time::Duration::from_millis(8));
-            if !near(reach / 2.0) {
-                return SecondPress::Drag;
+            // Measured from this press, so an unsteady double click stays a click.
+            if win_system::get_cursor_pos().is_some_and(|p| apart(p, down) > reach / 2.0) {
+                return SecondPress::Restart;
             }
         }
         return SecondPress::Click;
@@ -1805,9 +1810,14 @@ fn second_press(at: (i32, i32), reach: f64, can_drag: bool) -> SecondPress {
     SecondPress::None
 }
 
+/// The window that had the focus when the icon was right-clicked, 0 if it was ours.
+static MENU_TARGET: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
 /// The icon's right-click menu: the app's window, or the menu a tap opens.
 #[tauri::command]
 fn show_bubble_menu(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    // The menu takes the focus, so remember whose text "Main Menu" should read.
+    MENU_TARGET.store(win_system::get_foreground_hwnd(), Ordering::Relaxed);
     let ar = state.settings_mgr.get_settings().ui_language.trim().eq_ignore_ascii_case("ar");
     let item = |id: &str, arabic: &str, english: &str| {
         MenuItem::with_id(&app, id, if ar { arabic } else { english }, true, None::<&str>)
@@ -1966,16 +1976,22 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>, was_hidden: boo
                     show_popup(&app_tap, selected, Origin::Bubble, editable);
                 }));
             }
-            match second_press((rx, ry), reach, opening.is_none()) {
+            let still_there = if opening.is_none() { window_rect(&app_clone, "bubble") } else { None };
+            match second_press((rx, ry), reach, still_there) {
                 SecondPress::Click => {
                     if let Some(opening) = opening {
                         let _ = opening.join();
                     }
                     hide_radial(&app_clone);
                     let _ = open_window(app_clone.clone(), "settings".into());
+                    // The second press also reached the page, and its drag request was refused.
+                    while win_system::is_left_mouse_down() {
+                        std::thread::sleep(std::time::Duration::from_millis(8));
+                    }
+                    let _ = icon.emit("rital://bubble-released", ());
                 }
-                SecondPress::Drag => {
-                    // Free the icon first, then start over as a normal drag.
+                SecondPress::Restart => {
+                    // Free the icon first, then handle the press like any other.
                     drop(guard);
                     let _ = begin_bubble_drag(app_clone.clone(), app_clone.state::<AppState>(), false);
                 }
@@ -2389,6 +2405,8 @@ pub fn run() {
                     "bubble_open_menu" => {
                         let app = app.clone();
                         std::thread::spawn(move || {
+                            win_system::restore_foreground_hwnd(MENU_TARGET.load(Ordering::Relaxed));
+                            std::thread::sleep(std::time::Duration::from_millis(60));
                             let selected = capture_selected_text_safely(true);
                             let editable = win_system::focused_is_editable();
                             show_popup(&app, selected, Origin::Bubble, editable);
