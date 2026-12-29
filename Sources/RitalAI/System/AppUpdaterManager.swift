@@ -27,7 +27,7 @@ public final class AppUpdaterManager: ObservableObject {
 
     public var currentVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.4.4"
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0.0.0"
     }
 
     public var availableRelease: GitHubReleaseInfo? {

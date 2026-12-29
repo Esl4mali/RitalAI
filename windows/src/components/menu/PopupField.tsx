@@ -1,5 +1,6 @@
 import React, { useRef } from "react";
 import { SendHorizontal } from "lucide-react";
+import { fieldDir } from "../../lib/themes";
 import { VoiceButton } from "./VoiceButton";
 
 /** Text field of the popups and dialogs, with a mic. With `onSend` it also gets a send button. */
@@ -25,7 +26,7 @@ export const PopupField: React.FC<{
       <textarea
         ref={field}
         rows={rows}
-        dir="auto"
+        dir={fieldDir(value, hint)}
         value={value}
         autoFocus={autoFocus}
         placeholder={hint}

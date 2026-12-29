@@ -1,5 +1,6 @@
 import React, { useRef } from "react";
 import { Check, ChevronDown, ChevronLeft } from "lucide-react";
+import { fieldDir } from "../../lib/themes";
 import { VoiceButton } from "../menu/VoiceButton";
 
 const ring = "outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-primary)]";
@@ -185,7 +186,7 @@ export const MicField: React.FC<{
     <div className={`app-field flex items-end gap-1 ps-3 pe-1 py-0.5 ${className}`}>
       <Tag
         ref={field}
-        dir="auto"
+        dir={fieldDir(value, hint)}
         value={value}
         rows={multiline ? 3 : undefined}
         placeholder={hint}

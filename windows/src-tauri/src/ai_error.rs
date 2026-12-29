@@ -21,6 +21,8 @@ pub enum ErrorClass {
     FreeExhausted,
     /// The keyless source refused us. There is no key, so this is never "wrong key".
     FreeUnavailable,
+    /// The keyless source reads text only. Nothing was sent.
+    ImageUnsupported,
     Cancelled,
     SignInFailed,
 }

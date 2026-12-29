@@ -32,7 +32,7 @@ import {
   WandSparkles,
 } from "lucide-react";
 import { AiNotice } from "../components/AiNotice";
-import { AskBar, BAR_OVERSHOOT } from "../components/menu/AskBar";
+import { AskBar, BAR_OVERSHOOT, BAR_WIDTH } from "../components/menu/AskBar";
 import { DictionaryCard, SmartCard } from "../components/menu/cards";
 import { PopupField } from "../components/menu/PopupField";
 import { FootButton, Grid, Header, HeaderButton, OptionList, Segment, Working, type Tile } from "../components/menu/parts";
@@ -667,8 +667,8 @@ export const PopupWindow: React.FC = () => {
   const narrow = !pick && (view === "grid" || view === "more");
   // The content is 222 or 272 wide, as on Android; padding and hairline come on top.
   const cardWidth = (narrow ? 222 : 272) + 22;
-  const barRoom = PAD + 1 + Math.ceil(276 * scale * BAR_OVERSHOOT);
-  const barWidth = Math.min(276 * scale, maxBounds.width - barRoom);
+  const barRoom = PAD + 1 + Math.ceil(BAR_WIDTH * scale * BAR_OVERSHOOT);
+  const barWidth = Math.min(BAR_WIDTH * scale, maxBounds.width - barRoom);
 
   const measure = () => {
     const session = sessionRef.current;

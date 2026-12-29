@@ -262,7 +262,6 @@ pub struct AppSettings {
     pub bubble_edge: String,
     #[serde(default = "default_bubble_ratio")]
     pub bubble_vertical_ratio: f64,
-    pub bubble_idle_opacity: f64,
     pub quick_panel_hotkey: String,
     pub radial_hotkey: String,
     /// Reads the text in a part of the screen; empty turns it off.
@@ -400,7 +399,6 @@ impl Default for AppSettings {
             show_floating_bubble: true,
             bubble_edge: "right".into(),
             bubble_vertical_ratio: 0.48,
-            bubble_idle_opacity: 0.86,
             quick_panel_hotkey: "Ctrl+Shift+Space".into(),
             radial_hotkey: "Alt+Shift+T".into(),
             ocr_hotkey: default_ocr_hotkey(),

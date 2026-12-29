@@ -72,6 +72,7 @@ pub struct AppState {
     quick_handoff_seq: AtomicU64,
     /// The newest screen capture waiting for its picture; an older one stops waiting.
     ocr_capture_gen: AtomicU64,
+    last_snip: Mutex<Option<Vec<u8>>>,
     /// Monotonic drag ID so stale hover probes never emit after release.
     bubble_drag_gen: AtomicU64,
     /// Shortcuts that could not be registered, shown in settings.
@@ -694,14 +695,22 @@ fn capture_screen_text(app: &AppHandle) {
     };
     let capture = state.ocr_capture_gen.fetch_add(1, Ordering::Relaxed) + 1;
     hide_radial(app);
+    *state.last_snip.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let image = win_system::snip_screen(|| state.ocr_capture_gen.load(Ordering::Relaxed) == capture);
     let reading = match image {
-        Ok(Some(dib)) => ocr::read_dib(&dib),
+        Ok(Some(dib)) => ocr::dib_to_bmp(&dib)
+            .ok_or_else(|| "Unsupported clipboard image".to_string())
+            .and_then(|bmp| {
+                let reading = ocr::read_image(&bmp);
+                *state.last_snip.lock().unwrap_or_else(|e| e.into_inner()) = Some(bmp);
+                reading
+            }),
         // Cancelled.
         Ok(None) => return,
         Err(err) => Err(err),
     };
-    let ocr = reading_json(reading);
+    let mut ocr = reading_json(reading);
+    ocr["captured"] = state.last_snip.lock().unwrap_or_else(|e| e.into_inner()).is_some().into();
     let (x, y) = win_system::get_cursor_pos().unwrap_or((600, 380));
     open_quick_near(app, x, y, None, serde_json::json!({ "text": ocr["text"], "ocr": ocr }));
 }
@@ -711,6 +720,13 @@ fn reading_json(reading: Result<ocr::Reading, String>) -> serde_json::Value {
         Ok(r) => serde_json::json!({ "text": r.text, "arabicMissing": r.arabic_missing }),
         Err(err) => serde_json::json!({ "text": "", "arabicMissing": false, "error": err }),
     }
+}
+
+/// The picture of the last screen snip (BMP), for the user to have analysed. Memory only.
+#[tauri::command]
+fn last_snip(state: State<'_, AppState>) -> Result<tauri::ipc::Response, String> {
+    let snip = state.last_snip.lock().unwrap_or_else(|e| e.into_inner());
+    snip.clone().map(tauri::ipc::Response::new).ok_or_else(|| "No screen snip".into())
 }
 
 /// The text in an image the user picked or pasted, given as base64.
@@ -1211,6 +1227,7 @@ async fn execute_ai(
     tok: u64,
     system_prompt: String,
     user_prompt: String,
+    image: Option<String>,
     fast: bool,
 ) -> Result<(), AiError> {
     let state = app.state::<AppState>();
@@ -1230,6 +1247,9 @@ async fn execute_ai(
         ControlFlow::Continue(())
     };
     if target.provider == AIProvider::Auto {
+        if image.is_some() {
+            return Err(AiError::new(ErrorClass::ImageUnsupported, ""));
+        }
         let prompt = ai::AutoPrompt { system: &system_prompt, user: &user_prompt, fast };
         ai::stream_auto(&catalog, settings.free_source_consent, prompt, &settings.free_model, &mut on_event).await?;
         return Ok(());
@@ -1247,6 +1267,7 @@ async fn execute_ai(
         model,
         system_prompt,
         user_prompt,
+        image,
         fast,
         reasoning_effort: None,
     };
@@ -1262,12 +1283,13 @@ async fn run_ai_stream(
     request_id: String,
     system_prompt: String,
     user_prompt: String,
+    image: Option<String>,
     fast: bool,
 ) -> Result<(), String> {
     let app_clone = app.clone();
     let req_id = request_id.clone();
     spawn_tracked_stream(state.streams.clone(), request_id, move |tok| async move {
-        let outcome = execute_ai(&app_clone, &req_id, tok, system_prompt, user_prompt, fast).await;
+        let outcome = execute_ai(&app_clone, &req_id, tok, system_prompt, user_prompt, image, fast).await;
         let cancelled = app_clone.state::<AppState>().streams.is_cancelled(&req_id, tok);
         if !cancelled {
             let _ = match outcome {
@@ -2074,6 +2096,7 @@ pub fn run() {
                 quick_handoff_pending: Mutex::new(None),
                 quick_handoff_seq: AtomicU64::new(0),
                 ocr_capture_gen: AtomicU64::new(0),
+                last_snip: Mutex::new(None),
                 bubble_drag_gen: AtomicU64::new(0),
                 hotkey_errors: Mutex::new(Vec::new()),
                 tray: Mutex::new(None),
@@ -2386,6 +2409,7 @@ pub fn run() {
             popup_closed,
             quick_painted,
             read_image_text,
+            last_snip,
             collapse_quick_to_popup,
             get_system_reduce_motion,
             expand_popup,

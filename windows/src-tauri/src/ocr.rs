@@ -49,7 +49,7 @@ fn better(arabic: String, other: String) -> String {
 }
 
 /// A clipboard bitmap (`CF_DIB`) is a BMP file without its 14 byte file header.
-fn dib_to_bmp(dib: &[u8]) -> Option<Vec<u8>> {
+pub fn dib_to_bmp(dib: &[u8]) -> Option<Vec<u8>> {
     let u32_at = |i: usize| dib.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     let header = u32_at(0)? as usize;
     if header < 40 || dib.len() <= header {
@@ -82,11 +82,6 @@ fn dib_to_bmp(dib: &[u8]) -> Option<Vec<u8>> {
     bmp.extend_from_slice(&u32::try_from(offset).ok()?.to_le_bytes());
     bmp.extend_from_slice(dib);
     Some(bmp)
-}
-
-/// Reads a clipboard bitmap.
-pub fn read_dib(dib: &[u8]) -> Result<Reading, String> {
-    read_image(&dib_to_bmp(dib).ok_or("Unsupported clipboard image")?)
 }
 
 /// Reads an image file (PNG, JPEG, BMP, ...). Blocks, so call it away from the main thread.

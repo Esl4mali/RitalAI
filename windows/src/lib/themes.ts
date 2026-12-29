@@ -209,3 +209,8 @@ export function subscribeSystemTheme(
 export function isArabicText(text: string): boolean {
   return /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(text);
 }
+
+/** `dir` of a text field. An empty `auto` field is laid out left to right, which cuts and reorders an Arabic hint. */
+export function fieldDir(value: string, hint: string): "auto" | "rtl" | "ltr" {
+  return value ? "auto" : isArabicText(hint) ? "rtl" : "ltr";
+}

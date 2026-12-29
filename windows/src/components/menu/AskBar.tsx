@@ -2,12 +2,15 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowUp, Copy, Check, X } from "lucide-react";
 import { RitalLogo } from "../RitalLogo";
 import { BOUNCE_EASING } from "../../lib/springs";
+import { fieldDir } from "../../lib/themes";
 import { VoiceButton } from "./VoiceButton";
 import { Working } from "./parts";
 
 const CLOSE_EASING = "cubic-bezier(0.45, 0, 0.2, 1)";
 /** The 46px icon's mark over the 34px one in the bar, so the first frame is the icon. */
 const ICON_MARK_SCALE = (46 * 0.76 * 0.9) / (34 * 0.69);
+/** Android's bar is 276; Segoe UI needs a little more for the whole Arabic hint. */
+export const BAR_WIDTH = 304;
 /** Room past the bar for the overshoot of its opening. */
 export const BAR_OVERSHOOT = 0.13;
 
@@ -134,7 +137,7 @@ export const AskBar: React.FC<{
         </button>
         <input
           ref={field}
-          dir="auto"
+          dir={fieldDir(question, labels.hint)}
           value={question}
           placeholder={labels.hint}
           aria-label={labels.hint}

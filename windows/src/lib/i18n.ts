@@ -201,6 +201,9 @@ export function useStrings(lang: AppLanguage) {
         freeUnavailable: ar
           ? "المصدر المجاني غير متاح الآن. سجّل الدخول بـ OpenRouter أو أضف مفتاحًا."
           : "The free source is not available now. Sign in with OpenRouter or add a key.",
+        imageUnsupported: ar
+          ? "المصدر المجاني للنصوص فقط. للصور سجّل الدخول عبر OpenRouter أو أضف مفتاحاً."
+          : "The free source is text only. For images, sign in with OpenRouter or add a key.",
         cancelled: ar ? "تم الإلغاء." : "Cancelled.",
         signInFailed: ar ? "لم يكتمل تسجيل الدخول. حاول مرة أخرى." : "Sign-in was not completed. Try again.",
       } as Record<ErrorClass, string>,

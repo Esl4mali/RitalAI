@@ -563,6 +563,7 @@ where
             model: entry.model.clone(),
             system_prompt: prompt.system.to_string(),
             user_prompt: prompt.user.to_string(),
+            image: None,
             fast: prompt.fast,
             reasoning_effort: entry.reasoning_effort.clone(),
         };
@@ -657,6 +658,7 @@ async fn run_test(t: &TestTarget<'_>) -> Result<(String, bool), AiError> {
         model: resolve_local_model(t.provider, &t.model, &t.base_url, &t.api_key).await?,
         system_prompt: String::new(),
         user_prompt: PROMPT.into(),
+        image: None,
         fast: true,
         reasoning_effort: None,
     };
@@ -960,6 +962,7 @@ mod tests {
             model: model.into(),
             system_prompt: String::new(),
             user_prompt: "hi".into(),
+            image: None,
             fast: true,
             reasoning_effort: None,
         }
