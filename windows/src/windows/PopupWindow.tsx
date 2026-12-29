@@ -41,6 +41,7 @@ import { useSyncedSettings } from "../hooks/useSyncedSettings";
 import { useStrings } from "../lib/i18n";
 import { ALL_LANGUAGES, DEFAULT_PINNED_LANGUAGES, getLanguageMeta } from "../lib/languages";
 import { targetLanguages, createResumeGate } from "../lib/popup/core";
+import { withCopyTile } from "../lib/popup/copyTile";
 import { autoTarget, bulletsInstruction, parseReplies, replyInstruction } from "../lib/popup/menu";
 import { loadRecentLanguages, rememberLanguage } from "../lib/popup/storage";
 import { BOUNCE_EASING } from "../lib/springs";
@@ -872,8 +873,14 @@ export const PopupWindow: React.FC = () => {
     onClick: () => open(item),
   });
 
+  const copyTile: Tile = {
+    id: "copyText",
+    label: tr("نسخ", "Copy"),
+    icon: copied ? <Check size={18} /> : <Copy size={18} />,
+    onClick: () => copy(textRef.current),
+  };
   const gridTiles: Tile[] = [
-    ...settings.menuItems.map(itemTile),
+    ...withCopyTile(settings.menuItems.map(itemTile), textRef.current.trim() ? copyTile : null),
     { id: "more", label: tr("المزيد", "More"), icon: <Ellipsis size={18} />, onClick: () => open("more") },
   ];
   tilesRef.current = gridTiles;
@@ -925,7 +932,6 @@ export const PopupWindow: React.FC = () => {
         })
         .catch(() => {});
     });
-    add("copyText", tr("نسخ النص", "Copy text"), copied ? <Check size={18} /> : <Copy size={18} />, () => copy(textRef.current));
     add("openFullApp", tr("القائمة الكاملة", "Full Panel"), <LayoutGrid size={18} />, expand);
     return tiles;
   };

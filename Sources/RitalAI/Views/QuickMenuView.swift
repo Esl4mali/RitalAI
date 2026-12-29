@@ -160,7 +160,14 @@ struct QuickMenuView: View {
     // MARK: - Grid
 
     private var gridTiles: [Tile] {
-        settings.menuItems.map(itemTile) + [Tile(label: l10n.moreActions, icon: .ellipsis) { state.menuView = .more }]
+        var tiles = settings.menuItems.map(itemTile)
+        if hasText {
+            // Copying the text sits right after Translate, or first without it.
+            let place = settings.menuItems.firstIndex(of: .translate).map { $0 + 1 } ?? 0
+            tiles.insert(Tile(label: l10n.copy, icon: state.didCopyInput ? .check : .copy, action: actions.copyInput), at: place)
+        }
+        tiles.append(Tile(label: l10n.moreActions, icon: .ellipsis) { state.menuView = .more })
+        return tiles
     }
 
     private func itemTile(_ item: MenuItem) -> Tile {

@@ -645,6 +645,40 @@ mod platform {
         Ok(bytes)
     }
 
+    /// Opens the Windows screen snip and waits for its picture, as the bytes of a `CF_DIB`.
+    /// None when it was cancelled: something else got copied, `waiting` ended or a minute passed.
+    pub fn snip_screen(waiting: impl Fn() -> bool) -> Result<Option<Vec<u8>>, String> {
+        const CF_DIB_FORMAT: u32 = 8;
+        const MAX_IMAGE_BYTES: usize = 256 * 1024 * 1024;
+        let before = clipboard_sequence();
+        std::process::Command::new("explorer.exe")
+            .arg("ms-screenclip:")
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        for _ in 0..600 {
+            thread::sleep(Duration::from_millis(100));
+            if !waiting() {
+                return Ok(None);
+            }
+            if clipboard_sequence() == before {
+                continue;
+            }
+            // The snip may still be filling the clipboard.
+            for _ in 0..10 {
+                if let Some(_open) = ClipboardGuard::open() {
+                    match unsafe { read_global_bounded(CF_DIB_FORMAT, MAX_IMAGE_BYTES) } {
+                        Ok(dib) => return Ok(Some(dib)),
+                        Err(ReadGlobalError::TooLarge) => return Err("The image is too large".into()),
+                        Err(ReadGlobalError::EmptyOrUnavailable) => {}
+                    }
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            return Ok(None);
+        }
+        Ok(None)
+    }
+
     /// Hands a copy of `bytes` to the clipboard, which must be open and owned by us.
     unsafe fn write_global(format: u32, bytes: &[u8]) -> bool {
         let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1)) else {
@@ -1612,10 +1646,15 @@ pub use platform::{
     is_point_interactive_control, is_point_password_field, is_point_terminal_app,
     paste_text_preserving_clipboard, point_is_creative_app, point_is_text_control,
     read_selected_text_via_uia, request_hover_probe, restore_foreground_hwnd,
-    send_dictation, send_triple_click_at, set_launch_at_login, set_window_no_activate, start_global_hooks,
+    send_dictation, send_triple_click_at, set_launch_at_login, set_window_no_activate, snip_screen,
+    start_global_hooks,
     window_is_creative_app,
 };
 
+#[cfg(not(target_os = "windows"))]
+pub fn snip_screen(_waiting: impl Fn() -> bool) -> Result<Option<Vec<u8>>, String> {
+    Err("Screen capture needs Windows".into())
+}
 #[cfg(not(target_os = "windows"))]
 pub fn apply_overlay_styles(_hwnd_raw: isize) {}
 #[cfg(not(target_os = "windows"))]

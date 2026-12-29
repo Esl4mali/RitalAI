@@ -13,6 +13,7 @@ import {
   Puzzle,
   Replace,
   RotateCcw,
+  ScanText,
   Search,
   Send,
   Settings,
@@ -69,6 +70,7 @@ import {
   openAppWindow,
   openExternalUrl,
   quickPainted,
+  readImageText,
   replaceSelectedText,
   runAiStream,
   toAiError,
@@ -82,6 +84,7 @@ import type {
   ExternalExtension,
   SmartContextDetection,
   HistoryItem,
+  ImageText,
   MorphRect,
   OpenQuickPayload,
   TranslationEngine,
@@ -190,6 +193,10 @@ export const QuickPanel: React.FC<{
   const [smartCopied, setSmartCopied] = useState<string | null>(null);
   const [needsKey, setNeedsKey] = useState(false);
   const [activeAction, setActiveAction] = useState<WritingAction | null>(null);
+  const [readingImage, setReadingImage] = useState(false);
+  /** What to say about the last image that was read. */
+  const [imageNote, setImageNote] = useState<ImageText | null>(null);
+  const imageRef = useRef<HTMLInputElement | null>(null);
   /** The dictionary's or Wikipedia's own page. */
   const [sourceUrl, setSourceUrl] = useState<string | null>(null);
   const askRef = useRef<HTMLInputElement | null>(null);
@@ -318,6 +325,7 @@ export const QuickPanel: React.FC<{
           setLastWasTranslate(false);
           setError(null);
         }
+        setImageNote(payload?.ocr ?? null);
         setShowHistory(false);
         setShowModelMenu(false);
         setShowLangPicker(false);
@@ -734,10 +742,29 @@ export const QuickPanel: React.FC<{
 
   const clearWorkspace = () => {
     beginRun();
+    setImageNote(null);
     setInputText("");
     setOutputText("");
     setError(null);
     setLastWasTranslate(false);
+  };
+
+  /** The text in a picked or pasted image takes the place of the input. */
+  const readImage = async (image: Blob) => {
+    setReadingImage(true);
+    setImageNote(null);
+    let read: ImageText;
+    try {
+      read = await readImageText(image);
+    } catch (e) {
+      read = { text: "", arabicMissing: false, error: String(e) };
+    }
+    setReadingImage(false);
+    if (read.text) {
+      clearWorkspace();
+      setInputText(read.text);
+    }
+    setImageNote(read);
   };
 
   const submitAsk = () => {
@@ -1077,6 +1104,14 @@ export const QuickPanel: React.FC<{
                   invalidateOnTextEdit();
                   setInputText(e.target.value);
                 }}
+                onPaste={(e) => {
+                  // Office copies text together with a picture of it; the text is what is wanted.
+                  if (e.clipboardData.getData("text/plain")) return;
+                  const image = [...e.clipboardData.files].find((f) => f.type.startsWith("image/"));
+                  if (!image) return;
+                  e.preventDefault();
+                  void readImage(image);
+                }}
                 placeholder={t.common.inputPlaceholder}
                 aria-label={t.common.inputPlaceholder}
                 className="flex-1 min-w-0 min-h-[72px] max-h-[168px] [field-sizing:content] resize-none border-0 bg-transparent outline-none p-1.5 text-[14px] selectable text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
@@ -1094,10 +1129,39 @@ export const QuickPanel: React.FC<{
                     })
                     .catch(() => {});
                 })}
+                {chip("ocr", <ScanText size={15} className={readingImage ? "animate-pulse" : ""} />, "OCR", () => {
+                  if (!readingImage) imageRef.current?.click();
+                })}
+                <input
+                  ref={imageRef}
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={(e) => {
+                    const image = e.target.files?.[0];
+                    // The same image can be picked again.
+                    e.target.value = "";
+                    if (image) void readImage(image);
+                  }}
+                />
                 {inputText && chip("clear", <X size={15} />, tr("مسح", "Clear"), clearWorkspace)}
               </div>
               <span className="text-[11px] text-[var(--text-muted)]">{inputText.length}</span>
             </div>
+            {imageNote && (!imageNote.text || imageNote.arabicMissing) && (
+              <p role="status" className="px-1.5 text-[11.5px] leading-5 text-[var(--text-muted)]">
+                {imageNote.error
+                  ? tr("تعذّرت قراءة الصورة.", "The image could not be read.")
+                  : !imageNote.text
+                  ? tr("لم أجد نصاً في الصورة.", "No text found in the image.")
+                  : ""}
+                {imageNote.arabicMissing &&
+                  tr(
+                    " لقراءة العربي أضف اللغة العربية من إعدادات Windows ‏> الوقت واللغة > اللغة والمنطقة.",
+                    " To read Arabic, add the Arabic language in Windows Settings > Time & language > Language & region."
+                  )}
+              </p>
+            )}
           </div>
 
           {smart && (

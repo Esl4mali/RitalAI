@@ -16,6 +16,8 @@
         "title": "RitalAI Bubble",
         "width": 48,
         "height": 48,
+        "minWidth": 48,
+        "minHeight": 48,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,

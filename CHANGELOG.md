@@ -1,5 +1,18 @@
 # Changelog — سجل التحديثات
 
+## [2.0.1] — 2026-12-29
+
+### نسخ أسرع وقراءة النص من الصور على Windows / Faster copy, and text from images on Windows
+- **القائمة:** زر «نسخ» للنص المحدد بجوار «ترجمة» مباشرة على Android وWindows وmacOS.
+- **Windows، الأيقونة العائمة:** تلتصق بحافة الشاشة، وتعود دائمًا بعد الترجمة أو أي قائمة. كانت القوائم المفتوحة من تحديد نص أو من اختصار تخفيها دون رجوع.
+- **Windows، قراءة النص من الصور (OCR):** زر «OCR» في صفحة المحادثة، ولصق صورة بـ`Ctrl+V`. القراءة محلية بمحرك Windows، ولا تُرسل الصورة إلى أي خدمة. العربية تحتاج إضافة اللغة العربية في إعدادات Windows.
+- **Windows، الاختصارات:** `Alt+Shift+O` يقص جزءًا من الشاشة ويقرأ نصه. كل الاختصارات أصبحت تُسجَّل بضغط المفاتيح التي تريدها، ويمكن إيقافها.
+
+- **Menu:** a "Copy" tile for the selected text right next to "Translate" on Android, Windows and macOS.
+- **Windows, floating icon:** it sits on the screen edge and always returns after a translation or any menu. Menus opened from a selection or a shortcut used to hide it for good.
+- **Windows, text from images (OCR):** an "OCR" button on the chat page, and pasting an image with `Ctrl+V`. Windows reads it on your computer; the image is not sent anywhere. Arabic needs the Arabic language added in Windows Settings.
+- **Windows, shortcuts:** `Alt+Shift+O` snips a part of the screen and reads its text. Every shortcut is now set by pressing the keys you want, and can be turned off.
+
 ## [2.0.0] — 2026-12-29
 
 ### تصميم جديد موحّد على Android وWindows وmacOS / One new design on Android, Windows and macOS

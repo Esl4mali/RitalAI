@@ -23,6 +23,7 @@ import type {
   TranslationEngine,
   TranslationLanguage,
   UpdateCheckResult,
+  ImageText,
 } from "../types/rital";
 export type { OpenQuickPayload };
 import { ALL_SERVICES, DEFAULT_PINNED_LANGUAGES } from "./languages";
@@ -47,6 +48,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   bubbleIdleOpacity: 0.86,
   quickPanelHotkey: "Ctrl+Shift+Space",
   radialHotkey: "Alt+Shift+T",
+  ocrHotkey: "Alt+Shift+O",
   dragBubbleToSelectText: true,
   translateOnDrop: false,
   autoPopupOnTextSelection: true,
@@ -253,6 +255,17 @@ export async function detectSmartContext(
 ): Promise<SmartContextDetection | null> {
   if (!isTauriRuntime()) return null;
   return invoke<SmartContextDetection | null>("detect_smart_context_cmd", { text, uiLanguage });
+}
+
+/** Reads the text in an image with the engine built into Windows. */
+export async function readImageText(image: Blob): Promise<ImageText> {
+  const url = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(image);
+  });
+  return invoke<ImageText>("read_image_text", { image: url.slice(url.indexOf(",") + 1) });
 }
 
 export async function lookupDictionary(word: string): Promise<DictionaryResult> {
