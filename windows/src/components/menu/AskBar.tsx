@@ -144,7 +144,7 @@ export const AskBar: React.FC<{
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.nativeEvent.isComposing) send();
           }}
-          className="flex-1 min-w-0 border-0 bg-transparent outline-none px-2.5 py-1.5 text-[13px] text-[var(--menu-text)] placeholder:text-[var(--menu-muted)]"
+          className="flex-1 min-w-0 border-0 bg-transparent outline-none text-ellipsis px-2.5 py-1.5 text-[13px] text-[var(--menu-text)] placeholder:text-[var(--menu-muted)]"
           style={arrive(0.45, 0.5, onRight ? "bar-in-right" : "bar-in-left")}
         />
         <VoiceButton
