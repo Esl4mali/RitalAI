@@ -37,6 +37,7 @@ import com.ritalai.app.core.popup.PopupPanel
 import com.ritalai.app.core.popup.PopupResult
 import com.ritalai.app.core.popup.PopupState
 import com.ritalai.app.core.popup.SmartAction
+import com.ritalai.app.core.service.SmartReplies
 import com.ritalai.app.core.service.AIErrorClassifier
 import com.ritalai.app.core.service.AIErrorKind
 import com.ritalai.app.core.service.AIServiceException
@@ -340,13 +341,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updatePopup(change: (PopupState) -> PopupState) = _popup.update(change)
 
     /** Starts the popup afresh. Nothing is sent here: every request needs a tap, or the drop setting. */
-    fun startPopup(text: String, translateNow: Boolean = false) {
+    fun startPopup(text: String, translateTo: TranslationLanguage? = null) {
         clearWorkspace()
         setInputText(text)
         _popup.value = PopupState(hasInput = text.isBlank())
-        if (translateNow && text.isNotBlank()) {
-            _popup.update { it.open(PopupPanel.LANGUAGES) }
-            runAction(WritingAction.TRANSLATE, isFastTask = true)
+        if (translateTo != null && text.isNotBlank()) {
+            runAction(WritingAction.TRANSLATE, languageOverride = translateTo, isFastTask = true)
         }
     }
 
@@ -357,6 +357,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (current.result != PopupResult.NONE && previous.result == PopupResult.NONE) dismissResult()
         _popup.value = previous
         return true
+    }
+
+    /** The menu moved to another tool, so the previous answer must not follow it. */
+    fun resetResult() {
+        dismissResult()
+        _ui.update { it.copy(activeAction = null) }
     }
 
     private fun dismissResult() {
@@ -495,6 +501,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 targetLanguage = settings.value.defaultTranslateTarget,
                 downloadedMlKitCodes = it.downloadedMlKitCodes,
                 downloadingMlKitCodes = it.downloadingMlKitCodes,
+            )
+        }
+    }
+
+    /** Shows a past answer under its own text, never under the text of the last run. */
+    fun openHistory(item: HistoryItem) {
+        clearWorkspace()
+        lastTask = null
+        _streamingOutput.value = item.outputText
+        _popup.update { it.showResult() }
+        _ui.update {
+            it.copy(
+                inputText = item.inputText,
+                outputText = item.outputText,
+                activeAction = WritingAction.fromRaw(item.actionRaw),
+                smartContext = SmartContextDetector.detect(item.inputText, settings.value.uiLanguage),
             )
         }
     }
@@ -1109,6 +1131,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 messages = request.messages,
                 isFastTask = request.isFastTask,
                 freeSourceConsent = s.freeSourceConsent,
+                freeModel = s.freeModel,
                 onModelResolved = { usedModelRef.set(it) },
             ).collect { delta ->
                 sb.append(delta)
@@ -1122,7 +1145,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _streamingOutput.value = finalOut
             val newConv = request.messages + ChatMessage(role = ChatMessage.Role.ASSISTANT, text = finalOut)
             _ui.update { it.copy(isLoading = false, outputText = finalOut, conversation = newConv) }
-            if (finalOut.isNotEmpty()) {
+            if (finalOut.isNotEmpty() && request.actionLabel != SmartReplies.LABEL) {
                 app.historyStore.add(
                     HistoryItem(
                         actionRaw = request.actionLabel,

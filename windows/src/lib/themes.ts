@@ -102,6 +102,35 @@ export function readableAccent(rgb: RGBColor, isLight: boolean): string {
   return isLight ? "#0f172a" : "#ffffff";
 }
 
+/** The icon's color: the picked one, or the accent theme while nothing is picked. */
+export function iconColorOf(
+  settings: Pick<AppSettings, "iconColor" | "accentTheme" | "customAccentRgb">
+): RGBColor {
+  return /^#[0-9a-f]{6}$/i.test(settings.iconColor ?? "")
+    ? hexToRgb(settings.iconColor)
+    : resolveAccentColors(settings).primary;
+}
+
+/** Android's `accessibleAccent`: the color, moved towards white or ink until it reads on the surface. */
+export function accessibleAccent(color: RGBColor, isDark: boolean, surface: RGBColor): string {
+  if (contrastRatio(color, surface) >= 4.5) return rgbToHex(color);
+  const pole: RGBColor = isDark ? { r: 255, g: 255, b: 255 } : { r: 2, g: 6, b: 23 };
+  let low = 0;
+  let high = 1;
+  let best = pole;
+  for (let i = 0; i < 16; i++) {
+    const mid = (low + high) / 2;
+    const candidate = mixRgb(color, pole, mid);
+    if (contrastRatio(candidate, surface) >= 4.5) {
+      best = candidate;
+      high = mid;
+    } else {
+      low = mid;
+    }
+  }
+  return rgbToHex(best);
+}
+
 function suppressTransitionsBriefly(root: HTMLElement) {
   if (typeof document === "undefined" || !document.head) return;
   const style = document.createElement("style");
@@ -139,15 +168,8 @@ export function resolveIsLight(settings: Pick<AppSettings, "appearanceMode">): b
 export function applyThemeToDocument(settings: AppSettings, titleOverride?: string) {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
-  const { primary, secondary } = resolveAccentColors(settings);
+  // The colors themselves are fixed and live in index.css; only light or dark is chosen here.
   const isLight = resolveIsLight(settings);
-
-  root.style.setProperty("--accent-primary", rgbToHex(primary));
-  root.style.setProperty("--accent-secondary", rgbToHex(secondary));
-  root.style.setProperty("--accent-primary-rgb", `${Math.round(primary.r)}, ${Math.round(primary.g)}, ${Math.round(primary.b)}`);
-  root.style.setProperty("--accent-secondary-rgb", `${Math.round(secondary.r)}, ${Math.round(secondary.g)}, ${Math.round(secondary.b)}`);
-  root.style.setProperty("--accent-on-primary", gradientForeground(primary, secondary));
-  root.style.setProperty("--accent-text", readableAccent(primary, isLight));
 
   const wasLight = root.classList.contains("theme-light");
   if (root.dataset.themeReady === "1" && wasLight !== isLight) {
@@ -155,12 +177,6 @@ export function applyThemeToDocument(settings: AppSettings, titleOverride?: stri
   }
   root.classList.toggle("theme-light", isLight);
   root.dataset.themeReady = "1";
-  root.classList.remove("glass-liquid", "glass-glass", "glass-translucent", "glass-solid");
-  if (settings.glassStyle === "liquidGlass") root.classList.add("glass-liquid");
-  else if (settings.glassStyle === "glass") root.classList.add("glass-glass");
-  else if (settings.glassStyle === "translucent") root.classList.add("glass-translucent");
-  else root.classList.add("glass-solid");
-
   root.setAttribute("dir", settings.uiLanguage === "ar" ? "rtl" : "ltr");
   root.setAttribute("lang", settings.uiLanguage);
 

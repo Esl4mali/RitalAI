@@ -297,10 +297,55 @@ pub struct AppSettings {
     pub auto_check_updates: bool,
     #[serde(default)]
     pub launch_at_login: bool,
+    /// Translate by itself when the menu opens.
+    #[serde(default = "default_true")]
+    pub auto_translate: bool,
+    /// Auto translation goes between these two.
+    #[serde(default = "default_my_language")]
+    pub my_language: TranslationLanguage,
+    #[serde(default = "default_other_language")]
+    pub other_language: TranslationLanguage,
+    /// Grid tiles before "More".
+    #[serde(default = "default_menu_items")]
+    pub menu_items: Vec<String>,
+    /// "#rrggbb" for the floating icon; blank follows the accent theme.
+    #[serde(default)]
+    pub icon_color: String,
+    /// Length of the icon motion, seconds.
+    #[serde(default = "default_motion_seconds")]
+    pub motion_seconds: f64,
+    /// Opacity of the icon and the popups.
+    #[serde(default = "default_opacity")]
+    pub opacity: f64,
+    #[serde(default = "default_true")]
+    pub hide_bubble_when_idle: bool,
+    /// A pinned free model id; blank switches between them by itself.
+    #[serde(default)]
+    pub free_model: String,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_my_language() -> TranslationLanguage {
+    TranslationLanguage::Arabic
+}
+
+fn default_other_language() -> TranslationLanguage {
+    TranslationLanguage::English
+}
+
+fn default_menu_items() -> Vec<String> {
+    ["translate", "improve", "understand", "reply", "ask"].map(String::from).to_vec()
+}
+
+fn default_motion_seconds() -> f64 {
+    0.9
+}
+
+fn default_opacity() -> f64 {
+    1.0
 }
 
 fn default_bubble_ratio() -> f64 {
@@ -428,6 +473,15 @@ impl Default for AppSettings {
             disabled_services: vec![],
             custom_service_titles: HashMap::new(),
             custom_service_prompts: HashMap::new(),
+            auto_translate: true,
+            my_language: default_my_language(),
+            other_language: default_other_language(),
+            menu_items: default_menu_items(),
+            icon_color: String::new(),
+            motion_seconds: default_motion_seconds(),
+            opacity: default_opacity(),
+            hide_bubble_when_idle: true,
+            free_model: String::new(),
             auto_check_updates: true,
             launch_at_login: false,
         }
@@ -468,6 +522,8 @@ pub struct RadialClosingPayload {
     pub generation: u64,
     pub from_bubble: bool,
     pub reduce_motion: bool,
+    /// How far below the bar's top the icon sits, logical pixels.
+    pub bar_drop: f64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -508,6 +564,12 @@ pub struct OpenRadialPayload {
     pub edge: Option<String>,
     pub morph_from: Option<MorphFrom>,
     pub reduce_motion: bool,
+    /// The icon was tapped: show the "ask or write" bar instead of the menu.
+    pub bar: bool,
+    /// Placed above its paragraph, so it grows upwards.
+    pub grows_up: bool,
+    /// Open straight into a translation.
+    pub auto_translate: bool,
 }
 
 #[cfg(test)]

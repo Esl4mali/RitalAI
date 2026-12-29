@@ -4,7 +4,9 @@ import Foundation
 public final class HistoryStore: ObservableObject {
     @Published public private(set) var items: [HistoryItem] = []
 
-    private let maxItems = 30
+    private let maxItems = 200
+    /// Long enough to run the text again when it is opened from the list.
+    private let maxInputCharacters = 10_000
     private let fileURL: URL
 
     public init(fileURL: URL? = nil) {
@@ -39,7 +41,7 @@ public final class HistoryStore: ObservableObject {
         let cleanOutput = outputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanOutput.isEmpty else { return }
 
-        let preview = String(inputText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
+        let preview = String(inputText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxInputCharacters))
         let item = HistoryItem(
             actionTitle: actionTitle,
             inputPreview: preview,
@@ -50,6 +52,11 @@ public final class HistoryStore: ObservableObject {
         if items.count > maxItems {
             items = Array(items.prefix(maxItems))
         }
+        save()
+    }
+
+    public func delete(_ id: UUID) {
+        items.removeAll { $0.id == id }
         save()
     }
 

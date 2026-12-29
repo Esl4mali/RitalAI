@@ -87,6 +87,7 @@ export function useStrings(lang: AppLanguage) {
     } as Record<TranslationLanguage, string>,
     common: {
       copy: ar ? "نسخ" : "Copy",
+      send: ar ? "إرسال" : "Send",
       copied: ar ? "تم النسخ" : "Copied",
       replace: ar ? "استبدال" : "Replace",
       speak: ar ? "نطق" : "Speak",

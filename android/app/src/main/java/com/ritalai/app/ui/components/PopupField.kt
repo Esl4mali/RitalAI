@@ -1,5 +1,6 @@
 package com.ritalai.app.ui.components
 
+import androidx.compose.foundation.layout.Row
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -58,36 +59,40 @@ fun PopupField(
         leadingIcon = leadingIcon?.let { icon ->
             { Icon(icon, null, tint = colors.textSecondary, modifier = Modifier.size(RitalTokens.IconSize)) }
         },
-        trailingIcon = onSend?.let { send ->
-            {
-                val canSend = value.isNotBlank()
-                IconButton(
-                    onClick = {
-                        RitalTokens.hapticTick(view)
-                        send()
-                    },
-                    enabled = canSend,
-                ) {
-                    AnimatedContent(
-                        targetState = canSend,
-                        transitionSpec = {
-                            if (reduceMotion) {
-                                RitalTokens.reducedFadeEnter() togetherWith RitalTokens.reducedFadeExit()
-                            } else {
-                                (scaleIn(RitalTokens.snappySpec(false), initialScale = 0.82f) +
-                                    fadeIn(RitalTokens.effectsSpec(false))) togetherWith
-                                    (scaleOut(RitalTokens.exitSpec(false), targetScale = 0.82f) +
-                                        fadeOut(RitalTokens.exitSpec(false)))
+        trailingIcon = {
+            Row {
+                VoiceButton(l10n, tint = colors.textSecondary) { onValueChange(appendSpoken(value, it)) }
+                if (onSend != null) {
+                    val send = onSend
+                        val canSend = value.isNotBlank()
+                        IconButton(
+                            onClick = {
+                                RitalTokens.hapticTick(view)
+                                send()
+                            },
+                            enabled = canSend,
+                        ) {
+                            AnimatedContent(
+                                targetState = canSend,
+                                transitionSpec = {
+                                    if (reduceMotion) {
+                                        RitalTokens.reducedFadeEnter() togetherWith RitalTokens.reducedFadeExit()
+                                    } else {
+                                        (scaleIn(RitalTokens.snappySpec(false), initialScale = 0.82f) +
+                                            fadeIn(RitalTokens.effectsSpec(false))) togetherWith
+                                            (scaleOut(RitalTokens.exitSpec(false), targetScale = 0.82f) +
+                                                fadeOut(RitalTokens.exitSpec(false)))
+                                    }
+                                },
+                                label = "sendBtnMorph",
+                            ) { enabled ->
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.Send,
+                                    contentDescription = l10n.send,
+                                    tint = if (enabled) colors.accent else colors.textSecondary.copy(alpha = 0.45f),
+                                )
                             }
-                        },
-                        label = "sendBtnMorph",
-                    ) { enabled ->
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Send,
-                            contentDescription = l10n.send,
-                            tint = if (enabled) colors.accent else colors.textSecondary.copy(alpha = 0.45f),
-                        )
-                    }
+                        }
                 }
             }
         },

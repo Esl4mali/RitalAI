@@ -41,6 +41,7 @@ import type {
   TestConnectionResult,
 } from "../types/rital";
 import { AiErrorText, useOpenRouterSignIn } from "./AiNotice";
+import { MicField } from "./app/ui";
 import { ProviderBrandIcon } from "./ProviderBrandIcon";
 
 const FREE_LLM_API_URL = "http://localhost:3001/v1";
@@ -958,13 +959,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <input
-                    value={profileName}
-                    onChange={(e) => setProfileName(e.target.value)}
-                    placeholder={t.ai.profileName}
-                    aria-label={t.ai.profileName}
-                    className={`flex-1 obsidian-card rounded-xl px-3 py-1.5 text-xs bg-transparent ${focusRing}`}
-                  />
+                  <MicField value={profileName} onChange={setProfileName} hint={t.ai.profileName} speakLabel={ar ? "اتكلم" : "Speak"} className="flex-1" />
                   <button type="button" onClick={() => void saveProfile()} className={`${secondary} flex items-center gap-1.5`}>
                     <BookmarkCheck size={14} />
                     {t.common.saveModel}
@@ -988,12 +983,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                       <ProviderBrandIcon provider={p.provider} size={20} />
                       {draft ? (
                         <div className="flex gap-2 flex-1">
-                          <input
-                            value={draft.name}
-                            onChange={(e) => setEditing({ ...draft, name: e.target.value })}
-                            aria-label={t.ai.profileName}
-                            className={`flex-1 min-w-0 obsidian-card rounded-lg px-2 py-1 text-xs bg-transparent ${focusRing}`}
-                          />
+                          <MicField value={draft.name} onChange={(name) => setEditing({ ...draft, name })} hint={t.ai.profileName} speakLabel={ar ? "اتكلم" : "Speak"} className="flex-1 min-w-0" />
                           <input
                             dir="ltr"
                             value={draft.modelId}

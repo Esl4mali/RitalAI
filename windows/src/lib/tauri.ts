@@ -55,6 +55,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
   glassStyle: "liquidGlass",
   customAccentRgb: { r: 34, g: 211, b: 238 },
   radialPopupScale: 1.0,
+  autoTranslate: true,
+  myLanguage: "arabic",
+  otherLanguage: "english",
+  menuItems: ["translate", "improve", "understand", "reply", "ask"],
+  iconColor: "",
+  motionSeconds: 0.9,
+  opacity: 1,
+  hideBubbleWhenIdle: true,
+  freeModel: "",
   translationEngine: "googleDirect",
   enabledTranslationEngines: ["googleDirect", "myMemory", "aiModel"],
   libreTranslateUrl: "http://localhost:5000",
@@ -294,6 +303,11 @@ export async function addHistory(actionTitle: string, inputText: string, outputT
   await invoke("add_history", { actionTitle, inputText, outputText });
 }
 
+export async function deleteHistoryItem(id: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("delete_history_item", { id });
+}
+
 export async function clearHistory(): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("clear_history");
@@ -302,6 +316,12 @@ export async function clearHistory(): Promise<void> {
 export async function openAppWindow(label: "bubble" | "radial" | "quick" | "settings"): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("open_window", { label });
+}
+
+/** The main window, on the AI page. */
+export async function openProviderSettings(): Promise<void> {
+  await openAppWindow("settings");
+  if (isTauriRuntime()) await emit("rital://open-providers");
 }
 
 export async function hideCurrentWindow(label: string): Promise<void> {
@@ -376,8 +396,8 @@ export async function setLaunchAtLogin(enabled: boolean): Promise<boolean> {
 }
 
 /**
- * Kept as a no-op compatibility export: Rust owns bubble 56x56 idle sizing/docking and
- * 96x96 drag tracking so JS never races `position_bubble_at_edge` or `begin_bubble_drag`.
+ * Kept as a no-op compatibility export: Rust owns the icon window's size and docking, and
+ * its drag tracking, so JS never races `position_bubble_at_edge` or `begin_bubble_drag`.
  */
 export function setBubbleDraggingState(_active: boolean): void {}
 
@@ -390,9 +410,15 @@ export function resizeBubbleWindow(
   return Promise.resolve();
 }
 
-export async function beginBubbleDrag(): Promise<void> {
+export async function beginBubbleDrag(wasHidden: boolean): Promise<void> {
   if (!isTauriRuntime()) return;
-  await invoke("begin_bubble_drag");
+  await invoke("begin_bubble_drag", { wasHidden });
+}
+
+/** Opens Windows' dictation on the focused field. */
+export async function startDictation(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("start_dictation");
 }
 
 export async function setRadialPinned(pinned: boolean): Promise<void> {

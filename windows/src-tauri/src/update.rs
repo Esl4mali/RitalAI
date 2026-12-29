@@ -244,7 +244,7 @@ fn private_updates_dir() -> Result<PathBuf, String> {
         .unwrap_or_else(std::env::temp_dir);
     #[cfg(not(target_os = "windows"))]
     let base = std::env::temp_dir();
-    let dir = base.join("com.ritalai.windows").join("updates");
+    let dir = base.join(crate::app_ids::identifier()).join("updates");
     std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create private updates dir: {e}"))?;
     Ok(dir)
 }
@@ -309,6 +309,10 @@ async fn fetch_signature_b64(sig_url: &str) -> Result<String, String> {
 }
 
 pub async fn check_github_updates(current_version: &str) -> Result<UpdateCheckResult, String> {
+    // A test build must never install a release over the real app.
+    if crate::app_ids::is_test_build() {
+        return Err("Updates are turned off in the test build".into());
+    }
     let json = fetch_latest_release().await?;
     let tag = json
         .get("tag_name")
@@ -418,6 +422,10 @@ fn system_msiexec_path() -> PathBuf {
 }
 
 pub async fn download_and_launch_update(url: &str) -> Result<(), String> {
+    // A test build must never install a release over the real app.
+    if crate::app_ids::is_test_build() {
+        return Err("Updates are turned off in the test build".into());
+    }
     if !is_allowed_update_url(url) {
         return Err("Refusing to download update from untrusted URL.".into());
     }

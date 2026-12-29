@@ -56,7 +56,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 targetApp: app,
                 isReplaceable: isEditable,
                 scopes: CapturedTextScopes(sentence: text, activeScope: .sentence),
-                takesFocus: false
+                takesFocus: false,
+                autoStart: false
             )
         }
         selectionMonitor.setEnabled(settings.autoPopupOnTextSelection)
@@ -93,12 +94,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             settingsController.show(tab: 0)
         } else {
             bubbleController.setVisible(settings.showFloatingBubble)
-            quickPanelController.showPopupBesideBubble(
-                bubbleFrame: bubbleController.frame,
-                selectedText: nil,
-                targetApp: nil,
-                isBubbleClick: false
-            )
+            quickPanelController.showFullPanel(targetApp: nil)
         }
     }
 
@@ -108,12 +104,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if !settings.hasConfiguredActiveKey {
             settingsController.show(tab: 0)
         } else {
-            quickPanelController.showPopupBesideBubble(
-                bubbleFrame: bubbleController.frame,
-                selectedText: nil,
-                targetApp: nil,
-                isBubbleClick: false
-            )
+            quickPanelController.showFullPanel(targetApp: nil)
         }
         return true
     }
@@ -207,6 +198,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         bubbleController.onOpenSettings = { [weak self] in
             self?.settingsController.show()
         }
+        bubbleController.onOpenApp = { [weak self] in
+            let front = NSWorkspace.shared.frontmostApplication
+            self?.quickPanelController.showFullPanel(
+                targetApp: front?.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : front
+            )
+        }
         bubbleController.onHideBubble = { [weak self] in
             self?.settings.showFloatingBubble = false
         }
@@ -217,13 +214,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         quickPanelController.isPointInBubble = { [weak self] pt in
             self?.bubbleController.frame.contains(pt) ?? false
         }
-        quickPanelController.onBubbleSuppressedChanged = { [weak self] suppressed in
-            self?.bubbleController.setSuppressedByPopup(suppressed)
+        quickPanelController.onBubbleSuppressedChanged = { [weak self] suppressed, isBar in
+            self?.bubbleController.setSuppressedByPopup(suppressed, isBar: isBar)
         }
         quickPanelController.onRequestCircleToSearch = { [weak self] in
             self?.startCircleToSearch()
         }
         quickPanelController.onRequestOpenSettings = { [weak self] in
+            self?.settingsController.show(tab: 0)
+        }
+        quickPanelController.onRequestOpenSettingsHome = { [weak self] in
             self?.settingsController.show()
         }
         quickPanelController.onRequestAccessibility = { [weak self] in
@@ -370,11 +370,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                         isDrop: true,
                         notice: nil,
                         scopes: CapturedTextScopes(sentence: cleanPreDrag, activeScope: .sentence),
-                        takesFocus: false
+                        takesFocus: false,
+                        target: hoveredTarget?.cocoaFrame
                     )
-                    if self.settings.translateOnDrop {
-                        self.quickPanelController.runImmediateTranslation()
-                    }
                     return
                 }
             }
@@ -393,11 +391,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     isDrop: true,
                     notice: nil,
                     scopes: hovered.scopes,
-                    takesFocus: false
+                    takesFocus: false,
+                    target: hovered.cocoaFrame
                 )
-                if self.settings.translateOnDrop {
-                    self.quickPanelController.runImmediateTranslation()
-                }
                 return
             }
 
@@ -406,6 +402,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 preDragSelection: preDragSelection,
                 preDragApp: preDragApp
             )
+            if case .noTextAtPoint = result.status {
+                self.bubbleController.dockAfterDrop(at: dropPoint)
+                return
+            }
             self.bubbleController.restoreAfterDrop()
 
             let notice: String?
@@ -417,7 +417,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             case .accessibilityNotGranted:
                 notice = nil
             case .noTextAtPoint:
-                notice = self.settings.l10n.noTextAtDropNotice
+                notice = nil
             }
 
             self.quickPanelController.showPopupNearPoint(
@@ -430,10 +430,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 needsAccessibility: result.status == .accessibilityNotGranted,
                 takesFocus: false
             )
-            if self.settings.translateOnDrop,
-               !(result.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                self.quickPanelController.runImmediateTranslation()
-            }
         }
     }
 
@@ -441,11 +437,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let frontApp = NSWorkspace.shared.frontmostApplication
         let targetApp = (frontApp?.bundleIdentifier == Bundle.main.bundleIdentifier) ? nil : frontApp
         let snapshot = TextSelectionService.captureSelectedTextAXOnly(for: targetApp)
-        quickPanelController.showPopupBesideBubble(
+        quickPanelController.showAskBar(
             bubbleFrame: bubbleFrame,
             selectedText: snapshot.text,
             targetApp: targetApp,
-            isBubbleClick: true,
             isReplaceable: snapshot.isEditable
         )
     }

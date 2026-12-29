@@ -4,6 +4,7 @@ import { MotionConfig } from "framer-motion";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import "./index.css";
 import { FloatingBubbleWindow } from "./windows/FloatingBubbleWindow";
+import { OverlayWindow } from "./windows/OverlayWindow";
 import { PopupWindow } from "./windows/PopupWindow";
 import { QuickPanelWindow } from "./windows/QuickPanelWindow";
 import { SettingsWindow } from "./windows/SettingsWindow";
@@ -29,6 +30,9 @@ function renderRoot() {
   switch (label) {
     case "bubble":
       element = <FloatingBubbleWindow />;
+      break;
+    case "overlay":
+      element = <OverlayWindow />;
       break;
     case "radial":
       element = <PopupWindow />;

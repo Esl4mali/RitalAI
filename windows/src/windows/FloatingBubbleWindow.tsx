@@ -1,140 +1,133 @@
-import React, { useEffect, useState } from "react";
-import { motion, useReducedMotion } from "framer-motion";
-import { Crosshair } from "lucide-react";
-import { RitalLogo } from "../components/RitalLogo";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useReducedMotion } from "framer-motion";
+import { LOGO_R_PATH } from "../components/RitalLogo";
 import { useSyncedSettings } from "../hooks/useSyncedSettings";
 import { useStrings } from "../lib/i18n";
-import { MORPH_PRESS, MORPH_REDUCED, MORPH_SNAP, morphTransition } from "../lib/motion";
-import { resolveAccentColors, resolveIsLight, rgbToHex } from "../lib/themes";
+import { bounce } from "../lib/springs";
+import { accessibleAccent, iconColorOf, resolveIsLight } from "../lib/themes";
 import { beginBubbleDrag, getSystemReduceMotion, onEvent } from "../lib/tauri";
 
+const IDLE_AFTER_MS = 2200;
+
+/** A four-pointed star of the logo, on its 100x100 canvas. */
+function star(cx: number, cy: number, r: number): string {
+  const k = r * 0.24;
+  return `M${cx} ${cy - r}Q${cx + k} ${cy - k} ${cx + r} ${cy}Q${cx + k} ${cy + k} ${cx} ${cy + r}Q${cx - k} ${cy + k} ${cx - r} ${cy}Q${cx - k} ${cy - k} ${cx} ${cy - r}Z`;
+}
+
+const STARS = star(41, 39.5, 3.5) + star(50, 39.5, 4.9) + star(59, 39.5, 3.5);
+/** 76% of the 46px circle, drawn at 0.9, as on Android. */
+const MARK_SCALE = (46 * 0.76 * 0.9) / 100;
+
+/** The floating icon: a 46px circle in a 48px window that slips half past its edge when idle. */
 export const FloatingBubbleWindow: React.FC = () => {
   const { settings } = useSyncedSettings();
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const [targeting, setTargeting] = useState(false);
-  const [hasTarget, setHasTarget] = useState(false);
-  const [sleeping, setSleeping] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [pressed, setPressed] = useState(false);
+  /** Off screen while its bar or menu is up. */
+  const [away, setAway] = useState(false);
   const [sysReduceMotion, setSysReduceMotion] = useState(false);
-  const cssReducedMotion = Boolean(useReducedMotion());
-  const reducedMotion = cssReducedMotion || sysReduceMotion;
+  const reducedMotion = Boolean(useReducedMotion()) || sysReduceMotion;
   const t = useStrings(settings.uiLanguage);
+  const orb = useRef<HTMLDivElement>(null);
 
-  const isActive = hovered || focused || dragging || targeting;
-
-  useEffect(() => {
-    if (isActive) {
-      setSleeping(false);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setSleeping(true);
-    }, 2200);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [isActive]);
+  // The small hop when it becomes a circle again or is put down.
+  const land = useCallback(() => {
+    setCollapsed(false);
+    if (reducedMotion) return;
+    const frames = Array.from({ length: 31 }, (_, i) => ({ transform: `scale(${0.4 + 0.6 * bounce(i / 30)})` }));
+    orb.current?.animate(frames, { duration: settings.motionSeconds * 1000 });
+  }, [reducedMotion, settings.motionSeconds]);
+  const landRef = useRef(land);
+  landRef.current = land;
 
   useEffect(() => {
     void getSystemReduceMotion().then(setSysReduceMotion).catch(() => {});
-    const sub = onEvent<{ dragging: boolean; targeting: boolean; hasTarget?: boolean }>(
-      "rital://bubble-drag-state",
-      (ev) => {
-        setDragging(Boolean(ev?.dragging));
-        setTargeting(Boolean(ev?.targeting));
-        setHasTarget(Boolean(ev?.hasTarget));
-      }
-    );
+    const subs = [
+      onEvent("rital://bubble-land", () => {
+        setPressed(false);
+        setAway(false);
+        landRef.current();
+      }),
+      onEvent("rital://bubble-released", () => setPressed(false)),
+      // It has to come back as a whole circle, so it never tucks itself away unseen.
+      onEvent("rital://bubble-away", () => {
+        setAway(true);
+        setCollapsed(false);
+      }),
+      onEvent("rital://radial-hidden", () => {
+        setAway(false);
+        setCollapsed(false);
+      }),
+    ];
     return () => {
-      void sub.then((fn) => fn());
+      subs.forEach((sub) => void sub.then((fn) => fn()));
     };
   }, []);
 
-  const accent = rgbToHex(resolveAccentColors(settings).primary);
-  const isRight = settings.bubbleEdge === "right";
-  const isLight = resolveIsLight(settings);
-
-  const handlePointerDown = (e: React.PointerEvent) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    void beginBubbleDrag();
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      void beginBubbleDrag();
+  useEffect(() => {
+    if (!settings.hideBubbleWhenIdle) {
+      setCollapsed(false);
+      return;
     }
+    if (pressed || collapsed || away) return;
+    const timer = window.setTimeout(() => setCollapsed(true), IDLE_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [pressed, collapsed, away, settings.hideBubbleWhenIdle]);
+
+  const press = () => {
+    const wasHidden = collapsed;
+    setPressed(true);
+    setCollapsed(false);
+    void beginBubbleDrag(wasHidden);
   };
 
-  const idleBg = isLight ? "#FFFFFF" : "#0E1420";
-  const idleShadow = isLight
-    ? `0 4px 14px rgba(15,23,42,0.18), inset 0 0 0 1.5px ${hovered ? accent : "rgba(15,23,42,0.14)"}`
-    : `0 4px 12px rgba(0,0,0,0.32), inset 0 0 0 1px ${hovered ? `${accent}CC` : "rgba(255,255,255,0.16)"}`;
-
-  const targetingShadow = hasTarget
-    ? "0 0 16px rgba(16,185,129,0.48), inset 0 0 0 2px #10B981"
-    : isLight
-    ? `0 6px 18px rgba(15,23,42,0.20), inset 0 0 0 2px ${accent}`
-    : `0 4px 14px rgba(0,0,0,0.34), inset 0 0 0 2px ${accent}`;
-
-  const isSleeping = sleeping && !isActive;
+  const isDark = !resolveIsLight(settings);
+  const surface = isDark ? { r: 21, g: 23, b: 28 } : { r: 255, g: 255, b: 255 };
+  const accent = accessibleAccent(iconColorOf(settings), isDark, surface);
+  const out = collapsed ? (settings.bubbleEdge === "right" ? 24 : -24) : 0;
 
   return (
     <div
-      className="relative w-screen h-screen flex items-center justify-center bg-transparent overflow-hidden"
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      className="w-screen h-screen flex items-center justify-center bg-transparent overflow-hidden"
+      style={{ opacity: settings.opacity }}
     >
-      <motion.button
+      <button
         type="button"
         aria-label={t.common.floatingBubbleLabel}
         title={t.appTitle}
-        onPointerDown={handlePointerDown}
-        onKeyDown={handleKeyDown}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        initial={false}
-        animate={{
-          x: dragging ? 0 : isSleeping ? (isRight ? 8 : -8) : isRight ? 3 : -3,
-          scale: reducedMotion
-            ? 1
-            : targeting
-            ? hasTarget
-              ? 1.09
-              : 1.05
-            : hovered
-            ? 1.04
-            : isSleeping
-            ? 30 / 42
-            : 1,
-          opacity: isActive ? 1 : isSleeping ? Math.min(settings.bubbleIdleOpacity, 0.68) : settings.bubbleIdleOpacity,
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          press();
         }}
-        whileTap={reducedMotion ? undefined : { scale: 0.96, transition: MORPH_PRESS }}
-        transition={
-          reducedMotion
-            ? MORPH_REDUCED
-            : isSleeping
-            ? morphTransition({ ...MORPH_SNAP, duration: 0.24 }, false)
-            : morphTransition({ ...MORPH_SNAP, duration: 0.17 }, false)
-        }
-        className={`relative w-[42px] h-[42px] rounded-full flex items-center justify-center overflow-hidden p-0 cursor-grab active:cursor-grabbing border-0 outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
-          dragging && !reducedMotion ? "edge-pulse motion-reduce:animate-none" : ""
-        }`}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          e.preventDefault();
+          press();
+        }}
+        className="w-[48px] h-[48px] p-0 border-0 bg-transparent cursor-pointer outline-none rounded-full focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
         style={{
-          background: targeting && hasTarget ? "#0A1E1A" : idleBg,
-          boxShadow: targeting ? targetingShadow : idleShadow,
+          transform: `translateX(${out}px)`,
+          transition: reducedMotion ? "none" : "transform 450ms cubic-bezier(0.32, 0.72, 0, 1)",
         }}
       >
-        {targeting ? (
-          <Crosshair size={20} style={{ color: hasTarget ? "#10B981" : accent }} />
-        ) : (
-          <div className="w-[42px] h-[42px] rounded-full overflow-hidden flex items-center justify-center">
-            <RitalLogo size={42} circular frameless />
-          </div>
-        )}
-      </motion.button>
+        <div ref={orb}>
+          <svg width="48" height="48" viewBox="-24 -24 48 48" aria-hidden="true">
+            <circle r="23" fill={isDark ? "#15171C" : "#FFFFFF"} />
+            <circle
+              r="22.5"
+              fill="none"
+              strokeWidth="1"
+              stroke={isDark ? "rgba(255,255,255,0.165)" : "rgba(0,0,0,0.125)"}
+            />
+            <g transform={`scale(${MARK_SCALE}) translate(-50 -50)`} fill={accent}>
+              <path d={LOGO_R_PATH} fillRule="evenodd" stroke={accent} strokeWidth="3" strokeLinejoin="round" />
+              <path d={STARS} />
+            </g>
+          </svg>
+        </div>
+      </button>
     </div>
   );
 };

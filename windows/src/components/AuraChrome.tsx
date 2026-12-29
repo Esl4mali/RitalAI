@@ -26,7 +26,7 @@ export const ObsidianSurface: React.FC<ObsidianSurfaceProps> = ({
     : "";
   return (
     <div
-      className={`obsidian-surface relative ${rounded} shadow-2xl ${glowClass} ${className}`}
+      className={`obsidian-surface floating-surface relative ${rounded} shadow-[0_3px_7px_rgba(0,0,0,0.28)] ${glowClass} ${className}`}
       {...rest}
     >
       {children}

@@ -48,7 +48,7 @@ public struct SmartLanguagePickerView: View {
             allLanguagesList
         }
         .padding(8)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.ultraThinMaterial))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AppColors.elevated))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.16), lineWidth: 0.9)
@@ -62,6 +62,7 @@ public struct SmartLanguagePickerView: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
             TextField(l10n.searchLanguagesPlaceholder, text: $searchQuery)
+                    .voiceField(l10n)
                 .textFieldStyle(.plain)
                 .font(.system(size: 11.5))
                 .accessibilityLabel(l10n.searchLanguagesPlaceholder)

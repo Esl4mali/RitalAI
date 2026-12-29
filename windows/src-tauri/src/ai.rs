@@ -490,12 +490,13 @@ pub async fn stream_auto<F>(
     catalog: &Catalog,
     consent: bool,
     prompt: AutoPrompt<'_>,
+    free_model: &str,
     on_event: &mut F,
 ) -> Result<String, AiError>
 where
     F: FnMut(StreamEvent) -> ControlFlow<()> + Send,
 {
-    stream_auto_with_base(catalog, consent, prompt, None, true, on_event).await
+    stream_auto_with_base(catalog, consent, prompt, None, free_model, true, on_event).await
 }
 
 async fn stream_auto_inner<F>(
@@ -508,7 +509,7 @@ async fn stream_auto_inner<F>(
 where
     F: FnMut(StreamEvent) -> ControlFlow<()> + Send,
 {
-    stream_auto_with_base(catalog, consent, prompt, None, require_text, on_event).await
+    stream_auto_with_base(catalog, consent, prompt, None, "", require_text, on_event).await
 }
 
 #[cfg(test)]
@@ -523,7 +524,7 @@ pub(crate) async fn stream_auto_on_base<F>(
 where
     F: FnMut(StreamEvent) -> ControlFlow<()> + Send,
 {
-    stream_auto_with_base(catalog, consent, prompt, Some(base_override), require_text, on_event).await
+    stream_auto_with_base(catalog, consent, prompt, Some(base_override), "", require_text, on_event).await
 }
 
 async fn stream_auto_with_base<F>(
@@ -531,6 +532,7 @@ async fn stream_auto_with_base<F>(
     consent: bool,
     prompt: AutoPrompt<'_>,
     base_override: Option<&str>,
+    free_model: &str,
     require_text: bool,
     on_event: &mut F,
 ) -> Result<String, AiError>
@@ -540,10 +542,14 @@ where
     if !consent {
         return Err(AiError::new(ErrorClass::ConsentRequired, ""));
     }
-    let entries = auto_health()
+    let mut entries = auto_health()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .candidates(catalog, now_ms());
+    // A pinned model the catalogue no longer lists falls back to the whole list.
+    if catalog.auto.iter().any(|e| e.model == free_model) {
+        entries.retain(|e| e.model == free_model);
+    }
     let mut attempts = vec![];
     let health = || auto_health().lock().unwrap_or_else(|e| e.into_inner());
     for entry in entries {
@@ -1151,7 +1157,7 @@ mod tests {
             fast: true,
         };
         let mut events = 0;
-        let e = stream_auto(&cat, false, prompt, &mut |_| {
+        let e = stream_auto(&cat, false, prompt, "", &mut |_| {
             events += 1;
             ControlFlow::Continue(())
         })

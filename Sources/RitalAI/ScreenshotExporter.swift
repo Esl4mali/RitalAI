@@ -119,7 +119,7 @@ enum ScreenshotExporter {
                         )
                 )
 
-                PopupView(state: radialState, settings: settings, actions: PopupActions())
+                QuickMenuView(state: radialState, settings: settings, actions: PopupActions())
                     .environment(\.layoutDirection, uiDirection)
             }
 
@@ -143,6 +143,7 @@ enum ScreenshotExporter {
         // 2. Translation Result Card
         let resultState = QuickPanelState()
         resultState.presentationStyle = .popup
+        resultState.menuView = .translate
         resultState.popup = PopupState(panel: .languages, result: .text)
         resultState.hasSelectionContext = true
         resultState.lastActionWasTranslate = true
@@ -154,7 +155,7 @@ enum ScreenshotExporter {
         resultState.outputText = "يقدّم RitalAI ترجمة فورية وكتابة متقنة في كل تطبيق على جهازك."
         resultState.refreshDerivedCache(settings: settings)
 
-        let resultView = PopupView(state: resultState, settings: settings, actions: PopupActions())
+        let resultView = QuickMenuView(state: resultState, settings: settings, actions: PopupActions())
             .environment(\.layoutDirection, uiDirection)
 
         try renderShowcasePNG(
@@ -250,8 +251,9 @@ enum ScreenshotExporter {
         moreState.hasSelectionContext = true
         moreState.inputText = "RitalAI makes translating and refining paragraphs effortless."
         moreState.refreshDerivedCache(settings: settings)
+        moreState.menuView = .more
 
-        let moreView = PopupView(state: moreState, settings: settings, actions: PopupActions())
+        let moreView = QuickMenuView(state: moreState, settings: settings, actions: PopupActions())
             .environment(\.layoutDirection, uiDirection)
 
         try renderShowcasePNG(
@@ -266,6 +268,7 @@ enum ScreenshotExporter {
         // 7. Smart Converter Card (instant offline currency detection)
         let smartState = QuickPanelState()
         smartState.presentationStyle = .popup
+        smartState.menuView = .reference
         smartState.popup = PopupState(panel: .actions, result: .conversion)
         smartState.hasSelectionContext = true
         smartState.showingSmartCard = true
@@ -276,7 +279,7 @@ enum ScreenshotExporter {
         smartState.outputText = smartState.smartContextDetection?.formattedResult ?? "$250"
         smartState.refreshDerivedCache(settings: settings)
 
-        let smartView = PopupView(state: smartState, settings: settings, actions: PopupActions())
+        let smartView = QuickMenuView(state: smartState, settings: settings, actions: PopupActions())
             .environment(\.layoutDirection, uiDirection)
 
         try renderShowcasePNG(

@@ -1,5 +1,6 @@
 package com.ritalai.app.system
 
+import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -34,7 +35,7 @@ import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import java.lang.ref.WeakReference
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
@@ -44,6 +45,7 @@ import com.ritalai.app.RitalApplication
 import com.ritalai.app.core.model.AppearanceMode
 import com.ritalai.app.core.model.BubbleEdge
 import com.ritalai.app.core.model.SmartParagraphExtractor
+import com.ritalai.app.ui.theme.Springs
 import com.ritalai.app.ui.theme.accessibleAccent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,7 +65,7 @@ import kotlin.math.hypot
 /**
  * Lightweight native edge-peek floating bubble service with:
  * - Smart drag-and-drop paragraph hover highlight & capture (via opt-in RitalAccessibilityService)
- * - Smooth ValueAnimator edge snapping & crosshair targeting mode
+ * - Smooth ValueAnimator edge snapping & half hidden idle mode
  * - Single Canvas View (zero idle Compose recomposition) for minimal battery & RAM
  */
 class FloatingBubbleService : Service() {
@@ -75,14 +77,17 @@ class FloatingBubbleService : Service() {
     private var snapAnimator: ValueAnimator? = null
     private val handler = Handler(Looper.getMainLooper())
 
-    private var idleOpacity: Float = 0.72f
+    private var opacity: Float = 1f
+    private var hideWhenIdle: Boolean = true
+    private var motionSeconds: Float = 0.9f
     private var appearanceMode: AppearanceMode = AppearanceMode.DARK
     private var currentEdge: BubbleEdge = BubbleEdge.RIGHT
     private var currentRatio: Float = 0.36f
+    private var wasHidden: Boolean = false
+    private var longPressed: Boolean = false
     private var dragToSelectEnabled: Boolean = true
     private var isDragging: Boolean = false
     private var suppressedByPopup: Boolean = false
-    private var suppressGeneration: Int = 0
     private var ignoreNextSettingsDockSync: Boolean = false
 
     private var lastHoverX: Float = -1f
@@ -95,14 +100,7 @@ class FloatingBubbleService : Service() {
 
     private val fadeRunnable = Runnable {
         if (!isDragging && !suppressedByPopup) {
-            // Collapse to a compact mini-orb that still shows the Rital mark, never a blank sliver.
-            bubbleView?.setCollapsed(true, animated = true)
-            val targetAlpha = minOf(idleOpacity, 0.68f)
-            if (ValueAnimator.areAnimatorsEnabled()) {
-                bubbleView?.animate()?.alpha(targetAlpha)?.setDuration(260L)?.start()
-            } else {
-                bubbleView?.alpha = targetAlpha
-            }
+            if (hideWhenIdle) bubbleView?.setCollapsed(true, animated = true)
         }
     }
 
@@ -215,6 +213,8 @@ class FloatingBubbleService : Service() {
         val dragToSelect: Boolean,
         val accentRgb: Int,
         val appearanceMode: AppearanceMode,
+        val hideWhenIdle: Boolean,
+        val motionSeconds: Float,
     )
 
     private fun observeSettings() {
@@ -222,17 +222,26 @@ class FloatingBubbleService : Service() {
         scope.launch {
             app.settingsStore.settings
                 .map { s ->
-                    val rgb = s.effectiveAccentRGB()
+                    val rgb = s.effectiveIconRGB()
                     val color = Color.rgb(
                         (rgb.r * 255f).toInt().coerceIn(0, 255),
                         (rgb.g * 255f).toInt().coerceIn(0, 255),
                         (rgb.b * 255f).toInt().coerceIn(0, 255),
                     )
-                    BubbleConfig(s.bubbleEdge, s.bubbleVerticalRatio, s.bubbleIdleOpacity, s.dragBubbleToSelectText, color, s.appearanceMode)
+                    BubbleConfig(s.bubbleEdge, s.bubbleVerticalRatio, s.opacity, s.dragBubbleToSelectText, color, s.appearanceMode, s.hideBubbleWhenIdle, s.motionSeconds)
                 }
                 .distinctUntilChanged()
                 .collect { cfg ->
-                    idleOpacity = cfg.opacity.coerceIn(0.25f, 1.0f)
+                    opacity = cfg.opacity
+                    // On the window, so the view's own fades keep multiplying on top of it.
+                    bubbleView?.let { view ->
+                        (view.layoutParams as? WindowManager.LayoutParams)?.let { p ->
+                            p.alpha = opacity
+                            runCatching { windowManager?.updateViewLayout(view, p) }
+                        }
+                    }
+                    hideWhenIdle = cfg.hideWhenIdle
+                    motionSeconds = cfg.motionSeconds
                     dragToSelectEnabled = cfg.dragToSelect
                     bubbleView?.setAccentColor(cfg.accentRgb)
                     appearanceMode = cfg.appearanceMode
@@ -281,7 +290,7 @@ class FloatingBubbleService : Service() {
 
     @SuppressLint("ClickableViewAccessibility", "RtlHardcoded")
     private fun attachBubble(): Boolean {
-        val sizePx = dp(52f)
+        val sizePx = dp(BUBBLE_DP)
         val (screenW, screenH) = screenBounds()
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.coerceAtLeast(dp(6f))
         val edgeZonePx = dp(52f).toFloat()
@@ -313,6 +322,10 @@ class FloatingBubbleService : Service() {
             contentDescription = getString(R.string.bubble_open_label)
             // Also the only way in for TalkBack, which clicks instead of touching.
             setOnClickListener { openQuickPopup(dragDropMode = false) }
+            setOnLongClickListener {
+                openApp()
+                true
+            }
         }
         var startX = 0
         var startY = 0
@@ -320,6 +333,11 @@ class FloatingBubbleService : Service() {
         var touchY = 0f
         var dragged = false
         val dropReuseDistPx = dp(18f).toFloat()
+        val longPress = Runnable {
+            longPressed = true
+            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            view.performLongClick()
+        }
 
         view.setOnTouchListener { _, event ->
             val wm = windowManager ?: return@setOnTouchListener false
@@ -328,15 +346,18 @@ class FloatingBubbleService : Service() {
                     snapAnimator?.cancel()
                     handler.removeCallbacks(fadeRunnable)
                     isDragging = true
+                    wasHidden = view.isCollapsed
                     view.setCollapsed(false, animated = true)
-                    val downDuration = if (ValueAnimator.areAnimatorsEnabled()) 110L else 0L
-                    view.animate().alpha(1f).scaleX(1.06f).scaleY(1.06f).setDuration(downDuration).start()
+                    view.animate().cancel()
+                    view.alpha = 1f
                     startX = params.x
                     startY = params.y
                     touchX = event.rawX
                     touchY = event.rawY
                     dragged = false
-                    stopHover(view)
+                    longPressed = false
+                    handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+                    stopHover()
                     lastHoverX = -1f
                     lastHoverY = -1f
                     true
@@ -345,8 +366,12 @@ class FloatingBubbleService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - touchX
                     val dy = event.rawY - touchY
+                    // The app is already opening; a shaky finger must not start a drag.
+                    if (longPressed) return@setOnTouchListener true
                     if (!dragged && hypot(dx, dy) > touchSlop) {
+                        handler.removeCallbacks(longPress)
                         dragged = true
+                        highlightView?.showDismiss(true, screenInsets().bottom)
                     }
 
                     val (curW, curH) = screenBounds()
@@ -355,8 +380,8 @@ class FloatingBubbleService : Service() {
                     runCatching { wm.updateViewLayout(view, params) }
 
                     val inEdge = SmartParagraphExtractor.isPointInEdgeDockZone(event.rawX, curW.toFloat(), edgeZonePx)
-                    val targeting = dragged && dragToSelectEnabled && !inEdge
-                    view.setTargeting(targeting)
+                    val overDismiss = dragged && highlightView?.hoverDismiss(event.rawX, event.rawY) == true
+                    val targeting = dragged && dragToSelectEnabled && !inEdge && !overDismiss
 
                     if (targeting) {
                         val moved = abs(event.rawX - lastHoverX) >= hoverStepPx || abs(event.rawY - lastHoverY) >= hoverStepPx
@@ -367,7 +392,7 @@ class FloatingBubbleService : Service() {
                             startHoverScans(view)
                         }
                     } else {
-                        stopHover(view)
+                        stopHover()
                     }
                     true
                 }
@@ -379,11 +404,11 @@ class FloatingBubbleService : Service() {
                     val cachedHover = lastHoveredTarget
                     val hoverDist = lastHoveredPoint?.let { hypot(dropX - it.x, dropY - it.y) } ?: Float.MAX_VALUE
 
+                    handler.removeCallbacks(longPress)
                     isDragging = false
-                    stopHover(view)
-                    view.setTargeting(false)
-                    val upDuration = if (ValueAnimator.areAnimatorsEnabled()) 140L else 0L
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(upDuration).start()
+                    val overDismiss = dragged && highlightView?.hoverDismiss(dropX, dropY) == true
+                    highlightView?.showDismiss(false, 0)
+                    stopHover()
 
                     val (curW, curH) = screenBounds()
                     if (cancelled) {
@@ -392,36 +417,35 @@ class FloatingBubbleService : Service() {
                         return@setOnTouchListener true
                     }
 
+                    if (overDismiss) {
+                        view.visibility = View.GONE
+                        val app = application as RitalApplication
+                        scope.launch {
+                            app.settingsStore.update { it.copy(showFloatingBubble = false) }
+                            stopSelf()
+                        }
+                        return@setOnTouchListener true
+                    }
+
+                    // A press that stayed a press may have nudged the icon, or caught it on its way back.
+                    if (!dragged) applyPosition(currentEdge, currentRatio, animated = true)
+
+                    if (longPressed) {
+                        scheduleFade()
+                        return@setOnTouchListener true
+                    }
+
                     if (!dragged) {
-                        view.performClick()
+                        // The first tap on a half hidden icon only wakes it, ready to drag.
+                        if (wasHidden) view.land(motionSeconds) else view.performClick()
                         scheduleFade()
                         return@setOnTouchListener true
                     }
 
                     val inEdge = SmartParagraphExtractor.isPointInEdgeDockZone(dropX, curW.toFloat(), edgeZonePx)
-                    if (!inEdge && dragToSelectEnabled) {
-                        val a11yEnabled = RitalAccessibilityService.isEnabled(this)
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        // Return bubble immediately to its docked edge so it never blocks the popup
-                        applyPosition(currentEdge, currentRatio, animated = true)
-
-                        if (!a11yEnabled) {
-                            openQuickPopup(dragDropMode = true, a11yMissing = true)
-                        } else if (cachedHover != null && hoverDist <= dropReuseDistPx) {
-                            openQuickPopup(dragDropMode = true, captured = cachedHover)
-                        } else {
-                            // Perform final drop hit-test off the main thread to avoid UI jank
-                            val previous = hoverJob
-                            hoverJob = scope.launch {
-                                previous?.join()
-                                val captured = scanAt(PointF(dropX, dropY))
-                                openQuickPopup(dragDropMode = true, captured = captured)
-                            }
-                        }
-                    } else {
-                        // Dock repositioning: snap smoothly to nearest edge & persist
-                        val snapRight = params.x + sizePx / 2 >= curW / 2
-                        val edge = if (snapRight) BubbleEdge.RIGHT else BubbleEdge.LEFT
+                    // Where the finger left it; used when there is no paragraph under the drop.
+                    val dockHere = {
+                        val edge = if (dropX >= curW / 2f) BubbleEdge.RIGHT else BubbleEdge.LEFT
                         val ratio = (params.y.toFloat() / curH.coerceAtLeast(1)).coerceIn(0.12f, 0.88f)
                         currentEdge = edge
                         currentRatio = ratio
@@ -429,9 +453,32 @@ class FloatingBubbleService : Service() {
                         view.setEdge(edge)
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         animateToPosition(edgeXFor(edge, curW, sizePx), params.y)
+                        view.land(motionSeconds)
                         val app = application as RitalApplication
                         scope.launch {
                             app.settingsStore.update { it.copy(bubbleEdge = edge, bubbleVerticalRatio = ratio) }
+                        }
+                    }
+                    if (inEdge || !dragToSelectEnabled) {
+                        dockHere()
+                    } else if (!RitalAccessibilityService.isEnabled(this)) {
+                        applyPosition(currentEdge, currentRatio, animated = true)
+                        openQuickPopup(dragDropMode = true, a11yMissing = true)
+                    } else {
+                        val cached = cachedHover?.takeIf { hoverDist <= dropReuseDistPx }
+                        // Perform final drop hit-test off the main thread to avoid UI jank
+                        val previous = hoverJob
+                        hoverJob = scope.launch {
+                            previous?.join()
+                            val captured = cached ?: scanAt(PointF(dropX, dropY))
+                            if (captured != null) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                // Back to its edge, so it never covers the menu.
+                                applyPosition(currentEdge, currentRatio, animated = true)
+                                openQuickPopup(dragDropMode = true, captured = captured)
+                            } else {
+                                dockHere()
+                            }
                         }
                     }
 
@@ -443,6 +490,7 @@ class FloatingBubbleService : Service() {
             }
         }
 
+        params.alpha = opacity
         val added = runCatching { windowManager?.addView(view, params) }.isSuccess
         if (!added) {
             detachHighlightOverlay()
@@ -467,7 +515,6 @@ class FloatingBubbleService : Service() {
                 val changed = found?.text != lastHoveredTarget?.text
                 lastHoveredTarget = found
                 lastHoveredPoint = point
-                view.setHasLockedTarget(found != null)
                 updateHighlight(found)
                 if (found != null && changed) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 delay(HOVER_INTERVAL_MS)
@@ -484,12 +531,11 @@ class FloatingBubbleService : Service() {
         )
     }
 
-    private fun stopHover(view: RitalBubbleOrbView) {
+    private fun stopHover() {
         hoverJob?.cancel()
         pendingHover = null
         lastHoveredTarget = null
         lastHoveredPoint = null
-        view.setHasLockedTarget(false)
         updateHighlight(null)
     }
 
@@ -590,80 +636,44 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    private fun applySuppressedByPopup(suppressed: Boolean) {
+    private fun applySuppressedByPopup(suppressed: Boolean, land: Boolean = true) {
         val view = bubbleView ?: return
         if (suppressedByPopup == suppressed) return
         suppressedByPopup = suppressed
-        suppressGeneration += 1
-        val gen = suppressGeneration
-        val reduceMotion = !ValueAnimator.areAnimatorsEnabled()
-        val edgeShiftPx = dp(18f).toFloat() * if (currentEdge == BubbleEdge.RIGHT) 1f else -1f
 
         if (suppressed) {
-            snapAnimator?.cancel()
+            // Finish the way back to the edge; cancelling would leave the icon mid screen.
+            snapAnimator?.end()
             handler.removeCallbacks(fadeRunnable)
             view.animate().cancel()
             view.isEnabled = false
-            if (reduceMotion) {
-                view.visibility = View.GONE
-                view.alpha = 0f
-                view.scaleX = 1f
-                view.scaleY = 1f
-                view.translationX = 0f
-            } else {
-                view.animate()
-                    .alpha(0f)
-                    .scaleX(0.55f)
-                    .scaleY(0.55f)
-                    .translationX(edgeShiftPx)
-                    .setDuration(140L)
-                    .setInterpolator(DecelerateInterpolator(1.5f))
-                    .withEndAction {
-                        if (suppressGeneration == gen && suppressedByPopup) {
-                            view.visibility = View.GONE
-                            view.translationX = 0f
-                        }
-                    }
-                    .start()
-            }
+            view.visibility = View.GONE
         } else {
             view.animate().cancel()
             view.isEnabled = true
-            // Unfold the full orb again while it springs back (no jump from a stale collapsed state).
-            view.setCollapsed(false, animated = !reduceMotion)
+            view.setCollapsed(false, animated = false)
             view.visibility = View.VISIBLE
-            if (reduceMotion) {
-                view.alpha = 1f
-                view.scaleX = 1f
-                view.scaleY = 1f
-                view.translationX = 0f
-                scheduleFade()
-            } else {
-                view.alpha = 0f
-                view.scaleX = 0.6f
-                view.scaleY = 0.6f
-                view.translationX = edgeShiftPx * 0.6f
-                view.animate()
-                    .alpha(1f)
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .translationX(0f)
-                    .setDuration(230L)
-                    .setInterpolator(OvershootInterpolator(1.15f))
-                    .withEndAction {
-                        if (suppressGeneration == gen && !suppressedByPopup) {
-                            scheduleFade()
-                        }
-                    }
-                    .start()
-            }
+            view.alpha = 1f
+            view.scaleX = 1f
+            view.scaleY = 1f
+            view.translationX = 0f
+            applyPosition(currentEdge, currentRatio, animated = false)
+            if (land) view.land(motionSeconds)
+            scheduleFade()
         }
     }
 
     private fun scheduleFade() {
         handler.removeCallbacks(fadeRunnable)
-        // Give the user a little longer before folding; the bubble returns to a compact mini-orb.
-        handler.postDelayed(fadeRunnable, 3200L)
+        handler.postDelayed(fadeRunnable, IDLE_AFTER_MS)
+    }
+
+    private fun openApp() {
+        val token = (application as RitalApplication).createHandoffToken(openHome = true)
+        val intent = Intent(this, MainActivity::class.java)
+            .putExtra(RitalApplication.EXTRA_HANDOFF_TOKEN, token)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        runCatching { startActivity(intent) }
     }
 
     private fun openQuickPopup(
@@ -673,7 +683,7 @@ class FloatingBubbleService : Service() {
     ) {
         // After a drop the bubble goes back to its edge, so the popup always belongs beside the docked spot.
         val (_, screenH) = screenBounds()
-        val bubbleY = dockedY(currentRatio, screenH, dp(52f)).toFloat() / screenH.coerceAtLeast(1)
+        val bubbleY = dockedY(currentRatio, screenH, dp(BUBBLE_DP)).toFloat() / screenH.coerceAtLeast(1)
         val intent = Intent(this, BubbleQuickActivity::class.java).apply {
             action = ProcessTextActivity.ACTION_BUBBLE_QUICK
             putExtra(ProcessTextActivity.EXTRA_FROM_BUBBLE, true)
@@ -681,10 +691,13 @@ class FloatingBubbleService : Service() {
             putExtra(ProcessTextActivity.EXTRA_A11Y_MISSING, a11yMissing)
             putExtra(ProcessTextActivity.EXTRA_ANCHOR_ON_RIGHT, currentEdge == BubbleEdge.RIGHT)
             putExtra(ProcessTextActivity.EXTRA_ANCHOR_Y, bubbleY)
+            putExtra(ProcessTextActivity.EXTRA_BUBBLE_HIDDEN, bubbleView?.isCollapsed == true)
             if (captured != null) {
                 putExtra(ProcessTextActivity.EXTRA_CAPTURED_TEXT, captured.text)
                 putExtra(ProcessTextActivity.EXTRA_CAPTURED_EDITABLE, captured.isEditable)
                 putExtra(ProcessTextActivity.EXTRA_CAPTURED_PACKAGE, captured.packageName)
+                putExtra(ProcessTextActivity.EXTRA_TARGET_TOP, captured.bounds.top)
+                putExtra(ProcessTextActivity.EXTRA_TARGET_BOTTOM, captured.bounds.bottom)
             }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
@@ -747,6 +760,40 @@ class FloatingBubbleService : Service() {
             textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, resources.displayMetrics)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
+
+        private val dp1 = resources.displayMetrics.density
+        private var dismissShown = false
+        private var dismissHit = false
+        private var dismissBottomInset = 0
+        private val dismissPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val crossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 1.8f * dp1
+            strokeCap = Paint.Cap.ROUND
+        }
+
+        fun showDismiss(show: Boolean, bottomInset: Int) {
+            dismissShown = show
+            dismissHit = false
+            if (show) dismissBottomInset = bottomInset
+            invalidate()
+        }
+
+        /** True while the screen point is on the X. */
+        fun hoverDismiss(rawX: Float, rawY: Float): Boolean {
+            if (!dismissShown) return false
+            getLocationOnScreen(windowOrigin)
+            val hit = hypot(rawX - windowOrigin[0] - width / 2f, rawY - windowOrigin[1] - dismissCentreY()) < 50f * dp1
+            if (hit != dismissHit) {
+                dismissHit = hit
+                if (hit) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                invalidate()
+            }
+            return hit
+        }
+
+        private fun dismissCentreY() = height - dismissBottomInset - 42f * dp1
 
         fun setAccentColor(color: Int) {
             val r = Color.red(color)
@@ -814,6 +861,15 @@ class FloatingBubbleService : Service() {
         }
 
         override fun onDraw(canvas: Canvas) {
+            if (dismissShown) {
+                val x = width / 2f
+                val y = dismissCentreY()
+                dismissPaint.color = if (dismissHit) Color.rgb(185, 28, 28) else Color.argb(204, 31, 41, 55)
+                canvas.drawCircle(x, y, 28f * dp1 * if (dismissHit) 1.2f else 1f, dismissPaint)
+                val a = 6f * dp1
+                canvas.drawLine(x - a, y - a, x + a, y + a, crossPaint)
+                canvas.drawLine(x - a, y + a, x + a, y - a, crossPaint)
+            }
             val r = currentRect ?: return
             canvas.drawRoundRect(r, radius, radius, fillPaint)
             canvas.drawRoundRect(r, radius, radius, strokePaint)
@@ -851,54 +907,33 @@ class FloatingBubbleService : Service() {
     }
 
     private class RitalBubbleOrbView(context: Context) : View(context) {
-        private var isTargeting: Boolean = false
-        private var hasLockedTarget: Boolean = false
         private var edge: BubbleEdge = BubbleEdge.RIGHT
         private var collapsedProgress: Float = 0f
         private var collapseAnimator: ValueAnimator? = null
+        private var landAnimator: ValueAnimator? = null
+        private var landScale: Float = 1f
+        private val dp1 = resources.displayMetrics.density
 
-        // Collapsed state: a compact 30dp mini-orb docked on the edge that keeps the logo visible.
-        private val pillW = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 30f, resources.displayMetrics)
-        private val pillH = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 30f, resources.displayMetrics)
-        private val pillInset = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1f, resources.displayMetrics)
-        private val orbInset = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 4f, resources.displayMetrics)
+        var isCollapsed = false
+            private set
 
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = Color.argb(145, 34, 211, 238)
-            strokeWidth = 3f
+            strokeWidth = dp1
         }
-        private val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
-        private val pillBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 0.8f, resources.displayMetrics)
-        }
-        private val pillRect = RectF()
         private val logoPath = Path().apply { fillType = Path.FillType.EVEN_ODD }
         private val starsPath = Path()
         private var isDark = true
-        private var accentColor = Color.rgb(34, 211, 238)
-        private val crosshairPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            color = Color.rgb(34, 211, 238)
-            strokeWidth = 3.5f
-            strokeCap = Paint.Cap.ROUND
-        }
-        private val logoFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(34, 211, 238)
-            style = Paint.Style.FILL
-        }
+        private var accentColor = Color.rgb(33, 212, 237)
+        private val logoFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val logoStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(34, 211, 238)
             style = Paint.Style.STROKE
             strokeJoin = Paint.Join.ROUND
         }
-        private val sparkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(34, 211, 238)
-            style = Paint.Style.FILL
+
+        init {
+            applyColors()
         }
 
         fun setEdge(newEdge: BubbleEdge) {
@@ -910,35 +945,33 @@ class FloatingBubbleService : Service() {
 
         fun setAccentColor(color: Int) {
             accentColor = color
-            applyAccent()
+            applyColors()
         }
 
-        // The mark sits on a black/white orb, so lift accents (pureBlack, pureWhite) that would vanish on it.
-        private fun applyAccent() {
+        // The mark sits on a dark/light orb, so lift colors that would vanish on it.
+        private fun applyColors() {
+            val surface = if (isDark) Color.rgb(21, 23, 28) else Color.WHITE
             val color = accessibleAccent(
                 androidx.compose.ui.graphics.Color(accentColor),
                 isDark = isDark,
-                targetSurface = if (isDark) androidx.compose.ui.graphics.Color.Black else androidx.compose.ui.graphics.Color.White,
+                targetSurface = androidx.compose.ui.graphics.Color(surface),
             ).toArgb()
-            val r = Color.red(color)
-            val g = Color.green(color)
-            val b = Color.blue(color)
-            borderPaint.color = Color.argb(145, r, g, b)
+            bgPaint.color = surface
+            borderPaint.color = if (isDark) Color.argb(42, 255, 255, 255) else Color.argb(32, 0, 0, 0)
             logoFillPaint.color = color
             logoStrokePaint.color = color
-            sparkPaint.color = color
-            if (!isTargeting) invalidate()
+            invalidate()
         }
 
         fun setDark(dark: Boolean) {
             if (isDark != dark) {
                 isDark = dark
-                applyAccent()
-                invalidate()
+                applyColors()
             }
         }
 
         fun setCollapsed(collapsed: Boolean, animated: Boolean = true) {
+            isCollapsed = collapsed
             val target = if (collapsed) 1f else 0f
             collapseAnimator?.cancel()
             if (!animated || !ValueAnimator.areAnimatorsEnabled()) {
@@ -948,8 +981,8 @@ class FloatingBubbleService : Service() {
             }
             if (abs(collapsedProgress - target) < 0.001f) return
             collapseAnimator = ValueAnimator.ofFloat(collapsedProgress, target).apply {
-                duration = if (collapsed) 260L else 170L
-                interpolator = DecelerateInterpolator(1.6f)
+                duration = 450L
+                interpolator = PathInterpolator(0.32f, 0.72f, 0f, 1f)
                 addUpdateListener { anim ->
                     collapsedProgress = anim.animatedValue as Float
                     invalidate()
@@ -958,29 +991,34 @@ class FloatingBubbleService : Service() {
             }
         }
 
-        fun setTargeting(targeting: Boolean) {
-            if (isTargeting != targeting) {
-                isTargeting = targeting
-                invalidate()
-            }
-        }
-
-        fun setHasLockedTarget(locked: Boolean) {
-            if (hasLockedTarget != locked) {
-                hasLockedTarget = locked
-                invalidate()
+        /** The small hop when it becomes a circle again or is put down. */
+        fun land(seconds: Float) {
+            landAnimator?.cancel()
+            landScale = 1f
+            if (!ValueAnimator.areAnimatorsEnabled()) return
+            landAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = (seconds * 1000).toLong()
+                interpolator = TimeInterpolator { Springs.bounce(it) }
+                addUpdateListener { anim ->
+                    landScale = 0.4f + 0.6f * (anim.animatedValue as Float)
+                    invalidate()
+                }
+                start()
             }
         }
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
             // Speech-bubble R + 3 AI stars, same geometry as ui/components/RitalLogo.kt (circular).
-            val s = (minOf(w, h) - orbInset * 2f) * 0.85f / 100f
+            // 76% of the 46dp circle, drawn at 0.9 like docs/logo.svg in the drafts.
+            val s = 46f * dp1 * 0.76f * 0.9f / 100f
             fun x(v: Float) = (v - 50f) * s
             fun y(v: Float) = (v - 50f) * s
             logoStrokePaint.strokeWidth = 3f * s
 
             logoPath.rewind()
+            // rewind() drops the fill type, and without it the bowl of the R fills in over the stars.
+            logoPath.fillType = Path.FillType.EVEN_ODD
             // Outer speech-bubble R
             logoPath.moveTo(x(21f), y(83f))
             logoPath.lineTo(x(21f), y(31f))
@@ -1023,65 +1061,19 @@ class FloatingBubbleService : Service() {
 
         override fun onDetachedFromWindow() {
             collapseAnimator?.cancel()
+            landAnimator?.cancel()
             super.onDetachedFromWindow()
         }
 
         override fun onDraw(canvas: Canvas) {
-            val w = width.toFloat()
-            val h = height.toFloat()
-            val cx = w / 2f
-            val cy = h / 2f
-            val r = minOf(w, h) / 2f - 4f
-
-            if (isTargeting) {
-                val activeColor = if (hasLockedTarget) Color.rgb(16, 185, 129) else Color.rgb(34, 211, 238)
-                crosshairPaint.color = activeColor
-                sparkPaint.color = activeColor
-                bgPaint.shader = null
-                bgPaint.alpha = 255
-                bgPaint.color = if (hasLockedTarget) Color.argb(195, 10, 28, 24) else Color.argb(165, 12, 18, 30)
-                canvas.drawCircle(cx, cy, r, bgPaint)
-                canvas.drawCircle(cx, cy, r * 0.88f, crosshairPaint)
-                canvas.drawCircle(cx, cy, r * 0.22f, sparkPaint)
-                val gap = r * 0.42f
-                val tip = r * 0.96f
-                canvas.drawLine(cx - tip, cy, cx - gap, cy, crosshairPaint)
-                canvas.drawLine(cx + gap, cy, cx + tip, cy, crosshairPaint)
-                canvas.drawLine(cx, cy - tip, cx, cy - gap, crosshairPaint)
-                canvas.drawLine(cx, cy + gap, cx, cy + tip, crosshairPaint)
-                return
-            }
-
-            val t = collapsedProgress.coerceIn(0f, 1f)
-            val fullD = (minOf(w, h) - orbInset * 2f).coerceAtLeast(pillW)
-            val pillCx = if (edge == BubbleEdge.RIGHT) w - pillInset - pillW / 2f else pillInset + pillW / 2f
-            val curW = fullD + (pillW - fullD) * t
-            val curH = fullD + (pillH - fullD) * t
-            val curCx = cx + (pillCx - cx) * t
-            val cornerR = minOf(curW, curH) / 2f
-            pillRect.set(curCx - curW / 2f, cy - curH / 2f, curCx + curW / 2f, cy + curH / 2f)
-
-            bgPaint.shader = null
-            bgPaint.color = if (isDark) Color.BLACK else Color.WHITE
-            bgPaint.alpha = ((1f - t * 0.28f).coerceIn(0f, 1f) * 255).toInt()
-            canvas.drawRoundRect(pillRect, cornerR, cornerR, bgPaint)
-
-            if (t > 0.01f) {
-                pillBgPaint.color = Color.argb((70 * t).toInt(), 56, 189, 248)
-                canvas.drawRoundRect(pillRect, cornerR, cornerR, pillBgPaint)
-                pillBorderPaint.color = Color.argb((170 * t).toInt(), 34, 211, 238)
-                canvas.drawRoundRect(pillRect, cornerR, cornerR, pillBorderPaint)
-            }
-
-            val borderAlpha = ((1f - 0.35f * t) * 165).toInt().coerceIn(0, 255)
-            borderPaint.alpha = borderAlpha
-            canvas.drawRoundRect(pillRect, cornerR, cornerR, borderPaint)
-
-            // Keep the Rital mark legible at every size: it scales with the orb instead of fading out.
-            val logoScale = (curH / fullD).coerceIn(0.45f, 1f)
+            val r = 23f * dp1
+            // Half of the circle slips past the screen edge, which is also the window edge.
+            val out = width / 2f * collapsedProgress * if (edge == BubbleEdge.RIGHT) 1f else -1f
             canvas.save()
-            canvas.translate(curCx, cy)
-            canvas.scale(logoScale, logoScale)
+            canvas.translate(width / 2f + out, height / 2f)
+            canvas.scale(landScale, landScale)
+            canvas.drawCircle(0f, 0f, r, bgPaint)
+            canvas.drawCircle(0f, 0f, r - borderPaint.strokeWidth / 2f, borderPaint)
             canvas.drawPath(logoPath, logoFillPaint)
             canvas.drawPath(logoPath, logoStrokePaint)
             canvas.drawPath(starsPath, logoFillPaint)
@@ -1092,6 +1084,8 @@ class FloatingBubbleService : Service() {
     companion object {
         const val CHANNEL_ID = "rital_floating_bubble"
         const val NOTIF_ID = 4102
+        const val BUBBLE_DP = 48f
+        private const val IDLE_AFTER_MS = 2200L
         const val ACTION_STOP = "com.ritalai.app.action.STOP_BUBBLE"
         private const val RESTORE_NOTIF_ID = 4103
         private const val HOVER_INTERVAL_MS = 80L
@@ -1102,9 +1096,10 @@ class FloatingBubbleService : Service() {
         @Volatile
         private var activeInstance: WeakReference<FloatingBubbleService>? = null
 
-        fun setSuppressedByPopup(suppressed: Boolean) {
+        /** [land] is off after the bar, which has already folded into the icon. */
+        fun setSuppressedByPopup(suppressed: Boolean, land: Boolean = true) {
             val instance = activeInstance?.get() ?: return
-            instance.handler.post { instance.applySuppressedByPopup(suppressed) }
+            instance.handler.post { instance.applySuppressedByPopup(suppressed, land) }
         }
 
         /** Reveals the orb at t=0 of popup close so it morphs back without a blink delay. */

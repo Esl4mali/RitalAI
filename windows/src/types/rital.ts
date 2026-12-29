@@ -183,6 +183,8 @@ export interface SmartContextDetection {
 
 export type SmartContextResult = SmartContextDetection;
 
+export type MenuItem = "translate" | "improve" | "understand" | "reply" | "ask" | "summarize" | "fix";
+
 export interface AppSettings {
   selectedProvider: AIProvider;
   /** The user agreed that "auto" may send text to the free source. */
@@ -226,6 +228,17 @@ export interface AppSettings {
   customServicePrompts: Record<string, string>;
   autoCheckUpdates: boolean;
   launchAtLogin: boolean;
+  autoTranslate: boolean;
+  myLanguage: TranslationLanguage;
+  otherLanguage: TranslationLanguage;
+  menuItems: MenuItem[];
+  /** "#rrggbb" for the floating icon; blank follows the accent theme. */
+  iconColor: string;
+  motionSeconds: number;
+  opacity: number;
+  hideBubbleWhenIdle: boolean;
+  /** A pinned free model id; blank switches between them by itself. */
+  freeModel: string;
 }
 
 export interface UpdateCheckResult {
@@ -265,12 +278,20 @@ export interface OpenRadialPayload {
   edge?: "left" | "right" | null;
   morphFrom?: MorphFrom | null;
   reduceMotion?: boolean;
+  /** The icon was tapped: show the "ask or write" bar instead of the menu. */
+  bar?: boolean;
+  /** Placed above its paragraph, so it grows upwards. */
+  growsUp?: boolean;
+  /** Open straight into a translation. */
+  autoTranslate?: boolean;
 }
 
 export interface RadialClosingPayload {
   generation: number;
   fromBubble: boolean;
   reduceMotion: boolean;
+  /** How far below the bar's top the icon sits. */
+  barDrop?: number;
 }
 
 export interface OpenQuickPayload {
@@ -331,5 +352,7 @@ export interface ProviderCatalog {
 
 export interface Catalog {
   updated: string;
+  /** Free models tried by "automatic", in order. */
+  auto?: { model: string }[];
   providers: Partial<Record<AIProvider, ProviderCatalog>>;
 }

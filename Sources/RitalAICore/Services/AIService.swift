@@ -64,9 +64,10 @@ public final class AIService: Sendable {
         systemPrompt: String,
         messages: [ChatMessage],
         isFastTask: Bool = false,
-        freeSourceConsent: Bool = false
+        freeSourceConsent: Bool = false,
+        freeModel: String = ""
     ) -> AsyncThrowingStream<String, Error> {
-        let call = Call(
+        var call = Call(
             provider: provider,
             model: model,
             apiKey: apiKey,
@@ -75,10 +76,12 @@ public final class AIService: Sendable {
             messages: messages,
             isFastTask: isFastTask
         )
+        call.freeModel = freeModel
+        let request = call
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    _ = try await self.perform(call, freeSourceConsent: freeSourceConsent) { token in
+                    _ = try await self.perform(request, freeSourceConsent: freeSourceConsent) { token in
                         if case .content(let text) = token {
                             continuation.yield(text)
                         }
@@ -152,6 +155,8 @@ public final class AIService: Sendable {
         var messages: [ChatMessage]
         var isFastTask: Bool
         var reasoningEffort: String?
+        /// For `.auto`: the only free model to use; blank or unlisted means all of them.
+        var freeModel = ""
     }
 
     enum Token: Sendable {
@@ -202,7 +207,9 @@ public final class AIService: Sendable {
         // accepts the same request.
         var rejected: [ModelCatalog.AutoEntry] = []
         var failures: [Error] = []
-        let entries = catalogStore.current.usableAutoEntries
+        let all = catalogStore.current.usableAutoEntries
+        let pinned = all.filter { $0.model == call.freeModel }
+        let entries = pinned.isEmpty ? all : pinned
         let limitActive = await router.hasCoolingEntry(in: entries)
         for entry in await router.candidates(from: entries) {
             guard let source = entry.autoSource else { continue }

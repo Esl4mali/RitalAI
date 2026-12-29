@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const KEYRING_SERVICE: &str = "com.ritalai.windows";
+const HISTORY_ITEMS: usize = 200;
+/// Long enough to run the text again when it is opened from the list.
+const HISTORY_INPUT_CHARS: usize = 10_000;
 
 /// Formats a Unix epoch second timestamp as UTC RFC-3339 (`YYYY-MM-DDTHH:MM:SSZ`) using stdlib only.
 pub fn format_utc_rfc3339(epoch_secs: u64) -> String {
@@ -167,7 +169,7 @@ impl SettingsManager {
         if clean_out.is_empty() {
             return Ok(());
         }
-        let preview: String = input_text.trim().chars().take(120).collect();
+        let preview: String = input_text.trim().chars().take(HISTORY_INPUT_CHARS).collect();
         let item = HistoryItem {
             id: uuid::Uuid::new_v4().to_string(),
             action_title,
@@ -178,12 +180,20 @@ impl SettingsManager {
         let mut guard = self.history.lock().unwrap_or_else(|e| e.into_inner());
         let mut updated = guard.clone();
         updated.insert(0, item);
-        if updated.len() > 30 {
-            updated.truncate(30);
-        }
+        updated.truncate(HISTORY_ITEMS);
         let json = serde_json::to_string_pretty(&updated).map_err(|e| e.to_string())?;
         Self::atomic_write(&self.history_path, &json)?;
         *guard = updated;
+        Ok(())
+    }
+
+    pub fn delete_history_item(&self, id: &str) -> Result<(), String> {
+        let mut guard = self.history.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = guard.clone();
+        next.retain(|item| item.id != id);
+        let data = serde_json::to_string(&next).map_err(|e| e.to_string())?;
+        Self::atomic_write(&self.history_path, &data)?;
+        *guard = next;
         Ok(())
     }
 
@@ -205,7 +215,7 @@ impl SettingsManager {
         {
             return session_val;
         }
-        if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, account) {
+        if let Ok(entry) = keyring::Entry::new(crate::app_ids::identifier(), account) {
             if let Ok(secret) = entry.get_password() {
                 if !secret.is_empty() {
                     return secret;
@@ -233,7 +243,7 @@ impl SettingsManager {
         }
         self.get_api_key(account).is_empty()
             && matches!(
-                keyring::Entry::new(KEYRING_SERVICE, account).and_then(|e| e.get_password()),
+                keyring::Entry::new(crate::app_ids::identifier(), account).and_then(|e| e.get_password()),
                 Err(keyring::Error::NoEntry)
             )
     }
@@ -268,7 +278,7 @@ impl SettingsManager {
 
     pub fn save_api_key(&self, account: &str, key: &str) -> Result<(), String> {
         let trimmed = key.trim();
-        let keyring_res = keyring::Entry::new(KEYRING_SERVICE, account).and_then(|entry| {
+        let keyring_res = keyring::Entry::new(crate::app_ids::identifier(), account).and_then(|entry| {
             if trimmed.is_empty() {
                 match entry.delete_credential() {
                     Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),

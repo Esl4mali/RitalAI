@@ -304,6 +304,21 @@ public enum PopupPlacement {
         return (frame, PopupPin(horizontal: edge == .right ? .right : .left, growsUp: growsUp))
     }
 
+    /// Centred on the screen under the paragraph the icon was dropped on; above it when there is no room.
+    public static func underTarget(
+        _ target: CGRect,
+        size: CGSize,
+        visibleFrame: CGRect
+    ) -> (frame: CGRect, pin: PopupPin) {
+        let fitsBelow = target.minY - gap - size.height >= visibleFrame.minY + margin
+        let y = fitsBelow ? target.minY - gap - size.height : target.maxY + gap
+        let frame = clamped(
+            CGRect(x: visibleFrame.midX - size.width / 2, y: y, width: size.width, height: size.height),
+            visibleFrame
+        )
+        return (frame, PopupPin(horizontal: .center, growsUp: !fitsBelow))
+    }
+
     /// Below the cursor so it grows away from it; above when there is no room below.
     public static func nearPoint(
         _ point: CGPoint,
@@ -324,7 +339,8 @@ public enum PopupPlacement {
         _ current: CGRect,
         to size: CGSize,
         pin: PopupPin,
-        visibleFrame: CGRect
+        visibleFrame: CGRect,
+        margin: CGFloat = 8
     ) -> CGRect {
         let x: CGFloat
         switch pin.horizontal {
@@ -333,7 +349,7 @@ public enum PopupPlacement {
         case .right: x = current.maxX - size.width
         }
         let y = pin.growsUp ? current.minY : current.maxY - size.height
-        return clamped(CGRect(x: x, y: y, width: size.width, height: size.height), visibleFrame)
+        return clamped(CGRect(x: x, y: y, width: size.width, height: size.height), visibleFrame, margin: margin)
     }
 
     /// Converts a bubble vertical midpoint (Cocoa bottom-up) to SwiftUI's normalized top-down Y anchor (`0.12...0.88`).
@@ -342,7 +358,7 @@ public enum PopupPlacement {
         return min(max(normalized, 0.12), 0.88)
     }
 
-    private static func clamped(_ frame: CGRect, _ visibleFrame: CGRect) -> CGRect {
+    private static func clamped(_ frame: CGRect, _ visibleFrame: CGRect, margin: CGFloat = PopupPlacement.margin) -> CGRect {
         let origin = GeometryMath.clampPanelOrigin(
             preferred: frame.origin,
             panelSize: frame.size,

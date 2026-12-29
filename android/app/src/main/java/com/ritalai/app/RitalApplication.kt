@@ -24,6 +24,8 @@ data class ProcessTextHandoff(
     val openProviders: Boolean = false,
     val prefillText: String? = null,
     val createdAtMs: Long = System.currentTimeMillis(),
+    val openSettings: Boolean = false,
+    val openHome: Boolean = false,
 )
 
 class RitalApplication : Application() {
@@ -74,6 +76,8 @@ class RitalApplication : Application() {
         openQuick: Boolean = false,
         openProviders: Boolean = false,
         prefillText: String? = null,
+        openSettings: Boolean = false,
+        openHome: Boolean = false,
     ): String {
         val now = System.currentTimeMillis()
         handoffTokens.entries.removeIf { now - it.value.createdAtMs > HANDOFF_TTL_MS }
@@ -82,7 +86,7 @@ class RitalApplication : Application() {
             handoffTokens.remove(oldestKey)
         }
         val token = UUID.randomUUID().toString()
-        handoffTokens[token] = ProcessTextHandoff(openQuick, openProviders, prefillText, now)
+        handoffTokens[token] = ProcessTextHandoff(openQuick, openProviders, prefillText, now, openSettings, openHome)
         return token
     }
 

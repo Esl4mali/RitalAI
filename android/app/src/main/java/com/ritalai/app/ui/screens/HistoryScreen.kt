@@ -1,5 +1,7 @@
 package com.ritalai.app.ui.screens
 
+import com.ritalai.app.ui.components.VoiceButton
+import com.ritalai.app.ui.components.appendSpoken
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -110,6 +112,7 @@ fun HistoryScreen(
             onValueChange = { query = it },
             placeholder = { Text(l10n.search, color = colors.textSecondary, fontSize = 13.sp) },
             leadingIcon = { Icon(Icons.Outlined.Search, null, tint = colors.textSecondary) },
+            trailingIcon = { VoiceButton(l10n, tint = colors.textSecondary) { query = appendSpoken(query, it) } },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             colors = OutlinedTextFieldDefaults.colors(

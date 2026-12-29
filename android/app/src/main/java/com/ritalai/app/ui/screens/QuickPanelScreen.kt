@@ -1,5 +1,9 @@
 package com.ritalai.app.ui.screens
 
+import com.ritalai.app.ui.components.VoiceButton
+import com.ritalai.app.ui.components.appendSpoken
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Button
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -120,6 +124,8 @@ fun QuickPanelScreen(
     l10n: L10n,
     onOpenSettingsProviders: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Opened from one card: only that tool is offered. */
+    tool: WritingAction? = null,
 ) {
     val colors = LocalRitalColors.current
     val reduceMotion = LocalReduceMotion.current
@@ -191,7 +197,7 @@ fun QuickPanelScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    RitalLogo(size = 38.dp, circular = true, accentColor = colors.accent)
+                    RitalLogo(size = 38.dp, circular = true)
                     Column {
                         Text(
                             text = "RitalAI",
@@ -273,6 +279,9 @@ fun QuickPanelScreen(
                             placeholder = { Text(l10n.inputPlaceholder, color = colors.textSecondary, fontSize = 14.sp) },
                             minLines = 3,
                             maxLines = 7,
+                            trailingIcon = {
+                                VoiceButton(l10n, tint = colors.textSecondary) { vm.setInputText(appendSpoken(ui.inputText, it)) }
+                            },
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = Color.Transparent,
                                 unfocusedBorderColor = Color.Transparent,
@@ -344,6 +353,7 @@ fun QuickPanelScreen(
                     )
                 }
 
+                if (tool == null) {
                 // Adaptive ActionRow using BoxWithConstraints internally
                 ActionRow(
                     vm = vm,
@@ -371,6 +381,19 @@ fun QuickPanelScreen(
                     }
                     settings.customPrompts.forEach { cp ->
                         MiniChip(Icons.Outlined.AutoAwesome, cp.title) { vm.runCustomPrompt(cp, isFastTask = false) }
+                    }
+                }
+                } else if (tool != WritingAction.ASK_AI) {
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            vm.runAction(tool, isFastTask = false)
+                        },
+                        enabled = ui.inputText.isNotBlank() && !ui.isLoading,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    ) {
+                        Text(l10n.actionTitle(tool), fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -443,6 +466,7 @@ fun QuickPanelScreen(
                         ),
                         modifier = Modifier.weight(1f),
                     )
+                    VoiceButton(l10n, tint = colors.textSecondary) { followUpText = appendSpoken(followUpText, it) }
                     IconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useState, useRef } from "react";
+import { VoiceButton } from "./menu/VoiceButton";
 import { motion, useReducedMotion } from "framer-motion";
 import { Check, Pin, Search, X } from "lucide-react";
 import { useStrings } from "../lib/i18n";
@@ -25,6 +26,7 @@ export const SmartLanguagePicker: React.FC<SmartLanguagePickerProps> = ({
   onSearchFocusChange,
   reducedMotion,
 }) => {
+  const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const prefersReduced = useReducedMotion();
   const reduced = Boolean(reducedMotion ?? prefersReduced);
@@ -51,6 +53,7 @@ export const SmartLanguagePicker: React.FC<SmartLanguagePickerProps> = ({
       <div className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 bg-[var(--input-bg)] border border-[var(--control-border)]">
         <Search size={12} className="text-[var(--text-muted)] shrink-0" />
         <input
+          ref={searchRef}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onFocus={() => onSearchFocusChange?.(true)}
@@ -59,6 +62,7 @@ export const SmartLanguagePicker: React.FC<SmartLanguagePickerProps> = ({
           aria-label={t.common.searchLanguages}
           className={`flex-1 bg-transparent border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] ${focusRing} rounded`}
         />
+        <VoiceButton field={searchRef} label={uiLanguage === "ar" ? "اتكلم" : "Speak"} size={22} />
         {query && (
           <button
             type="button"
