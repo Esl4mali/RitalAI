@@ -59,7 +59,7 @@ Select text, or drag the bubble onto a paragraph, and get a translation, fix or 
 ### 🫧 Floating bubble and capture
 - **Drag and drop:** drag the bubble over a paragraph; the whole paragraph is highlighted and captured on release.
 - **Compact popup** on selection, with smart action ranking.
-- **Image text recognition (OCR)** on macOS and Android.
+- **Image text recognition (OCR)** on macOS, Windows and Android.
 - **Replace text** directly in the app you are typing in.
 - Sleep mode shrinks the bubble when idle.
 
@@ -103,7 +103,7 @@ Select text, or drag the bubble onto a paragraph, and get a translation, fix or 
 | :--- | :---: | :---: | :---: |
 | Quick Panel | `⌥ Space` | `Ctrl + Shift + Space` | App icon or Quick Tile |
 | Capture and translate | Drag bubble or select | `Alt + Shift + T` | Drag bubble or selection menu |
-| Image `OCR` | `⌥ ⇧ S` | — | Share image |
+| Image `OCR` | `⌥ ⇧ S` | `Alt+Shift+O` | Share image |
 
 ## 🛠️ Build from source
 

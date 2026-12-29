@@ -233,6 +233,29 @@ fun QuickMenu(
         MenuItem.FIX -> Tile(l10n.menuItem(item), Icons.Outlined.AutoFixHigh) { open(MenuView.FIX) }
     }
 
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1400)
+            copied = false
+        }
+    }
+
+    /** The picked tools, with copying the text right after Translate, or first without it. */
+    fun gridTiles() = buildList {
+        settings.menuItems.forEach { add(itemTile(it)) }
+        if (hasText) {
+            add(
+                settings.menuItems.indexOf(MenuItem.TRANSLATE) + 1,
+                Tile(l10n.copy, if (copied) Lucide.Check else Lucide.Copy) {
+                    SystemHelpers.copyToClipboard(context, text)
+                    copied = true
+                },
+            )
+        }
+        add(Tile(l10n.more, Lucide.Ellipsis) { view = MenuView.MORE })
+    }
+
     val morph = {
         view = MenuView.GRID
         pick = null
@@ -315,10 +338,7 @@ fun QuickMenu(
                         vm.pickEngine(it)
                     }
                 }
-                view == MenuView.GRID -> Grid(
-                    settings.menuItems.map(::itemTile) + Tile(l10n.more, Lucide.Ellipsis) { view = MenuView.MORE },
-                    settings.motionSeconds,
-                )
+                view == MenuView.GRID -> Grid(gridTiles(), settings.motionSeconds)
                 view == MenuView.MORE -> {
                     Header(l10n.more, onBack = morph)
                     val tiles = buildList {

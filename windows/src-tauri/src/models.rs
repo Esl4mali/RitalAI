@@ -265,6 +265,9 @@ pub struct AppSettings {
     pub bubble_idle_opacity: f64,
     pub quick_panel_hotkey: String,
     pub radial_hotkey: String,
+    /// Reads the text in a part of the screen; empty turns it off.
+    #[serde(default = "default_ocr_hotkey")]
+    pub ocr_hotkey: String,
     pub drag_bubble_to_select_text: bool,
     /// Off by default: a drop only opens the popup and sends nothing.
     pub translate_on_drop: bool,
@@ -348,6 +351,10 @@ fn default_opacity() -> f64 {
     1.0
 }
 
+fn default_ocr_hotkey() -> String {
+    "Alt+Shift+O".into()
+}
+
 fn default_bubble_ratio() -> f64 {
     0.48
 }
@@ -396,6 +403,7 @@ impl Default for AppSettings {
             bubble_idle_opacity: 0.86,
             quick_panel_hotkey: "Ctrl+Shift+Space".into(),
             radial_hotkey: "Alt+Shift+T".into(),
+            ocr_hotkey: default_ocr_hotkey(),
             drag_bubble_to_select_text: true,
             translate_on_drop: false,
             auto_popup_on_text_selection: true,

@@ -204,6 +204,8 @@ export interface AppSettings {
   bubbleIdleOpacity: number;
   quickPanelHotkey: string;
   radialHotkey: string;
+  /** Reads the text in a part of the screen; empty turns it off. */
+  ocrHotkey: string;
   dragBubbleToSelectText: boolean;
   translateOnDrop: boolean;
   autoPopupOnTextSelection: boolean;
@@ -294,7 +296,17 @@ export interface RadialClosingPayload {
   barDrop?: number;
 }
 
+/** Text read from an image by Windows. */
+export interface ImageText {
+  text: string;
+  /** Windows has no Arabic recogniser installed. */
+  arabicMissing: boolean;
+  error?: string;
+}
+
 export interface OpenQuickPayload {
+  /** Set when the text was read from the screen. */
+  ocr?: ImageText;
   text?: string;
   outputText?: string;
   lastWasTranslate?: boolean;

@@ -8,6 +8,7 @@ import { ExpressiveServiceIcon } from "../components/ExpressiveServiceIcon";
 import { Choice, Group, MicField, Nav, Segmented, Slide, Toggle, Unfold } from "../components/app/ui";
 import { Home, toolTitle, type Tool } from "../components/app/Home";
 import { HistoryScreen } from "../components/app/History";
+import { ShortcutField } from "../components/ShortcutField";
 import { QuickPanel } from "./QuickPanelWindow";
 import { useSyncedSettings } from "../hooks/useSyncedSettings";
 import { useStrings } from "../lib/i18n";
@@ -1090,43 +1091,28 @@ export const SettingsWindow: React.FC = () => {
       </Group>
       <div className="app-card rounded-[18px] p-3 space-y-2">
               <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--surface-border)]">
-                <div className="space-y-1">
-                  <div className="text-[11px] text-[var(--text-muted)]">
-                    {ar ? "اختصار اللوحة السريعة" : "Quick Panel Hotkey"}
-                  </div>
-                  <select
-                    dir="ltr"
-                    aria-label={ar ? "اختصار اللوحة السريعة" : "Quick Panel Hotkey"}
-                    value={settings.quickPanelHotkey}
-                    onChange={(e) => void updateSettings({ quickPanelHotkey: e.target.value })}
-                    className={`w-full obsidian-card rounded-lg px-2.5 py-1.5 text-xs font-mono bg-[var(--surface-bg)] text-[var(--text-primary)] ${focusRing}`}
-                  >
-                    {["Ctrl+Shift+Space", "Alt+Q", "Alt+Space", "Ctrl+Alt+Space"].map((k) => (
-                      <option key={k} value={k}>
-                        {k}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <div className="text-[11px] text-[var(--text-muted)]">
-                    {ar ? "اختصار القايمة" : "Menu Hotkey"}
-                  </div>
-                  <select
-                    dir="ltr"
-                    aria-label={ar ? "اختصار القايمة" : "Menu Hotkey"}
-                    value={settings.radialHotkey}
-                    onChange={(e) => void updateSettings({ radialHotkey: e.target.value })}
-                    className={`w-full obsidian-card rounded-lg px-2.5 py-1.5 text-xs font-mono bg-[var(--surface-bg)] text-[var(--text-primary)] ${focusRing}`}
-                  >
-                    {["Alt+Shift+T", "Ctrl+Shift+T", "Alt+Shift+R", "Ctrl+Alt+T"].map((k) => (
-                      <option key={k} value={k}>
-                        {k}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <ShortcutField
+                  label={tr("اختصار اللوحة السريعة", "Quick Panel Hotkey")}
+                  value={settings.quickPanelHotkey}
+                  ar={ar}
+                  onChange={(quickPanelHotkey) => void updateSettings({ quickPanelHotkey })}
+                />
+                <ShortcutField
+                  label={tr("اختصار القايمة", "Menu Hotkey")}
+                  value={settings.radialHotkey}
+                  ar={ar}
+                  onChange={(radialHotkey) => void updateSettings({ radialHotkey })}
+                />
+                <ShortcutField
+                  label={tr("اختصار قراءة نص من الشاشة (OCR)", "Screen Text (OCR) Hotkey")}
+                  value={settings.ocrHotkey}
+                  ar={ar}
+                  onChange={(ocrHotkey) => void updateSettings({ ocrHotkey })}
+                />
               </div>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                {tr("اضغط على الاختصار ثم اضغط المفاتيح الجديدة. Backspace يوقفه.", "Click a shortcut, then press the new keys. Backspace turns it off.")}
+              </p>
               {hotkeyErrors.length > 0 && (
                 <div
                   role="alert"

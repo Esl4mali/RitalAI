@@ -9,6 +9,7 @@ pub mod clipboard_watch;
 pub mod extensions;
 pub mod models;
 pub mod oauth;
+mod ocr;
 mod popup;
 pub mod selection_text;
 pub mod settings;
@@ -66,9 +67,11 @@ pub struct AppState {
     pub manual_verifier: Mutex<Option<String>>,
     pub hooks: HookSharedState,
     popup: Mutex<PopupSession>,
-    /// Pending `expand_popup` -> `quick_painted` handoff: `(handoff_id, restore_bubble)`.
-    quick_handoff_pending: Mutex<Option<(u64, bool)>>,
+    /// Pending `expand_popup` -> `quick_painted` handoff.
+    quick_handoff_pending: Mutex<Option<u64>>,
     quick_handoff_seq: AtomicU64,
+    /// The newest screen capture waiting for its picture; an older one stops waiting.
+    ocr_capture_gen: AtomicU64,
     /// Monotonic drag ID so stale hover probes never emit after release.
     bubble_drag_gen: AtomicU64,
     /// Shortcuts that could not be registered, shown in settings.
@@ -214,45 +217,50 @@ fn position_bubble_at_edge(
         Some((x, y)) => work_area_for_point(x, y),
         None => primary_monitor_bounds(app),
     };
-    let target_scale = scale_at(app, mx + mw / 2, my + mh / 2);
-    let src_scale = bubble.scale_factor().ok().filter(|s| *s > 0.2).unwrap_or(target_scale);
-    let cur_size = bubble.outer_size().unwrap_or(PhysicalSize { width: 48, height: 48 });
-    let logical_w = (cur_size.width as f64 / src_scale).max(16.0);
-    let logical_h = (cur_size.height as f64 / src_scale).max(16.0);
-    let est_w = (logical_w * target_scale).round() as i32;
-    let est_h = (logical_h * target_scale).round() as i32;
-
+    // The icon's own size, never the window's: Windows may report a wider one.
+    let side = (bubble::SIZE * scale_at(app, mx + mw / 2, my + mh / 2)).round() as i32;
     let ratio = vertical_ratio.clamp(0.08, 0.90);
-    let est_x = if edge == "left" {
-        mx
-    } else {
-        (mx + mw - est_w).max(mx)
-    };
-    let est_y = (my + ((mh - est_h).max(0) as f64 * ratio).round() as i32)
-        .clamp(my, (my + mh - est_h).max(my));
+    let x = if edge == "left" { mx } else { (mx + mw - side).max(mx) };
+    let y = (my + ((mh - side).max(0) as f64 * ratio).round() as i32).clamp(my, (my + mh - side).max(my));
+    let position = PhysicalPosition::new(x, y);
 
-    // Move first so Windows fires WM_DPICHANGED on mixed-DPI transitions, then clamp with actual size.
-    let _ = bubble.set_position(PhysicalPosition::new(est_x, est_y));
-    let actual_size = bubble.outer_size().unwrap_or(PhysicalSize {
-        width: est_w.max(1) as u32,
-        height: est_h.max(1) as u32,
-    });
-    let ww = actual_size.width as i32;
-    let wh = actual_size.height as i32;
-    let x = if edge == "left" {
-        mx
-    } else {
-        (mx + mw - ww).max(mx)
-    };
-    let y = (my + ((mh - wh).max(0) as f64 * ratio).round() as i32)
-        .clamp(my, (my + mh - wh).max(my));
-    let _ = bubble.set_position(PhysicalPosition::new(x, y));
+    // Moving first lets Windows switch to that monitor's scale, which may resize and shift it.
+    let _ = bubble.set_position(position);
+    let _ = bubble.set_size(PhysicalSize::new(side as u32, side as u32));
+    let _ = bubble.set_position(position);
 
     if visible {
         let _ = bubble.show();
+        // Showing a window resets these styles, and another topmost window may be above it by now.
+        if let Some(state) = app.try_state::<AppState>() {
+            win_system::apply_overlay_styles(state.hooks.bubble_hwnd.load(Ordering::Relaxed));
+        }
     } else {
         let _ = bubble.hide();
     }
+}
+
+/// Puts the icon back on its edge after any popup, unless a popup it opened is still up.
+/// Asks the window itself, so an icon that got lost on the way always returns.
+fn bring_back_bubble(app: &AppHandle, land: bool) {
+    let app_m = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let (Some(state), Some(icon)) = (app_m.try_state::<AppState>(), app_m.get_webview_window("bubble")) else {
+            return;
+        };
+        let settings = state.settings_mgr.get_settings();
+        let replaced = state.popup.lock().unwrap_or_else(|e| e.into_inner()).bubble_hidden;
+        // A drag moves and shows the icon by itself.
+        if !settings.show_floating_bubble || replaced || state.hooks.bubble_drag_active.load(Ordering::Relaxed) {
+            return;
+        }
+        if !icon.is_visible().unwrap_or(false) {
+            position_bubble_at_edge(&app_m, &settings.bubble_edge, settings.bubble_vertical_ratio, true, None);
+        }
+        if land {
+            let _ = icon.emit("rital://bubble-land", ());
+        }
+    });
 }
 
 /// Reads the selection. Ctrl+C is sent only when the user explicitly asked (`allow_clipboard`):
@@ -401,7 +409,9 @@ fn hide_bubble_after_paint(app: &AppHandle, generation: u64) {
         };
         let should_hide = {
             let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
+            // Every popup reports its first paint; only one opened from the icon replaces it.
             if session.generation == generation
+                && session.from_bubble
                 && session.shown
                 && !session.closing
                 && !session.bubble_hidden
@@ -428,7 +438,7 @@ fn finalize_popup_close(app: &AppHandle, generation: u64) {
         let Some(state) = app_m.try_state::<AppState>() else {
             return;
         };
-        let (show_bubble, was_bar) = {
+        let (from_bubble, was_bar) = {
             let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
             if session.generation != generation || !session.closing {
                 return;
@@ -440,15 +450,8 @@ fn finalize_popup_close(app: &AppHandle, generation: u64) {
             session.bubble_hidden = false;
             (was_from_bubble, was_bar)
         };
-        if show_bubble && state.settings_mgr.get_settings().show_floating_bubble {
-            if let Some(b) = app_m.get_webview_window("bubble") {
-                let _ = b.show();
-                // The bar has already folded into the icon; only the menu's icon hops.
-                if !was_bar {
-                    let _ = b.emit("rital://bubble-land", ());
-                }
-            }
-        }
+        // The bar has already folded into the icon; only the menu's icon hops.
+        bring_back_bubble(&app_m, from_bubble && !was_bar);
         if let Some(radial) = app_m.get_webview_window("radial") {
             let _ = radial.hide();
         }
@@ -465,7 +468,7 @@ fn finish_quick_handoff(app: &AppHandle, expected_id: Option<u64>) {
         let pending = {
             let mut guard = state.quick_handoff_pending.lock().unwrap_or_else(|e| e.into_inner());
             match (*guard, expected_id) {
-                (Some((id, _)), Some(exp)) if id != exp => None,
+                (Some(id), Some(exp)) if id != exp => None,
                 (Some(entry), _) => {
                     *guard = None;
                     Some(entry)
@@ -473,12 +476,8 @@ fn finish_quick_handoff(app: &AppHandle, expected_id: Option<u64>) {
                 (None, _) => None,
             }
         };
-        if let Some((_, restore_bubble)) = pending {
-            if restore_bubble && state.settings_mgr.get_settings().show_floating_bubble {
-                if let Some(b) = app_m.get_webview_window("bubble") {
-                    let _ = b.show();
-                }
-            }
+        if pending.is_some() {
+            bring_back_bubble(&app_m, false);
             if let Some(radial) = app_m.get_webview_window("radial") {
                 let _ = radial.hide();
             }
@@ -622,15 +621,7 @@ fn hide_radial_internal(app: &AppHandle, animate: bool, restore_focus: bool) {
         win_system::restore_foreground_hwnd(prev_hwnd);
     }
     if !animate {
-        if was_from_bubble && state.settings_mgr.get_settings().show_floating_bubble {
-            let app_m = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                if let Some(b) = app_m.get_webview_window("bubble") {
-                    let _ = b.show();
-                    let _ = b.emit("rital://bubble-land", ());
-                }
-            });
-        }
+        bring_back_bubble(app, was_from_bubble);
         if let Some(radial) = app.get_webview_window("radial") {
             let _ = radial.hide();
         }
@@ -668,61 +659,102 @@ fn hide_quick(app: &AppHandle) {
     let _ = app.emit("rital://quick-hidden", ());
 }
 
+fn open_quick_from_shortcut(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        let fg = win_system::get_foreground_hwnd();
+        if fg != 0 {
+            state.hooks.prev_foreground_hwnd.store(fg, Ordering::Relaxed);
+        }
+    }
+    let text = capture_selected_text_safely(true);
+    let editable = win_system::focused_is_editable();
+    let (x, y) = win_system::get_cursor_pos().unwrap_or((600, 380));
+    let payload = serde_json::to_value(OpenQuickPayload {
+        text: (!text.is_empty()).then_some(text),
+        editable,
+        from_rect: None,
+        reduce_motion: win_system::get_system_reduce_motion(),
+        ..Default::default()
+    })
+    .unwrap_or_else(|_| serde_json::json!({}));
+    open_quick_near(app, x, y, None, payload);
+}
+
+fn open_menu_from_shortcut(app: &AppHandle) {
+    let text = capture_selected_text_safely(true);
+    let editable = win_system::focused_is_editable();
+    let (x, y) = win_system::get_cursor_pos().unwrap_or((600, 380));
+    show_popup(app, text, Origin::Cursor(x, y), editable);
+}
+
+/// Starts the Windows screen snip and opens the chat page with the text of the picked area.
+fn capture_screen_text(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let capture = state.ocr_capture_gen.fetch_add(1, Ordering::Relaxed) + 1;
+    hide_radial(app);
+    let image = win_system::snip_screen(|| state.ocr_capture_gen.load(Ordering::Relaxed) == capture);
+    let reading = match image {
+        Ok(Some(dib)) => ocr::read_dib(&dib),
+        // Cancelled.
+        Ok(None) => return,
+        Err(err) => Err(err),
+    };
+    let ocr = reading_json(reading);
+    let (x, y) = win_system::get_cursor_pos().unwrap_or((600, 380));
+    open_quick_near(app, x, y, None, serde_json::json!({ "text": ocr["text"], "ocr": ocr }));
+}
+
+fn reading_json(reading: Result<ocr::Reading, String>) -> serde_json::Value {
+    match reading {
+        Ok(r) => serde_json::json!({ "text": r.text, "arabicMissing": r.arabic_missing }),
+        Err(err) => serde_json::json!({ "text": "", "arabicMissing": false, "error": err }),
+    }
+}
+
+/// The text in an image the user picked or pasted, given as base64.
+#[tauri::command]
+async fn read_image_text(image: String) -> Result<serde_json::Value, String> {
+    use base64::Engine;
+    tokio::task::spawn_blocking(move || {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(image)
+            .map_err(|e| e.to_string())?;
+        Ok(reading_json(ocr::read_image(&bytes)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn register_global_hotkeys(app: &AppHandle, settings: &AppSettings) {
     let _ = app.global_shortcut().unregister_all();
     let mut failed = Vec::new();
-    let mut registered = String::new();
-
-    let quick_key = settings.quick_panel_hotkey.trim().to_string();
-    if !quick_key.is_empty() {
-        let app_for_quick = app.clone();
-        let result = app.global_shortcut().on_shortcut(quick_key.as_str(), move |_app, _sc, event| {
+    let mut registered: Vec<String> = Vec::new();
+    let shortcuts: [(&str, fn(&AppHandle)); 3] = [
+        (&settings.quick_panel_hotkey, open_quick_from_shortcut),
+        (&settings.radial_hotkey, open_menu_from_shortcut),
+        (&settings.ocr_hotkey, capture_screen_text),
+    ];
+    for (key, run) in shortcuts {
+        let key = key.trim().to_string();
+        if key.is_empty() {
+            continue;
+        }
+        if registered.iter().any(|r| r.eq_ignore_ascii_case(&key)) {
+            failed.push(format!("{key}: already used by another RitalAI shortcut"));
+            continue;
+        }
+        let app_for_key = app.clone();
+        let result = app.global_shortcut().on_shortcut(key.as_str(), move |_app, _sc, event| {
             if event.state == ShortcutState::Pressed {
-                let app = app_for_quick.clone();
-                std::thread::spawn(move || {
-                    if let Some(state) = app.try_state::<AppState>() {
-                        let fg = win_system::get_foreground_hwnd();
-                        if fg != 0 {
-                            state.hooks.prev_foreground_hwnd.store(fg, Ordering::Relaxed);
-                        }
-                    }
-                    let text = capture_selected_text_safely(true);
-                    let editable = win_system::focused_is_editable();
-                    let (x, y) = win_system::get_cursor_pos().unwrap_or((600, 380));
-                    let payload = serde_json::to_value(OpenQuickPayload {
-                        text: (!text.is_empty()).then_some(text),
-                        editable,
-                        from_rect: None,
-                        reduce_motion: win_system::get_system_reduce_motion(),
-                        ..Default::default()
-                    })
-                    .unwrap_or_else(|_| serde_json::json!({}));
-                    open_quick_near(&app, x, y, None, payload);
-                });
+                let app = app_for_key.clone();
+                std::thread::spawn(move || run(&app));
             }
         });
         match result {
-            Ok(()) => registered = quick_key,
-            Err(err) => failed.push(format!("{quick_key}: {err}")),
-        }
-    }
-
-    let radial_key = settings.radial_hotkey.trim().to_string();
-    if !radial_key.is_empty() && radial_key != registered {
-        let app_for_radial = app.clone();
-        let result = app.global_shortcut().on_shortcut(radial_key.as_str(), move |_app, _sc, event| {
-            if event.state == ShortcutState::Pressed {
-                let app = app_for_radial.clone();
-                std::thread::spawn(move || {
-                    let text = capture_selected_text_safely(true);
-                    let editable = win_system::focused_is_editable();
-                    let (x, y) = win_system::get_cursor_pos().unwrap_or((600, 380));
-                    show_popup(&app, text, Origin::Cursor(x, y), editable);
-                });
-            }
-        });
-        if let Err(err) = result {
-            failed.push(format!("{radial_key}: {err}"));
+            Ok(()) => registered.push(key),
+            Err(err) => failed.push(format!("{key}: {err}")),
         }
     }
 
@@ -771,6 +803,7 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: AppSettin
 
     if prev.quick_panel_hotkey != updated.quick_panel_hotkey
         || prev.radial_hotkey != updated.radial_hotkey
+        || prev.ocr_hotkey != updated.ocr_hotkey
     {
         register_global_hotkeys(&app, &updated);
     }
@@ -1566,9 +1599,8 @@ fn expand_popup(app: AppHandle, payload: serde_json::Value) {
         .unwrap_or((600, 380));
 
     let handoff_id = if let Some(state) = app.try_state::<AppState>() {
-        let was_from_bubble = {
+        {
             let mut session = state.popup.lock().unwrap_or_else(|e| e.into_inner());
-            let was = session.from_bubble;
             session.generation += 1;
             session.shown = false;
             session.closing = false;
@@ -1578,15 +1610,13 @@ fn expand_popup(app: AppHandle, payload: serde_json::Value) {
             session.morph_from_bubble = None;
             session.morph_from = None;
             session.bubble_hidden = false;
-            was
-        };
+        }
         let hwnd_raw = state.hooks.radial_hwnd.load(Ordering::Relaxed);
         win_system::set_window_no_activate(hwnd_raw, true);
         state.hooks.radial_visible.store(false, Ordering::Relaxed);
         state.hooks.radial_typing.store(false, Ordering::Relaxed);
         let id = state.quick_handoff_seq.fetch_add(1, Ordering::Relaxed) + 1;
-        *state.quick_handoff_pending.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some((id, was_from_bubble));
+        *state.quick_handoff_pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
         // `rital://radial-hidden` is emitted inside `finish_quick_handoff` alongside `radial.hide()`.
         Some(id)
     } else {
@@ -2043,6 +2073,7 @@ pub fn run() {
                 popup: Mutex::new(PopupSession::default()),
                 quick_handoff_pending: Mutex::new(None),
                 quick_handoff_seq: AtomicU64::new(0),
+                ocr_capture_gen: AtomicU64::new(0),
                 bubble_drag_gen: AtomicU64::new(0),
                 hotkey_errors: Mutex::new(Vec::new()),
                 tray: Mutex::new(None),
@@ -2354,6 +2385,7 @@ pub fn run() {
             popup_painted,
             popup_closed,
             quick_painted,
+            read_image_text,
             collapse_quick_to_popup,
             get_system_reduce_motion,
             expand_popup,
@@ -2373,6 +2405,20 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_from_before_ocr_get_its_shortcut_and_keep_the_rest() {
+        let mut old = serde_json::to_value(AppSettings {
+            quick_panel_hotkey: "Alt+Q".into(),
+            ..AppSettings::default()
+        })
+        .unwrap();
+        old.as_object_mut().unwrap().remove("ocrHotkey").expect("saved as ocrHotkey");
+        let loaded: AppSettings = serde_json::from_value(old).unwrap();
+        assert_eq!(loaded.ocr_hotkey, "Alt+Shift+O");
+        assert_eq!(loaded.quick_panel_hotkey, "Alt+Q");
+        assert_ne!(loaded.ocr_hotkey, loaded.radial_hotkey);
+    }
 
     #[test]
     fn merge_frontend_settings_preserves_rust_owned_fields() {

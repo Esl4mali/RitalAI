@@ -1098,9 +1098,13 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     /// The grid tiles by number; the one after the last is "More".
     private func triggerQuickPopupOption(at index: Int) -> Bool {
         guard state.presentationStyle == .popup, state.menuView == .grid else { return false }
-        let items = settings.menuItems
+        // Nil is the copy tile, placed as the menu draws it.
+        var items = settings.menuItems.map(Optional.some)
+        if !state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            items.insert(nil, at: settings.menuItems.firstIndex(of: .translate).map { $0 + 1 } ?? 0)
+        }
         if items.indices.contains(index) {
-            openMenu(MenuView(items[index]))
+            if let item = items[index] { openMenu(MenuView(item)) } else { copyInput() }
             return true
         }
         guard index == items.count else { return false }

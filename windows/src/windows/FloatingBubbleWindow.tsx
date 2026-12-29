@@ -88,8 +88,10 @@ export const FloatingBubbleWindow: React.FC = () => {
   const out = collapsed ? (settings.bubbleEdge === "right" ? 24 : -24) : 0;
 
   return (
+    // Pinned to the corner the window is placed by, so a wider window never moves it off the edge.
     <div
-      className="w-screen h-screen flex items-center justify-center bg-transparent overflow-hidden"
+      dir="ltr"
+      className="w-screen h-screen flex items-start justify-start bg-transparent overflow-hidden"
       style={{ opacity: settings.opacity }}
     >
       <button
@@ -106,7 +108,7 @@ export const FloatingBubbleWindow: React.FC = () => {
           e.preventDefault();
           press();
         }}
-        className="w-[48px] h-[48px] p-0 border-0 bg-transparent cursor-pointer outline-none rounded-full focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+        className="shrink-0 w-[48px] h-[48px] p-0 border-0 bg-transparent cursor-pointer outline-none rounded-full focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
         style={{
           transform: `translateX(${out}px)`,
           transition: reducedMotion ? "none" : "transform 450ms cubic-bezier(0.32, 0.72, 0, 1)",
