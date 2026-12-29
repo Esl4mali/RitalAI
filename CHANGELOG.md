@@ -4,10 +4,12 @@
 
 ### تحليل الصورة بالذكاء على Windows / Image analysis on Windows
 - **Windows:** زر «تحليل الصورة بالذكاء» بعد اختيار صورة أو لصقها أو قص جزء من الشاشة. تُرسل الصورة إلى المزود الذي اخترته عند الضغط على الزر فقط، ويحتاج مزودًا يقبل الصور لأن المصدر المجاني للنصوص فقط.
+- **Windows:** التلميح العربي داخل الحقول الفارغة لم يعد مقصوصًا أو معكوس الترتيب.
 - **تنظيف:** حذف كود لم يعد مستخدمًا على المنصات الثلاث.
 - **README:** صور جديدة من الإصدار الحالي على macOS وWindows وAndroid.
 
 - **Windows:** an "Analyze Image (AI)" button after picking or pasting an image, or snipping the screen. The image is sent to the provider you chose only when you press it. It needs a provider that accepts images; the free source is text only.
+- **Windows:** Arabic hints in empty fields are no longer cut or shown in the wrong order.
 - **Cleanup:** removed code that was no longer used on the three platforms.
 - **README:** new pictures of the current version on macOS, Windows and Android.
 

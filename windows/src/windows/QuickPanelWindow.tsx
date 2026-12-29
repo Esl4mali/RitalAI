@@ -50,7 +50,7 @@ import {
 import { activeModelLabel, getProviderMeta, providerName, useCatalog } from "../lib/providers";
 import { ALL_LANGUAGES, ALL_SERVICES, getLanguageMeta } from "../lib/languages";
 import { createResumeGate, targetLanguages } from "../lib/popup/core";
-import { isArabicText } from "../lib/themes";
+import { fieldDir, isArabicText } from "../lib/themes";
 import { toJpegBase64, visionPrompt } from "../lib/vision";
 import {
   addHistory,
@@ -1463,7 +1463,7 @@ export const QuickPanel: React.FC<{
         >
           <input
             ref={askRef}
-            dir="auto"
+            dir={fieldDir(askText, outputText.trim() ? t.common.followUpPlaceholder : t.common.askPlaceholder)}
             value={askText}
             onChange={(e) => {
               invalidateOnTextEdit();

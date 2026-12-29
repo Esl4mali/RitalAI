@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowUp, Copy, Check, X } from "lucide-react";
 import { RitalLogo } from "../RitalLogo";
 import { BOUNCE_EASING } from "../../lib/springs";
+import { fieldDir } from "../../lib/themes";
 import { VoiceButton } from "./VoiceButton";
 import { Working } from "./parts";
 
@@ -134,7 +135,7 @@ export const AskBar: React.FC<{
         </button>
         <input
           ref={field}
-          dir="auto"
+          dir={fieldDir(question, labels.hint)}
           value={question}
           placeholder={labels.hint}
           aria-label={labels.hint}
