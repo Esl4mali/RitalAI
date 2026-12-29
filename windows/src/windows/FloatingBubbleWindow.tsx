@@ -5,7 +5,7 @@ import { useSyncedSettings } from "../hooks/useSyncedSettings";
 import { useStrings } from "../lib/i18n";
 import { bounce } from "../lib/springs";
 import { accessibleAccent, iconColorOf, resolveIsLight } from "../lib/themes";
-import { beginBubbleDrag, getSystemReduceMotion, onEvent } from "../lib/tauri";
+import { beginBubbleDrag, getSystemReduceMotion, onEvent, showBubbleMenu } from "../lib/tauri";
 
 const IDLE_AFTER_MS = 2200;
 
@@ -102,6 +102,10 @@ export const FloatingBubbleWindow: React.FC = () => {
           if (e.button !== 0) return;
           e.preventDefault();
           press();
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          void showBubbleMenu();
         }}
         onKeyDown={(e) => {
           if (e.key !== "Enter" && e.key !== " ") return;

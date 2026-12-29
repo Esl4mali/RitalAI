@@ -55,11 +55,20 @@ fn migrate_service_order(settings: &mut AppSettings) {
     }
 }
 
+/// Up to 2.0.2 "improve" was in the menu by default; a saved copy of that list was never picked
+/// by the user, so it moves to the new default.
+fn migrate_menu_items(settings: &mut AppSettings) {
+    if settings.menu_items == ["translate", "improve", "understand", "reply", "ask"] {
+        settings.menu_items.remove(1);
+    }
+}
+
 /// Reads settings field by field when needed: one unknown value (for example a provider added by a
 /// newer version) must not reset everything else. The flag is false when something was dropped.
 pub fn parse_settings(raw: &str) -> (AppSettings, bool) {
     if let Ok(mut settings) = serde_json::from_str::<AppSettings>(raw) {
         migrate_service_order(&mut settings);
+        migrate_menu_items(&mut settings);
         return (settings, true);
     }
     let defaults = AppSettings::default();
@@ -83,6 +92,7 @@ pub fn parse_settings(raw: &str) -> (AppSettings, bool) {
     }
     let mut settings = serde_json::from_value(Value::Object(merged)).unwrap_or(defaults);
     migrate_service_order(&mut settings);
+    migrate_menu_items(&mut settings);
     (settings, false)
 }
 
@@ -310,6 +320,14 @@ impl SettingsManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_old_default_menu_drops_improve_but_a_choice_stays() {
+        let (old, _) = parse_settings(r#"{"menuItems":["translate","improve","understand","reply","ask"]}"#);
+        assert_eq!(old.menu_items, ["translate", "understand", "reply", "ask"]);
+        let (chosen, _) = parse_settings(r#"{"menuItems":["translate","understand","reply","ask","improve"]}"#);
+        assert_eq!(chosen.menu_items.len(), 5);
+    }
 
     #[test]
     fn unknown_values_do_not_reset_other_settings() {

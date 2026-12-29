@@ -1,5 +1,14 @@
 # Changelog — سجل التحديثات
 
+## [Unreleased]
+
+### الأيقونة العائمة على Windows وmacOS / Floating icon on Windows and macOS
+- **دبل كليك** على الأيقونة يفتح البرنامج، و**الكليك اليمين** يفتح قائمة فيها «فتح البرنامج» و«القائمة الرئيسية». أُلغي الضغط المطوّل (Android كما هو).
+- «تحسين» مقفول افتراضيًا، ويمكن تشغيله من الإعدادات؛ القائمة صارت خمسة خيارات و«المزيد».
+
+- **Double click** on the icon opens the app, and **right click** shows "Open RitalAI" and "Main Menu". The long press is gone (Android keeps it).
+- "Improve" is off by default and can be turned on in Settings; the menu is now five choices and "More".
+
 ## [2.0.2] — 2026-12-29
 
 ### تحليل الصورة بالذكاء على Windows / Image analysis on Windows

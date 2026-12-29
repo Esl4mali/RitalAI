@@ -5,7 +5,9 @@ public enum MenuItem: String, CaseIterable, Codable, Sendable {
     case translate, improve, understand, reply, ask, summarize, fix
 
     public static let limit = 5
-    public static let defaults: [MenuItem] = [.translate, .improve, .understand, .reply, .ask]
+    public static let defaults: [MenuItem] = [.translate, .understand, .reply, .ask]
+    /// Up to 2.0.2; a saved copy of it was never picked by the user.
+    static let oldDefaults: [MenuItem] = [.translate, .improve, .understand, .reply, .ask]
 }
 
 /// Three replies with titles that follow what the message says, generated in one request.

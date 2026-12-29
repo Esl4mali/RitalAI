@@ -88,14 +88,11 @@ public final class FloatingBubbleController {
             onClicked: { [weak self] in
                 guard let self else { return }
                 self.wakeFromSleep()
+                self.watchForDoubleClick()
                 self.onBubbleClicked?(self.panel.frame)
             },
             onPressBegan: { [weak self] in
                 self?.wakeFromSleep()
-            },
-            onLongPress: { [weak self] in
-                self?.onOpenApp?()
-                self?.scheduleSleepTimer()
             },
             onScrollGranularity: { [weak self] deltaY in
                 self?.cycleDragScope(deltaY: deltaY)
@@ -620,11 +617,40 @@ public final class FloatingBubbleController {
         }
     }
 
+    private var doubleClickMonitor: Any?
+
+    /// The first click already opened the menu, which covers the icon, so the second one is
+    /// caught wherever it lands in the app and opens the app instead.
+    private func watchForDoubleClick() {
+        stopWatchingForDoubleClick()
+        let icon = panel.frame
+        let until = ProcessInfo.processInfo.systemUptime + NSEvent.doubleClickInterval
+        doubleClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self else { return event }
+                self.stopWatchingForDoubleClick()
+                guard event.timestamp <= until, icon.contains(NSEvent.mouseLocation) else { return event }
+                self.onOpenApp?()
+                return nil
+            }
+        }
+    }
+
+    private func stopWatchingForDoubleClick() {
+        if let doubleClickMonitor { NSEvent.removeMonitor(doubleClickMonitor) }
+        doubleClickMonitor = nil
+    }
+
     private func buildContextMenu() -> NSMenu {
         let l10n = settings.l10n
         let menu = NSMenu()
 
-        let openItem = NSMenuItem(title: l10n.openQuickPanel, action: #selector(MenuTarget.openPanel), keyEquivalent: "")
+        let appItem = NSMenuItem(title: l10n.openApp, action: #selector(MenuTarget.openApp), keyEquivalent: "")
+        appItem.image = NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil)
+        appItem.target = menuTarget
+        menu.addItem(appItem)
+
+        let openItem = NSMenuItem(title: l10n.mainMenu, action: #selector(MenuTarget.openPanel), keyEquivalent: "")
         openItem.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
         openItem.target = menuTarget
         menu.addItem(openItem)
@@ -671,6 +697,7 @@ public final class FloatingBubbleController {
             guard let controller else { return }
             controller.onBubbleClicked?(controller.panel.frame)
         }
+        @objc func openApp() { controller?.onOpenApp?() }
         @objc func capture() { controller?.onCircleToSearch?() }
         @objc func toggleAutoPopup() { controller?.settings.autoPopupOnTextSelection.toggle() }
         @objc func openSettings() { controller?.onOpenSettings?() }
@@ -685,7 +712,6 @@ private final class BubbleInteractionView: NSView {
     private let onDragEnded: () -> Void
     private let onClicked: () -> Void
     private let onPressBegan: () -> Void
-    private let onLongPress: () -> Void
     private let onScrollGranularity: (CGFloat) -> Void
     private let onHoverChanged: (Bool) -> Void
     private let isCollapsedProvider: () -> Bool
@@ -697,15 +723,12 @@ private final class BubbleInteractionView: NSView {
     private var mouseDownScreenPoint: NSPoint = .zero
     private var lastScreenPoint: NSPoint = .zero
     private var didDrag = false
-    private var didLongPress = false
-    nonisolated(unsafe) private var longPressTask: Task<Void, Never>?
     private var trackingArea: NSTrackingArea?
 
     var isDragging: Bool { didDrag }
 
     func resetDragState() {
         didDrag = false
-        longPressTask?.cancel()
     }
 
     init(
@@ -715,7 +738,6 @@ private final class BubbleInteractionView: NSView {
         onDragEnded: @escaping () -> Void,
         onClicked: @escaping () -> Void,
         onPressBegan: @escaping () -> Void,
-        onLongPress: @escaping () -> Void,
         onScrollGranularity: @escaping (CGFloat) -> Void,
         onHoverChanged: @escaping (Bool) -> Void,
         isCollapsedProvider: @escaping () -> Bool,
@@ -729,7 +751,6 @@ private final class BubbleInteractionView: NSView {
         self.onDragEnded = onDragEnded
         self.onClicked = onClicked
         self.onPressBegan = onPressBegan
-        self.onLongPress = onLongPress
         self.onScrollGranularity = onScrollGranularity
         self.onHoverChanged = onHoverChanged
         self.isCollapsedProvider = isCollapsedProvider
@@ -801,25 +822,14 @@ private final class BubbleInteractionView: NSView {
         mouseDownScreenPoint = NSEvent.mouseLocation
         lastScreenPoint = mouseDownScreenPoint
         didDrag = false
-        didLongPress = false
         onPressBegan()
-        longPressTask?.cancel()
-        longPressTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            guard let self, !Task.isCancelled, !self.didDrag else { return }
-            self.didLongPress = true
-            self.onLongPress()
-        }
     }
 
     override func mouseDragged(with event: NSEvent) {
-        // The app is already opening; a shaky hand must not start a drag.
-        if didLongPress { return }
         let current = NSEvent.mouseLocation
         let totalDist = hypot(current.x - mouseDownScreenPoint.x, current.y - mouseDownScreenPoint.y)
         if !didDrag && totalDist >= 5 {
             didDrag = true
-            longPressTask?.cancel()
             onDragBegan()
         }
         if didDrag {
@@ -832,10 +842,9 @@ private final class BubbleInteractionView: NSView {
     override func mouseUp(with event: NSEvent) {
         let wasDrag = didDrag
         didDrag = false
-        longPressTask?.cancel()
         if wasDrag {
             onDragEnded()
-        } else if !didLongPress {
+        } else {
             onClicked()
         }
         if !isOnIcon(convert(event.locationInWindow, from: nil)) {

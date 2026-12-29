@@ -339,7 +339,7 @@ fn default_other_language() -> TranslationLanguage {
 }
 
 fn default_menu_items() -> Vec<String> {
-    ["translate", "improve", "understand", "reply", "ask"].map(String::from).to_vec()
+    ["translate", "understand", "reply", "ask"].map(String::from).to_vec()
 }
 
 fn default_motion_seconds() -> f64 {

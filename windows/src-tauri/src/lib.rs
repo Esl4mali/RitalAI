@@ -1773,8 +1773,65 @@ fn snap_bubble(app: &AppHandle, pointer: (i32, i32)) {
     );
 }
 
-/// A press on the icon: a tap opens (or first wakes a half hidden icon), a long press opens the
-/// main window, a drag moves it, picks the paragraph under it, or drops it on the X.
+enum SecondPress {
+    None,
+    Click,
+    Drag,
+}
+
+/// Waits out the system's double-click time for a second press where the first one was. With the
+/// icon still on screen, a press that moves is a drag; under an open menu it can only be a click.
+fn second_press(at: (i32, i32), reach: f64, can_drag: bool) -> SecondPress {
+    let near = |reach: f64| {
+        win_system::get_cursor_pos().is_some_and(|p| f64::from(p.0 - at.0).hypot(f64::from(p.1 - at.1)) <= reach)
+    };
+    let until = win_system::now_epoch_ms() + win_system::double_click_ms();
+    while win_system::now_epoch_ms() < until {
+        std::thread::sleep(std::time::Duration::from_millis(8));
+        if !win_system::is_left_mouse_down() {
+            continue;
+        }
+        if !near(reach) {
+            break;
+        }
+        while can_drag && win_system::is_left_mouse_down() {
+            std::thread::sleep(std::time::Duration::from_millis(8));
+            if !near(reach / 2.0) {
+                return SecondPress::Drag;
+            }
+        }
+        return SecondPress::Click;
+    }
+    SecondPress::None
+}
+
+/// The icon's right-click menu: the app's window, or the menu a tap opens.
+#[tauri::command]
+fn show_bubble_menu(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let ar = state.settings_mgr.get_settings().ui_language.trim().eq_ignore_ascii_case("ar");
+    let item = |id: &str, arabic: &str, english: &str| {
+        MenuItem::with_id(&app, id, if ar { arabic } else { english }, true, None::<&str>)
+    };
+    let build = || -> tauri::Result<()> {
+        let menu = Menu::with_items(
+            &app,
+            &[
+                &item("bubble_open_app", "فتح البرنامج", "Open RitalAI")?,
+                &item("bubble_open_menu", "القائمة الرئيسية", "Main Menu")?,
+                &item("toggle_bubble", "إخفاء الأيقونة العائمة", "Hide Floating Icon")?,
+                &item("quit", "خروج", "Quit")?,
+            ],
+        )?;
+        match app.get_webview_window("bubble") {
+            Some(icon) => icon.popup_menu(&menu),
+            None => Ok(()),
+        }
+    };
+    build().map_err(|e| e.to_string())
+}
+
+/// A press on the icon: a tap opens (or first wakes a half hidden icon), a double click opens the
+/// app, a drag moves it, picks the paragraph under it, or drops it on the X.
 #[tauri::command]
 fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>, was_hidden: bool) -> Result<(), String> {
     if state
@@ -1810,9 +1867,7 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>, was_hidden: boo
         let drag_gen = state.bubble_drag_gen.fetch_add(1, Ordering::Relaxed) + 1;
         // The newest hit test under the pointer, with where it was asked.
         let hover: Arc<Mutex<Option<(Option<win_system::ProbeHit>, (i32, i32))>>> = Arc::default();
-        let pressed_at = win_system::now_epoch_ms();
         let mut dragged = false;
-        let mut long_pressed = false;
         let mut last = start;
         let mut probed_at: Option<(i32, i32)> = None;
         let mut probe_ms: u64 = 0;
@@ -1821,10 +1876,6 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>, was_hidden: boo
 
         while win_system::is_left_mouse_down() {
             std::thread::sleep(std::time::Duration::from_millis(8));
-            // The main window is already opening; a shaky hand must not start a drag.
-            if long_pressed {
-                continue;
-            }
             let Some((cx, cy)) = win_system::get_cursor_pos() else {
                 continue;
             };
@@ -1838,10 +1889,6 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>, was_hidden: boo
                     hide_radial(&app_clone);
                     let _ = icon.set_ignore_cursor_events(true);
                     guard.ignored_cursor = true;
-                } else if now.saturating_sub(pressed_at) >= bubble::LONG_PRESS_MS {
-                    long_pressed = true;
-                    let _ = open_window(app_clone.clone(), "settings".into());
-                    continue;
                 } else {
                     continue;
                 }
@@ -1903,18 +1950,36 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>, was_hidden: boo
 
         let (rx, ry) = last;
         if !dragged {
-            if long_pressed {
-                return;
-            }
+            let reach = bubble::DRAG_SLOP * 2.0 * scale_at(&app_clone, rx, ry);
+            let mut opening = None;
             if guard.hooks.radial_visible.load(Ordering::Relaxed) {
                 hide_radial(&app_clone);
             } else if was_hidden {
                 // The first tap on a half hidden icon only wakes it, ready to drag.
                 let _ = icon.emit("rital://bubble-land", ());
             } else {
-                let selected = capture_selected_text_safely(true);
-                let editable = win_system::focused_is_editable();
-                show_popup(&app_clone, selected, Origin::Bubble, editable);
+                // On its own thread, so a quick second click is not missed while the text is read.
+                let app_tap = app_clone.clone();
+                opening = Some(std::thread::spawn(move || {
+                    let selected = capture_selected_text_safely(true);
+                    let editable = win_system::focused_is_editable();
+                    show_popup(&app_tap, selected, Origin::Bubble, editable);
+                }));
+            }
+            match second_press((rx, ry), reach, opening.is_none()) {
+                SecondPress::Click => {
+                    if let Some(opening) = opening {
+                        let _ = opening.join();
+                    }
+                    hide_radial(&app_clone);
+                    let _ = open_window(app_clone.clone(), "settings".into());
+                }
+                SecondPress::Drag => {
+                    // Free the icon first, then start over as a normal drag.
+                    drop(guard);
+                    let _ = begin_bubble_drag(app_clone.clone(), app_clone.state::<AppState>(), false);
+                }
+                SecondPress::None => {}
             }
             return;
         }
@@ -2317,6 +2382,18 @@ pub fn run() {
                             let _ = w.emit("rital://open-updates-tab", ());
                         }
                     }
+                    "bubble_open_app" => {
+                        hide_radial(app);
+                        let _ = open_window(app.clone(), "settings".into());
+                    }
+                    "bubble_open_menu" => {
+                        let app = app.clone();
+                        std::thread::spawn(move || {
+                            let selected = capture_selected_text_safely(true);
+                            let editable = win_system::focused_is_editable();
+                            show_popup(&app, selected, Origin::Bubble, editable);
+                        });
+                    }
                     "open_settings" => {
                         if let Some(w) = app.get_webview_window("settings") {
                             let _ = w.show();
@@ -2415,6 +2492,7 @@ pub fn run() {
             expand_popup,
             get_hotkey_errors,
             begin_bubble_drag,
+            show_bubble_menu,
             check_for_updates,
             install_update,
             get_launch_at_login,

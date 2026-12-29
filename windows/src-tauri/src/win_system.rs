@@ -922,6 +922,10 @@ mod platform {
         unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 }
     }
 
+    pub fn double_click_ms() -> u64 {
+        u64::from(unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() })
+    }
+
     pub fn get_window_rect(hwnd_raw: isize) -> Option<(i32, i32, i32, i32)> {
         if hwnd_raw == 0 {
             return None;
@@ -1754,6 +1758,10 @@ pub fn get_cursor_pos() -> Option<(i32, i32)> {
 #[cfg(not(target_os = "windows"))]
 pub fn is_left_mouse_down() -> bool {
     false
+}
+#[cfg(not(target_os = "windows"))]
+pub fn double_click_ms() -> u64 {
+    500
 }
 #[cfg(not(target_os = "windows"))]
 pub fn get_window_rect(_hwnd_raw: isize) -> Option<(i32, i32, i32, i32)> {

@@ -816,9 +816,10 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// The main window, from a long press on the floating icon.
+    /// The main window, from a double click or the right-click menu of the floating icon.
     public func showFullPanel(targetApp: NSRunningApplication?) {
         setBubbleSuppressed(false)
+        stopStreaming()
         speechManager.stop()
         state.resetForNewSession(selectedText: nil, capturedRegion: nil, targetApp: targetApp)
         state.presentationStyle = .fullPanel

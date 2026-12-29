@@ -2,8 +2,6 @@
 
 /// Logical size of the icon window (`BUBBLE_DP`).
 pub const SIZE: f64 = 48.0;
-/// A press held this long without moving opens the main window.
-pub const LONG_PRESS_MS: u64 = 400;
 /// Movement that turns a press into a drag, logical pixels.
 pub const DRAG_SLOP: f64 = 6.0;
 /// Within this reach of a side edge a drop only docks.

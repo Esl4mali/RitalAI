@@ -38,6 +38,14 @@ struct MenuCoreTests {
         #expect(reloaded.freeModel == "m")
     }
 
+    @Test func theOldDefaultMenuDropsImproveButAChoiceStays() throws {
+        let (store, defaults) = try makeStore()
+        store.menuItems = [.translate, .improve, .understand, .reply, .ask]
+        #expect(SettingsStore(defaults: defaults).menuItems == MenuItem.defaults)
+        store.menuItems = [.translate, .understand, .reply, .ask, .improve]
+        #expect(SettingsStore(defaults: defaults).menuItems.contains(.improve))
+    }
+
     @Test func autoTargetSwitchesBetweenTheTwoLanguages() throws {
         let (store, _) = try makeStore()
         #expect(store.autoTarget(for: "مرحبا بك") == .english)

@@ -59,7 +59,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoTranslate: true,
   myLanguage: "arabic",
   otherLanguage: "english",
-  menuItems: ["translate", "improve", "understand", "reply", "ask"],
+  menuItems: ["translate", "understand", "reply", "ask"],
   iconColor: "",
   motionSeconds: 0.9,
   opacity: 1,
@@ -431,6 +431,11 @@ export function resizeBubbleWindow(
 export async function beginBubbleDrag(wasHidden: boolean): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("begin_bubble_drag", { wasHidden });
+}
+
+export async function showBubbleMenu(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("show_bubble_menu");
 }
 
 /** Opens Windows' dictation on the focused field. */

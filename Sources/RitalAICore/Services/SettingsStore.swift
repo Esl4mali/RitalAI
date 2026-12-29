@@ -368,7 +368,8 @@ public final class SettingsStore: ObservableObject {
         self.hideBubbleWhenIdle = defaults.object(forKey: Keys.hideBubbleWhenIdle) as? Bool ?? true
         self.freeModel = defaults.string(forKey: Keys.freeModel) ?? ""
         let savedItems = defaults.stringArray(forKey: Keys.menuItems)?.compactMap(MenuItem.init(rawValue:))
-        self.menuItems = savedItems.map { Array($0.prefix(MenuItem.limit)) } ?? MenuItem.defaults
+        self.menuItems = savedItems.map { $0 == MenuItem.oldDefaults ? MenuItem.defaults : Array($0.prefix(MenuItem.limit)) }
+            ?? MenuItem.defaults
         self.iconColor = defaults.string(forKey: Keys.iconColor) ?? ""
 
         self.quickPanelHotKey = Self.loadCodable(HotKeySpec.self, key: Keys.quickPanelHotKey, defaults: defaults) ?? .defaultQuickPanel

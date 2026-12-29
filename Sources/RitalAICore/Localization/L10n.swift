@@ -207,6 +207,8 @@ public struct L10n {
 
     // MARK: - Menu Bar & Bubble
     public var openQuickPanel: String { t("فتح اللوحة السريعة", "Open Quick Panel") }
+    public var openApp: String { t("فتح البرنامج", "Open RitalAI") }
+    public var mainMenu: String { t("القائمة الرئيسية", "Main Menu") }
     public var circleToSearch: String { t("تحديد من الشاشة (Circle to Search)", "Circle to Search") }
     public var showFloatingBubble: String { t("إظهار الأيقونة العائمة", "Show Floating Bubble") }
     public var hideFloatingBubble: String { t("إخفاء الأيقونة العائمة", "Hide Floating Bubble") }
