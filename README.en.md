@@ -27,24 +27,48 @@
 
 Select text, or drag the bubble onto a paragraph, and get a translation, fix or explanation right where you are. Free and open source, and translation works **without an API key**.
 
-## 📸 Screenshots (macOS)
+## 📸 Screenshots
+
+The Windows and Android pictures are captures of the running app. The macOS ones are rendered from the app's own views with sample data.
+
+### Android
 
 <table>
   <tr>
-    <td width="50%" align="center" valign="top"><img src="docs/screenshots/radial-menu.png" alt="Floating bubble and quick actions" /><br/><sub><b>Floating bubble and quick actions</b></sub></td>
+    <td width="25%" align="center" valign="top"><img src="docs/screenshots/android-home.png" alt="Home" /><br/><sub><b>Home</b></sub></td>
+    <td width="25%" align="center" valign="top"><img src="docs/screenshots/android-popup.png" alt="Translation in a small popup" /><br/><sub><b>Translation in a small popup</b></sub></td>
+    <td width="25%" align="center" valign="top"><img src="docs/screenshots/android-menu.png" alt="The menu, with Copy next to Translate" /><br/><sub><b>The menu, with Copy next to Translate</b></sub></td>
+    <td width="25%" align="center" valign="top"><img src="docs/screenshots/android-tool.png" alt="A tool page" /><br/><sub><b>A tool page</b></sub></td>
+  </tr>
+</table>
+
+### Windows
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top"><img src="docs/screenshots/windows-menu.png" alt="The menu on selected text" /><br/><sub><b>The menu on selected text</b></sub></td>
+    <td width="50%" align="center" valign="top"><img src="docs/screenshots/windows-translate.png" alt="Translation in place" /><br/><sub><b>Translation in place</b></sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top"><img src="docs/screenshots/windows-image.png" alt="Text from an image, and image analysis" /><br/><sub><b>Text from an image, and image analysis</b></sub></td>
+    <td width="50%" align="center" valign="top"><img src="docs/screenshots/windows-bar.png" alt="The “Ask or type” bar" /><br/><sub><b>The “Ask or type” bar</b></sub></td>
+  </tr>
+</table>
+
+### macOS
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top"><img src="docs/screenshots/radial-menu.png" alt="Menu and floating icon" /><br/><sub><b>Menu and floating icon</b></sub></td>
     <td width="50%" align="center" valign="top"><img src="docs/screenshots/translation-result.png" alt="Instant translation" /><br/><sub><b>Instant translation</b></sub></td>
   </tr>
   <tr>
-    <td width="50%" align="center" valign="top"><img src="docs/screenshots/quick-panel.png" alt="Quick Panel" /><br/><sub><b>Quick Panel</b></sub></td>
+    <td width="50%" align="center" valign="top"><img src="docs/screenshots/quick-panel.png" alt="Chat" /><br/><sub><b>Chat</b></sub></td>
     <td width="50%" align="center" valign="top"><img src="docs/screenshots/more-tools-panel.png" alt="More tools" /><br/><sub><b>More tools</b></sub></td>
   </tr>
   <tr>
     <td width="50%" align="center" valign="top"><img src="docs/screenshots/smart-converter-card.png" alt="Smart converter" /><br/><sub><b>Smart converter</b></sub></td>
-    <td width="50%" align="center" valign="top"><img src="docs/screenshots/settings-providers.png" alt="AI providers" /><br/><sub><b>AI providers</b></sub></td>
-  </tr>
-  <tr>
-    <td width="50%" align="center" valign="top"><img src="docs/screenshots/settings-shortcuts-engines.png" alt="Shortcuts and bubble" /><br/><sub><b>Shortcuts and bubble</b></sub></td>
-    <td width="50%" align="center" valign="top"><img src="docs/screenshots/settings-appearance.png" alt="Appearance and themes" /><br/><sub><b>Appearance and themes</b></sub></td>
+    <td width="50%" align="center" valign="top"><img src="docs/screenshots/settings-appearance.png" alt="Appearance" /><br/><sub><b>Appearance</b></sub></td>
   </tr>
 </table>
 
@@ -60,6 +84,7 @@ Select text, or drag the bubble onto a paragraph, and get a translation, fix or 
 - **Drag and drop:** drag the bubble over a paragraph; the whole paragraph is highlighted and captured on release.
 - **Compact popup** on selection, with smart action ranking.
 - **Image text recognition (OCR)** on macOS, Windows and Android.
+- **AI image analysis** on macOS, Windows and Android, with a provider that accepts images.
 - **Replace text** directly in the app you are typing in.
 - Sleep mode shrinks the bubble when idle.
 

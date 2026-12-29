@@ -29,26 +29,58 @@
 
 حدّد نصاً أو اسحب الفقاعة فوق فقرة، فتحصل على الترجمة أو التصحيح أو الشرح في مكانك دون التنقل بين التطبيقات. مجاني ومفتوح المصدر، وتعمل الترجمة فيه **دون مفتاح API**.
 
-## 📸 لقطات من التطبيق (macOS)
+## 📸 لقطات من التطبيق
+
+صور Windows وAndroid لقطات من التطبيق وهو يعمل، وصور macOS مرسومة من واجهات التطبيق نفسها ببيانات تجريبية.
+
+### Android
 
 </div>
 
 <table>
   <tr>
-    <td width="50%" align="center" valign="top"><img src="docs/screenshots/radial-menu.png" alt="الفقاعة العائمة والإجراءات السريعة" /><br/><sub><b>الفقاعة العائمة والإجراءات السريعة</b></sub></td>
+    <td width="25%" align="center" valign="top"><img src="docs/screenshots/android-home.png" alt="الرئيسية" /><br/><sub><b>الرئيسية</b></sub></td>
+    <td width="25%" align="center" valign="top"><img src="docs/screenshots/android-popup.png" alt="الترجمة في نافذة صغيرة" /><br/><sub><b>الترجمة في نافذة صغيرة</b></sub></td>
+    <td width="25%" align="center" valign="top"><img src="docs/screenshots/android-menu.png" alt="القائمة، والنسخ بجوار الترجمة" /><br/><sub><b>القائمة، والنسخ بجوار الترجمة</b></sub></td>
+    <td width="25%" align="center" valign="top"><img src="docs/screenshots/android-tool.png" alt="صفحة الأداة" /><br/><sub><b>صفحة الأداة</b></sub></td>
+  </tr>
+</table>
+
+<div dir="rtl">
+
+### Windows
+
+</div>
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top"><img src="docs/screenshots/windows-menu.png" alt="القائمة عند تحديد نص" /><br/><sub><b>القائمة عند تحديد نص</b></sub></td>
+    <td width="50%" align="center" valign="top"><img src="docs/screenshots/windows-translate.png" alt="الترجمة في مكانك" /><br/><sub><b>الترجمة في مكانك</b></sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top"><img src="docs/screenshots/windows-image.png" alt="قراءة النص من صورة وتحليلها" /><br/><sub><b>قراءة النص من صورة وتحليلها</b></sub></td>
+    <td width="50%" align="center" valign="top"><img src="docs/screenshots/windows-bar.png" alt="شريط «اسأل أو اكتب»" /><br/><sub><b>شريط «اسأل أو اكتب»</b></sub></td>
+  </tr>
+</table>
+
+<div dir="rtl">
+
+### macOS
+
+</div>
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top"><img src="docs/screenshots/radial-menu.png" alt="القائمة والأيقونة العائمة" /><br/><sub><b>القائمة والأيقونة العائمة</b></sub></td>
     <td width="50%" align="center" valign="top"><img src="docs/screenshots/translation-result.png" alt="الترجمة الفورية" /><br/><sub><b>الترجمة الفورية</b></sub></td>
   </tr>
   <tr>
-    <td width="50%" align="center" valign="top"><img src="docs/screenshots/quick-panel.png" alt="اللوحة السريعة" /><br/><sub><b>اللوحة السريعة</b></sub></td>
+    <td width="50%" align="center" valign="top"><img src="docs/screenshots/quick-panel.png" alt="المحادثة" /><br/><sub><b>المحادثة</b></sub></td>
     <td width="50%" align="center" valign="top"><img src="docs/screenshots/more-tools-panel.png" alt="المزيد من الأدوات" /><br/><sub><b>المزيد من الأدوات</b></sub></td>
   </tr>
   <tr>
     <td width="50%" align="center" valign="top"><img src="docs/screenshots/smart-converter-card.png" alt="المحوّل الذكي" /><br/><sub><b>المحوّل الذكي</b></sub></td>
-    <td width="50%" align="center" valign="top"><img src="docs/screenshots/settings-providers.png" alt="مزودات الذكاء الاصطناعي" /><br/><sub><b>مزودات الذكاء الاصطناعي</b></sub></td>
-  </tr>
-  <tr>
-    <td width="50%" align="center" valign="top"><img src="docs/screenshots/settings-shortcuts-engines.png" alt="الاختصارات والفقاعة" /><br/><sub><b>الاختصارات والفقاعة</b></sub></td>
-    <td width="50%" align="center" valign="top"><img src="docs/screenshots/settings-appearance.png" alt="المظهر والثيمات" /><br/><sub><b>المظهر والثيمات</b></sub></td>
+    <td width="50%" align="center" valign="top"><img src="docs/screenshots/settings-appearance.png" alt="الشكل والواجهة" /><br/><sub><b>الشكل والواجهة</b></sub></td>
   </tr>
 </table>
 
@@ -66,6 +98,7 @@
 - **سحب وإفلات:** اسحب الفقاعة فوق فقرة فتُظلَّل كاملة وتُلتقط عند الإفلات.
 - **نافذة مدمجة** عند التحديد، مع ترتيب ذكي للإجراءات.
 - **قراءة النص من الصور (OCR)** على macOS وWindows وAndroid.
+- **تحليل الصورة بالذكاء** على macOS وWindows وAndroid، بمزود يقبل الصور.
 - **استبدال النص** مباشرةً في التطبيق الذي تكتب فيه.
 - وضع سكون يصغّر الفقاعة عند الخمول.
 
