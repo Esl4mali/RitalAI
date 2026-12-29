@@ -1642,7 +1642,7 @@ mod platform {
 #[cfg(target_os = "windows")]
 pub use platform::{
     apply_overlay_styles, apply_window_backdrop, capture_paragraph_at_point,
-    copy_selection_preserving_clipboard, focused_element_is_text_control, focused_is_editable,
+    copy_selection_preserving_clipboard, double_click_ms, focused_element_is_text_control, focused_is_editable,
     foreground_is_creative_app, get_cursor_pos, get_dpi_scale_for_point, get_foreground_hwnd,
     get_launch_at_login, get_monitor_work_area_for_point, get_system_reduce_motion,
     get_window_rect, is_focus_in_embedded_terminal, is_focused_password_field,
