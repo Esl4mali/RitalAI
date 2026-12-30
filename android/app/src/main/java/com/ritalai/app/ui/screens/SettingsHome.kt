@@ -164,7 +164,7 @@ private fun TranslationPage(settings: RitalSettings, vm: MainViewModel, l10n: L1
         open = if (open == key) "" else key
     }
     val languages = TranslationLanguage.entries.filter { it != TranslationLanguage.AUTO }
-    Group(l10n.text("الترجمة التلقائية بتتنقل بينهم", "Auto translate switches between these")) {
+    Group(l10n.text("تنتقل الترجمة التلقائية بين هاتين اللغتين", "Auto translate switches between these")) {
         Unfold(l10n.text("لغتي", "My language"), settings.myLanguage, languages, open == "my", { it.name(l10n) }, { toggle("my") }) { pick ->
             open = ""
             vm.updateSettings { it.copy(myLanguage = pick) }

@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### الأيقونة العائمة على Windows وmacOS / Floating icon on Windows and macOS
+- Windows and macOS: the home page is one large text field with the short menu under it, plus the translation language and engine, as on Android.
+- Android: choosing a language or engine on the home page now shows the translation.
 - **دبل كليك** على الأيقونة يفتح البرنامج، و**الكليك اليمين** يفتح قائمة فيها «فتح البرنامج» و«القائمة الرئيسية». أُلغي الضغط المطوّل (Android كما هو).
 - «تحسين» مقفول افتراضيًا، ويمكن تشغيله من الإعدادات؛ القائمة صارت خمسة خيارات و«المزيد».
 

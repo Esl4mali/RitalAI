@@ -168,6 +168,14 @@ fun QuickMenu(
     /** A tool was tapped on the page before there was anything to work on. */
     var needsText by remember(text) { mutableStateOf(false) }
 
+    // Emptying the page's field leaves nothing for a result card to be about.
+    LaunchedEffect(hasText) {
+        if (page && !hasText && view != MenuView.GRID && view != MenuView.ASK && view != MenuView.MORE && view != MenuView.TEXT) {
+            view = MenuView.GRID
+            pick = null
+        }
+    }
+
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
             vm.processImageForOcr(uri)
@@ -325,7 +333,12 @@ fun QuickMenu(
                     modifier = Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(10.dp)).background(colors.line),
                     horizontalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
-                    val target = if (hasText) ui.targetLanguage.resolvedTarget(text.take(512)) else settings.defaultTranslateTarget
+                    // On the grid this is what Translate will choose; on the card, what it did choose.
+                    val target = when {
+                        !hasText -> settings.defaultTranslateTarget
+                        view == MenuView.GRID -> settings.autoTarget(text)
+                        else -> ui.targetLanguage.resolvedTarget(text.take(512))
+                    }
                     FootButton(Lucide.Globe, target.title(settings.uiLanguage)) {
                         if (hasText) pick = Pick.LANGUAGE else needsText = true
                     }
@@ -354,6 +367,8 @@ fun QuickMenu(
                     }
                     OptionList(languages, ui.targetLanguage, { it.title(settings.uiLanguage) }) {
                         pick = null
+                        // Picked on the page's grid, the translation needs its card to show in.
+                        if (page) view = MenuView.TRANSLATE
                         vm.pickLanguage(it)
                     }
                 }
@@ -362,7 +377,12 @@ fun QuickMenu(
                     OptionList(settings.enabledTranslationEngines, if (hasText) ui.activeEngine else settings.translationEngine, l10n::engineTitle) { engine ->
                         pick = null
                         // With nothing to translate the choice is only remembered.
-                        if (hasText) vm.pickEngine(engine) else vm.updateSettings { it.copy(translationEngine = engine) }
+                        if (hasText) {
+                            if (page) view = MenuView.TRANSLATE
+                            vm.pickEngine(engine)
+                        } else {
+                            vm.updateSettings { it.copy(translationEngine = engine) }
+                        }
                     }
                 }
                 view == MenuView.GRID -> Grid(gridTiles(), settings.motionSeconds)

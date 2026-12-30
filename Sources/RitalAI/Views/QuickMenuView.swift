@@ -43,19 +43,23 @@ private struct Tile {
 }
 
 /// The whole menu: a small grid that morphs into one card per tool. Mirrors Android's `QuickMenu.kt`.
+/// With `page` it is the lower half of the home screen: full width, larger, under its own text field.
 struct QuickMenuView: View {
     @ObservedObject var state: QuickPanelState
     @ObservedObject var settings: SettingsStore
     let actions: PanelActions
+    var page = false
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
     @State private var question = ""
+    /// A tool was tapped on the page before there was anything to work on.
+    @State private var needsText = false
 
     private var l10n: L10n { settings.l10n }
     private var colors: MenuColors { .of(colorScheme) }
-    private var scale: CGFloat { CGFloat(settings.uiScale) / 100 }
+    private var scale: CGFloat { CGFloat(settings.uiScale) / 100 * (page ? 1.2 : 1) }
     private func u(_ value: CGFloat) -> CGFloat { value * scale }
 
     private var hasText: Bool {
@@ -73,12 +77,39 @@ struct QuickMenuView: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: u(20), style: .continuous)
+        Group {
+            if page { pageCard } else { floatingCard }
+        }
+        .environment(\.layoutDirection, settings.uiLanguage == .arabic ? .rightToLeft : .leftToRight)
+    }
+
+    private var views: some View {
         VStack(alignment: .leading, spacing: 0) {
             content
         }
         .id(viewKey)
         .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .identity))
+    }
+
+    private var pageCard: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return views
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(u(8))
+            .background(shape.fill(colors.bg))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(colors.line, lineWidth: 1))
+            .animation(morph, value: viewKey)
+            .onChange(of: hasText) { _, has in
+                needsText = false
+                // Emptying the field leaves nothing for a result card to be about.
+                if !has && ![MenuView.grid, .ask, .more].contains(state.menuView) { backToGrid() }
+            }
+    }
+
+    private var floatingCard: some View {
+        let shape = RoundedRectangle(cornerRadius: u(20), style: .continuous)
+        return views
         .frame(width: u(narrow ? 222 : 272), alignment: .leading)
         .padding(u(10))
         .background(shape.fill(colors.bg))
@@ -97,7 +128,6 @@ struct QuickMenuView: View {
         )
         .modifier(MenuEntrance(progress: state.menuProgress, closing: state.menuClosing, origin: state.menuOrigin, slide: state.menuSlide))
         .padding(QuickPanelController.popupShadowPad)
-        .environment(\.layoutDirection, settings.uiLanguage == .arabic ? .rightToLeft : .leftToRight)
     }
 
     @ViewBuilder
@@ -115,17 +145,36 @@ struct QuickMenuView: View {
             .padding(.bottom, u(8))
         }
 
+        // The page shows what translates, and into what, before anything is asked for.
+        if page && state.menuPick == nil && (state.menuView == .grid || state.menuView == .translate) {
+            translationChoices
+                .padding(.bottom, u(6))
+        }
+        if page && needsText && !hasText {
+            note(l10n.text("اكتب أو الصق نصًا أولًا.", "Type or paste some text first."))
+        }
+
         if state.menuPick == .language {
             header(l10n.translateTo, onBack: { state.menuPick = nil }) { EmptyView() }
             optionList(languages, selected: currentLanguage, title: title(of:)) {
                 state.menuPick = nil
+                if page {
+                    // Kept for the visit, so Translate uses it once there is text.
+                    state.pageTarget = $0
+                    guard hasText else { return }
+                    state.menuView = .translate
+                }
                 actions.switchLanguage($0)
             }
         } else if state.menuPick == .engine {
             header(l10n.translationProvider, onBack: { state.menuPick = nil }) { EmptyView() }
             optionList(settings.activeEnabledTranslationEngines, selected: currentEngine, title: { l10n.title(for: $0) }) {
                 state.menuPick = nil
+                let fromPageGrid = page && state.menuView == .grid && hasText
+                // With nothing to translate this only remembers the choice.
                 actions.switchEngine($0)
+                // Picked on the page's grid, the translation needs its card to show in.
+                if fromPageGrid { actions.openMenu(.translate) }
             }
         } else {
             switch state.menuView {
@@ -171,57 +220,82 @@ struct QuickMenuView: View {
     }
 
     private func itemTile(_ item: MenuItem) -> Tile {
-        Tile(label: l10n.menuItem(item), icon: item.icon) { actions.openMenu(MenuView(item)) }
+        Tile(label: l10n.menuItem(item), icon: item.icon) {
+            // Asking needs no text; the other tools work on it.
+            if item == .ask { actions.openMenu(.ask) } else { onText { actions.openMenu(MenuView(item)) } }
+        }
+    }
+
+    /// On the page an empty field gets a hint instead of an empty card.
+    private func onText(_ action: () -> Void) {
+        if page && !hasText { needsText = true } else { action() }
     }
 
     private var moreTiles: [Tile] {
         var tiles = MenuItem.allCases.filter { !settings.menuItems.contains($0) }.map(itemTile)
         tiles.append(Tile(label: l10n.title(for: BuiltInExtensionID.dictionary), icon: .bookOpen) {
-            state.menuView = .reference
-            actions.dictionary()
+            onText {
+                state.menuView = .reference
+                actions.dictionary()
+            }
         })
         tiles.append(Tile(label: l10n.title(for: BuiltInExtensionID.wikipedia), icon: .globe) {
-            state.menuView = .reference
-            actions.wikipedia()
+            onText {
+                state.menuView = .reference
+                actions.wikipedia()
+            }
         })
         tiles.append(Tile(label: l10n.searchShort, icon: .search) {
-            var parts = URLComponents(string: "https://www.google.com/search")
-            parts?.queryItems = [URLQueryItem(name: "q", value: state.inputText)]
-            if hasText, let url = parts?.url { NSWorkspace.shared.open(url) }
+            onText {
+                var parts = URLComponents(string: "https://www.google.com/search")
+                parts?.queryItems = [URLQueryItem(name: "q", value: state.inputText)]
+                if hasText, let url = parts?.url { NSWorkspace.shared.open(url) }
+            }
         })
         tiles.append(Tile(label: l10n.visual, icon: .scan, action: actions.circleToSearch))
         tiles.append(Tile(label: l10n.settings, icon: .settings, action: actions.openSettingsHome))
-        tiles.append(Tile(label: l10n.tones, icon: .mood) { state.menuView = .tones })
+        tiles.append(Tile(label: l10n.tones, icon: .mood) { onText { state.menuView = .tones } })
         for action in [WritingAction.rewrite, .expand] {
             tiles.append(Tile(label: settings.displayTitle(for: action), icon: action == .expand ? .expand : .wandSparkles) {
-                state.menuView = .reference
-                actions.run(action, nil, nil)
+                onText {
+                    state.menuView = .reference
+                    actions.run(action, nil, nil)
+                }
             })
         }
         if state.smartContextDetection != nil {
             tiles.append(Tile(label: l10n.text("تحويل", "Convert"), icon: .calculator) {
-                state.menuView = .reference
-                actions.convert()
+                onText {
+                    state.menuView = .reference
+                    actions.convert()
+                }
             })
         }
         for prompt in settings.customPrompts {
             tiles.append(Tile(label: prompt.title, icon: .person) {
-                state.menuView = .reference
-                actions.runCustom(prompt)
+                onText {
+                    state.menuView = .reference
+                    actions.runCustom(prompt)
+                }
             })
         }
         for ext in settings.externalExtensions where ext.isEnabled {
             tiles.append(Tile(label: ext.name, icon: .extensionPiece) {
-                state.menuView = .reference
-                actions.external(ext)
+                onText {
+                    state.menuView = .reference
+                    actions.external(ext)
+                }
             })
         }
-        tiles.append(Tile(label: l10n.edit, icon: .edit) { state.menuView = .text })
-        tiles.append(Tile(label: l10n.paste, icon: .paste) {
-            if let clip = QuickPanelController.readSafeClipboardText(), !clip.isEmpty { state.inputText = clip }
-            state.menuView = .text
-        })
-        tiles.append(Tile(label: l10n.openFullPanelLabel, icon: .apps, action: actions.expand))
+        // The page has its own field and paste button, and it is the full window already.
+        if !page {
+            tiles.append(Tile(label: l10n.edit, icon: .edit) { state.menuView = .text })
+            tiles.append(Tile(label: l10n.paste, icon: .paste) {
+                if let clip = QuickPanelController.readSafeClipboardText(), !clip.isEmpty { state.inputText = clip }
+                state.menuView = .text
+            })
+            tiles.append(Tile(label: l10n.openFullPanelLabel, icon: .apps, action: actions.expand))
+        }
         // Kept from the Mac popup.
         tiles.append(Tile(label: state.isPinned ? l10n.unpinPanel : l10n.pinPanel, icon: .pin) { state.isPinned.toggle() })
         return tiles
@@ -296,7 +370,7 @@ struct QuickMenuView: View {
         } else if state.menuView == .reply {
             if !shown.isEmpty { answer(shown) }
         } else if state.hasOutput {
-            MenuStreamText(stream: state.streamingOutput, colors: colors, scale: scale, maxHeight: u(110), direction: direction(of:))
+            MenuStreamText(stream: state.streamingOutput, colors: colors, scale: scale, maxHeight: u(page ? 180 : 110), direction: direction(of:))
         }
 
         if let error = state.errorMessage {
@@ -321,13 +395,11 @@ struct QuickMenuView: View {
         if state.menuView == .ask { askField }
 
         if state.menuView == .translate {
-            HStack(spacing: 1) {
-                footButton(.globe, title(of: currentLanguage)) { state.menuPick = .language }
-                footButton(.server, l10n.shortTitle(for: currentEngine)) { state.menuPick = .engine }
+            // The page has them above the card.
+            if !page {
+                translationChoices
+                    .padding(.top, u(4))
             }
-            .background(colors.line)
-            .clipShape(RoundedRectangle(cornerRadius: u(10)))
-            .padding(.top, u(4))
         } else if state.hasOutput && !state.isStreaming && state.menuView != .reply && state.dictionaryResult == nil && !state.showingSmartCard {
             segment([l10n.title(for: WritingAction.translate)], selected: -1) { _ in actions.translateOutput() }
                 .padding(.top, u(4))
@@ -433,8 +505,19 @@ struct QuickMenuView: View {
 
     // MARK: - Translation choices
 
+    private var translationChoices: some View {
+        // With an empty field there is no text to choose by yet.
+        let language = hasText || state.pageTarget != nil || state.menuView != .grid ? currentLanguage : settings.defaultTranslateTarget
+        return HStack(spacing: 1) {
+            footButton(.globe, title(of: language)) { state.menuPick = .language }
+            footButton(.server, l10n.shortTitle(for: currentEngine)) { state.menuPick = .engine }
+        }
+        .background(colors.line)
+        .clipShape(RoundedRectangle(cornerRadius: u(10)))
+    }
+
     private var currentLanguage: TranslationLanguage {
-        let chosen = state.lastActionWasTranslate ? state.lastTranslateTarget : settings.autoTarget(for: state.inputText)
+        let chosen = state.lastActionWasTranslate ? state.lastTranslateTarget : state.pageTarget ?? settings.autoTarget(for: state.inputText)
         return chosen.resolvedTarget(for: String(state.inputText.prefix(512)))
     }
 
@@ -474,7 +557,7 @@ struct QuickMenuView: View {
     }
 
     private func answer(_ text: String) -> some View {
-        MenuText(text: text, colors: colors, scale: scale, maxHeight: u(110), direction: direction(of: text))
+        MenuText(text: text, colors: colors, scale: scale, maxHeight: u(page ? 180 : 110), direction: direction(of: text))
     }
 
     private func header<Actions: View>(_ title: String, onBack: @escaping () -> Void, @ViewBuilder actions: () -> Actions) -> some View {

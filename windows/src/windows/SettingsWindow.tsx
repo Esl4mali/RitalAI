@@ -6,7 +6,7 @@ import { RitalLogo } from "../components/RitalLogo";
 import { TranslationEngineIcon } from "../components/TranslationEngineIcon";
 import { ExpressiveServiceIcon } from "../components/ExpressiveServiceIcon";
 import { Choice, Group, MicField, Nav, Segmented, Slide, Toggle, Unfold } from "../components/app/ui";
-import { Home, toolTitle, type Tool } from "../components/app/Home";
+import { Home } from "../components/app/Home";
 import { HistoryScreen } from "../components/app/History";
 import { ShortcutField } from "../components/ShortcutField";
 import { QuickPanel } from "./QuickPanelWindow";
@@ -108,7 +108,7 @@ const PROVIDER_IDS: AIProvider[] = PROVIDERS.map((p) => p.id);
 
 type View =
   | { name: "home" }
-  | { name: "work"; tool: Tool | null; seed?: HistoryItem; key: number }
+  | { name: "work"; seed?: HistoryItem; key: number }
   | { name: "history" }
   | { name: "settings"; page: number };
 
@@ -154,6 +154,8 @@ export const SettingsWindow: React.FC = () => {
   const reduced = Boolean(prefersReduced || systemReduceMotion);
   const [view, setView] = useState<View>({ name: "home" });
   const [open, setOpen] = useState("");
+  /** Kept here so the home field survives a visit to settings or history. */
+  const [homeText, setHomeText] = useState("");
   const toggleOpen = (key: string) => setOpen((cur) => (cur === key ? "" : key));
   // Debounced local drafts for URL, slider & color picker so rapid changes never drop keystrokes
   const [libreDraft, setLibreDraft] = useState(settings.libreTranslateUrl);
@@ -239,7 +241,7 @@ export const SettingsWindow: React.FC = () => {
 
   const backLabel = tr("رجوع", "Back");
   const goHome = () => setView({ name: "home" });
-  const openWork = (tool: Tool | null, seed?: HistoryItem) => setView({ name: "work", tool, seed, key: Date.now() });
+  const openWork = (seed?: HistoryItem) => setView({ name: "work", seed, key: Date.now() });
   const openPage = (page: number) => {
     setOpen("");
     setView({ name: "settings", page });
@@ -301,7 +303,7 @@ export const SettingsWindow: React.FC = () => {
 
   const renderTranslation = () => (
     <>
-      <Group caption={tr("الترجمة التلقائية بتتنقل بينهم", "Auto translate switches between these")}>
+      <Group caption={tr("تنتقل الترجمة التلقائية بين هاتين اللغتين", "Auto translate switches between these")}>
         <Unfold title={tr("لغتي", "My language")} selected={settings.myLanguage} options={languages} open={open === "my"} label={languageName} onToggle={() => toggleOpen("my")} onPick={(myLanguage) => { setOpen(""); void updateSettings({ myLanguage }); }} />
         <Unfold title={tr("اللغة الثانية", "Other language")} selected={settings.otherLanguage} options={languages} open={open === "other"} label={languageName} onToggle={() => toggleOpen("other")} onPick={(otherLanguage) => { setOpen(""); void updateSettings({ otherLanguage }); }} />
       </Group>
@@ -1266,19 +1268,20 @@ export const SettingsWindow: React.FC = () => {
         return (
           <Home
             settings={settings}
-            onTool={(tool) => openWork(tool)}
-            onChat={() => openWork(null)}
+            text={homeText}
+            onText={setHomeText}
             onHistory={() => setView({ name: "history" })}
             onSettings={() => openPage(-1)}
-            onToggleIcon={() => void updateSettings({ showFloatingBubble: !settings.showFloatingBubble })}
+            onEnableIcon={() => void updateSettings({ showFloatingBubble: true })}
+            onFullPanel={(output) => openWork({ id: "", actionTitle: "", inputPreview: homeText, outputText: output, createdAt: "" })}
           />
         );
       case "work":
         return (
           <>
-            <BackRow title={view.tool ? toolTitle(settings, view.tool) : tr("اسأل الذكاء الاصطناعي", "Chat with AI")} onBack={goHome} label={backLabel} />
+            <BackRow title={tr("القائمة الكاملة", "Full Panel")} onBack={goHome} label={backLabel} />
             <div className="flex-1 min-h-0">
-              <QuickPanel key={view.key} embedded tool={view.tool} seed={view.seed} />
+              <QuickPanel key={view.key} embedded seed={view.seed} />
             </div>
           </>
         );
@@ -1286,7 +1289,7 @@ export const SettingsWindow: React.FC = () => {
         return (
           <>
             <BackRow title={t.common.history} onBack={goHome} label={backLabel} />
-            <HistoryScreen settings={settings} onPick={(item) => openWork(null, item)} />
+            <HistoryScreen settings={settings} onPick={(item) => openWork(item)} />
           </>
         );
       case "settings": {

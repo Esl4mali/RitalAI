@@ -1181,7 +1181,7 @@ public struct SettingsView: View {
 
     private var translationHeader: some View {
         VStack(alignment: .leading, spacing: 8) {
-            caption(l10n.text("الترجمة التلقائية بتتنقل بينهم", "Auto translate switches between them"))
+            caption(l10n.text("تنتقل الترجمة التلقائية بين هاتين اللغتين", "Auto translate switches between them"))
             group {
                 unfoldRow("mine", l10n.text("لغتي", "My language"), value: l10n.title(for: settings.myLanguage),
                           options: TranslationLanguage.allCases.filter { $0 != .auto },

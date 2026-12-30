@@ -112,7 +112,7 @@ public struct L10n {
     public var shorter: String { t("أقصر", "Shorter") }
     public var explainShort: String { t("شرح", "Explain") }
     public var summarizeShort: String { t("تلخيص", "Summary") }
-    public var replyNeedsAi: String { t("الرد الذكي محتاج مزود ذكاء اصطناعي.", "Smart replies need an AI provider.") }
+    public var replyNeedsAi: String { t("يحتاج الرد الذكي إلى مزود ذكاء اصطناعي.", "Smart replies need an AI provider.") }
     public var switchToAuto: String { t("التبديل إلى التلقائي", "Switch to automatic") }
     public var askBarHint: String { t("اسأل أو اكتب ما تريد…", "Ask or type anything…") }
 

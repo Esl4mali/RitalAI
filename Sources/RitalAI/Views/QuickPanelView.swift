@@ -425,6 +425,12 @@ public struct QuickPanelView: View {
         HStack(spacing: 6) {
             HStack(spacing: 6) {
                 Button {
+                    // Home starts at its tools, with no picture left attached out of sight.
+                    actions.resetResult()
+                    state.clearCapturedImage()
+                    state.workspaceTool = nil
+                    state.menuView = .grid
+                    state.menuPick = nil
                     state.showHistory = false
                     state.showHome = true
                 } label: {

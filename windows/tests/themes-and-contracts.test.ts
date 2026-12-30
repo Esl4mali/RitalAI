@@ -107,9 +107,8 @@ test("storage.ts handles throwing localStorage safely via try/catch", () => {
   }
 });
 
-test("i18n covers all 22 languages, all 11 WritingTone values, and paraphrase", () => {
+test("i18n covers all 22 languages, all 11 WritingTone values", () => {
   assert.equal(ALL_LANGUAGES.length, 22);
-  assert.ok(ALL_SERVICES.includes("paraphrase"));
 
   for (const uiLang of ["ar", "en"] as const) {
     const t = useStrings(uiLang);

@@ -113,13 +113,10 @@ test("resolveSmartInlinePreview prefers explicit inlinePreview and falls back pe
   );
 });
 
-test("paraphrase order parity and new popup/panel i18n keys exist in AR and EN", () => {
-  const rewriteIdx = ALL_SERVICES.indexOf("rewrite");
-  const paraphraseIdx = ALL_SERVICES.indexOf("paraphrase");
-  assert.ok(rewriteIdx >= 0 && paraphraseIdx === rewriteIdx + 1, "paraphrase must immediately follow rewrite");
-
+test("paraphrase is not offered; new popup/panel i18n keys exist in AR and EN", () => {
+  assert.ok(!ALL_SERVICES.includes("paraphrase"), "paraphrase is no longer offered");
   const ranked = rankActions({ text: "أرسلت لك الملف صباح اليوم", uiLanguage: "ar", enabled: ALL_SERVICES });
-  assert.ok(ranked.includes("paraphrase"));
+  assert.ok(!ranked.includes("paraphrase"));
 
   for (const lang of ["ar", "en"] as const) {
     const t = useStrings(lang);

@@ -39,7 +39,7 @@ class L10n(val lang: AppLanguage) {
     val shorter get() = t("أقصر", "Shorter")
     val explainShort get() = t("شرح", "Explain")
     val summarizeShort get() = t("تلخيص", "Summary")
-    val replyNeedsAi get() = t("الرد الذكي محتاج مزود ذكاء اصطناعي.", "Smart replies need an AI provider.")
+    val replyNeedsAi get() = t("يحتاج الرد الذكي إلى مزود ذكاء اصطناعي.", "Smart replies need an AI provider.")
     val switchToAuto get() = t("التبديل إلى التلقائي", "Switch to automatic")
     val askBarHint get() = t("اسأل أو اكتب ما تريد…", "Ask or type anything…")
 

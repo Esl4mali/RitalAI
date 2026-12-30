@@ -113,14 +113,22 @@ type LastRun =
 const PAD = 14;
 const EASE = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 
-export const PopupWindow: React.FC = () => {
+/** The same menu laid out on the home page, under the page's own text field. */
+export interface MenuPage {
+  text: string;
+  onText: (text: string) => void;
+  onSettings: () => void;
+  onFullPanel: (output: string) => void;
+}
+
+export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
   const { settings, settingsRef, updateSettings } = useSyncedSettings();
   const cssReducedMotion = Boolean(useReducedMotion());
   const [sysReduceMotion, setSysReduceMotion] = useState(false);
   const [payloadReduceMotion, setPayloadReduceMotion] = useState(false);
   const reducedMotion = cssReducedMotion || sysReduceMotion || payloadReduceMotion;
 
-  const [visible, setVisible] = useState(false);
+  const [visible, setVisible] = useState(Boolean(page));
   // True once Rust has actually shown the window; the opening motion waits for it.
   const [revealed, setRevealed] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -149,6 +157,10 @@ export const PopupWindow: React.FC = () => {
   const [maxBounds, setMaxBounds] = useState({ width: 458, height: 600 });
   const [smartCtx, setSmartCtx] = useState<SmartContextDetection | null>(null);
   const [dictResult, setDictResult] = useState<DictionaryResult | null>(null);
+  /** Page only: a tool was tapped before there was anything to work on. */
+  const [needsText, setNeedsText] = useState(false);
+  /** Page only: a language picked before there was text; the next translation uses it. */
+  const [chosenLang, setChosenLang] = useState<TranslationLanguage>();
 
   const boxRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -178,7 +190,9 @@ export const PopupWindow: React.FC = () => {
   const tilesRef = useRef<Tile[]>([]);
   const actionsRef = useRef({ copy: () => {}, expand: () => {}, replace: () => {}, canReplace: false });
   const rerunRef = useRef<() => unknown>(() => {});
+  const pageKeyRef = useRef<(e: KeyboardEvent) => void>(() => {});
 
+  if (page) textRef.current = page.text;
   isPinnedRef.current = isPinned;
   viewRef.current = view;
   pickRef.current = pick;
@@ -214,11 +228,13 @@ export const PopupWindow: React.FC = () => {
     })[item];
 
   const typing = (on: boolean) => {
+    if (page) return;
     if (on) hadTyped.current = true;
     void setRadialTyping(on);
   };
 
   const setText = (text: string) => {
+    page?.onText(text);
     textRef.current = text;
     setSourceText(text);
   };
@@ -414,13 +430,21 @@ export const PopupWindow: React.FC = () => {
 
   /** A new tool starts from a clean card. */
   const open = (next: MenuView) => {
+    setNeedsText(false);
+    if (page && !textRef.current.trim() && next !== "ask" && next !== "more") {
+      setNeedsText(true);
+      return;
+    }
     if (next !== "more") resetResult();
     setView(next);
     setPick(null);
     setSub(0);
     setQuestion("");
     if (!textRef.current.trim()) return;
-    if (next === "translate") void runTranslate();
+    if (next === "translate") {
+      void runTranslate(chosenLang);
+      setChosenLang(undefined);
+    }
     else if (next === "improve" || next === "understand") runChip(next, 0);
     else if (next === "reply") runCustom("smartReplies", replyInstruction(settingsRef.current.uiLanguage), false);
     else if (next === "summarize") runAction("summarize");
@@ -561,7 +585,8 @@ export const PopupWindow: React.FC = () => {
   useEffect(() => {
     void getSystemReduceMotion().then(setSysReduceMotion).catch(() => {});
 
-    const subs = [
+    const isPage = Boolean(page);
+    const popupSubs = isPage ? [] : [
       onEvent<OpenRadialPayload>("rital://open-radial", (payload) => onOpenRef.current(payload)),
       onEvent<number | { generation: number; reduceMotion?: boolean }>("rital://popup-shown", (ev) => {
         const gen = typeof ev === "number" ? ev : ev?.generation;
@@ -600,6 +625,9 @@ export const PopupWindow: React.FC = () => {
         clearHidden();
       }),
       onEvent("rital://popup-escape", () => stepBackRef.current()),
+    ];
+    const subs = [
+      ...popupSubs,
       onEvent<{ requestId: string; chunk: string }>("rital://ai-chunk", ({ requestId, chunk }) => {
         if (activeReqId.current !== requestId) return;
         streamOutput.current += chunk;
@@ -626,6 +654,7 @@ export const PopupWindow: React.FC = () => {
 
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing) return;
+      if (isPage) return pageKeyRef.current(e);
       if (e.key === "Escape") {
         e.preventDefault();
         stepBackRef.current();
@@ -661,6 +690,8 @@ export const PopupWindow: React.FC = () => {
       if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
       window.removeEventListener("keydown", onKey);
       subs.forEach((p) => void p.then((fn) => fn()));
+      // Leaving the home page ends its run.
+      if (isPage && activeReqId.current) void cancelAiStream(activeReqId.current);
     };
   }, []);
 
@@ -719,6 +750,7 @@ export const PopupWindow: React.FC = () => {
 
   const needsTyping = bar || view === "ask" || view === "text" || pick === "language" || Boolean(error);
   useEffect(() => {
+    if (page) return;
     if (!visible || (!needsTyping && !hadTyped.current)) void setRadialTyping(false);
   }, [visible, needsTyping]);
 
@@ -726,6 +758,44 @@ export const PopupWindow: React.FC = () => {
   useEffect(() => {
     if (visible && bar && revealed) typing(true);
   }, [visible, bar, revealed]);
+
+  const pageHasText = Boolean(page?.text.trim());
+  useEffect(() => {
+    if (!page) return;
+    setNeedsText(false);
+    // Emptying the field leaves nothing for a result card to be about.
+    if (!pageHasText && view !== "grid" && view !== "ask" && view !== "more") toGrid();
+  }, [pageHasText]);
+
+  useEffect(() => {
+    if (!page) return;
+    setNeedsText(false);
+    setSmartCtx(null);
+    const text = page.text;
+    if (!text.trim() || !settings.enabledBuiltInExtensions.includes("smartConverter")) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void detectSmartContext(text, settingsRef.current.uiLanguage)
+        .then((found) => live && setSmartCtx(found))
+        .catch(() => {});
+    }, 350);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [page?.text, settings.enabledBuiltInExtensions.includes("smartConverter")]);
+
+  pageKeyRef.current = (e) => {
+    // A field that used the key itself (send, pick the first language) keeps it.
+    if (e.defaultPrevented) return;
+    if (e.key === "Escape" && (pick || view !== "grid")) {
+      e.preventDefault();
+      stepBack();
+    } else if (e.key === "Enter" && e.ctrlKey) {
+      e.preventDefault();
+      open("translate");
+    }
+  };
 
   const replies = view === "reply" ? parseReplies(outputText) : [];
   const selectedReply = Math.min(sub, Math.max(0, replies.length - 1));
@@ -761,7 +831,7 @@ export const PopupWindow: React.FC = () => {
     if (shown.trim()) void replaceSelectedText(shown).catch(bindError);
   };
 
-  const canReplace = editable !== false && !error && !dictResult && Boolean(shown.trim()) && !isStreaming;
+  const canReplace = !page && editable !== false && !error && !dictResult && Boolean(shown.trim()) && !isStreaming;
   actionsRef.current = { copy: () => copy(copyable || textRef.current), expand, replace, canReplace };
 
   const prepareResume = () =>
@@ -785,7 +855,7 @@ export const PopupWindow: React.FC = () => {
     <div className="max-h-[200px] overflow-y-auto">
       {view === "reply" && (
         <div className="px-2 text-[12px] text-[var(--menu-muted)]">
-          {tr("الرد الذكي محتاج مزود ذكاء اصطناعي.", "Smart replies need an AI provider.")}
+          {tr("يحتاج الرد الذكي إلى مزود ذكاء اصطناعي.", "Smart replies need an AI provider.")}
         </div>
       )}
       <AiNotice
@@ -794,7 +864,7 @@ export const PopupWindow: React.FC = () => {
         accent={accentHex}
         onAgree={() => void agree()}
         prepareResume={prepareResume}
-        onWaitingChange={(waiting) => void setRadialPinned(waiting || isPinnedRef.current)}
+        onWaitingChange={(waiting) => void (page || setRadialPinned(waiting || isPinnedRef.current))}
         onTypingChange={typing}
       />
       {settings.freeModel && settings.selectedProvider === "auto" && error.class !== "consentRequired" && (
@@ -891,52 +961,61 @@ export const PopupWindow: React.FC = () => {
       .map(itemTile);
     const add = (id: string, label: string, icon: React.ReactNode, onClick: () => void) =>
       tiles.push({ id, label, icon, onClick });
+    // On the page a tool that works on the text says so instead of doing nothing.
+    const onText = (fn: () => void) => () => {
+      if (page && !textRef.current.trim()) setNeedsText(true);
+      else fn();
+    };
     const has = (id: "dictionary" | "wikipedia" | "webSearch") => settings.enabledBuiltInExtensions.includes(id);
-    if (has("dictionary")) add("dictionary", t.actions.dictionary, <BookOpen size={18} />, () => void runLookup("dictionary"));
-    if (has("wikipedia")) add("wikipedia", t.actions.wikipedia, <Globe size={18} />, () => void runLookup("wikipedia"));
+    if (has("dictionary")) add("dictionary", t.actions.dictionary, <BookOpen size={18} />, onText(() => void runLookup("dictionary")));
+    if (has("wikipedia")) add("wikipedia", t.actions.wikipedia, <Globe size={18} />, onText(() => void runLookup("wikipedia")));
     if (has("webSearch")) {
-      add("search", tr("بحث", "Search"), <Search size={18} />, () => {
+      add("search", tr("بحث", "Search"), <Search size={18} />, onText(() => {
         const q = textRef.current.trim();
         if (q) void openExternalUrl(`https://www.google.com/search?q=${encodeURIComponent(q)}`);
-      });
+      }));
     }
     add("settings", t.common.settings, <Settings size={18} />, () => {
+      if (page) return page.onSettings();
       close();
       void openAppWindow("settings");
     });
-    if (enabled("toneChange")) add("tones", tr("النبرة", "Tone"), <Smile size={18} />, () => setView("tones"));
+    if (enabled("toneChange")) add("tones", tr("النبرة", "Tone"), <Smile size={18} />, onText(() => setView("tones")));
     (["rewrite", "expand"] as WritingAction[]).filter(enabled).forEach((action) =>
-      add(action, actionTitle(action), action === "expand" ? <UnfoldVertical size={18} /> : <WandSparkles size={18} />, () => {
+      add(action, actionTitle(action), action === "expand" ? <UnfoldVertical size={18} /> : <WandSparkles size={18} />, onText(() => {
         resetResult();
         setView("reference");
         runAction(action);
-      })
+      }))
     );
     if (smart) add("convert", tr("تحويل", "Convert"), <Calculator size={18} />, runConvert);
     settings.customPrompts.forEach((prompt: CustomPrompt) =>
-      add(`cp-${prompt.id}`, prompt.title, <CircleUserRound size={18} />, () => {
+      add(`cp-${prompt.id}`, prompt.title, <CircleUserRound size={18} />, onText(() => {
         resetResult();
         setView("reference");
         runCustom(prompt.title, prompt.instruction);
-      })
+      }))
     );
     settings.externalExtensions
       .filter((ext) => ext.isEnabled)
-      .forEach((ext) => add(`ext-${ext.id}`, ext.name, <Puzzle size={18} />, () => void runExtension(ext)));
-    add("edit", tr("تعديل", "Edit"), <Pencil size={18} />, () => setView("text"));
-    add("paste", t.common.paste, <ClipboardPaste size={18} />, () => {
-      void readFromClipboard()
-        .then((clip) => {
-          if (clip.trim()) setText(clip);
-          setView("text");
-        })
-        .catch(() => {});
-    });
-    add("openFullApp", tr("القائمة الكاملة", "Full Panel"), <LayoutGrid size={18} />, expand);
+      .forEach((ext) => add(`ext-${ext.id}`, ext.name, <Puzzle size={18} />, onText(() => void runExtension(ext))));
+    // The page has its own field with paste above it.
+    if (!page) {
+      add("edit", tr("تعديل", "Edit"), <Pencil size={18} />, () => setView("text"));
+      add("paste", t.common.paste, <ClipboardPaste size={18} />, () => {
+        void readFromClipboard()
+          .then((clip) => {
+            if (clip.trim()) setText(clip);
+            setView("text");
+          })
+          .catch(() => {});
+      });
+    }
+    add("openFullApp", tr("القائمة الكاملة", "Full Panel"), <LayoutGrid size={18} />, page ? () => page.onFullPanel(copyable) : expand);
     return tiles;
   };
 
-  const pinButton = (
+  const pinButton = !page && (
     <HeaderButton
       label={isPinned ? t.common.unpin : t.common.pin}
       pressed={isPinned}
@@ -962,7 +1041,6 @@ export const PopupWindow: React.FC = () => {
         : view === "reply"
         ? replies.map((r) => r.label)
         : [];
-    const engine = activeEngine ?? settings.translationEngine;
     const url = dictResult?.externalUrl?.trim();
     return (
       <>
@@ -1053,7 +1131,7 @@ export const PopupWindow: React.FC = () => {
         ) : shown && lastRun.current?.kind !== "convert" ? (
           <div
             dir="auto"
-            className="max-h-[110px] overflow-y-auto whitespace-pre-wrap break-words px-3 py-2.5 text-[13.5px] leading-[23px] selectable"
+            className={`${page ? "max-h-[320px]" : "max-h-[110px]"} overflow-y-auto whitespace-pre-wrap break-words px-3 py-2.5 text-[13.5px] leading-[23px] selectable`}
           >
             {shown}
           </div>
@@ -1083,20 +1161,28 @@ export const PopupWindow: React.FC = () => {
           </div>
         )}
 
-        {view === "translate" && (
-          <div className="mt-1 flex gap-px overflow-hidden rounded-[10px]" style={{ background: "var(--menu-line)" }}>
-            <FootButton
-              icon={<Globe size={15} />}
-              label={rtl ? getLanguageMeta(targetLang).ar : getLanguageMeta(targetLang).en}
-              onClick={() => {
-                setLangQuery("");
-                setPick("language");
-              }}
-            />
-            <FootButton icon={<Server size={15} />} label={t.engines[engine]} onClick={() => setPick("engine")} />
-          </div>
-        )}
+        {view === "translate" && !page && <div className="mt-1">{sourceButtons()}</div>}
       </>
+    );
+  };
+
+  /** What translates, and into what. On the grid this is what Translate is about to use. */
+  const sourceButtons = () => {
+    const onGrid = Boolean(page) && view === "grid";
+    const lang = onGrid ? chosenLang ?? (page?.text.trim() ? autoTarget(settings, page.text.trim()) : "auto") : targetLang;
+    const engine = onGrid ? settings.translationEngine : activeEngine ?? settings.translationEngine;
+    return (
+      <div className="flex gap-px overflow-hidden rounded-[10px]" style={{ background: "var(--menu-line)" }}>
+        <FootButton
+          icon={<Globe size={15} />}
+          label={rtl ? getLanguageMeta(lang).ar : getLanguageMeta(lang).en}
+          onClick={() => {
+            setLangQuery("");
+            setPick("language");
+          }}
+        />
+        <FootButton icon={<Server size={15} />} label={t.engines[engine]} onClick={() => setPick("engine")} />
+      </div>
     );
   };
 
@@ -1105,7 +1191,7 @@ export const PopupWindow: React.FC = () => {
       settings.myLanguage,
       settings.otherLanguage,
       ...targetLanguages({
-        text: sourceText,
+        text: page ? page.text : sourceText,
         defaultTarget: settings.defaultTranslateTarget,
         recent: loadRecentLanguages(),
         pinned: settings.pinnedTranslationLanguages?.length
@@ -1125,6 +1211,11 @@ export const PopupWindow: React.FC = () => {
     const choose = (id: TranslationLanguage) => {
       setPick(null);
       rememberLanguage(id);
+      if (page) {
+        if (!textRef.current.trim()) return setChosenLang(id);
+        setChosenLang(undefined);
+        setView("translate");
+      }
       void runTranslate(id);
     };
     return (
@@ -1143,7 +1234,7 @@ export const PopupWindow: React.FC = () => {
         </div>
         <OptionList
           options={options}
-          selected={targetLang}
+          selected={page && view === "grid" ? chosenLang ?? (page.text.trim() ? autoTarget(settings, page.text.trim()) : null) : targetLang}
           title={(id) => (rtl ? getLanguageMeta(id).ar : getLanguageMeta(id).en)}
           onPick={choose}
         />
@@ -1159,11 +1250,19 @@ export const PopupWindow: React.FC = () => {
           <Header title={tr("مقدم الخدمة", "Provider")} onBack={() => setPick(null)} rtl={rtl} />
           <OptionList
             options={settings.enabledTranslationEngines}
-            selected={activeEngine}
+            selected={page && view === "grid" ? settings.translationEngine : activeEngine}
             title={(engine) => t.engines[engine]}
             onPick={(engine) => {
               setPick(null);
-              void updateSettings({ translationEngine: engine }).then(() => runTranslate(targetLang, engine));
+              let target: TranslationLanguage | undefined = targetLang;
+              if (page) {
+                // With nothing to translate the choice is only remembered.
+                if (!textRef.current.trim()) return void updateSettings({ translationEngine: engine });
+                if (view === "grid") target = chosenLang;
+                setChosenLang(undefined);
+                setView("translate");
+              }
+              void updateSettings({ translationEngine: engine }).then(() => runTranslate(target, engine));
             }}
           />
         </>
@@ -1178,7 +1277,7 @@ export const PopupWindow: React.FC = () => {
           <Header title={tr("المزيد", "More")} onBack={toGrid} rtl={rtl}>
             {pinButton}
           </Header>
-          <div className="mt-2 max-h-[260px] overflow-y-auto">
+          <div className={`mt-2 ${page ? "" : "max-h-[260px] overflow-y-auto"}`}>
             <Grid tiles={moreTiles()} motionSeconds={motionSeconds} reducedMotion={reducedMotion} />
           </div>
         </>
@@ -1222,6 +1321,23 @@ export const PopupWindow: React.FC = () => {
     }
     return renderResult();
   };
+
+  if (page) {
+    return (
+      <div dir={rtl ? "rtl" : "ltr"} className="menu-card shrink-0 rounded-[20px] p-2" style={{ zoom: scale * 1.2 }}>
+        <div className="sr-only" aria-live="polite" aria-atomic="true">
+          {liveAnnouncement}
+        </div>
+        {!pick && (view === "grid" || view === "translate") && <div className="mb-1.5">{sourceButtons()}</div>}
+        {needsText && (
+          <div role="status" className="p-1.5 text-[12px] text-[var(--menu-muted)]">
+            {tr("اكتب أو الصق نصًا أولًا.", "Type or paste some text first.")}
+          </div>
+        )}
+        {renderBody()}
+      </div>
+    );
+  }
 
   return (
     <div

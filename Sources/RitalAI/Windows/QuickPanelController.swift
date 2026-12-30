@@ -88,6 +88,10 @@ public final class QuickPanelState: ObservableObject {
     @Published public var showHistory: Bool = false
     /// The main window shows the home screen; otherwise the workspace.
     @Published public var showHome: Bool = false
+    /// Counts openings of the home screen, whose view can outlive a closed panel.
+    @Published public var homeVisit: Int = 0
+    /// The language picked on the home screen, used by Translate until the next opening.
+    @Published public var pageTarget: TranslationLanguage? = nil
     @Published public var actionsExpanded = false
     /// The one tool the workspace was opened for; `nil` offers them all.
     @Published public var workspaceTool: WritingAction? = nil
@@ -221,6 +225,7 @@ public final class QuickPanelState: ObservableObject {
         showEngineDropdown = false
         showHistory = false
         showHome = false
+        pageTarget = nil
         workspaceTool = nil
         popup = PopupState(hasInput: capturedRegion == nil && (selectedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         activeActionIcon = "sparkles"
@@ -781,7 +786,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         guard !state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         switch view {
         case .translate:
-            runWritingAction(.translate, tone: nil, language: settings.autoTarget(for: state.inputText))
+            let picked = state.presentationStyle == .fullPanel ? state.pageTarget : nil
+            runWritingAction(.translate, tone: nil, language: picked ?? settings.autoTarget(for: state.inputText))
         case .improve, .understand:
             runChip(0)
         case .reply:
@@ -825,6 +831,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         state.resetForNewSession(selectedText: nil, capturedRegion: nil, targetApp: targetApp)
         state.presentationStyle = .fullPanel
         state.showHome = true
+        state.homeVisit += 1
         state.refreshDerivedCache(settings: settings)
         panel.hasShadow = true
         let cursor = NSEvent.mouseLocation
@@ -995,9 +1002,28 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                         self.state.showHistory = false
                         return nil
                     }
+                    // The home screen's cards and pickers close first.
+                    if self.state.showHome && (self.state.menuPick != nil || self.state.menuView != .grid) {
+                        if self.state.menuPick != nil {
+                            self.state.menuPick = nil
+                        } else {
+                            self.resetResult()
+                            self.state.menuView = .grid
+                        }
+                        return nil
+                    }
                     self.dismiss()
                 } else {
                     self.popupBack()
+                }
+                return nil
+            }
+
+            // ⌘↵ translates on the home screen.
+            if mods == .command && (event.keyCode == 36 || event.keyCode == 76)
+                && self.state.presentationStyle == .fullPanel && self.state.showHome {
+                if !self.state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.openMenu(.translate)
                 }
                 return nil
             }
@@ -1244,7 +1270,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         state.activeExtensionID = nil
         state.refreshDerivedCache(settings: settings)
         let smartTarget = state.orderedTargetLanguages.first ?? TranslationLanguage.auto.resolvedTarget(for: text)
-        if state.presentationStyle == .popup {
+        if state.presentationStyle == .popup || state.showHome {
             state.menuView = .translate
             state.menuPick = nil
         }
