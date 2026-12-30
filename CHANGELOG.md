@@ -20,9 +20,9 @@
 
 ### إصلاحات / Fixes
 - **Windows:** القائمة المختصرة كانت أحيانًا تعرض الإعدادات الافتراضية بعد تشغيل البرنامج، إلى أن يتغير أي إعداد.
-- **macOS:** الأداة التي تحتاج نصًا تطلبه الآن، بدل أن تفتح بطاقة فارغة عندما لا يصل النص المحدد.
-- **macOS:** a tool that needs text now asks for it instead of opening an empty card when no selection arrived.
 - **Windows:** the short menu sometimes used the default settings after the app started, until a setting changed.
+- الأداة التي تحتاج نصًا تطلبه الآن، بدل أن تفتح بطاقة فارغة عندما لا يصل النص المحدد.
+- A tool that needs text now asks for it instead of opening an empty card when no selection arrived.
 
 ### تخصيص الأدوات / Tool settings
 - كل الأدوات في قائمة واحدة داخل «القائمة والأدوات»: مكانها (القائمة أو «المزيد» أو مخفية)، وترتيبها، واسمها، وتعليماتها، والخيارات التي بداخلها.

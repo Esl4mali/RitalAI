@@ -180,7 +180,7 @@ fun QuickMenu(
     var sub by rememberSaveable { mutableStateOf(0) }
     val text = ui.inputText
     val hasText = text.isNotBlank()
-    /** A tool was tapped on the page before there was anything to work on. */
+    /** A tool was tapped before there was anything to work on. */
     var needsText by remember(text) { mutableStateOf(false) }
 
     // Emptying the page's field leaves nothing for a result card to be about.
@@ -247,7 +247,7 @@ fun QuickMenu(
     }
 
     fun open(next: MenuView) {
-        if (page && !hasText && next != MenuView.ASK) {
+        if (!hasText && next != MenuView.ASK && next != MenuView.MORE) {
             needsText = true
             return
         }
@@ -294,7 +294,7 @@ fun QuickMenu(
             MenuItem.FULL_PANEL -> Tile(title, Icons.Outlined.Apps, onOpenFullApp)
             null -> Tile(title, Icons.Outlined.AccountCircle) {
                 val prompt = settings.customPrompt(id)
-                if (page && !hasText) {
+                if (!hasText) {
                     needsText = true
                 } else if (prompt != null) {
                     vm.resetResult()
@@ -452,9 +452,9 @@ fun QuickMenu(
                 view == MenuView.GRID -> Grid(gridTiles(), settings.motionSeconds)
                 view == MenuView.MORE -> {
                     Header(l10n.more, onBack = morph)
-                    // On the page a tool that needs text says so instead of opening an empty card.
+                    // A tool that needs text says so instead of opening an empty card.
                     fun onText(action: () -> Unit) {
-                        if (page && !hasText) needsText = true else action()
+                        if (!hasText) needsText = true else action()
                     }
                     val tiles = buildList {
                         tools(ToolPlace.MORE).forEach { add(toolTile(it)) }

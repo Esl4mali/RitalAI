@@ -247,6 +247,7 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
     page?.onText(text);
     textRef.current = text;
     setSourceText(text);
+    setNeedsText(false);
   };
 
   const beginRun = () => {
@@ -448,7 +449,7 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
   /** A new tool starts from a clean card. */
   const open = (next: MenuView) => {
     setNeedsText(false);
-    if (page && !textRef.current.trim() && next !== "ask" && next !== "more") {
+    if (!textRef.current.trim() && next !== "ask" && next !== "more") {
       setNeedsText(true);
       return;
     }
@@ -946,9 +947,9 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
     );
   }
 
-  // On the page a tool that works on the text says so instead of doing nothing.
+  // A tool that works on the text says so instead of doing nothing.
   const onText = (fn: () => void) => () => {
-    if (page && !textRef.current.trim()) setNeedsText(true);
+    if (!textRef.current.trim()) setNeedsText(true);
     else fn();
   };
 
@@ -1337,6 +1338,12 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
     return renderResult();
   };
 
+  const textNotice = needsText && (
+    <div role="status" className="p-1.5 text-[12px] text-[var(--menu-muted)]">
+      {tr("اكتب أو الصق نصًا أولًا.", "Type or paste some text first.")}
+    </div>
+  );
+
   if (page) {
     return (
       <div dir={rtl ? "rtl" : "ltr"} className="menu-card shrink-0 rounded-[20px] p-2" style={{ zoom: scale * 1.2 }}>
@@ -1344,11 +1351,7 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
           {liveAnnouncement}
         </div>
         {!pick && (view === "grid" || view === "translate") && <div className="mb-1.5">{sourceButtons()}</div>}
-        {needsText && (
-          <div role="status" className="p-1.5 text-[12px] text-[var(--menu-muted)]">
-            {tr("اكتب أو الصق نصًا أولًا.", "Type or paste some text first.")}
-          </div>
-        )}
+        {textNotice}
         {renderBody()}
       </div>
     );
@@ -1390,6 +1393,7 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
           }}
         >
           <div ref={contentRef} style={{ width: cardWidth - 22 }}>
+            {textNotice}
             {renderBody()}
           </div>
         </div>
