@@ -181,8 +181,6 @@ export interface SmartContextDetection {
     | { type: "formattedJSON"; pretty: string };
 }
 
-export type SmartContextResult = SmartContextDetection;
-
 export type MenuItem = "translate" | "improve" | "understand" | "reply" | "ask";
 
 export interface AppSettings {

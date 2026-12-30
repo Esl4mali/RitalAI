@@ -285,25 +285,6 @@ public enum PopupPlacement {
     private static let margin: CGFloat = 8
     private static let gap: CGFloat = 8
 
-    public static func besideBubble(
-        _ bubble: CGRect,
-        edge: BubbleEdge,
-        size: CGSize,
-        visibleFrame: CGRect
-    ) -> (frame: CGRect, pin: PopupPin) {
-        let edgeInset: CGFloat = 10
-        let x = edge == .right
-            ? visibleFrame.maxX - edgeInset - size.width
-            : visibleFrame.minX + edgeInset
-        // Center the initial bar vertically on the hidden bubble, then pin to grow away from the nearer edge.
-        let top = bubble.midY + size.height / 2
-        let growsUp = (top - 260) < visibleFrame.minY + margin
-            && (bubble.midY - visibleFrame.minY) < (visibleFrame.maxY - bubble.midY)
-        let y = growsUp ? bubble.midY - size.height / 2 : top - size.height
-        let frame = clamped(CGRect(x: x, y: y, width: size.width, height: size.height), visibleFrame)
-        return (frame, PopupPin(horizontal: edge == .right ? .right : .left, growsUp: growsUp))
-    }
-
     /// Centred on the screen under the paragraph the icon was dropped on; above it when there is no room.
     public static func underTarget(
         _ target: CGRect,
@@ -350,12 +331,6 @@ public enum PopupPlacement {
         }
         let y = pin.growsUp ? current.minY : current.maxY - size.height
         return clamped(CGRect(x: x, y: y, width: size.width, height: size.height), visibleFrame, margin: margin)
-    }
-
-    /// Converts a bubble vertical midpoint (Cocoa bottom-up) to SwiftUI's normalized top-down Y anchor (`0.12...0.88`).
-    public static func morphAnchorY(bubbleMidY: CGFloat, popupFrame: CGRect) -> CGFloat {
-        let normalized = 1.0 - (bubbleMidY - popupFrame.minY) / max(popupFrame.height, 1)
-        return min(max(normalized, 0.12), 0.88)
     }
 
     private static func clamped(_ frame: CGRect, _ visibleFrame: CGRect, margin: CGFloat = PopupPlacement.margin) -> CGRect {

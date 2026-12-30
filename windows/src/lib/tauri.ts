@@ -10,7 +10,6 @@ import type {
   AIProvider,
   AppLanguage,
   AppSettings,
-  BubbleEdge,
   Catalog,
   CustomGlossaryEntry,
   DictionaryResult,
@@ -349,11 +348,6 @@ export async function hideCurrentWindow(label: string): Promise<void> {
   await invoke("hide_window", { label });
 }
 
-export async function captureParagraphAtCursor(x: number, y: number): Promise<void> {
-  if (!isTauriRuntime()) return;
-  await invoke("capture_paragraph_at_cursor", { x, y });
-}
-
 export async function replaceSelectedText(text: string): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("replace_selected_text", { text });
@@ -413,21 +407,6 @@ export async function getLaunchAtLogin(): Promise<boolean> {
 export async function setLaunchAtLogin(enabled: boolean): Promise<boolean> {
   if (!isTauriRuntime()) return enabled;
   return invoke<boolean>("set_launch_at_login", { enabled });
-}
-
-/**
- * Kept as a no-op compatibility export: Rust owns the icon window's size and docking, and
- * its drag tracking, so JS never races `position_bubble_at_edge` or `begin_bubble_drag`.
- */
-export function setBubbleDraggingState(_active: boolean): void {}
-
-export function resizeBubbleWindow(
-  _width: number,
-  _height: number,
-  _edge: BubbleEdge,
-  _verticalRatio: number
-): Promise<void> {
-  return Promise.resolve();
 }
 
 export async function beginBubbleDrag(wasHidden: boolean): Promise<void> {

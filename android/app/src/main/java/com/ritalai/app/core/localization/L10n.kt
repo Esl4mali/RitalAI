@@ -1,10 +1,7 @@
 package com.ritalai.app.core.localization
 
 import com.ritalai.app.core.model.AIProvider
-import com.ritalai.app.core.model.AccentTheme
 import com.ritalai.app.core.model.AppLanguage
-import com.ritalai.app.core.model.AppearanceMode
-import com.ritalai.app.core.model.GlassStyle
 import com.ritalai.app.core.model.OfflineProblem
 import com.ritalai.app.core.model.TranslationEngine
 import com.ritalai.app.core.model.WritingAction
@@ -66,7 +63,6 @@ class L10n(val lang: AppLanguage) {
     val add get() = t("إضافة", "Add")
     val edit get() = t("تعديل", "Edit")
     val cancel get() = t("إلغاء", "Cancel")
-    val reset get() = t("استعادة الافتراضي", "Reset Defaults")
     val search get() = t("بحث...", "Search...")
     val apply get() = t("تطبيق", "Apply")
     val use get() = t("استخدام", "Use")
@@ -89,14 +85,9 @@ class L10n(val lang: AppLanguage) {
     val convert get() = t("تحويل", "Convert")
     val ask get() = t("اسأل", "Ask")
     val askAboutText get() = t("اسأل عن هذا النص...", "Ask about this text...")
-    val askQuestion get() = t("اكتب سؤالك...", "Write your question...")
     val emptyInputHint get() = t("اكتب نصاً أو الصقه أولاً.", "Type or paste some text first.")
     val changeEngine get() = t("محرك الترجمة", "Translation engine")
     val translateAfterDrop get() = t("الترجمة فور إفلات الفقاعة", "Translate immediately after a drop")
-    val translateAfterDropHint get() = t(
-        "عند إيقافه لا يُرسل أي نص قبل أن تختار إجراءً.",
-        "When off, no text is sent until you choose an action."
-    )
     val clearUseCounts get() = t("مسح ترتيب الاستخدام", "Clear usage order")
     val useCountsHint get() = t(
         "يقترب ما تستخدمه كثيراً من أول القائمة. نحفظ على جهازك عدد مرات الاستخدام فقط، دون أي نص.",
@@ -104,7 +95,6 @@ class L10n(val lang: AppLanguage) {
     )
 
     // Navigation
-    val navQuick get() = t("الرئيسية", "Quick")
     val navHistory get() = t("السجل", "History")
     val navSettings get() = t("الإعدادات", "Settings")
 
@@ -117,7 +107,6 @@ class L10n(val lang: AppLanguage) {
     val paste get() = t("لصق", "Paste")
     val noHistoryYet get() = t("لا توجد عمليات سابقة بعد", "No recent items yet")
     val clearHistory get() = t("مسح السجل", "Clear History")
-    val resultTitle get() = t("النتيجة", "Result")
     val thinking get() = t("جارٍ المعالجة...", "Working...")
     val dictionary get() = t("قاموس", "Dictionary")
     val wikipedia get() = t("ويكيبيديا", "Wikipedia")
@@ -128,7 +117,6 @@ class L10n(val lang: AppLanguage) {
     val pinnedLanguages get() = t("اللغات المثبّتة", "Pinned Languages")
     val allLanguages get() = t("جميع اللغات", "All Languages")
     val noResults get() = t("لا توجد نتائج مطابقة", "No matching results")
-    val sourceWord get() = t("النص الأصلي", "Original")
     val onDeviceNote get() = t(
         "محرّك ML Kit يعمل محلياً دون إنترنت بعد تنزيل حزمة اللغة.",
         "On-device ML Kit works offline after downloading the language pack."
@@ -137,7 +125,6 @@ class L10n(val lang: AppLanguage) {
     val downloaded get() = t("مُنزّلة", "Downloaded")
     val download get() = t("تنزيل", "Download")
     val downloading get() = t("جارٍ التنزيل...", "Downloading...")
-    val scanImageOcr get() = t("قراءة صورة OCR", "Scan Image OCR")
     val visionAnalyze get() = t("تحليل الصورة بالذكاء", "Analyze Image (AI)")
     val searchModels get() = t("بحث في الموديلات...", "Search models...")
     val imageWithoutText get() = t(
@@ -158,11 +145,6 @@ class L10n(val lang: AppLanguage) {
     }
 
     // Settings Tabs
-    val settingsProviders get() = t("المزوّدات", "Providers")
-    val settingsEngines get() = t("المحركات واللغات", "Engines")
-    val settingsServices get() = t("الخدمات", "Services")
-    val settingsAppearance get() = t("المظهر", "Appearance")
-    val settingsSystem get() = t("النظام", "System")
 
     // Provider Settings
     val provider get() = t("مزوّد الذكاء الاصطناعي", "AI Provider")
@@ -173,9 +155,7 @@ class L10n(val lang: AppLanguage) {
     val autoFreeModel get() = t("الموديل الموصى به", "Recommended model")
     val fetchModels get() = t("تحديث قائمة الموديلات", "Fetch Live Models")
     val fetchingModels get() = t("جارٍ الجلب...", "Fetching...")
-    val modelsFetched get() = t("تم تحديث الموديلات", "Models updated")
     val savedModels get() = t("الموديلات المحفوظة", "Saved Model Profiles")
-    val saveCurrentModel get() = t("حفظ الموديل الحالي", "Save Current Profile")
     val saveModel get() = t("حفظ الموديل", "Save Model")
     val testConnection get() = t("اختبار الاتصال", "Test Connection")
     val testingConnection get() = t("جارٍ الاختبار...", "Testing...")
@@ -184,7 +164,6 @@ class L10n(val lang: AppLanguage) {
     val freeBadge get() = t("مجاني", "FREE")
     val editModel get() = t("تعديل الموديل", "Edit Model")
     val profileName get() = t("اسم الموديل المحفوظ", "Profile Name")
-    val modelSaved get() = t("تم حفظ الموديل في قائمتك", "Model saved to your profiles")
     val encryptedHint get() = t("يُحفظ المفتاح مشفّراً داخل Android Keystore", "Stored encrypted in Android Keystore")
 
     // Automatic (free), sign-in and pasted keys
@@ -220,7 +199,6 @@ class L10n(val lang: AppLanguage) {
         "Paste any API key. The app recognizes the provider and tests it."
     )
     val chooseKeyProvider get() = t("لم نتعرّف على المفتاح. لأي مزوّد هو؟", "Key not recognized. Which provider is it for?")
-    val advanced get() = t("خيارات متقدمة", "Advanced")
     val freeLlmPreset get() = t("ضبط FreeLLMAPI المحلي", "Set up local FreeLLMAPI")
     val showDetails get() = t("عرض التفاصيل", "Show details")
     val hideDetails get() = t("إخفاء التفاصيل", "Hide details")
@@ -253,7 +231,6 @@ class L10n(val lang: AppLanguage) {
         else aiError(kind)
 
     // Engine Settings
-    val defaultEngine get() = t("محرّك الترجمة الافتراضي", "Default Translation Engine")
     val enabledEngines get() = t("المحركات المفعّلة", "Enabled Engines")
     val defaultTargetLang get() = t("لغة الترجمة الافتراضية", "Default Target Language")
     val libreURL get() = t("رابط LibreTranslate", "LibreTranslate Server URL")
@@ -265,14 +242,7 @@ class L10n(val lang: AppLanguage) {
     val appearanceMode get() = t("وضع المظهر", "Appearance Mode")
     val accentTheme get() = t("لون التمييز", "Accent Theme")
     val glassStyle get() = t("نمط الزجاج", "Glass Style")
-    val customColor get() = t("لون مخصّص", "Custom Color")
-    val livePreview get() = t("معاينة مباشرة", "Live Preview")
-    val dynamicColorTitle get() = t("ألوان النظام الديناميكية", "Dynamic Color")
-    val dynamicColorSubtitle get() = t("مزامنة ألوان التطبيق مع خلفية الجهاز (Material You)", "Match app accents to your wallpaper (Material You)")
     val downloadPackNow get() = t("تنزيل الحزمة الآن", "Download pack now")
-    val undo get() = t("تراجع", "Undo")
-    val deletedItem get() = t("تم الحذف", "Deleted")
-    val copiedToast get() = t("تم النسخ إلى الحافظة", "Copied to clipboard")
     val swapLanguages get() = t("تبديل اللغتين", "Swap languages")
     val writingToolsGroup get() = t("الكتابة", "Writing")
     val referenceToolsGroup get() = t("المرجع", "Reference")
@@ -349,10 +319,6 @@ class L10n(val lang: AppLanguage) {
     val updateRejected get() = t("لم يجتز ملف التحديث التحقق، فتم حذفه. نزّله من صفحة الإصدار.", "The update file didn't pass verification and was deleted. Download it from the release page.")
     val openRelease get() = t("فتح التحميل", "Download Release")
     val versionLabel get() = t("الإصدار الحالي", "Current Version")
-    val batteryFriendlyNote get() = t(
-        "تطبيق أصلي خفيف يعمل عند الطلب بدون خدمات خلفية تستهلك البطارية.",
-        "Lightweight native app running on-demand with zero background battery drain."
-    )
 
     // Actions (short grid labels)
     fun actionTitle(action: WritingAction): String = when (action) {
@@ -389,30 +355,5 @@ class L10n(val lang: AppLanguage) {
         TranslationEngine.MY_MEMORY -> t("MyMemory", "MyMemory")
         TranslationEngine.LIBRE_TRANSLATE -> t("Libre", "Libre")
         TranslationEngine.AI_MODEL -> t("ذكاء AI", "AI Model")
-    }
-
-    fun appearanceTitle(mode: AppearanceMode): String = when (mode) {
-        AppearanceMode.SYSTEM -> t("النظام", "System")
-        AppearanceMode.DARK -> t("داكن OLED", "Dark OLED")
-        AppearanceMode.LIGHT -> t("فاتح", "Light")
-    }
-
-    fun accentTitle(theme: AccentTheme): String = when (theme) {
-        AccentTheme.AURA -> t("ريتال سماوي", "Rital Cyan")
-        AccentTheme.OCEAN -> t("المحيط", "Ocean")
-        AccentTheme.EMERALD -> t("الزمرد", "Emerald")
-        AccentTheme.SUNSET -> t("الغروب", "Sunset")
-        AccentTheme.ROYAL -> t("الملكي", "Royal")
-        AccentTheme.GRAPHITE -> t("جرافيت", "Graphite")
-        AccentTheme.PURE_WHITE -> t("أبيض نقي", "Pure White")
-        AccentTheme.PURE_BLACK -> t("أسود فاحم", "Pure Black")
-        AccentTheme.CUSTOM -> t("مخصّص", "Custom")
-    }
-
-    fun glassTitle(style: GlassStyle): String = when (style) {
-        GlassStyle.LIQUID_GLASS -> t("زجاج سائل", "Liquid Glass")
-        GlassStyle.GLASS -> t("زجاجي", "Glass")
-        GlassStyle.TRANSLUCENT -> t("شبه شفاف", "Translucent")
-        GlassStyle.SOLID -> t("صلب OLED", "Solid OLED")
     }
 }

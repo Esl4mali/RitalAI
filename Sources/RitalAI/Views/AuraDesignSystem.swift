@@ -3,8 +3,6 @@ import SwiftUI
 
 public enum AuraMotion {
     public static let snappy = Animation.spring(response: 0.22, dampingFraction: 0.88)
-    public static let fluid = Animation.spring(response: 0.26, dampingFraction: 0.88)
-    public static let gentle = Animation.spring(response: 0.32, dampingFraction: 0.90)
     public static let press = Animation.spring(duration: 0.16, bounce: 0.12)
     public static let surface = Animation.spring(duration: 0.28, bounce: 0.10)
     public static let expand = Animation.spring(duration: 0.32, bounce: 0.06)
@@ -125,22 +123,6 @@ public struct RitalLogoMark: View {
             }
         }
         .frame(width: size, height: size)
-    }
-}
-
-public struct AuraOrbLogo: View {
-    public let size: CGFloat
-    public let accentTheme: AccentTheme
-    public let primaryColorOverride: Color?
-
-    public init(size: CGFloat = 24, accentTheme: AccentTheme = .aura, primaryColorOverride: Color? = nil) {
-        self.size = size
-        self.accentTheme = accentTheme
-        self.primaryColorOverride = primaryColorOverride
-    }
-
-    public var body: some View {
-        RitalLogoMark(size: size, accentTheme: accentTheme, primaryColorOverride: primaryColorOverride, circular: false)
     }
 }
 

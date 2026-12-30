@@ -24,8 +24,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -33,7 +31,6 @@ import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.Scaffold
@@ -79,7 +76,6 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { /* optional permission */ }
 
-    @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -163,7 +159,6 @@ class MainActivity : ComponentActivity() {
                 val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
                 val reduceMotion = LocalReduceMotion.current
                 val haptic = LocalHapticFeedback.current
-                val imeVisible = WindowInsets.isImeVisible
                 val snackbarHostState = remember { SnackbarHostState() }
 
                 LaunchedEffect(vm) {
@@ -180,9 +175,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 run {
-                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                        val useRail = maxWidth >= RitalTokens.ExpandedWidthBreakpoint
-
+                    Box(modifier = Modifier.fillMaxSize()) {
                         Scaffold(
                             containerColor = colors.background,
                             contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime),

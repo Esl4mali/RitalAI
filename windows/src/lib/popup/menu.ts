@@ -32,15 +32,17 @@ export interface Reply {
   text: string;
 }
 
-const BOLD = /(?<![A-Za-z0-9*])\*\*(?=[^\s*])([^\n]*?[^\s*])\*\*(?!\*)/g;
+const BOLD = /(?<![A-Za-z0-9*])\*{2,3}(?=[^\s*])([^\n]*?[^\s*])\*{2,3}(?!\*)/g;
+const ITALIC = /(?<![\p{L}\p{N}*])\*(?=[^\s*])([^\n*]*?[^\s*])\*(?![\p{L}\p{N}*])/gu;
+const LINK = /!?\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:)[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:[ \t]+"[^"\n]*")?\)/g;
 const HEADING = /^[ \t]{0,3}#{1,6}[ \t]+/gm;
 const STAR_BULLET = /^([ \t]*)\*[ \t]+/gm;
 
 /** The answer without Markdown marks, which the cards would show as they are. Code, and a text that had marks itself, stay. */
 export function plainText(answer: string, source = ""): string {
-  const marked = [BOLD, HEADING, STAR_BULLET].some((mark) => source.search(mark) >= 0);
+  const marked = [BOLD, ITALIC, LINK, HEADING, STAR_BULLET].some((mark) => source.search(mark) >= 0);
   if (marked || answer.includes("```")) return answer;
-  return answer.replace(HEADING, "").replace(STAR_BULLET, "$1• ").replace(BOLD, "$1");
+  return answer.replace(HEADING, "").replace(STAR_BULLET, "$1• ").replace(BOLD, "$1").replace(ITALIC, "$1").replace(LINK, "$1 ($2)");
 }
 
 const PAIR = /"label"\s*:\s*"((?:\\.|[^"\\])*)"\s*,\s*"reply"\s*:\s*"((?:\\.|[^"\\])*)"/g;

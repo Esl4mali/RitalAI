@@ -111,16 +111,19 @@ public enum SmartReplies {
 
 /// An answer without Markdown marks, which the cards would show as they are.
 public enum PlainText {
-    private static let bold = regex(#"(?<![A-Za-z0-9*])\*\*(?=[^\s*])([^\n]*?[^\s*])\*\*(?!\*)"#)
+    private static let bold = regex(#"(?<![A-Za-z0-9*])\*{2,3}(?=[^\s*])([^\n]*?[^\s*])\*{2,3}(?!\*)"#)
+    private static let italic = regex(#"(?<![\p{L}\p{N}*])\*(?=[^\s*])([^\n*]*?[^\s*])\*(?![\p{L}\p{N}*])"#)
+    private static let link = regex(#"!?\[([^\]\n]+)\]\(((?:https?://|mailto:)[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:[ \t]+"[^"\n]*")?\)"#)
     private static let heading = regex(#"^[ \t]{0,3}#{1,6}[ \t]+"#, .anchorsMatchLines)
     private static let starBullet = regex(#"^([ \t]*)\*[ \t]+"#, .anchorsMatchLines)
 
     /// Code, and an answer about a `source` that had marks itself, stay as they are.
     public static func of(_ answer: String, source: String = "") -> String {
         let range = NSRange(location: 0, length: (source as NSString).length)
-        let marked = [bold, heading, starBullet].contains { $0.firstMatch(in: source, range: range) != nil }
+        let marked = [bold, italic, link, heading, starBullet].contains { $0.firstMatch(in: source, range: range) != nil }
         if marked || answer.contains("```") { return answer }
-        return replace(bold, in: replace(starBullet, in: replace(heading, in: answer, with: ""), with: "$1• "), with: "$1")
+        let steps: [(NSRegularExpression, String)] = [(heading, ""), (starBullet, "$1• "), (bold, "$1"), (italic, "$1"), (link, "$1 ($2)")]
+        return steps.reduce(answer) { replace($1.0, in: $0, with: $1.1) }
     }
 
     static func regex(_ pattern: String, _ options: NSRegularExpression.Options = []) -> NSRegularExpression {

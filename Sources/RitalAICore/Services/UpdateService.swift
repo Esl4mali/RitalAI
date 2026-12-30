@@ -260,18 +260,6 @@ public final class UpdateService: Sendable {
         return pubKey.isValidSignature(sigBytes, for: digest)
     }
 
-    public static func sha256Digest(ofFileAt url: URL) throws -> Data {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        while true {
-            let chunk = try handle.read(upToCount: 1024 * 1024) ?? Data()
-            if chunk.isEmpty { break }
-            hasher.update(data: chunk)
-        }
-        return Data(hasher.finalize())
-    }
-
     public static func hexString(from data: Data) -> String {
         data.map { String(format: "%02x", $0) }.joined()
     }

@@ -60,46 +60,12 @@ export function contrastRatio(a: RGBColor, b: RGBColor): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-const DARK_TEXT_RGB: RGBColor = { r: 15, g: 23, b: 42 };
-const LIGHT_TEXT_RGB: RGBColor = { r: 255, g: 255, b: 255 };
-
-export function contrastForeground(bg: RGBColor): "#0f172a" | "#ffffff" {
-  return contrastRatio(bg, DARK_TEXT_RGB) >= contrastRatio(bg, LIGHT_TEXT_RGB) ? "#0f172a" : "#ffffff";
-}
-
-export function gradientForeground(primary: RGBColor, secondary: RGBColor): "#0f172a" | "#ffffff" {
-  const darkMin = Math.min(contrastRatio(primary, DARK_TEXT_RGB), contrastRatio(secondary, DARK_TEXT_RGB));
-  const lightMin = Math.min(contrastRatio(primary, LIGHT_TEXT_RGB), contrastRatio(secondary, LIGHT_TEXT_RGB));
-  return darkMin >= lightMin ? "#0f172a" : "#ffffff";
-}
-
 function mixRgb(a: RGBColor, b: RGBColor, t: number): RGBColor {
   return {
     r: Math.round(a.r + (b.r - a.r) * t),
     g: Math.round(a.g + (b.g - a.g) * t),
     b: Math.round(a.b + (b.b - a.b) * t),
   };
-}
-
-/**
- * Ensures an accent color used as foreground text, icon, or active control border
- * reaches WCAG AA (>= 4.5:1) against both outer and elevated card surfaces
- * in Light and Dark modes (including pureWhite on Light and pureBlack on Dark).
- */
-export function readableAccent(rgb: RGBColor, isLight: boolean): string {
-  const outerSurface: RGBColor = isLight ? { r: 248, g: 250, b: 252 } : { r: 11, g: 15, b: 25 };
-  const cardSurface: RGBColor = isLight ? { r: 228, g: 233, b: 242 } : { r: 36, g: 41, b: 53 };
-  const minContrast = (c: RGBColor) =>
-    Math.min(contrastRatio(c, outerSurface), contrastRatio(c, cardSurface));
-  if (minContrast(rgb) >= 4.5) return rgbToHex(rgb);
-  const target = isLight ? DARK_TEXT_RGB : LIGHT_TEXT_RGB;
-  for (let step = 1; step <= 100; step++) {
-    const candidate = mixRgb(rgb, target, step / 100);
-    if (minContrast(candidate) >= 4.55) {
-      return rgbToHex(candidate);
-    }
-  }
-  return isLight ? "#0f172a" : "#ffffff";
 }
 
 /** The icon's color: the picked one, or the accent theme while nothing is picked. */

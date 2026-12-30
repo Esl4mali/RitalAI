@@ -30,7 +30,6 @@ public final class SettingsViewModel: ObservableObject {
     @Published public var isRefreshingModels: Bool = false
     @Published public var modelRefreshError: String?
     @Published public var selectedTab: Int = -1
-    @Published public var hoveredTab: Int? = nil
 
     @Published public var newExtName: String = ""
     @Published public var newExtEndpoint: String = ""

@@ -40,11 +40,6 @@ public final class TextSelectionMonitor {
         }
     }
 
-    public func resetSuppression() {
-        lastTriggeredTime = 0
-        lastTriggeredText = ""
-    }
-
     private func installMonitors() {
         guard downMonitor == nil, upMonitor == nil else { return }
 

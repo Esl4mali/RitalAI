@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { CircleArrowDown } from "lucide-react";
 import { openExternalUrl } from "../../lib/tauri";
 import type { UpdateCheckResult } from "../../types/rital";

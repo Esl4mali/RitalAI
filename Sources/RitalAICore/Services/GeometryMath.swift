@@ -28,35 +28,6 @@ public enum GeometryMath {
         )
     }
 
-    /// Computes an accurate dynamic result text box height sized between 1 and `maxLines` (default 7).
-    /// Text beyond `maxLines` scrolls smoothly inside the capped height.
-    public static func estimatedResultBoxHeight(
-        text: String,
-        containerWidth: CGFloat,
-        maxLines: Int = 7
-    ) -> CGFloat {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return 58.0 }
-
-        let containsArabic = trimmed.unicodeScalars.contains { scalar in
-            (0x0600...0x06FF).contains(scalar.value)
-                || (0x0750...0x077F).contains(scalar.value)
-                || (0x08A0...0x08FF).contains(scalar.value)
-        }
-        let avgCharWidth: CGFloat = containsArabic ? 8.1 : 7.5
-        let usableWidth = max(120.0, containerWidth - 36.0)
-        let charsPerLine = max(14.0, Double(usableWidth / avgCharWidth))
-
-        let paragraphs = trimmed.components(separatedBy: .newlines)
-        var totalLines = 0
-        for para in paragraphs {
-            let count = para.trimmingCharacters(in: .whitespaces).count
-            totalLines += max(1, Int(ceil(Double(max(1, count)) / charsPerLine)))
-        }
-        let clampedLines = min(max(1, maxLines), max(1, totalLines))
-        return max(58.0, CGFloat(clampedLines) * 25.0 + 22.0)
-    }
-
     /// Converts a rect in global Cocoa coordinates (bottom-left origin of primary screen)
     /// into Quartz/CoreGraphics coordinates (top-left origin of primary screen) for ScreenCaptureKit.
     public static func cocoaGlobalRectToQuartz(_ cocoaRect: CGRect, primaryScreenHeight: CGFloat) -> CGRect {

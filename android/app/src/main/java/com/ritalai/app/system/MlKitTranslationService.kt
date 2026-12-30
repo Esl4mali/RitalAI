@@ -27,9 +27,6 @@ class MlKitTranslationService {
         return TranslateLanguage.fromLanguageTag(tag)
     }
 
-    fun isSupported(lang: TranslationLanguage): Boolean =
-        lang == TranslationLanguage.AUTO || mlKitCode(lang) != null
-
     suspend fun getDownloadedLanguageCodes(): Set<String> = suspendCancellableCoroutine { cont ->
         modelManager.getDownloadedModels(TranslateRemoteModel::class.java)
             .addOnSuccessListener { models ->

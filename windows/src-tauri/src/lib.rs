@@ -2083,24 +2083,6 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>, was_hidden: boo
 }
 
 #[tauri::command]
-async fn capture_paragraph_at_cursor(app: AppHandle, x: i32, y: i32) -> Result<(), String> {
-    let (text, editable) = tokio::task::spawn_blocking(move || {
-        let mut t = win_system::capture_paragraph_at_point(x, y).map(|h| h.text).unwrap_or_default();
-        if t.trim().is_empty() {
-            t = capture_selected_text_safely(true);
-        }
-        let ed = win_system::focused_is_editable();
-        (t, ed)
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-    if !text.trim().is_empty() {
-        show_popup(&app, text, Origin::Cursor(x, y), editable);
-    }
-    Ok(())
-}
-
-#[tauri::command]
 async fn replace_selected_text(app: AppHandle, state: State<'_, AppState>, text: String) -> Result<(), String> {
     let prev_hwnd = state.hooks.prev_foreground_hwnd.load(Ordering::Relaxed);
     if win_system::window_is_creative_app(prev_hwnd) {
@@ -2511,7 +2493,6 @@ pub fn run() {
             install_update,
             get_launch_at_login,
             set_launch_at_login,
-            capture_paragraph_at_cursor,
             replace_selected_text,
         ])
         .run(tauri::generate_context!())

@@ -69,7 +69,6 @@ import {
 } from "../lib/tauri";
 import type {
   AiError,
-  CustomPrompt,
   DictionaryResult,
   ExternalExtension,
   MenuItem,

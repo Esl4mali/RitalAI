@@ -2,24 +2,6 @@ import AppKit
 import RitalAICore
 import SwiftUI
 
-/// The only place for the popup's radii, spacing, sizes and motion.
-enum PopupTokens {
-    static let popupRadius: CGFloat = 18
-    static let cardRadius: CGFloat = 12
-    static let tileRadius: CGFloat = 10
-    static let space: CGFloat = 6
-    static let padding: CGFloat = 10
-    /// Content widths; with the padding the popup stays within about 430.
-    static let wideWidth: CGFloat = 400
-    static let emptyWidth: CGFloat = 356
-    static let rowLimit: CGFloat = 408
-    static let minWidth: CGFloat = 200
-    static let resultMaxHeight: CGFloat = 240
-    static let spring = AuraMotion.surface
-    static let exit = AuraMotion.exit
-    static let reducedFade = AuraMotion.reduced
-}
-
 /// Shared actions between Quick Popup and Full Quick Panel.
 public struct PanelActions {
     public var run: (WritingAction, WritingTone?, TranslationLanguage?) -> Void = { _, _, _ in }

@@ -1385,10 +1385,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun emitSnackbar(event: UiSnackbarEvent) {
-        _snackbarEvents.tryEmit(event)
-    }
-
     fun setFloatingBubbleEnabled(enabled: Boolean) {
         viewModelScope.launch {
             app.settingsStore.update { it.copy(showFloatingBubble = enabled) }

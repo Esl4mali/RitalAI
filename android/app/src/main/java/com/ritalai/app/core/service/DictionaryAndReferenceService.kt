@@ -165,32 +165,6 @@ object GlossaryParser {
         return records
     }
 
-    fun splitDelimited(line: String, delimiter: Char): List<String> {
-        val result = mutableListOf<String>()
-        val current = StringBuilder()
-        var inQuotes = false
-        var i = 0
-        while (i < line.length) {
-            val ch = line[i]
-            if (ch == '"') {
-                if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
-                    current.append('"')
-                    i++
-                } else {
-                    inQuotes = !inQuotes
-                }
-            } else if (ch == delimiter && !inQuotes) {
-                result.add(current.toString())
-                current.setLength(0)
-            } else {
-                current.append(ch)
-            }
-            i++
-        }
-        result.add(current.toString())
-        return result
-    }
-
     fun exportCsv(entries: List<CustomGlossaryEntry>): String {
         val sb = StringBuilder("term,definition,category,example\n")
         for (e in entries) {
@@ -200,21 +174,6 @@ object GlossaryParser {
                 .append(csvEscape(e.example.orEmpty())).append('\n')
         }
         return sb.toString()
-    }
-
-    fun exportJson(entries: List<CustomGlossaryEntry>): String {
-        val arr = JSONArray()
-        for (e in entries) {
-            arr.put(
-                JSONObject()
-                    .put("id", e.id)
-                    .put("term", e.term)
-                    .put("definition", e.definition)
-                    .put("category", e.category ?: "")
-                    .put("example", e.example ?: "")
-            )
-        }
-        return arr.toString(2)
     }
 
     private fun csvEscape(value: String): String =
@@ -267,9 +226,6 @@ class DictionaryAndReferenceService(
         }
         lookupWikipedia(cleaned, uiLanguage)
     }
-
-    fun lookupGlossary(term: String, entries: List<CustomGlossaryEntry>): DictionaryResult? =
-        GlossaryParser.lookup(term, entries)
 
     private suspend fun <T> executeCancellable(request: Request, handler: (Response) -> T): T {
         val call = client.newCall(request)

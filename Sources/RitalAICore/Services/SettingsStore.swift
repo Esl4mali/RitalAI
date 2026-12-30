@@ -592,15 +592,6 @@ public final class SettingsStore: ObservableObject {
         enabledBuiltInExtensions = BuiltInExtensionID.allCases.filter { current.contains($0) }
     }
 
-    public var activeDockActions: [WritingAction] {
-        let valid = dockPinnedActions.filter { $0 != .askAI && $0 != .visionSearch }
-        return valid.isEmpty ? WritingAction.dockActions : valid
-    }
-
-    public var activeDockExternalExtensions: [ExternalExtension] {
-        externalExtensions.filter { $0.isEnabled && $0.showInDock }
-    }
-
     public func addExternalExtension(_ ext: ExternalExtension) {
         externalExtensions.append(ext)
     }
@@ -753,25 +744,10 @@ public final class SettingsStore: ObservableObject {
         accentTheme == .custom ? customAccentRGB : accentTheme.primaryRGB
     }
 
-    public var resolvedSecondaryRGB: RGBColor {
-        guard accentTheme == .custom else { return accentTheme.secondaryRGB }
-        let p = customAccentRGB
-        // Harmonious subtle shift for custom secondary gradient stop
-        return RGBColor(
-            r: min(1.0, max(0.0, p.r * 0.72 + 0.22)),
-            g: min(1.0, max(0.0, p.g * 0.78 + 0.08)),
-            b: min(1.0, max(0.0, p.b * 0.90 + 0.14))
-        )
-    }
-
     public func fastTranslationModel(for provider: AIProvider) -> String {
         let override = fastTranslationModelByProvider[provider.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let target = override.isEmpty ? (modelByProvider[provider.rawValue] ?? "") : override
         return resolvedModel(target, for: provider)
-    }
-
-    public func setFastTranslationModel(_ model: String, for provider: AIProvider) {
-        fastTranslationModelByProvider[provider.rawValue] = model
     }
 
     public var activeBaseURL: String {

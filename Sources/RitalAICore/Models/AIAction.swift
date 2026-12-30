@@ -61,43 +61,6 @@ public enum WritingAction: String, CaseIterable, Codable, Identifiable, Sendable
     ]
 }
 
-public enum SmartActionSuggester {
-    /// Suggests the most contextually useful quick action for a dropped snippet.
-    public static func suggestedAction(for text: String, uiLanguage: AppLanguage) -> WritingAction? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              trimmed.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) else {
-            return nil
-        }
-
-        let wordCount = trimmed.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
-        let isArabicText = LanguageDetector.containsMostlyArabic(trimmed)
-        let isForeign: Bool
-        switch uiLanguage {
-        case .arabic:
-            isForeign = !isArabicText
-        case .english:
-            if isArabicText {
-                isForeign = true
-            } else {
-                let iso = LanguageDetector.detectSourceISO(for: trimmed)
-                isForeign = !iso.isEmpty && iso != "en"
-            }
-        }
-
-        if trimmed.count >= 420 || wordCount >= 75 {
-            return .summarize
-        }
-        if !isForeign && (trimmed.count >= 240 || wordCount >= 42) {
-            return .summarize
-        }
-        if isForeign {
-            return .translate
-        }
-        return nil
-    }
-}
-
 public enum WritingTone: String, CaseIterable, Codable, Identifiable, Sendable {
     case formal
     case professional

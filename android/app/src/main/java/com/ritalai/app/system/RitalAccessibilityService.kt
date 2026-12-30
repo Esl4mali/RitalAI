@@ -27,9 +27,6 @@ import com.ritalai.app.core.service.TextReplaceMatcher
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 data class CapturedTextTarget(
     val text: String,
@@ -97,7 +94,7 @@ class RitalAccessibilityService : AccessibilityService() {
                         val selected = full.subSequence(start, end).toString().trim()
                         // Single letters, numbers and symbols must not arm the bubble's selection.
                         if (PopupEntry.isMeaningfulSelection(selected)) {
-                            _lastSelectedText.value = selected
+                            lastSelectedText = selected
                             lastSelectedAtMs = SystemClock.uptimeMillis()
                             lastSelectedPackage = evtPkg
                             offerStrip(source, selected, evtPkg)
@@ -331,11 +328,11 @@ class RitalAccessibilityService : AccessibilityService() {
 
         private val mainHandler = Handler(Looper.getMainLooper())
 
-        private val _lastSelectedText = MutableStateFlow("")
-        val lastSelectedText: StateFlow<String> = _lastSelectedText.asStateFlow()
+        @Volatile
+        private var lastSelectedText: String = ""
 
         private fun clearSelection() {
-            _lastSelectedText.value = ""
+            lastSelectedText = ""
             lastSelectedAtMs = 0L
             lastSelectedPackage = ""
         }
@@ -344,7 +341,7 @@ class RitalAccessibilityService : AccessibilityService() {
             val svc = instance ?: return ""
             if (lastSelectedAtMs == 0L) return ""
             return PopupEntry.usableSelection(
-                text = _lastSelectedText.value,
+                text = lastSelectedText,
                 selectedIn = lastSelectedPackage,
                 foreground = foregroundPackage(svc),
                 ageMs = SystemClock.uptimeMillis() - lastSelectedAtMs,

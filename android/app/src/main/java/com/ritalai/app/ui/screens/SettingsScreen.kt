@@ -4,19 +4,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import com.ritalai.app.ui.components.Lucide
 import androidx.activity.compose.BackHandler
-import android.Manifest
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -27,7 +21,6 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,9 +41,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -61,8 +51,6 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Upload
@@ -88,7 +76,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,7 +100,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -121,17 +107,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ritalai.app.BuildConfig
 import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.core.model.AIProvider
-import com.ritalai.app.core.model.AccentTheme
 import com.ritalai.app.core.model.AppLanguage
-import com.ritalai.app.core.model.AppearanceMode
 import com.ritalai.app.core.model.BubbleEdge
 import com.ritalai.app.core.model.FreeLlmApiPreset
-import com.ritalai.app.core.model.GlassStyle
-import com.ritalai.app.core.model.RGBColor
 import com.ritalai.app.core.model.SavedModelProfile
 import com.ritalai.app.core.model.TranslationEngine
 import com.ritalai.app.core.model.TranslationLanguage
-import com.ritalai.app.core.model.WritingAction
 import com.ritalai.app.core.service.KeyServer
 import com.ritalai.app.data.RitalSettings
 import com.ritalai.app.system.ApkUpdateState
@@ -144,7 +125,6 @@ import com.ritalai.app.ui.TestOrigin
 import com.ritalai.app.ui.WorkbenchUiState
 import com.ritalai.app.ui.components.LanguagePickerDialog
 import com.ritalai.app.ui.components.PopupField
-import com.ritalai.app.ui.components.RitalLogo
 import com.ritalai.app.ui.components.RitalPopupDialog
 import com.ritalai.app.ui.theme.LocalReduceMotion
 import com.ritalai.app.ui.theme.LocalRitalColors
@@ -1234,7 +1214,6 @@ private fun ServicesTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm
 @Composable
 private fun AppearanceTabContent(settings: RitalSettings, vm: MainViewModel, l10n: L10n) {
     val colors = LocalRitalColors.current
-    val isAr = l10n.lang == AppLanguage.ARABIC
 
     SettingsLazyList {
         item(key = "ui_language") {

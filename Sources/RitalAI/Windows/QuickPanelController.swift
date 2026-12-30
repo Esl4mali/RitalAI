@@ -188,13 +188,6 @@ public final class QuickPanelState: ObservableObject {
         }
     }
 
-    /// Extra popup height needed by the error actions and details.
-    public var errorExtraHeight: CGFloat {
-        guard errorMessage != nil else { return 0 }
-        let hasActions = errorDetails != nil || errorKind?.offersSignIn == true
-        return (hasActions ? 30 : 0) + (showErrorDetails ? 64 : 0)
-    }
-
     public func showError(_ error: Error, model: String, l10n: L10n) {
         let kind = AIErrorClassifier.kind(of: error, model: model)
         errorMessage = l10n.message(for: kind)
@@ -1229,30 +1222,6 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         guard index == items.count else { return false }
         state.menuView = .more
         return true
-    }
-
-    private static func isMultiValueDetection(_ detection: SmartContextDetection) -> Bool {
-        switch detection.kind {
-        case .currency, .hexColor, .formattedJSON:
-            return true
-        case .unitConversion, .mathResult:
-            return false
-        }
-    }
-
-    public static func primaryCopyText(for detection: SmartContextDetection) -> String {
-        switch detection.kind {
-        case .hexColor(let hex, _, _, _, _):
-            return hex
-        case .currency(_, let conversions):
-            return conversions.first?.formatted ?? detection.formattedResult
-        case .unitConversion(_, let targetFormatted):
-            return targetFormatted
-        case .mathResult(_, let result):
-            return result
-        case .formattedJSON(let pretty):
-            return pretty
-        }
     }
 
     private func removeMonitors() {

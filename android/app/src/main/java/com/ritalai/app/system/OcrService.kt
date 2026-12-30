@@ -28,9 +28,6 @@ data class OcrResult(
 )
 
 object OcrService {
-    suspend fun recognizeTextFromUri(context: Context, uri: Uri): String =
-        recognizeTextDetailedFromUri(context, uri).text
-
     suspend fun recognizeTextDetailedFromUri(context: Context, uri: Uri): OcrResult = withContext(Dispatchers.IO) {
         val bitmap = decodeUpright(context, uri, 2048) ?: throw IOException("Unreadable image")
         val image = InputImage.fromBitmap(bitmap, 0)

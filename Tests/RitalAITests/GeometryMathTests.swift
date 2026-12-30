@@ -52,11 +52,6 @@ struct GeometryMathTests {
         let roundTrip = GeometryMath.quartzRectToCocoa(q, primaryScreenHeight: 1080)
         #expect(roundTrip == origCocoa)
 
-        let shortBox = GeometryMath.estimatedResultBoxHeight(text: "مرحباً", containerWidth: 392)
-        let longText = String(repeating: "This is a long paragraph for dynamic sizing verification.\n", count: 14)
-        let longBox = GeometryMath.estimatedResultBoxHeight(text: longText, containerWidth: 392)
-        #expect(longBox > shortBox)
-
         let morphed = GeometryMath.anchorMorphFrame(
             from: CGRect(x: 500, y: 500, width: 200, height: 40),
             targetSize: CGSize(width: 400, height: 200),

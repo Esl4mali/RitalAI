@@ -3,8 +3,8 @@
 ## [Unreleased]
 
 ### الردود والمخرجات / Replies and output
-- الرد لا تظهر فيه كلمات مثل `**Label**` و`**Reply**`، ولا يبدأ بمنشن، والإجابات بدون علامات Markdown.
-- Replies never show `**Label**` or `**Reply**` or start with a mention, and answers come without Markdown marks.
+- الرد لا تظهر فيه كلمات مثل `**Label**` و`**Reply**`، ولا يبدأ بمنشن، والإجابات بدون علامات Markdown، والرابط يظهر كنص وعنوانه بين قوسين.
+- Replies never show `**Label**` or `**Reply**` or start with a mention, and answers come without Markdown marks; a link shows as its text with the address in brackets.
 
 ### القائمة / Menu
 - «تحسين» يجمع: تصحيح، صياغة، أقصر، أطول، النبرة. و«شرح» يجمع: شرح، تلخيص، نقاط. و«بحث» يجمع: القاموس، ويكيبيديا، Google. و«لصق» داخل «تعديل».

@@ -36,10 +36,8 @@ import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Expand
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FindReplace
-import androidx.compose.material.icons.outlined.Mood
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop

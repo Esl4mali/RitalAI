@@ -130,11 +130,6 @@ public extension AccentTheme {
             endPoint: .bottomTrailing
         )
     }
-
-    var nsPrimaryColor: NSColor {
-        let p = primaryRGB
-        return NSColor(calibratedRed: p.r, green: p.g, blue: p.b, alpha: 1.0)
-    }
 }
 
 public extension SettingsStore {
@@ -148,12 +143,8 @@ public extension SettingsStore {
         LinearGradient(colors: [AppColors.accent], startPoint: .top, endPoint: .bottom)
     }
 
-    var resolvedNSPrimaryColor: NSColor { NSColor(AppColors.accent) }
-
     /// Foreground color for text/icons rendered ON TOP of the accent.
     var contrastOnAccent: Color { AppColors.onAccent }
-
-    var accentForegroundOnFill: Color { AppColors.onAccent }
 
     func readableAccent(for colorScheme: ColorScheme) -> Color { AppColors.accent }
 
@@ -186,10 +177,6 @@ public extension GlassStyle {
         case .translucent: return .popover
         case .solid: return .windowBackground
         }
-    }
-
-    var isLiquidGlass: Bool {
-        self == .liquidGlass
     }
 }
 

@@ -85,7 +85,6 @@ public struct L10n {
     }
 
     // MARK: - Brand & Common
-    public var appName: String { "RitalAI" }
     /// A one-off label that needs no key of its own.
     public func text(_ ar: String, _ en: String) -> String { t(ar, en) }
 
@@ -221,9 +220,6 @@ public struct L10n {
     public var hideFloatingBubble: String { t("إخفاء الأيقونة العائمة", "Hide Floating Bubble") }
 
     // MARK: - Settings Tabs
-    public var tabAPI: String { t("المزوّد والمفتاح", "API & Provider") }
-    public var tabShortcuts: String { t("الاختصارات والفقاعة", "Shortcuts & Bubble") }
-    public var tabPermissions: String { t("الصلاحيات واللغة", "Permissions & Language") }
 
     // MARK: - API Settings
     public var providerLabel: String { t("مزوّد الذكاء الاصطناعي", "AI Provider") }
@@ -233,7 +229,6 @@ public struct L10n {
     public var customBaseURLLabel: String { t("رابط الخادم (Base URL)", "Base URL") }
     public var testConnection: String { t("اختبار الاتصال", "Test Connection") }
     public var testingConnection: String { t("جارٍ الاختبار...", "Testing...") }
-    public var connectionSuccess: String { t("تم الاتصال بنجاح!", "Connected successfully!") }
 
     // MARK: - Automatic Free Provider
     public var automaticFree: String { t("تلقائي (مجاني)", "Automatic (free)") }
@@ -273,7 +268,6 @@ public struct L10n {
         return provider.displayName.components(separatedBy: " (").first ?? provider.displayName
     }
     public var recommendedBadge: String { t("موصى به", "RECOMMENDED") }
-    public var advancedSettings: String { t("إعدادات متقدمة", "Advanced") }
     public var freeLLMAPIPreset: String { t("إعداد FreeLLMAPI المحلي", "Use local FreeLLMAPI") }
     public func connectionWorked(model: String, milliseconds: Int) -> String {
         t("يعمل: \(model) خلال \(milliseconds) م.ث", "Works: \(model) in \(milliseconds) ms")
@@ -312,18 +306,10 @@ public struct L10n {
     public var pressNewShortcut: String { t("اضغط الاختصار الجديد...", "Press new shortcut...") }
     public var clickToRecord: String { t("اضغط للتغيير", "Click to record") }
     public var resetDefaults: String { t("استعادة الافتراضي", "Reset Defaults") }
-    public var bubbleOpacityLabel: String { t("شفافية الأيقونة الجانبية", "Floating Bubble Opacity") }
     public var defaultTranslateLabel: String { t("لغة الترجمة الافتراضية", "Default Translation Target") }
-    public var compactBarModeLabel: String { t("شريط خيارات عائم وبسيط", "Compact Floating Action Bar") }
     public var dragToSelectLabel: String { t("سحب الأيقونة على النص لتحديده تلقائياً", "Drag Bubble onto Text to Auto-Select") }
-    public var expandPanel: String { t("توسيع", "Expand") }
     public var collapsePanel: String { t("الوضع البسيط", "Compact") }
-    public var selectedTextBadge: String { t("نص محدّد", "Selected text") }
-    public var noTextAtDropNotice: String {
-        t("لم يُعثر على نص في موضع الإفلات — يمكنك اللصق أو استخدام التحديد من الشاشة", "No text found at drop point — paste text or use Circle to Search")
-    }
     public var refreshModels: String { t("تحديث الموديلات", "Refresh Models") }
-    public var refreshingModels: String { t("جارٍ جلب أحدث الموديلات...", "Fetching latest models...") }
     public func modelsUpdatedLabel(count: Int, isLive: Bool) -> String {
         if isLive {
             return t("محدّث مباشرةً • \(count) موديل", "Live • \(count) models")
@@ -362,19 +348,11 @@ public struct L10n {
     public var screenRecordingRestartHint: String {
         t("بعد تفعيل تسجيل الشاشة من إعدادات النظام، اضغط «إعادة تشغيل التطبيق» لتطبيق الصلاحية.", "After enabling Screen Recording in System Settings, click Restart App to apply it.")
     }
-    public var appLocationLabel: String { t("مسار التطبيق الحالي", "Current App Path") }
-    public var fastTranslationModelLabel: String { t("موديل سريع للترجمة (اختياري)", "Fast Translation Model (Optional)") }
-    public var fastTranslationModelPlaceholder: String { t("اتركه فارغاً لاستخدام الموديل الأساسي", "Leave blank to use active model") }
 
     // MARK: - Appearance & Theme
-    public var tabAppearance: String { t("المظهر والثيم", "Appearance") }
     public var appearanceModeLabel: String { t("وضع العرض", "Appearance Mode") }
-    public var accentThemeLabel: String { t("لون الثيم", "Theme Color") }
-    public var glassStyleLabel: String { t("نمط الخلفية", "Surface Style") }
-    public var themePreviewTitle: String { t("معاينة سريعة", "Quick Preview") }
 
     // MARK: - Free Translation Services
-    public var translationEngineLabel: String { t("خدمة الترجمة", "Translation Service") }
     public var libreTranslateURLLabel: String { t("رابط خادم LibreTranslate", "LibreTranslate Server URL") }
 
     public func title(for engine: TranslationEngine) -> String {
@@ -423,30 +401,6 @@ public struct L10n {
 
     public var chooseTranslationService: String {
         t("اختر خدمة الترجمة", "Choose Translation Service")
-    }
-
-    public var expandFullPanel: String {
-        t("المزيد", "More")
-    }
-
-    public var backToIcons: String {
-        t("رجوع للأيقونات", "Back to icons")
-    }
-
-    public var smartRecommendedBadge: String {
-        t("مقترح", "Smart")
-    }
-
-    public var translatingStatus: String {
-        t("جاري الترجمة...", "Translating...")
-    }
-
-    public var processingStatus: String {
-        t("جاري المعالجة...", "Processing...")
-    }
-
-    public var tabExtensions: String {
-        t("الإضافات", "Extensions")
     }
 
     public var scopeWord: String { t("كلمة", "Word") }
@@ -503,11 +457,7 @@ public struct L10n {
     public var stopSpeaking: String { t("إيقاف النطق", "Stop Speaking") }
     public var openInBrowser: String { t("فتح في المتصفح", "Open in Browser") }
     public var synonymsLabel: String { t("مرادفات", "Synonyms") }
-    public var examplesLabel: String { t("أمثلة", "Examples") }
-    public var originalTextLabel: String { t("الأصل", "Original") }
     public var noDictionaryMatch: String { t("لم يُعثر على تعريف مطابق لهذه العبارة.", "No matching dictionary entry found.") }
-    public var preDragSelectionPreserved: String { t("تم الاحتفاظ بتحديدك اليدوي", "Manual selection preserved") }
-    public var smartResultTitle: String { t("نتيجة ذكية", "Smart Result") }
     public var extensionNamePlaceholder: String { t("اسم الإضافة", "Extension name") }
     public var extensionEndpointPlaceholder: String { t("رابط يحتوي على {text} أو اسم الاختصار", "URL with {text} or Shortcut name") }
     public var extensionJsonPathPlaceholder: String { t("مسار JSON اختياري (مثال: data.result)", "Optional JSON path (e.g. data.result)") }
@@ -530,29 +480,18 @@ public struct L10n {
     public var lessActions: String { t("أقل", "Less") }
     public var back: String { t("رجوع", "Back") }
     public var paste: String { t("لصق", "Paste") }
-    public var askQuestion: String { t("اكتب سؤالك...", "Write your question...") }
     public var askAboutText: String { t("اسأل عن هذا النص...", "Ask about this text...") }
     public var noLanguageMatch: String { t("لا توجد لغة مطابقة", "No matching language") }
-    public var translateOnDropLabel: String { t("ترجمة فورية بعد سحب الأيقونة وإفلاتها", "Translate immediately after a drop") }
     public var useCountsHint: String {
         t("ترتيب الأدوات يتعلّم من استخدامك محلياً فقط ولا يغادر جهازك.", "Action ranking learns from your usage locally only and never leaves your device.")
     }
     public var clearUseCounts: String { t("مسح سجل ترتيب الأدوات", "Clear action usage") }
-    public var quickActionsHeader: String { t("إجراءات سريعة", "Quick Actions") }
     public var interactionSectionTitle: String { t("التفاعل الذكي والاختصارات", "Smart Interaction & Shortcuts") }
     public var bubbleSectionTitle: String { t("الأيقونة العائمة", "Floating Bubble") }
     public var providerSectionTitle: String { t("مزود الذكاء والموديل", "AI Provider & Model") }
-    public var appearanceSectionTitle: String { t("الألوان والزجاج السائل", "Colors & Liquid Glass") }
-    public var translateWithAuraService: String { t("ترجمة مباشرة بـ RitalAI", "Translate with RitalAI") }
-
-    public var radialPopupSizeLabel: String { t("حجم دائرة الخيارات السريعة", "Quick Radial Menu Size") }
-    public var sizeSmall: String { t("صغير", "Small") }
-    public var sizeMedium: String { t("متوسط", "Medium") }
-    public var sizeLarge: String { t("كبير", "Large") }
 
     public var getAPIKey: String { t("احصل على مفتاح", "Get API Key") }
     public var autoBestFreeModel: String { t("تلقائي — الموديل الموصى به", "Auto — Recommended Model") }
-    public var autoBestFreeHint: String { t("ابحث عن موديل أو اتركه فارغاً للموصى به", "Search models or leave blank for the recommended one") }
     public func autoResolvedModelBadge(_ id: String) -> String {
         t("الموصى به: \(id)", "Recommended: \(id)")
     }
@@ -566,8 +505,6 @@ public struct L10n {
     public var saveChanges: String { t("حفظ", "Save") }
     public var activeBadge: String { t("نشط", "Active") }
     public var useModel: String { t("استخدام", "Use") }
-    public var customColorLabel: String { t("لون مخصص", "Custom Color") }
-    public var moreToolsTitle: String { t("المزيد من الأدوات", "More Tools") }
     public var openFullPanelLabel: String { t("اللوحة الكاملة", "Full Panel") }
 
     // MARK: - Smart Language Picker
@@ -579,9 +516,6 @@ public struct L10n {
     public var unpinLanguage: String { t("إلغاء التثبيت", "Unpin Language") }
 
     // MARK: - Service Customization
-    public var servicesSectionSubtitle: String {
-        t("فعّل أو أوقف أي خدمة، أعد ترتيبها، أو عدّل اسمها وتعليماتها.", "Toggle, reorder, rename, or edit instructions for any service.")
-    }
     public var moveUp: String { t("تحريك لأعلى", "Move Up") }
     public var moveDown: String { t("تحريك لأسفل", "Move Down") }
 
@@ -605,18 +539,6 @@ public struct L10n {
     public var launchAtLoginTitle: String { t("التشغيل تلقائياً مع بدء النظام", "Launch automatically at login") }
     public var launchAtLoginDesc: String {
         t("يبدأ RitalAI في الخلفية فور تسجيل دخولك إلى النظام.", "Starts RitalAI automatically in the background when you sign in.")
-    }
-
-    public func settingsSubtitle(for tab: Int) -> String {
-        switch tab {
-        case 0: return t("اربط مفاتيح API واختر الموديل الأسرع والأذكى", "Connect API keys and pick the fastest, smartest model")
-        case 1: return t("تحكّم في الظهور التلقائي عند التحديد، الاختصارات، ومحركات الترجمة", "Configure auto-popup translation, shortcuts, and engines")
-        case 2: return t("أنشئ أوامر ذكاء مخصّصة متاحة بنقرة واحدة", "Build custom 1-click AI instructions for your workflow")
-        case 3: return t("إعداد لغة الواجهة وصلاحيات النظام لإمكانية الوصول والشاشة", "Set UI language and grant macOS Accessibility & Screen permissions")
-        case 4: return t("خصّص الألوان والزجاج السائل وشاهد المعاينة المباشرة", "Customize accent themes and Liquid Glass with live preview")
-        case 5: return t("أدر القواميس الذكية، الإضافات الخارجية، وقواميسك الخاصة", "Manage built-in dictionaries, external .auraext add-ons, and glossaries")
-        default: return ""
-        }
     }
 
     public func subtitle(for engine: TranslationEngine, activeModel: String) -> String {

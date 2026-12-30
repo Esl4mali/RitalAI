@@ -56,11 +56,6 @@ public final class AppUpdaterManager: ObservableObject {
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0.0.0"
     }
 
-    public var availableRelease: GitHubReleaseInfo? {
-        if case .available(let info) = status { return info }
-        return nil
-    }
-
     private var isUpdating: Bool {
         if case .downloading = status { return true }
         return status == .installing

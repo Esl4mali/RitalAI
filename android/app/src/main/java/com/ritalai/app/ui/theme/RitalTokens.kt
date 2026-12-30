@@ -14,9 +14,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
@@ -39,8 +37,6 @@ object RitalTokens {
     val SpaceL = 16.dp
 
     val PopupMaxWidth = 420.dp
-    val ExpandedWidthBreakpoint = 600.dp
-    val TwoPaneWidthBreakpoint = 840.dp
     val TouchTarget = 44.dp
     val IconSize = 18.dp
 
@@ -101,26 +97,6 @@ object RitalTokens {
             ) + fadeOut(exitSpec<Float>(reduceMotion))
         }
 
-    @Composable
-    @ReadOnlyComposable
-    fun verticalBarEnter(): EnterTransition =
-        if (LocalReduceMotion.current) {
-            reducedFadeEnter()
-        } else {
-            slideInVertically(initialOffsetY = { it }, animationSpec = motion<IntOffset>()) +
-                fadeIn(effectsSpec<Float>(false))
-        }
-
-    @Composable
-    @ReadOnlyComposable
-    fun verticalBarExit(): ExitTransition =
-        if (LocalReduceMotion.current) {
-            reducedFadeExit()
-        } else {
-            slideOutVertically(targetOffsetY = { it }, animationSpec = motion<IntOffset>()) +
-                fadeOut(exitSpec<Float>(false))
-        }
-
     fun hapticTick(view: View) {
         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
     }
@@ -141,9 +117,5 @@ object RitalTokens {
             HapticFeedbackConstants.LONG_PRESS
         }
         view.performHapticFeedback(code)
-    }
-
-    fun hapticOpen(view: View) {
-        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
     }
 }
