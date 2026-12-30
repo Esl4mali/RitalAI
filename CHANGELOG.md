@@ -21,10 +21,10 @@
 - **macOS:** the title is no longer cut off and "Replace" fits on one line.
 
 ### Android
-- عند تحديد نص يظهر تحته زرّا «ترجمة» و«القائمة» (يمكن إيقافهما من الإعدادات، ويحتاجان إمكانية الوصول).
+- أزرار «ترجمة» و«نسخ» و«القائمة» تحت النص المحدد، مقفولة افتراضيًا (تُشغَّل من الإعدادات، وتحتاج إمكانية الوصول).
 - «تحسين» مقفول افتراضيًا كما على سطح المكتب.
 
-- "Translate" and "Menu" buttons appear under selected text (can be turned off; needs the accessibility service).
+- "Translate", "Copy" and "Menu" buttons under selected text, off by default (turn on in Settings; needs the accessibility service).
 - "Improve" is off by default, as on desktop.
 
 ## [2.0.2] — 2026-12-29

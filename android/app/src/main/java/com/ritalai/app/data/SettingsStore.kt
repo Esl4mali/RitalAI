@@ -143,8 +143,8 @@ data class RitalSettings(
     val translateAfterDrop: Boolean = false,
     /** The menu opens on the translation, Arabic ⇄ the other language. */
     val autoTranslate: Boolean = true,
-    /** "Translate" and "Menu" under selected text; needs the accessibility service. */
-    val showSelectionStrip: Boolean = true,
+    /** "Translate", "Copy" and "Menu" under selected text; needs the accessibility service. */
+    val showSelectionStrip: Boolean = false,
     val myLanguage: TranslationLanguage = TranslationLanguage.ARABIC,
     val otherLanguage: TranslationLanguage = TranslationLanguage.ENGLISH,
     /** Menu size in percent. */
@@ -311,7 +311,7 @@ class SettingsStore(private val context: Context) {
             .mapNotNull { (id, count) -> count.toIntOrNull()?.let { id to it } }
             .toMap(),
         autoTranslate = p[Keys.autoTranslate] ?: true,
-        showSelectionStrip = p[Keys.showSelectionStrip] ?: true,
+        showSelectionStrip = p[Keys.showSelectionStrip] ?: false,
         myLanguage = p[Keys.myLanguage]?.let { TranslationLanguage.fromRaw(it) } ?: TranslationLanguage.ARABIC,
         otherLanguage = p[Keys.otherLanguage]?.let { TranslationLanguage.fromRaw(it) } ?: TranslationLanguage.ENGLISH,
         uiScale = (p[Keys.uiScale] ?: 100).coerceIn(80, 120),

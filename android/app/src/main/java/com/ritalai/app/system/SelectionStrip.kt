@@ -17,7 +17,7 @@ import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.core.model.WritingAction
 
 /**
- * "Translate" and "Menu" under a fresh selection. A small window that never takes the focus, so the
+ * "Translate", "Copy" and "Menu" under a fresh selection. A small window that never takes the focus, so the
  * selection, its handles and the keyboard stay as they are.
  */
 internal class SelectionStrip(private val service: AccessibilityService) {
@@ -52,7 +52,7 @@ internal class SelectionStrip(private val service: AccessibilityService) {
     private fun attach(selection: Selection) {
         val density = service.resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
-        fun button(label: String, translate: Boolean) = TextView(service).apply {
+        fun button(label: String, onClick: () -> Unit) = TextView(service).apply {
             text = label
             setTextColor(Color.WHITE)
             textSize = 14f
@@ -62,7 +62,7 @@ internal class SelectionStrip(private val service: AccessibilityService) {
             setPadding(dp(14), 0, dp(14), 0)
             isClickable = true
             isFocusable = true
-            setOnClickListener { open(selection, translate) }
+            setOnClickListener { onClick() }
         }
         val strip = LinearLayout(service).apply {
             background = GradientDrawable().apply {
@@ -71,8 +71,12 @@ internal class SelectionStrip(private val service: AccessibilityService) {
                 setStroke(dp(1), Color.parseColor("#33FFFFFF"))
             }
             layoutDirection = View.LAYOUT_DIRECTION_LOCALE
-            addView(button(selection.l10n.actionTitle(WritingAction.TRANSLATE), translate = true))
-            addView(button(selection.l10n.text("القائمة", "Menu"), translate = false))
+            addView(button(selection.l10n.actionTitle(WritingAction.TRANSLATE)) { open(selection, translate = true) })
+            addView(button(selection.l10n.copy) {
+                SystemHelpers.copyToClipboard(service, selection.text)
+                hide()
+            })
+            addView(button(selection.l10n.text("القائمة", "Menu")) { open(selection, translate = false) })
         }
         val height = service.resources.displayMetrics.heightPixels
         val params = WindowManager.LayoutParams(
