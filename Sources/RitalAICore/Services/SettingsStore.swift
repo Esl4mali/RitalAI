@@ -27,6 +27,8 @@ public final class SettingsStore: ObservableObject {
         static let hideBubbleWhenIdle = "aura.hideBubbleWhenIdle"
         static let freeModel = "aura.freeModel"
         static let menuItems = "aura.menuItems"
+        static let toolOrder = "aura.toolOrder"
+        static let hiddenTools = "aura.hiddenTools"
         static let iconColor = "aura.iconColor"
         static let quickPanelHotKey = "aura.quickPanelHotKey"
         static let captureHotKey = "aura.captureHotKey"
@@ -141,9 +143,19 @@ public final class SettingsStore: ObservableObject {
         didSet { defaults.set(freeModel, forKey: Keys.freeModel) }
     }
 
-    /// Grid tiles before "More", at most `MenuItem.limit`.
-    @Published public var menuItems: [MenuItem] {
-        didSet { defaults.set(menuItems.map(\.rawValue), forKey: Keys.menuItems) }
+    /// Ids of the tools before "More", at most `MenuItem.limit`.
+    @Published public var menuItems: [String] {
+        didSet { defaults.set(menuItems, forKey: Keys.menuItems) }
+    }
+
+    /// Every tool in the user's order; empty until something is moved.
+    @Published public var toolOrder: [String] {
+        didSet { defaults.set(toolOrder, forKey: Keys.toolOrder) }
+    }
+
+    /// Tools and choices the user hid that have no switch of their own elsewhere.
+    @Published public var hiddenTools: [String] {
+        didSet { defaults.set(hiddenTools, forKey: Keys.hiddenTools) }
     }
 
     /// "#rrggbb" for the floating icon; blank follows the accent theme.
@@ -367,9 +379,9 @@ public final class SettingsStore: ObservableObject {
         self.motionSeconds = min(max(defaults.object(forKey: Keys.motionSeconds) as? Double ?? 0.9, 0.5), 1.5)
         self.hideBubbleWhenIdle = defaults.object(forKey: Keys.hideBubbleWhenIdle) as? Bool ?? true
         self.freeModel = defaults.string(forKey: Keys.freeModel) ?? ""
-        let savedItems = defaults.stringArray(forKey: Keys.menuItems)?.compactMap(MenuItem.init(rawValue:))
-        self.menuItems = savedItems.map { $0 == MenuItem.oldDefaults ? MenuItem.defaults : Array($0.prefix(MenuItem.limit)) }
-            ?? MenuItem.defaults
+        self.menuItems = defaults.stringArray(forKey: Keys.menuItems).map(MenuItem.restored(from:)) ?? MenuItem.defaults
+        self.toolOrder = defaults.stringArray(forKey: Keys.toolOrder) ?? []
+        self.hiddenTools = defaults.stringArray(forKey: Keys.hiddenTools) ?? []
         self.iconColor = defaults.string(forKey: Keys.iconColor) ?? ""
 
         self.quickPanelHotKey = Self.loadCodable(HotKeySpec.self, key: Keys.quickPanelHotKey, defaults: defaults) ?? .defaultQuickPanel
@@ -548,34 +560,8 @@ public final class SettingsStore: ObservableObject {
     }
 
     public var orderedEnabledServices: [WritingAction] {
-        let enabled = orderedAllServices.filter { isServiceEnabled($0) }
+        let enabled = orderedAllServices.filter { isShown($0.rawValue) }
         return enabled.isEmpty ? orderedAllServices : enabled
-    }
-
-    public func isServiceEnabled(_ action: WritingAction) -> Bool {
-        !disabledServices.contains(action)
-    }
-
-    public func toggleServiceEnabled(_ action: WritingAction) {
-        var current = disabledServices
-        if let idx = current.firstIndex(of: action) {
-            current.remove(at: idx)
-            disabledServices = current
-        } else {
-            // Keep at least 1 service enabled
-            guard orderedEnabledServices.count > 1 else { return }
-            current.append(action)
-            disabledServices = current
-        }
-    }
-
-    public func moveService(_ action: WritingAction, offset: Int) {
-        var order = orderedAllServices
-        guard let idx = order.firstIndex(of: action) else { return }
-        let target = idx + offset
-        guard target >= 0 && target < order.count else { return }
-        order.swapAt(idx, target)
-        serviceOrder = order
     }
 
     public func displayTitle(for action: WritingAction) -> String {
@@ -586,32 +572,6 @@ public final class SettingsStore: ObservableObject {
     public func customPromptOverride(for action: WritingAction) -> String? {
         let custom = customServicePrompts[action.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return custom.isEmpty ? nil : custom
-    }
-
-    public func isServiceCustomized(_ action: WritingAction) -> Bool {
-        let hasTitle = !(customServiceTitles[action.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        let hasPrompt = !(customServicePrompts[action.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        return hasTitle || hasPrompt
-    }
-
-    public func saveServiceCustomization(action: WritingAction, customTitle: String, customPrompt: String) {
-        let cleanTitle = customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanPrompt = customPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleanTitle.isEmpty {
-            customServiceTitles.removeValue(forKey: action.rawValue)
-        } else {
-            customServiceTitles[action.rawValue] = cleanTitle
-        }
-        if cleanPrompt.isEmpty {
-            customServicePrompts.removeValue(forKey: action.rawValue)
-        } else {
-            customServicePrompts[action.rawValue] = cleanPrompt
-        }
-    }
-
-    public func resetServiceCustomization(for action: WritingAction) {
-        customServiceTitles.removeValue(forKey: action.rawValue)
-        customServicePrompts.removeValue(forKey: action.rawValue)
     }
 
     public var l10n: L10n { L10n(uiLanguage) }

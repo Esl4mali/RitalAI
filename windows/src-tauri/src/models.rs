@@ -310,6 +310,12 @@ pub struct AppSettings {
     /// Grid tiles before "More".
     #[serde(default = "default_menu_items")]
     pub menu_items: Vec<String>,
+    /// Every tool in the user's order; empty until something is moved.
+    #[serde(default)]
+    pub tool_order: Vec<String>,
+    /// Tools and choices the user hid that have no switch of their own elsewhere.
+    #[serde(default)]
+    pub hidden_tools: Vec<String>,
     /// "#rrggbb" for the floating icon; blank follows the accent theme.
     #[serde(default)]
     pub icon_color: String,
@@ -483,6 +489,8 @@ impl Default for AppSettings {
             my_language: default_my_language(),
             other_language: default_other_language(),
             menu_items: default_menu_items(),
+            tool_order: vec![],
+            hidden_tools: vec![],
             icon_color: String::new(),
             motion_seconds: default_motion_seconds(),
             opacity: default_opacity(),

@@ -3,6 +3,8 @@ package com.ritalai.app.core
 import com.ritalai.app.core.popup.PopupAnchor
 import com.ritalai.app.core.popup.PopupBounds
 import com.ritalai.app.core.popup.PopupPlacement
+import com.ritalai.app.core.model.MenuItem
+import com.ritalai.app.core.service.PlainText
 import com.ritalai.app.core.service.SmartReplies
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -26,9 +28,33 @@ class QuickMenuCoreTest {
 
     @Test
     fun theOldDefaultMenuDropsImproveButAChoiceStays() {
-        val old = listOf("translate", "improve", "understand", "reply", "ask").mapNotNull(com.ritalai.app.core.model.MenuItem::fromRaw)
-        assertEquals(com.ritalai.app.core.model.MenuItem.defaults, com.ritalai.app.core.model.MenuItem.migrated(old))
-        val chosen = com.ritalai.app.core.model.MenuItem.defaults + com.ritalai.app.core.model.MenuItem.IMPROVE
-        assertEquals(chosen, com.ritalai.app.core.model.MenuItem.migrated(chosen))
+        val old = listOf("translate", "improve", "understand", "reply", "ask")
+        assertEquals(MenuItem.defaults, MenuItem.migrated(old))
+        val chosen = MenuItem.defaults + "improve"
+        assertEquals(chosen, MenuItem.migrated(chosen))
+    }
+
+    @Test
+    fun mergedToolsMoveToTheOneThatHoldsThem() {
+        assertEquals("improve", MenuItem.renamed("fix"))
+        assertEquals("understand", MenuItem.renamed("summarize"))
+    }
+
+    @Test
+    fun repliesWrittenWithLabelsNeverShowThem() {
+        val replies = listOf(SmartReplies.Reply("موافقة", "تمام."), SmartReplies.Reply("اعتذار", "آسف."))
+        listOf(
+            "**Label:** موافقة\n**Reply:** تمام.\n\n**Label:** اعتذار\n**Reply:** آسف.",
+            "1. **Label:** موافقة **Reply:** تمام.\n2. **Label:** اعتذار **Reply:** آسف.",
+            "**موافقة:** تمام.\n\n**اعتذار:** آسف.",
+            "{\"label\":\"موافقة\",\"reply\":\"@Ahmed، تمام.\"}\n{\"label\":\"اعتذار\",\"reply\":\"آسف.\"}",
+        ).forEach { assertEquals(it, replies, SmartReplies.parse(it)) }
+    }
+
+    @Test
+    fun markdownMarksAreDroppedButNotFromCodeOrMarkedText() {
+        assertEquals("Title\n• One: a\n• two * 3", PlainText.of("## Title\n* **One:** a\n* two * 3"))
+        assertEquals("```\n# x\n```", PlainText.of("```\n# x\n```"))
+        assertEquals("**hi**", PlainText.of("**hi**", "**أهلا**"))
     }
 }

@@ -63,7 +63,6 @@ import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.core.model.AIProvider
 import com.ritalai.app.core.model.AppLanguage
 import com.ritalai.app.core.model.AppearanceMode
-import com.ritalai.app.core.model.MenuItem
 import com.ritalai.app.core.model.ModelCatalogs
 import com.ritalai.app.core.model.TranslationEngine
 import com.ritalai.app.core.model.TranslationLanguage
@@ -114,7 +113,7 @@ internal fun SettingsHeader(page: Int, settings: RitalSettings, ui: WorkbenchUiS
         when (page) {
             SettingsPage.AI -> AiPage(settings, vm, l10n)
             SettingsPage.TRANSLATION -> TranslationPage(settings, vm, l10n)
-            SettingsPage.MENU -> MenuPage(settings, vm, l10n)
+            SettingsPage.MENU -> ToolsEditor(settings, vm, l10n)
             SettingsPage.LOOK -> LookPage(settings, vm, l10n)
             else -> Unit
         }
@@ -205,25 +204,6 @@ private fun AiPage(settings: RitalSettings, vm: MainViewModel, l10n: L10n) {
             NamedFreeModels.filter { it.first in listed }.forEach { (id, name, vendor) ->
                 val note = if (id == listed.firstOrNull()) "$vendor · " + l10n.text("الافتراضي", "default") else vendor
                 Choice(name, note, settings.freeModel == id) { vm.updateSettings { it.copy(freeModel = id) } }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MenuPage(settings: RitalSettings, vm: MainViewModel, l10n: L10n) {
-    Group(
-        l10n.text(
-            "بحد أقصى ${MenuItem.LIMIT} (مختار ${settings.menuItems.size}). الباقي تحت \"المزيد\".",
-            "Up to ${MenuItem.LIMIT} (${settings.menuItems.size} picked). The rest is under \"More\".",
-        ),
-    ) {
-        MenuItem.entries.forEach { item ->
-            Toggle(l10n.menuItem(item), item in settings.menuItems) { on ->
-                vm.updateSettings {
-                    val next = if (on) (it.menuItems + item).distinct() else it.menuItems - item
-                    if (next.size > MenuItem.LIMIT) it else it.copy(menuItems = next)
-                }
             }
         }
     }
@@ -327,7 +307,7 @@ private fun LookPage(settings: RitalSettings, vm: MainViewModel, l10n: L10n) {
 }
 
 @Composable
-private fun Group(caption: String? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun Group(caption: String? = null, content: @Composable ColumnScope.() -> Unit) {
     val colors = menuColors()
     Column {
         if (caption != null) Caption(caption)
@@ -344,7 +324,7 @@ private fun Caption(text: String) {
 }
 
 @Composable
-private fun Line(
+internal fun Line(
     title: String,
     modifier: Modifier = Modifier,
     value: String = "",
@@ -393,7 +373,7 @@ private fun Nav(title: String, value: String = "", onClick: () -> Unit) {
 }
 
 @Composable
-private fun Toggle(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun Toggle(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     val colors = menuColors()
     Line(
         title,

@@ -3,37 +3,24 @@ import RitalAICore
 import SwiftUI
 
 public enum MenuView: Equatable, Sendable {
-    case grid, translate, improve, understand, reply, ask, summarize, fix, more, tones, reference, text
+    case grid, translate, improve, understand, reply, ask, lookup, more, tones, reference, text
 
-    init(_ item: MenuItem) {
-        switch item {
-        case .translate: self = .translate
-        case .improve: self = .improve
-        case .understand: self = .understand
-        case .reply: self = .reply
-        case .ask: self = .ask
-        case .summarize: self = .summarize
-        case .fix: self = .fix
+    /// The tool this card belongs to.
+    var tool: MenuItem? {
+        switch self {
+        case .translate: return .translate
+        case .improve: return .improve
+        case .understand: return .understand
+        case .reply: return .reply
+        case .ask: return .ask
+        case .lookup: return .lookup
+        default: return nil
         }
     }
 }
 
 public enum MenuPick: Equatable, Sendable {
     case language, engine
-}
-
-extension MenuItem {
-    var icon: Lucide {
-        switch self {
-        case .translate: return .languages
-        case .improve: return .wandSparkles
-        case .understand: return .lightbulb
-        case .reply: return .reply
-        case .ask: return .messageCircleQuestion
-        case .summarize: return .shortText
-        case .fix: return .fix
-        }
-    }
 }
 
 private struct Tile {
@@ -191,9 +178,10 @@ struct QuickMenuView: View {
                 // The page scrolls as a whole; only the popup needs a list of its own.
                 .frame(height: page ? CGFloat((moreTiles.count + 2) / 3) * u(55) : min(CGFloat((moreTiles.count + 2) / 3) * u(55), u(260)))
             case .tones:
-                header(l10n.tones, onBack: { state.menuView = .more }) { EmptyView() }
+                header(l10n.tones, onBack: { state.menuView = .improve }) { EmptyView() }
                 optionList(WritingTone.allCases, selected: state.lastTone, title: { l10n.title(for: $0) }) { tone in
-                    state.menuView = .reference
+                    state.menuView = .improve
+                    state.menuSub = settings.visibleChoices(of: MenuItem.improve.rawValue).firstIndex(of: "tone") ?? 0
                     actions.run(.tone, tone, nil)
                 }
             case .text:
@@ -213,23 +201,42 @@ struct QuickMenuView: View {
     // MARK: - Grid
 
     private var gridTiles: [Tile] {
-        var tiles = settings.menuItems.map(itemTile)
+        let ids = tools(in: .menu)
+        var tiles = ids.map(toolTile)
         if hasText {
             // Copying the text sits right after Translate, or first without it.
-            let place = settings.menuItems.firstIndex(of: .translate).map { $0 + 1 } ?? 0
+            let place = ids.firstIndex(of: MenuItem.translate.rawValue).map { $0 + 1 } ?? 0
             tiles.insert(Tile(label: l10n.copy, icon: state.didCopyInput ? .check : .copy, action: actions.copyInput), at: place)
         }
         tiles.append(Tile(label: l10n.moreActions, icon: .ellipsis) { state.menuView = .more })
         return tiles
     }
 
-    private func itemTile(_ item: MenuItem) -> Tile {
-        Tile(label: l10n.menuItem(item), icon: item.icon) {
-            // Asking needs no text; the other tools work on it.
-            if item == .ask {
+    /// The page has its own field, and it is the full window already.
+    private func tools(in place: ToolPlace) -> [String] {
+        settings.shownTools(in: place).filter { !page || ($0 != MenuItem.edit.rawValue && $0 != MenuItem.fullPanel.rawValue) }
+    }
+
+    private func toolTile(_ id: String) -> Tile {
+        let icon: Lucide
+        switch MenuItem(rawValue: id) {
+        case .translate: icon = .languages
+        case .improve: icon = .wandSparkles
+        case .understand: icon = .lightbulb
+        case .reply: icon = .reply
+        case .ask: icon = .messageCircleQuestion
+        case .lookup: icon = .search
+        case .visual: icon = .scan
+        case .edit: icon = .edit
+        case .fullPanel: icon = .apps
+        case nil: icon = .person
+        }
+        return Tile(label: settings.toolTitle(id), icon: icon) {
+            // These need no text; the other tools work on it.
+            if ["ask", "visual", "edit", "fullPanel"].contains(id) {
                 needsText = false
-                actions.openMenu(.ask)
-            } else { onText { actions.openMenu(MenuView(item)) } }
+                actions.openTool(id)
+            } else { onText { actions.openTool(id) } }
         }
     }
 
@@ -239,50 +246,13 @@ struct QuickMenuView: View {
     }
 
     private var moreTiles: [Tile] {
-        var tiles = MenuItem.allCases.filter { !settings.menuItems.contains($0) }.map(itemTile)
-        tiles.append(Tile(label: l10n.title(for: BuiltInExtensionID.dictionary), icon: .bookOpen) {
-            onText {
-                state.menuView = .reference
-                actions.dictionary()
-            }
-        })
-        tiles.append(Tile(label: l10n.title(for: BuiltInExtensionID.wikipedia), icon: .globe) {
-            onText {
-                state.menuView = .reference
-                actions.wikipedia()
-            }
-        })
-        tiles.append(Tile(label: l10n.searchShort, icon: .search) {
-            onText {
-                var parts = URLComponents(string: "https://www.google.com/search")
-                parts?.queryItems = [URLQueryItem(name: "q", value: state.inputText)]
-                if hasText, let url = parts?.url { NSWorkspace.shared.open(url) }
-            }
-        })
-        tiles.append(Tile(label: l10n.visual, icon: .scan, action: actions.circleToSearch))
+        var tiles = tools(in: .more).map(toolTile)
         tiles.append(Tile(label: l10n.settings, icon: .settings, action: actions.openSettingsHome))
-        tiles.append(Tile(label: l10n.tones, icon: .mood) { onText { state.menuView = .tones } })
-        for action in [WritingAction.rewrite, .expand] {
-            tiles.append(Tile(label: settings.displayTitle(for: action), icon: action == .expand ? .expand : .wandSparkles) {
-                onText {
-                    state.menuView = .reference
-                    actions.run(action, nil, nil)
-                }
-            })
-        }
         if state.smartContextDetection != nil {
             tiles.append(Tile(label: l10n.text("تحويل", "Convert"), icon: .calculator) {
                 onText {
                     state.menuView = .reference
                     actions.convert()
-                }
-            })
-        }
-        for prompt in settings.customPrompts {
-            tiles.append(Tile(label: prompt.title, icon: .person) {
-                onText {
-                    state.menuView = .reference
-                    actions.runCustom(prompt)
                 }
             })
         }
@@ -293,15 +263,6 @@ struct QuickMenuView: View {
                     actions.external(ext)
                 }
             })
-        }
-        // The page has its own field and paste button, and it is the full window already.
-        if !page {
-            tiles.append(Tile(label: l10n.edit, icon: .edit) { state.menuView = .text })
-            tiles.append(Tile(label: l10n.paste, icon: .paste) {
-                if let clip = QuickPanelController.readSafeClipboardText(), !clip.isEmpty { state.inputText = clip }
-                state.menuView = .text
-            })
-            tiles.append(Tile(label: l10n.openFullPanelLabel, icon: .apps, action: actions.expand))
         }
         // Kept from the Mac popup.
         tiles.append(Tile(label: state.isPinned ? l10n.unpinPanel : l10n.pinPanel, icon: .pin) { state.isPinned.toggle() })
@@ -319,36 +280,23 @@ struct QuickMenuView: View {
             // Half an answer of JSON is not worth showing.
             if state.isStreaming { return "" }
             let list = replies
-            return list.isEmpty ? state.outputText : list[min(state.menuSub, list.count - 1)].text
+            return list.isEmpty ? PlainText.of(state.outputText) : list[min(state.menuSub, list.count - 1)].text
         }
         return state.outputText
     }
 
     private var cardTitle: String {
-        switch state.menuView {
-        case .translate: return l10n.menuItem(.translate)
-        case .improve: return l10n.menuItem(.improve)
-        case .understand: return l10n.menuItem(.understand)
-        case .reply: return l10n.menuItem(.reply)
-        case .ask: return l10n.menuItem(.ask)
-        case .summarize: return l10n.menuItem(.summarize)
-        case .fix: return l10n.menuItem(.fix)
-        default: return state.lastActionTitle.isEmpty ? l10n.moreActions : state.lastActionTitle
-        }
+        if let tool = state.menuView.tool { return settings.toolTitle(tool.rawValue) }
+        return state.lastActionTitle.isEmpty ? l10n.moreActions : state.lastActionTitle
     }
 
     @ViewBuilder
     private var resultCard: some View {
         header(cardTitle, onBack: backToGrid) { headerButtons }
 
-        let chips: [String] = {
-            switch state.menuView {
-            case .improve: return [l10n.fixShort, l10n.formal, l10n.shorter]
-            case .understand: return [l10n.explainShort, l10n.summarizeShort, l10n.bullets]
-            case .reply: return replies.map(\.label)
-            default: return []
-            }
-        }()
+        let chips = state.menuView == .reply
+            ? replies.map(\.label)
+            : settings.visibleChoices(of: state.menuView.tool?.rawValue ?? "").map(settings.toolTitle)
         if !chips.isEmpty {
             segment(chips, selected: state.menuSub, height: 27, size: 10.5) { index in
                 if state.menuView == .reply { state.menuSub = index } else { actions.runChip(index) }
@@ -468,10 +416,14 @@ struct QuickMenuView: View {
             }
             .padding(.top, u(4))
         }
-        if hasText {
-            segment([l10n.copy], selected: -1) { _ in actions.copyInput() }
-                .padding(.top, u(4))
+        segment(hasText ? [l10n.paste, l10n.copy] : [l10n.paste], selected: -1) { index in
+            if index == 1 {
+                actions.copyInput()
+            } else if let clip = QuickPanelController.readSafeClipboardText(), !clip.isEmpty {
+                state.inputText = clip
+            }
         }
+        .padding(.top, u(4))
     }
 
     private func focusField() {

@@ -183,7 +183,7 @@ export interface SmartContextDetection {
 
 export type SmartContextResult = SmartContextDetection;
 
-export type MenuItem = "translate" | "improve" | "understand" | "reply" | "ask" | "summarize" | "fix";
+export type MenuItem = "translate" | "improve" | "understand" | "reply" | "ask";
 
 export interface AppSettings {
   selectedProvider: AIProvider;
@@ -232,7 +232,12 @@ export interface AppSettings {
   autoTranslate: boolean;
   myLanguage: TranslationLanguage;
   otherLanguage: TranslationLanguage;
-  menuItems: MenuItem[];
+  /** Ids of the tools in the menu itself; the rest are under "More". */
+  menuItems: string[];
+  /** Every tool in the user's order; empty until something is moved. */
+  toolOrder: string[];
+  /** Tools and choices the user hid that have no switch of their own elsewhere. */
+  hiddenTools: string[];
   /** "#rrggbb" for the floating icon; blank follows the accent theme. */
   iconColor: string;
   motionSeconds: number;

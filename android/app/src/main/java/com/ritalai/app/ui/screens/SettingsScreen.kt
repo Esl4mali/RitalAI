@@ -55,7 +55,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.ArrowDownward
-import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.Check
@@ -126,7 +125,6 @@ import com.ritalai.app.core.model.AccentTheme
 import com.ritalai.app.core.model.AppLanguage
 import com.ritalai.app.core.model.AppearanceMode
 import com.ritalai.app.core.model.BubbleEdge
-import com.ritalai.app.core.model.CustomPrompt
 import com.ritalai.app.core.model.FreeLlmApiPreset
 import com.ritalai.app.core.model.GlassStyle
 import com.ritalai.app.core.model.RGBColor
@@ -1041,16 +1039,6 @@ private fun ServicesTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm
     val glossaries by vm.glossaries.collectAsStateWithLifecycle()
     val extensions by vm.extensions.collectAsStateWithLifecycle()
 
-    val order = remember(settings.serviceOrder) {
-        settings.serviceOrder.filter { it in WritingAction.customizableServices } +
-            WritingAction.customizableServices.filterNot { it in settings.serviceOrder }
-    }
-    var editingAction by remember { mutableStateOf<WritingAction?>(null) }
-    var editTitle by remember { mutableStateOf("") }
-    var editPrompt by remember { mutableStateOf("") }
-
-    var newTitle by remember { mutableStateOf("") }
-    var newInstruction by remember { mutableStateOf("") }
     var newTerm by remember { mutableStateOf("") }
     var newDef by remember { mutableStateOf("") }
     var newExtName by remember { mutableStateOf("") }
@@ -1075,81 +1063,8 @@ private fun ServicesTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm
     }
 
     SettingsLazyList {
-        item(key = "customize_services") {
-            SettingsSectionCard(l10n.customizeServices) {
-                order.forEachIndexed { idx, action ->
-                    val enabled = action !in settings.disabledServices
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = RitalTokens.TouchTarget)
-                            .padding(vertical = 4.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(colors.surfaceElevated)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
-                    ) {
-                        Text(
-                            text = settings.customServiceTitles[action.rawValue]?.takeIf { it.isNotBlank() } ?: l10n.actionTitle(action),
-                            color = colors.textPrimary,
-                            fontSize = 13.5.sp,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        IconButton(
-                            onClick = {
-                                editingAction = action
-                                editTitle = settings.customServiceTitles[action.rawValue].orEmpty()
-                                editPrompt = settings.customServicePrompts[action.rawValue].orEmpty()
-                            },
-                        ) { Icon(Icons.Outlined.Edit, l10n.edit, tint = colors.accent, modifier = Modifier.size(16.dp)) }
-                        IconButton(
-                            enabled = idx > 0,
-                            onClick = {
-                                val m = order.toMutableList()
-                                val tmp = m[idx - 1]; m[idx - 1] = m[idx]; m[idx] = tmp
-                                vm.updateSettings { it.copy(serviceOrder = m) }
-                            },
-                        ) { Icon(Icons.Outlined.ArrowUpward, l10n.moveUp, tint = if (idx > 0) colors.textPrimary else colors.textSecondary.copy(0.3f), modifier = Modifier.size(16.dp)) }
-                        IconButton(
-                            enabled = idx < order.lastIndex,
-                            onClick = {
-                                val m = order.toMutableList()
-                                val tmp = m[idx + 1]; m[idx + 1] = m[idx]; m[idx] = tmp
-                                vm.updateSettings { it.copy(serviceOrder = m) }
-                            },
-                        ) { Icon(Icons.Outlined.ArrowDownward, l10n.moveDown, tint = if (idx < order.lastIndex) colors.textPrimary else colors.textSecondary.copy(0.3f), modifier = Modifier.size(16.dp)) }
-                        Switch(
-                            checked = enabled,
-                            onCheckedChange = { checked ->
-                                vm.updateSettings { cur ->
-                                    val next = if (checked) cur.disabledServices - action else cur.disabledServices + action
-                                    cur.copy(disabledServices = next)
-                                }
-                            },
-                            colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
-                        )
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                OutlinedButton(
-                    onClick = {
-                        vm.updateSettings {
-                            it.copy(
-                                serviceOrder = WritingAction.customizableServices,
-                                disabledServices = emptySet(),
-                                customServiceTitles = emptyMap(),
-                                customServicePrompts = emptyMap(),
-                            )
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = RitalTokens.TouchTarget),
-                ) { Text(l10n.reset) }
-                Spacer(Modifier.height(4.dp))
+        item(key = "use_counts") {
+            SettingsSectionCard(l10n.clearUseCounts) {
                 Text(l10n.useCountsHint, color = colors.textSecondary, fontSize = 11.5.sp)
                 OutlinedButton(
                     onClick = { vm.updateSettings { it.copy(actionUseCounts = emptyMap()) } },
@@ -1311,93 +1226,6 @@ private fun ServicesTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm
                     }
                 }
             }
-        }
-
-        item(key = "custom_prompts") {
-            SettingsSectionCard(l10n.customPrompts) {
-                OutlinedTextField(
-                    value = newTitle,
-                    onValueChange = { newTitle = it },
-                    label = { Text(l10n.promptTitle) },
-                    singleLine = true,
-                    colors = settingsFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(4.dp))
-                OutlinedTextField(
-                    value = newInstruction,
-                    onValueChange = { newInstruction = it },
-                    label = { Text(l10n.promptInstruction) },
-                    minLines = 2,
-                    colors = settingsFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(5.dp))
-                Button(
-                    onClick = {
-                        if (newTitle.isNotBlank() && newInstruction.isNotBlank()) {
-                            val prompt = CustomPrompt(title = newTitle.trim(), instruction = newInstruction.trim())
-                            vm.updateSettings { cur -> cur.copy(customPrompts = cur.customPrompts + prompt) }
-                            newTitle = ""; newInstruction = ""
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = RitalTokens.TouchTarget),
-                ) { Text(l10n.addCustomPrompt) }
-
-                settings.customPrompts.forEach { cp ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(cp.title, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Text(cp.instruction, color = colors.textSecondary, fontSize = 11.sp, maxLines = 2)
-                        }
-                        IconButton(onClick = { vm.updateSettings { cur -> cur.copy(customPrompts = cur.customPrompts.filterNot { it.id == cp.id }) } }) {
-                            Icon(Icons.Outlined.DeleteOutline, l10n.delete, tint = colors.danger, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    editingAction?.let { action ->
-        RitalPopupDialog(
-            title = "${l10n.editService}: ${l10n.actionTitle(action)}",
-            l10n = l10n,
-            onDismiss = { editingAction = null },
-            confirmLabel = l10n.save,
-            onConfirm = {
-                vm.updateSettings { cur ->
-                    val nextTitles = cur.customServiceTitles.toMutableMap()
-                    if (editTitle.isBlank()) nextTitles.remove(action.rawValue) else nextTitles[action.rawValue] = editTitle.trim()
-                    val nextPrompts = cur.customServicePrompts.toMutableMap()
-                    if (editPrompt.isBlank()) nextPrompts.remove(action.rawValue) else nextPrompts[action.rawValue] = editPrompt.trim()
-                    cur.copy(customServiceTitles = nextTitles, customServicePrompts = nextPrompts)
-                }
-                editingAction = null
-            },
-        ) {
-            OutlinedTextField(
-                value = editTitle,
-                onValueChange = { editTitle = it },
-                label = { Text(l10n.serviceTitle) },
-                singleLine = true,
-                colors = settingsFieldColors(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = editPrompt,
-                onValueChange = { editPrompt = it },
-                label = { Text(l10n.servicePrompt) },
-                minLines = 3,
-                colors = settingsFieldColors(),
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
     }
 }

@@ -5,7 +5,6 @@ import com.ritalai.app.core.model.AccentTheme
 import com.ritalai.app.core.model.AppLanguage
 import com.ritalai.app.core.model.AppearanceMode
 import com.ritalai.app.core.model.GlassStyle
-import com.ritalai.app.core.model.MenuItem
 import com.ritalai.app.core.model.OfflineProblem
 import com.ritalai.app.core.model.TranslationEngine
 import com.ritalai.app.core.model.WritingAction
@@ -18,27 +17,33 @@ class L10n(val lang: AppLanguage) {
     fun text(ar: String, en: String): String = t(ar, en)
 
     // Menu, bar and one-page settings
-    fun menuItem(item: MenuItem): String = when (item) {
-        MenuItem.TRANSLATE -> t("ترجمة", "Translate")
-        MenuItem.IMPROVE -> t("تحسين", "Improve")
-        MenuItem.UNDERSTAND -> t("شرح", "Understand")
-        MenuItem.REPLY -> t("رد", "Reply")
-        MenuItem.ASK -> t("اسأل", "Ask")
-        MenuItem.SUMMARIZE -> t("تلخيص", "Summarize")
-        MenuItem.FIX -> t("تصحيح", "Fix")
+    fun toolName(id: String): String = when (id) {
+        "translate" -> t("ترجمة", "Translate")
+        "improve" -> t("تحسين", "Improve")
+        "understand" -> t("شرح", "Understand")
+        "reply" -> t("رد", "Reply")
+        "ask" -> t("اسأل", "Ask")
+        "lookup" -> t("بحث", "Search")
+        "visual" -> t("بصري", "Visual")
+        "edit" -> edit
+        "fullPanel" -> openFullApp
+        "fixGrammar" -> t("تصحيح", "Fix")
+        "rewrite" -> t("صياغة", "Rewrite")
+        "shorter" -> t("أقصر", "Shorter")
+        "expand" -> t("أطول", "Longer")
+        "tone" -> tones
+        "explain" -> t("شرح", "Explain")
+        "summarize" -> t("تلخيص", "Summary")
+        "bullets" -> t("نقاط", "Bullets")
+        "dictionary" -> dictionary
+        "wikipedia" -> wikipedia
+        "webSearch" -> "Google"
+        else -> id
     }
-    val bullets get() = t("نقاط", "Bullets")
     val translateTo get() = t("لغة الترجمة", "Translate to")
     val translationProvider get() = t("مقدم الخدمة", "Provider")
-    val visual get() = t("بصري", "Visual")
     val settingsTitle get() = t("الإعدادات", "Settings")
-    val searchShort get() = t("بحث", "Search")
     val tones get() = t("النبرة", "Tone")
-    val fixShort get() = t("تصحيح", "Fix")
-    val formal get() = t("رسمي", "Formal")
-    val shorter get() = t("أقصر", "Shorter")
-    val explainShort get() = t("شرح", "Explain")
-    val summarizeShort get() = t("تلخيص", "Summary")
     val replyNeedsAi get() = t("يحتاج الرد الذكي إلى مزود ذكاء اصطناعي.", "Smart replies need an AI provider.")
     val switchToAuto get() = t("التبديل إلى التلقائي", "Switch to automatic")
     val askBarHint get() = t("اسأل أو اكتب ما تريد…", "Ask or type anything…")
@@ -118,7 +123,6 @@ class L10n(val lang: AppLanguage) {
     val wikipedia get() = t("ويكيبيديا", "Wikipedia")
     val webSearch get() = t("بحث ويب", "Web Search")
     val extensions get() = t("إضافات", "Extensions")
-    val customPrompts get() = t("أوامر مخصّصة", "Custom Prompts")
     val pickLanguage get() = t("اختر اللغة", "Select Language")
     val searchLanguages get() = t("ابحث بالعربية أو الإنجليزية أو رمز اللغة...", "Search by name or ISO code...")
     val pinnedLanguages get() = t("اللغات المثبّتة", "Pinned Languages")
@@ -152,7 +156,6 @@ class L10n(val lang: AppLanguage) {
         OfflineProblem.PACK_MISSING -> t("حزمة اللغة غير منزّلة ($detail). نزّلها من الإعدادات.", "The language pack isn't downloaded ($detail). Get it in settings.")
         OfflineProblem.TIMEOUT -> t("استغرقت الترجمة المحلية وقتاً طويلاً. أعد المحاولة.", "Offline translation took too long. Try again.")
     }
-    val editService get() = t("تخصيص الخدمة", "Customize Service")
 
     // Settings Tabs
     val settingsProviders get() = t("المزوّدات", "Providers")
@@ -256,12 +259,6 @@ class L10n(val lang: AppLanguage) {
     val libreURL get() = t("رابط LibreTranslate", "LibreTranslate Server URL")
 
     // Services Settings
-    val customizeServices get() = t("ترتيب وتخصيص الخدمات", "Reorder & Customize Services")
-    val serviceTitle get() = t("الاسم المخصّص", "Custom Title")
-    val servicePrompt get() = t("تعليمات الذكاء الاصطناعي (اختياري)", "Custom AI Instruction (optional)")
-    val addCustomPrompt get() = t("إضافة أمر مخصّص", "Add Custom Prompt")
-    val promptTitle get() = t("عنوان الأمر", "Prompt Title")
-    val promptInstruction get() = t("التعليمات", "Instruction")
 
     // Appearance Settings
     val uiLanguage get() = t("لغة الواجهة", "UI Language")

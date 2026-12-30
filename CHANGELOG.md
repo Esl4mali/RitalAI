@@ -1,5 +1,26 @@
 # Changelog — سجل التحديثات
 
+## [Unreleased]
+
+### الردود والمخرجات / Replies and output
+- الرد لا تظهر فيه كلمات مثل `**Label**` و`**Reply**`، ولا يبدأ بمنشن، والإجابات بدون علامات Markdown.
+- Replies never show `**Label**` or `**Reply**` or start with a mention, and answers come without Markdown marks.
+
+### القائمة / Menu
+- «تحسين» يجمع: تصحيح، صياغة، أقصر، أطول، النبرة. و«شرح» يجمع: شرح، تلخيص، نقاط. و«بحث» يجمع: القاموس، ويكيبيديا، Google. و«لصق» داخل «تعديل».
+- من ثبّت «تلخيص» أو «تصحيح» في القائمة يجد مكانه «شرح» أو «تحسين».
+- "Improve" holds Fix, Rewrite, Shorter, Longer and Tone; "Understand" holds Explain, Summary and Bullets; "Search" holds the dictionary, Wikipedia and Google; "Paste" is inside "Edit".
+- A pinned "Summarize" or "Fix" becomes "Understand" or "Improve".
+
+### تخصيص الأدوات / Tool settings
+- كل الأدوات في قائمة واحدة داخل «القائمة والأدوات»: مكانها (القائمة أو «المزيد» أو مخفية)، وترتيبها، واسمها، وتعليماتها، والخيارات التي بداخلها.
+- أدواتك الخاصة يمكن الآن تعديلها ووضعها في القائمة نفسها. وزر واحد يعيد الأدوات إلى وضعها الأصلي دون حذف أدواتك.
+- **Android وmacOS:** الأداة المقفولة من الإعدادات كانت تبقى ظاهرة في القائمة المختصرة.
+
+- Every tool is in one list under "Menu and tools": its place (menu, More or hidden), order, name, instruction and the choices inside it.
+- Your own tools can now be edited and placed in the menu itself. One button brings the tools back to the original without deleting yours.
+- **Android and macOS:** a tool turned off in Settings still showed in the short menu.
+
 ## [2.1.0] — 2026-12-30
 
 ### الصفحة الرئيسية / Home

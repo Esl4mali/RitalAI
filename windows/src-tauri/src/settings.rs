@@ -61,6 +61,19 @@ fn migrate_menu_items(settings: &mut AppSettings) {
     if settings.menu_items == ["translate", "improve", "understand", "reply", "ask"] {
         settings.menu_items.remove(1);
     }
+    // Up to 2.1.0 these two were tools of their own; now each is a choice inside another.
+    let mut items: Vec<String> = Vec::new();
+    for item in settings.menu_items.drain(..) {
+        let item = match item.as_str() {
+            "summarize" => "understand".to_string(),
+            "fix" => "improve".to_string(),
+            _ => item,
+        };
+        if !items.contains(&item) {
+            items.push(item);
+        }
+    }
+    settings.menu_items = items;
 }
 
 /// Reads settings field by field when needed: one unknown value (for example a provider added by a
@@ -327,6 +340,8 @@ mod tests {
         assert_eq!(old.menu_items, ["translate", "understand", "reply", "ask"]);
         let (chosen, _) = parse_settings(r#"{"menuItems":["translate","understand","reply","ask","improve"]}"#);
         assert_eq!(chosen.menu_items.len(), 5);
+        let (merged, _) = parse_settings(r#"{"menuItems":["fix","ask","summarize","understand"]}"#);
+        assert_eq!(merged.menu_items, ["improve", "ask", "understand"]);
     }
 
     #[test]

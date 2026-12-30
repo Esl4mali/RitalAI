@@ -15,11 +15,6 @@ public final class SettingsViewModel: ObservableObject {
     @Published public var showAdvanced = false
     /// The provider the test status belongs to.
     public var testedProvider: AIProvider?
-    @Published public var newPromptTitle = ""
-    @Published public var newPromptInstruction = ""
-    @Published public var editingService: WritingAction? = nil
-    @Published public var editServiceTitleDraft: String = ""
-    @Published public var editServicePromptDraft: String = ""
 
     @Published public var modelSearchQuery: String = ""
     @Published public var modelInputDraft: String = ""
@@ -459,230 +454,21 @@ public struct SettingsView: View {
     // MARK: - Page 2: Services Customization & Custom Prompts
     private var menuPage: some View {
         VStack(spacing: 10) {
-            menuItemsCard
-
-            servicesCustomizationCard
-
-            LuxurySettingsCard(title: l10n.tabCustomPrompts, icon: "sparkles.rectangle.stack", iconColor: Color.purple) {
-                if settings.customPrompts.isEmpty {
-                    Text(settings.uiLanguage == .arabic ? "لا توجد أوامر مخصّصة بعد — أضف أمراً بالأسفل." : "No custom prompts yet — add one below.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 12)
-                } else {
-                    ForEach(settings.customPrompts) { prompt in
-                        HStack(spacing: 10) {
-                            Image(systemName: prompt.symbolName)
-                                .foregroundStyle(.purple)
-                                .frame(width: 24, height: 24)
-                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.purple.opacity(0.14)))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(prompt.title)
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                Text(prompt.instruction)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
-                            }
-                            Spacer()
-                            Button(role: .destructive) {
-                                settings.customPrompts.removeAll { $0.id == prompt.id }
-                            } label: {
-                                Image(systemName: "trash")
-                                    .foregroundStyle(.red.opacity(0.85))
-                            }
-                            .buttonStyle(.borderless)
-                            .help(l10n.delete)
-                            .accessibilityLabel("\(l10n.delete) \(prompt.title)")
-                        }
-                        .padding(.vertical, 3)
-                    }
-                }
-            }
-
-            LuxurySettingsCard(title: l10n.add, icon: "plus.circle.fill", iconColor: themePrimary) {
-                TextField(l10n.promptTitlePlaceholder, text: $vm.newPromptTitle)
-                    .textFieldStyle(.roundedBorder)
-                    .voiceField(l10n)
-                HStack(spacing: 8) {
-                    TextField(l10n.promptInstructionPlaceholder, text: $vm.newPromptInstruction)
-                        .textFieldStyle(.roundedBorder)
-                        .voiceField(l10n)
-                    Button(l10n.add) {
-                        let t = vm.newPromptTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let i = vm.newPromptInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !t.isEmpty, !i.isEmpty else { return }
-                        settings.customPrompts.append(CustomPrompt(title: t, instruction: i))
-                        vm.newPromptTitle = ""
-                        vm.newPromptInstruction = ""
-                    }
-                    .buttonStyle(AccentButtonStyle())
-                }
-            }
-
-            extensionCards
-        }
-    }
-
-    private var servicesCustomizationCard: some View {
-        let ordered = settings.orderedAllServices
-        return LuxurySettingsCard(title: l10n.servicesSectionTitle, icon: "slider.horizontal.3", iconColor: themePrimary) {
-            Text(l10n.servicesSectionSubtitle)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-
-            ForEach(Array(ordered.enumerated()), id: \.element.id) { idx, action in
-                serviceCustomizationRow(action, index: idx, totalCount: ordered.count)
-            }
-
-            Divider().opacity(0.4)
+            ToolsEditor(settings: settings)
 
             HStack(spacing: 10) {
                 Text(l10n.useCountsHint)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button(l10n.clearUseCounts) {
-                    settings.clearActionUseCounts()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(settings.actionUseCounts.isEmpty)
+                Button(l10n.clearUseCounts) { settings.clearActionUseCounts() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(settings.actionUseCounts.isEmpty)
             }
+
+            extensionCards
         }
-    }
-
-    private func serviceCustomizationRow(_ action: WritingAction, index: Int, totalCount: Int) -> some View {
-        let isEnabled = settings.isServiceEnabled(action)
-        let isCustomized = settings.isServiceCustomized(action)
-        let isEditing = vm.editingService == action
-
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                ExpressiveServiceIconView(action: action, size: 13.5, color: isEnabled ? themePrimary : .secondary)
-                    .frame(width: 24, height: 24)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.06)))
-
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 5) {
-                        Text(settings.displayTitle(for: action))
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(isEnabled ? Color.primary : Color.secondary)
-                        if isCustomized {
-                            Text(l10n.customizedBadge)
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(themePrimary)
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 1.5)
-                                .background(Capsule().fill(themePrimary.opacity(0.14)))
-                        }
-                    }
-                    if let overridePrompt = settings.customPromptOverride(for: action) {
-                        Text(overridePrompt)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-
-                Spacer()
-
-                Button {
-                    withAnimation(AuraMotion.morph(AuraMotion.snappy, reduceMotion: reduceMotion)) { settings.moveService(action, offset: -1) }
-                } label: {
-                    Image(systemName: "chevron.up").font(.system(size: 11, weight: .bold))
-                }
-                .buttonStyle(.borderless)
-                .disabled(index == 0)
-                .help(l10n.moveUp)
-                .accessibilityLabel(l10n.moveUp)
-
-                Button {
-                    withAnimation(AuraMotion.morph(AuraMotion.snappy, reduceMotion: reduceMotion)) { settings.moveService(action, offset: 1) }
-                } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold))
-                }
-                .buttonStyle(.borderless)
-                .disabled(index == totalCount - 1)
-                .help(l10n.moveDown)
-                .accessibilityLabel(l10n.moveDown)
-
-                Button {
-                    withAnimation(AuraMotion.morph(AuraMotion.expand, reduceMotion: reduceMotion)) {
-                        if isEditing {
-                            vm.editingService = nil
-                        } else {
-                            vm.editingService = action
-                            vm.editServiceTitleDraft = settings.customServiceTitles[action.rawValue] ?? ""
-                            vm.editServicePromptDraft = settings.customServicePrompts[action.rawValue] ?? ""
-                        }
-                    }
-                } label: {
-                    Image(systemName: isEditing ? "xmark.circle.fill" : "pencil")
-                        .font(.system(size: 12))
-                        .foregroundStyle(isEditing ? Color.secondary : themePrimary)
-                        .contentTransition(reduceMotion ? ContentTransition.identity : .symbolEffect(.replace))
-                }
-                .buttonStyle(.borderless)
-                .help(l10n.editService)
-                .accessibilityLabel(isEditing ? l10n.cancel : l10n.editService)
-
-                Toggle(
-                    isOn: Binding(
-                        get: { settings.isServiceEnabled(action) },
-                        set: { _ in settings.toggleServiceEnabled(action) }
-                    )
-                ) {
-                    EmptyView()
-                }
-                .accessibilityLabel(settings.displayTitle(for: action))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .disabled(isEnabled && settings.orderedEnabledServices.count <= 1)
-            }
-
-            if isEditing {
-                VStack(alignment: .leading, spacing: 6) {
-                    TextField(l10n.serviceNamePlaceholder, text: $vm.editServiceTitleDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .voiceField(l10n)
-                        .font(.system(size: 11.5))
-                    TextField(l10n.servicePromptPlaceholder, text: $vm.editServicePromptDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .voiceField(l10n)
-                        .font(.system(size: 11.5))
-                    HStack(spacing: 8) {
-                        Button(l10n.saveChanges) {
-                            settings.saveServiceCustomization(
-                                action: action,
-                                customTitle: vm.editServiceTitleDraft,
-                                customPrompt: vm.editServicePromptDraft
-                            )
-                            vm.editingService = nil
-                        }
-                        .buttonStyle(AccentButtonStyle())
-                        .controlSize(.small)
-
-                        Button(l10n.resetDefault) {
-                            settings.resetServiceCustomization(for: action)
-                            vm.editServiceTitleDraft = ""
-                            vm.editServicePromptDraft = ""
-                            vm.editingService = nil
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        Spacer()
-                    }
-                }
-                .padding(9)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
-                .clipped()
-                .geometryGroup()
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
-            }
-        }
-        .padding(.vertical, 3)
     }
 
     // MARK: - Permissions
@@ -879,7 +665,8 @@ public struct SettingsView: View {
     private var extensionCards: some View {
         VStack(spacing: 10) {
             LuxurySettingsCard(title: l10n.builtInExtensionsSection, icon: "book.closed.fill", iconColor: themePrimary) {
-                ForEach(BuiltInExtensionID.allCases) { extID in
+                // The others are choices of the Search tool.
+                ForEach([BuiltInExtensionID.readAloud, .smartConverter]) { extID in
                     HStack(spacing: 10) {
                         Image(systemName: extID.symbolName)
                             .font(.system(size: 13.5, weight: .semibold))
@@ -1242,32 +1029,6 @@ public struct SettingsView: View {
                     choiceRow(model.name,
                               note: index == 0 ? model.vendor + " · " + l10n.text("الافتراضي", "default") : model.vendor,
                               selected: settings.freeModel == model.id) { settings.freeModel = model.id }
-                }
-            }
-        }
-    }
-
-    private var menuItemsCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            caption(l10n.text(
-                "بحد أقصى \(MenuItem.limit) (مختار \(settings.menuItems.count)). الباقي تحت \"المزيد\".",
-                "Up to \(MenuItem.limit) (\(settings.menuItems.count) picked). The rest are under \"More\"."
-            ))
-            group {
-                ForEach(MenuItem.allCases, id: \.self) { item in
-                    let on = settings.menuItems.contains(item)
-                    toggleRow(l10n.menuItem(item), isOn: Binding(
-                        get: { settings.menuItems.contains(item) },
-                        set: { next in
-                            if !next {
-                                settings.menuItems.removeAll { $0 == item }
-                            } else if settings.menuItems.count < MenuItem.limit {
-                                settings.menuItems.append(item)
-                            }
-                        }
-                    ))
-                    .disabled(!on && settings.menuItems.count >= MenuItem.limit)
-                    if item != MenuItem.allCases.last { rowDivider }
                 }
             }
         }

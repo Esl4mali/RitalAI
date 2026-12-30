@@ -1,12 +1,9 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 import {
-  AlignLeft,
-  BookOpen,
   Calculator,
   Check,
   CircleUserRound,
-  ClipboardPaste,
   Copy,
   Ellipsis,
   ExternalLink,
@@ -24,11 +21,8 @@ import {
   Search,
   Server,
   Settings,
-  Smile,
   Square,
-  UnfoldVertical,
   Volume2,
-  Wand,
   WandSparkles,
 } from "lucide-react";
 import { AiNotice } from "../components/AiNotice";
@@ -42,7 +36,8 @@ import { useStrings } from "../lib/i18n";
 import { ALL_LANGUAGES, DEFAULT_PINNED_LANGUAGES, getLanguageMeta } from "../lib/languages";
 import { targetLanguages, createResumeGate } from "../lib/popup/core";
 import { withCopyTile } from "../lib/popup/copyTile";
-import { autoTarget, bulletsInstruction, parseReplies, replyInstruction } from "../lib/popup/menu";
+import { autoTarget, bulletsInstruction, firstLookup, parseReplies, plainText, replyInstruction } from "../lib/popup/menu";
+import { customPrompt, keyOf, shownTools, titleOf, visibleChoices, type Place } from "../lib/popup/tools";
 import { loadRecentLanguages, rememberLanguage } from "../lib/popup/storage";
 import { BOUNCE_EASING } from "../lib/springs";
 import { iconColorOf, accessibleAccent, resolveIsLight } from "../lib/themes";
@@ -87,7 +82,7 @@ import type {
   WritingTone,
 } from "../types/rital";
 
-type MenuView = "grid" | MenuItem | "more" | "tones" | "reference" | "text";
+type MenuView = "grid" | MenuItem | "lookup" | "more" | "tones" | "reference" | "text";
 
 const TONES: WritingTone[] = [
   "formal",
@@ -108,6 +103,10 @@ type LastRun =
   | { kind: "stream"; title: string; system: string; user: string; history: string | null }
   | { kind: "dictionary" | "wikipedia" | "convert" }
   | { kind: "extension"; ext: ExternalExtension };
+
+/** The reply reader needs the marks to tell the replies apart. */
+const cleanAnswer = (answer: string, run: LastRun | null) =>
+  run?.kind === "stream" && run.title === "smartReplies" ? answer : plainText(answer, run && "text" in run ? run.text : run?.kind === "stream" ? run.user : "");
 
 /** Transparent room around the card for its shadow. */
 const PAD = 14;
@@ -216,16 +215,28 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
   const actionTitle = (action: WritingAction) =>
     settings.customServiceTitles?.[action]?.trim() || t.actions[action];
 
-  const menuTitle = (item: MenuItem) =>
-    ({
+  const menuTitle = (id: string) =>
+    titleOf(settings, id, ({
       translate: tr("ترجمة", "Translate"),
       improve: tr("تحسين", "Improve"),
       understand: tr("شرح", "Understand"),
       reply: tr("رد", "Reply"),
       ask: tr("اسأل", "Ask"),
-      summarize: tr("تلخيص", "Summarize"),
-      fix: tr("تصحيح", "Fix"),
-    })[item];
+      lookup: tr("بحث", "Search"),
+      edit: tr("تعديل", "Edit"),
+      fullPanel: tr("القائمة الكاملة", "Full Panel"),
+      fixGrammar: tr("تصحيح", "Fix"),
+      rewrite: tr("صياغة", "Rewrite"),
+      shorter: tr("أقصر", "Shorter"),
+      expand: tr("أطول", "Longer"),
+      toneChange: tr("النبرة", "Tone"),
+      explain: tr("شرح", "Explain"),
+      summarize: tr("تلخيص", "Summary"),
+      bullets: tr("نقاط", "Bullets"),
+      dictionary: t.actions.dictionary,
+      wikipedia: t.actions.wikipedia,
+      webSearch: "Google",
+    } as Record<string, string>)[id] ?? id);
 
   const typing = (on: boolean) => {
     if (page) return;
@@ -356,7 +367,6 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
   const runLookup = async (kind: "dictionary" | "wikipedia") => {
     const whole = textRef.current.trim();
     const term = kind === "dictionary" ? whole.split(/\s+/)[0] : whole;
-    setView("reference");
     if (!term) return;
     const title = kind === "dictionary" ? t.actions.dictionary : t.actions.wikipedia;
     const seq = startRun(title, { kind });
@@ -416,16 +426,24 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
   };
   rerunRef.current = rerun;
 
+  const ownInstruction = (id: string) => settingsRef.current.customServicePrompts?.[keyOf(id)]?.trim() ?? "";
+
+  const searchWeb = () => {
+    const q = textRef.current.trim();
+    if (q) void openExternalUrl(`https://www.google.com/search?q=${encodeURIComponent(q)}`);
+  };
+
   const runChip = (of: MenuView, index: number) => {
+    const id = visibleChoices(settings, of)[index];
+    // The list of tones marks its own chip once one is picked.
+    if (id === "toneChange") return setView("tones");
+    if (id === "webSearch") return searchWeb();
     setSub(index);
-    if (of === "improve") {
-      if (index === 0) runAction("fixGrammar");
-      else runAction("toneChange", index === 1 ? "formal" : "concise");
-    } else if (of === "understand") {
-      if (index === 0) runAction("explain");
-      else if (index === 1) runAction("summarize");
-      else runCustom(tr("نقاط", "Bullets"), bulletsInstruction(settingsRef.current.uiLanguage));
-    }
+    if (id === "dictionary" || id === "wikipedia") void runLookup(id);
+    else if (id === "bullets") runCustom(menuTitle(id), ownInstruction(id) || bulletsInstruction(settingsRef.current.uiLanguage));
+    else if (id === "shorter" && ownInstruction(id)) runCustom(menuTitle(id), ownInstruction(id));
+    else if (id === "shorter") runAction("toneChange", "concise");
+    else if (id) runAction(id as WritingAction);
   };
 
   /** A new tool starts from a clean card. */
@@ -446,9 +464,8 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
       setChosenLang(undefined);
     }
     else if (next === "improve" || next === "understand") runChip(next, 0);
-    else if (next === "reply") runCustom("smartReplies", replyInstruction(settingsRef.current.uiLanguage), false);
-    else if (next === "summarize") runAction("summarize");
-    else if (next === "fix") runAction("fixGrammar");
+    else if (next === "reply") runCustom("smartReplies", replyInstruction(settingsRef.current.uiLanguage, ownInstruction("reply")), false);
+    else if (next === "lookup") runChip(next, firstLookup(visibleChoices(settings, "lookup"), textRef.current));
   };
 
   const close = () => {
@@ -466,7 +483,7 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
   const stepBack = () => {
     if (barRef.current) return close();
     if (pickRef.current) return setPick(null);
-    if (viewRef.current === "tones") return setView("more");
+    if (viewRef.current === "tones") return setView("improve");
     if (viewRef.current !== "grid") return toGrid();
     close();
   };
@@ -631,14 +648,14 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
       onEvent<{ requestId: string; chunk: string }>("rital://ai-chunk", ({ requestId, chunk }) => {
         if (activeReqId.current !== requestId) return;
         streamOutput.current += chunk;
-        setOutputText(streamOutput.current);
+        setOutputText(cleanAnswer(streamOutput.current, lastRun.current));
       }),
       onEvent<{ requestId: string }>("rital://ai-done", ({ requestId }) => {
         if (activeReqId.current !== requestId) return;
-        const out = streamOutput.current.trim();
+        const last = lastRun.current;
+        const out = cleanAnswer(streamOutput.current.trim(), last);
         setIsStreaming(false);
         activeReqId.current = null;
-        const last = lastRun.current;
         if (!out || !last) return;
         setLiveAnnouncement(out.slice(0, 160));
         if (last.kind === "stream" && last.history !== null) void addHistory(last.title, last.history, out);
@@ -804,7 +821,7 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
   const replies = view === "reply" ? parseReplies(outputText) : [];
   const selectedReply = Math.min(sub, Math.max(0, replies.length - 1));
   // Half an answer of JSON is not worth showing.
-  const shown = view === "reply" ? replies[selectedReply]?.text ?? (isStreaming ? "" : outputText) : outputText;
+  const shown = view === "reply" ? replies[selectedReply]?.text ?? (isStreaming ? "" : plainText(outputText)) : outputText;
   const dictText = dictResult
     ? dictResult.summaryText ||
       [dictResult.word, ...dictResult.entries.flatMap((e) => [e.partOfSpeech, ...e.definitions.map((d) => `• ${d}`)])].join("\n")
@@ -930,22 +947,49 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
     );
   }
 
-  const enabled = (action: WritingAction) => !settings.disabledServices.includes(action);
+  // On the page a tool that works on the text says so instead of doing nothing.
+  const onText = (fn: () => void) => () => {
+    if (page && !textRef.current.trim()) setNeedsText(true);
+    else fn();
+  };
 
-  const itemTile = (item: MenuItem): Tile => ({
-    id: item,
-    label: menuTitle(item),
-    icon: {
-      translate: <Languages size={18} />,
-      improve: <WandSparkles size={18} />,
-      understand: <Lightbulb size={18} />,
-      reply: <Reply size={18} />,
-      ask: <MessageCircleQuestion size={18} />,
-      summarize: <AlignLeft size={18} />,
-      fix: <Wand size={18} />,
-    }[item],
-    onClick: () => open(item),
-  });
+  const toolTile = (id: string): Tile => {
+    const own = customPrompt(settings, id);
+    const label = menuTitle(id);
+    if (own) {
+      return {
+        id,
+        label,
+        icon: <CircleUserRound size={18} />,
+        onClick: onText(() => {
+          resetResult();
+          setView("reference");
+          runCustom(own.title, own.instruction);
+        }),
+      };
+    }
+    if (id === "edit") return { id, label, icon: <Pencil size={18} />, onClick: () => setView("text") };
+    if (id === "fullPanel") return { id, label, icon: <LayoutGrid size={18} />, onClick: page ? () => page.onFullPanel(copyable) : expand };
+    if (id === "lookup") {
+      const onlyWeb = visibleChoices(settings, id).join() === "webSearch";
+      return { id, label, icon: <Search size={18} />, onClick: onText(onlyWeb ? searchWeb : () => open("lookup")) };
+    }
+    const item = id as MenuItem;
+    return {
+      id,
+      label,
+      icon: {
+        translate: <Languages size={18} />,
+        improve: <WandSparkles size={18} />,
+        understand: <Lightbulb size={18} />,
+        reply: <Reply size={18} />,
+        ask: <MessageCircleQuestion size={18} />,
+      }[item],
+      onClick: () => open(item),
+    };
+  };
+  // The page has its own field with paste above it.
+  const toolTiles = (place: Place) => shownTools(settings, place).filter((id) => !(page && id === "edit")).map(toolTile);
 
   const copyTile: Tile = {
     id: "copyText",
@@ -954,68 +998,24 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
     onClick: () => copy(textRef.current),
   };
   const gridTiles: Tile[] = [
-    ...withCopyTile(settings.menuItems.map(itemTile), textRef.current.trim() ? copyTile : null),
+    ...withCopyTile(toolTiles("menu"), textRef.current.trim() ? copyTile : null),
     { id: "more", label: tr("المزيد", "More"), icon: <Ellipsis size={18} />, onClick: () => open("more") },
   ];
   tilesRef.current = gridTiles;
 
   const moreTiles = (): Tile[] => {
-    const tiles = (["translate", "improve", "understand", "reply", "ask", "summarize", "fix"] as MenuItem[])
-      .filter((item) => !settings.menuItems.includes(item))
-      .map(itemTile);
+    const tiles = toolTiles("more");
     const add = (id: string, label: string, icon: React.ReactNode, onClick: () => void) =>
       tiles.push({ id, label, icon, onClick });
-    // On the page a tool that works on the text says so instead of doing nothing.
-    const onText = (fn: () => void) => () => {
-      if (page && !textRef.current.trim()) setNeedsText(true);
-      else fn();
-    };
-    const has = (id: "dictionary" | "wikipedia" | "webSearch") => settings.enabledBuiltInExtensions.includes(id);
-    if (has("dictionary")) add("dictionary", t.actions.dictionary, <BookOpen size={18} />, onText(() => void runLookup("dictionary")));
-    if (has("wikipedia")) add("wikipedia", t.actions.wikipedia, <Globe size={18} />, onText(() => void runLookup("wikipedia")));
-    if (has("webSearch")) {
-      add("search", tr("بحث", "Search"), <Search size={18} />, onText(() => {
-        const q = textRef.current.trim();
-        if (q) void openExternalUrl(`https://www.google.com/search?q=${encodeURIComponent(q)}`);
-      }));
-    }
     add("settings", t.common.settings, <Settings size={18} />, () => {
       if (page) return page.onSettings();
       close();
       void openAppWindow("settings");
     });
-    if (enabled("toneChange")) add("tones", tr("النبرة", "Tone"), <Smile size={18} />, onText(() => setView("tones")));
-    (["rewrite", "expand"] as WritingAction[]).filter(enabled).forEach((action) =>
-      add(action, actionTitle(action), action === "expand" ? <UnfoldVertical size={18} /> : <WandSparkles size={18} />, onText(() => {
-        resetResult();
-        setView("reference");
-        runAction(action);
-      }))
-    );
     if (smart) add("convert", tr("تحويل", "Convert"), <Calculator size={18} />, runConvert);
-    settings.customPrompts.forEach((prompt: CustomPrompt) =>
-      add(`cp-${prompt.id}`, prompt.title, <CircleUserRound size={18} />, onText(() => {
-        resetResult();
-        setView("reference");
-        runCustom(prompt.title, prompt.instruction);
-      }))
-    );
     settings.externalExtensions
       .filter((ext) => ext.isEnabled)
       .forEach((ext) => add(`ext-${ext.id}`, ext.name, <Puzzle size={18} />, onText(() => void runExtension(ext))));
-    // The page has its own field with paste above it.
-    if (!page) {
-      add("edit", tr("تعديل", "Edit"), <Pencil size={18} />, () => setView("text"));
-      add("paste", t.common.paste, <ClipboardPaste size={18} />, () => {
-        void readFromClipboard()
-          .then((clip) => {
-            if (clip.trim()) setText(clip);
-            setView("text");
-          })
-          .catch(() => {});
-      });
-    }
-    add("openFullApp", tr("القائمة الكاملة", "Full Panel"), <LayoutGrid size={18} />, page ? () => page.onFullPanel(copyable) : expand);
     return tiles;
   };
 
@@ -1038,10 +1038,8 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
         ? resultTitle || tr("المزيد", "More")
         : menuTitle(view);
     const chips =
-      view === "improve"
-        ? [tr("تصحيح", "Fix"), tr("رسمي", "Formal"), tr("أقصر", "Shorter")]
-        : view === "understand"
-        ? [tr("شرح", "Explain"), tr("تلخيص", "Summary"), tr("نقاط", "Bullets")]
+      view === "improve" || view === "understand" || view === "lookup"
+        ? visibleChoices(settings, view).map(menuTitle)
         : view === "reply"
         ? replies.map((r) => r.label)
         : [];
@@ -1290,13 +1288,14 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
     if (view === "tones") {
       return (
         <>
-          <Header title={tr("النبرة", "Tone")} onBack={() => setView("more")} rtl={rtl} />
+          <Header title={tr("النبرة", "Tone")} onBack={() => setView("improve")} rtl={rtl} />
           <OptionList
             options={TONES}
             selected={null}
             title={(tone) => t.tones[tone]}
             onPick={(tone) => {
-              setView("reference");
+              setView("improve");
+              setSub(visibleChoices(settings, "improve").indexOf("toneChange"));
               runAction("toneChange", tone);
             }}
           />
@@ -1318,6 +1317,19 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
               hint={t.common.inputPlaceholder}
               speakLabel={tr("تحدّث", "Speak")}
               onFocus={() => typing(true)}
+            />
+          </div>
+          <div className="mt-1">
+            <Segment
+              labels={[t.common.paste]}
+              selected={-1}
+              onPick={() =>
+                void readFromClipboard()
+                  .then((clip) => {
+                    if (clip.trim()) setText(clip);
+                  })
+                  .catch(() => {})
+              }
             />
           </div>
         </>

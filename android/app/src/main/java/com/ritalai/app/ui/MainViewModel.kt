@@ -37,6 +37,7 @@ import com.ritalai.app.core.popup.PopupPanel
 import com.ritalai.app.core.popup.PopupResult
 import com.ritalai.app.core.popup.PopupState
 import com.ritalai.app.core.popup.SmartAction
+import com.ritalai.app.core.service.PlainText
 import com.ritalai.app.core.service.SmartReplies
 import com.ritalai.app.core.service.AIErrorClassifier
 import com.ritalai.app.core.service.AIErrorKind
@@ -1126,6 +1127,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val usedModelRef = AtomicReference(s.activeModelFor(provider))
+        // The reply reader needs the marks to tell the replies apart.
+        fun clean(answer: String) =
+            if (request.actionLabel == SmartReplies.LABEL) answer else PlainText.of(answer, request.inputForHistory)
         val sb = StringBuilder()
         var lastEmitMs = 0L
         try {
@@ -1146,11 +1150,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 sb.append(delta)
                 val nowMs = System.nanoTime() / 1_000_000L
                 if (nowMs - lastEmitMs >= STREAM_COALESCE_MS) {
-                    _streamingOutput.value = sb.toString()
+                    _streamingOutput.value = clean(sb.toString())
                     lastEmitMs = nowMs
                 }
             }
-            val finalOut = sb.toString().trim()
+            val finalOut = clean(sb.toString().trim())
             _streamingOutput.value = finalOut
             val newConv = request.messages + ChatMessage(role = ChatMessage.Role.ASSISTANT, text = finalOut)
             _ui.update { it.copy(isLoading = false, outputText = finalOut, conversation = newConv) }

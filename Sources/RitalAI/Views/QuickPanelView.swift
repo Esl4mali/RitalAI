@@ -391,7 +391,7 @@ public struct QuickPanelView: View {
                         actions.external(ext)
                     }
                 }
-                ForEach(settings.customPrompts) { prompt in
+                ForEach(settings.customPrompts.filter { settings.isShown($0.id.uuidString) }) { prompt in
                     serviceTile(title: prompt.title, systemImage: prompt.symbolName) {
                         actions.runCustom(prompt)
                     }

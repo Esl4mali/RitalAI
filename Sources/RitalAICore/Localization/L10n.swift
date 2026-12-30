@@ -90,28 +90,35 @@ public struct L10n {
     public func text(_ ar: String, _ en: String) -> String { t(ar, en) }
 
     // MARK: - Menu and bar
-    public func menuItem(_ item: MenuItem) -> String {
-        switch item {
-        case .translate: return t("ترجمة", "Translate")
-        case .improve: return t("تحسين", "Improve")
-        case .understand: return t("شرح", "Understand")
-        case .reply: return t("رد", "Reply")
-        case .ask: return t("اسأل", "Ask")
-        case .summarize: return t("تلخيص", "Summarize")
-        case .fix: return t("تصحيح", "Fix")
+    public func toolName(_ id: String) -> String {
+        switch id {
+        case "translate": return t("ترجمة", "Translate")
+        case "improve": return t("تحسين", "Improve")
+        case "understand": return t("شرح", "Understand")
+        case "reply": return t("رد", "Reply")
+        case "ask": return t("اسأل", "Ask")
+        case "lookup": return searchShort
+        case "visual": return t("بصري", "Visual")
+        case "edit": return edit
+        case "fullPanel": return openFullPanelLabel
+        case "fixGrammar": return t("تصحيح", "Fix")
+        case "rewrite": return t("صياغة", "Rewrite")
+        case "shorter": return t("أقصر", "Shorter")
+        case "expand": return t("أطول", "Longer")
+        case "tone": return tones
+        case "explain": return t("شرح", "Explain")
+        case "summarize": return t("تلخيص", "Summary")
+        case "bullets": return t("نقاط", "Bullets")
+        case "dictionary": return title(for: BuiltInExtensionID.dictionary)
+        case "wikipedia": return title(for: BuiltInExtensionID.wikipedia)
+        case "webSearch": return "Google"
+        default: return id
         }
     }
-    public var bullets: String { t("نقاط", "Bullets") }
     public var translateTo: String { t("لغة الترجمة", "Translate to") }
     public var translationProvider: String { t("مقدم الخدمة", "Provider") }
-    public var visual: String { t("بصري", "Visual") }
     public var searchShort: String { t("بحث", "Search") }
     public var tones: String { t("النبرة", "Tone") }
-    public var fixShort: String { t("تصحيح", "Fix") }
-    public var formal: String { t("رسمي", "Formal") }
-    public var shorter: String { t("أقصر", "Shorter") }
-    public var explainShort: String { t("شرح", "Explain") }
-    public var summarizeShort: String { t("تلخيص", "Summary") }
     public var replyNeedsAi: String { t("يحتاج الرد الذكي إلى مزود ذكاء اصطناعي.", "Smart replies need an AI provider.") }
     public var switchToAuto: String { t("التبديل إلى التلقائي", "Switch to automatic") }
     public var askBarHint: String { t("اسأل أو اكتب ما تريد…", "Ask or type anything…") }
@@ -216,7 +223,6 @@ public struct L10n {
     // MARK: - Settings Tabs
     public var tabAPI: String { t("المزوّد والمفتاح", "API & Provider") }
     public var tabShortcuts: String { t("الاختصارات والفقاعة", "Shortcuts & Bubble") }
-    public var tabCustomPrompts: String { t("أوامر مخصّصة", "Custom Prompts") }
     public var tabPermissions: String { t("الصلاحيات واللغة", "Permissions & Language") }
 
     // MARK: - API Settings
@@ -336,8 +342,6 @@ public struct L10n {
     }
 
     // MARK: - Custom Prompts Settings
-    public var promptTitlePlaceholder: String { t("اسم الأمر (مثال: تلخيص بنقاط)", "Title (e.g. Bullet Summary)") }
-    public var promptInstructionPlaceholder: String { t("التعليمات للنموذج...", "Instruction for the AI model...") }
 
     // MARK: - Permissions & Language
     public var uiLanguageLabel: String { t("لغة الواجهة", "Interface Language") }
@@ -575,17 +579,11 @@ public struct L10n {
     public var unpinLanguage: String { t("إلغاء التثبيت", "Unpin Language") }
 
     // MARK: - Service Customization
-    public var servicesSectionTitle: String { t("تخصيص الخدمات وترتيبها", "Customize & Reorder Services") }
     public var servicesSectionSubtitle: String {
         t("فعّل أو أوقف أي خدمة، أعد ترتيبها، أو عدّل اسمها وتعليماتها.", "Toggle, reorder, rename, or edit instructions for any service.")
     }
-    public var editService: String { t("تعديل الخدمة", "Edit Service") }
-    public var serviceNamePlaceholder: String { t("اسم مخصص للخدمة (اختياري)", "Custom name (optional)") }
-    public var servicePromptPlaceholder: String { t("تعليمات مخصصة للذكاء الاصطناعي (اختياري)", "Custom AI instruction (optional)") }
-    public var resetDefault: String { t("استعادة الافتراضي", "Reset Default") }
     public var moveUp: String { t("تحريك لأعلى", "Move Up") }
     public var moveDown: String { t("تحريك لأسفل", "Move Down") }
-    public var customizedBadge: String { t("مخصّص", "Custom") }
 
     // MARK: - Auto-Updates & Launch at Login
     public var updatesSectionTitle: String { t("التحديثات التلقائية من GitHub", "GitHub Auto-Updates") }

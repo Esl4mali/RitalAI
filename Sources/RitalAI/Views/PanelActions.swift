@@ -56,6 +56,7 @@ public struct PanelActions {
     public var sizeChanged: (CGSize) -> Void = { _ in }
     public var resetResult: () -> Void = {}
     public var openMenu: (MenuView) -> Void = { _ in }
+    public var openTool: (String) -> Void = { _ in }
     public var runChip: (Int) -> Void = { _ in }
     public var replaceText: (String) -> Void = { _ in }
 

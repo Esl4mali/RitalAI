@@ -60,6 +60,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   myLanguage: "arabic",
   otherLanguage: "english",
   menuItems: ["translate", "understand", "reply", "ask"],
+  toolOrder: [],
+  hiddenTools: [],
   iconColor: "",
   motionSeconds: 0.9,
   opacity: 1,

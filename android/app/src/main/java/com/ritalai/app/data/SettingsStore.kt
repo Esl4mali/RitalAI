@@ -154,8 +154,12 @@ data class RitalSettings(
     val hideBubbleWhenIdle: Boolean = true,
     /** A pinned free model id; blank switches between them by itself. */
     val freeModel: String = "",
-    /** Grid tiles before "More", at most [MenuItem.LIMIT]. */
-    val menuItems: List<MenuItem> = MenuItem.defaults,
+    /** Ids of the tools before "More", at most [MenuItem.LIMIT]. */
+    val menuItems: List<String> = MenuItem.defaults,
+    /** Every tool in the user's order; empty until something is moved. */
+    val toolOrder: List<String> = emptyList(),
+    /** Tools and choices the user hid that are not a [WritingAction]. */
+    val hiddenTools: Set<String> = emptySet(),
     /** "#rrggbb" for the floating icon; blank follows the accent theme. */
     val iconColor: String = "",
     /** How often each popup tool was used. Counts only, kept on this device. */
@@ -185,7 +189,7 @@ data class RitalSettings(
     fun visibleServices(): List<WritingAction> {
         val merged = serviceOrder.filter { it in WritingAction.customizableServices } +
             WritingAction.customizableServices.filterNot { it in serviceOrder }
-        return merged.filterNot { it in disabledServices }
+        return merged.filter { isShown(it.rawValue) }
     }
 
     fun effectiveIconRGB(): RGBColor = iconColor.removePrefix("#").takeIf { it.length == 6 }
@@ -249,6 +253,8 @@ class SettingsStore(private val context: Context) {
         val hideBubbleWhenIdle = booleanPreferencesKey("hide_bubble_when_idle")
         val freeModel = stringPreferencesKey("free_model")
         val menuItems = stringPreferencesKey("menu_items")
+        val toolOrder = stringPreferencesKey("tool_order")
+        val hiddenTools = stringPreferencesKey("hidden_tools")
         val menuMigrated = booleanPreferencesKey("menu_migrated")
         val iconColor = stringPreferencesKey("icon_color")
     }
@@ -319,9 +325,11 @@ class SettingsStore(private val context: Context) {
         motionSeconds = (p[Keys.motionSeconds] ?: 0.9f).coerceIn(0.5f, 1.5f),
         hideBubbleWhenIdle = p[Keys.hideBubbleWhenIdle] ?: true,
         freeModel = p[Keys.freeModel].orEmpty(),
-        menuItems = p[Keys.menuItems]?.let { raw -> decodeStringList(raw).mapNotNull(MenuItem::fromRaw).distinct().take(MenuItem.LIMIT) }
+        menuItems = p[Keys.menuItems]?.let { raw -> decodeStringList(raw).map(MenuItem::renamed).distinct().take(MenuItem.LIMIT) }
             ?.let { if (p[Keys.menuMigrated] == true) it else MenuItem.migrated(it) }
             ?: MenuItem.defaults,
+        toolOrder = decodeStringList(p[Keys.toolOrder]),
+        hiddenTools = decodeStringList(p[Keys.hiddenTools]).toSet(),
         iconColor = p[Keys.iconColor].orEmpty(),
     )
 
@@ -376,7 +384,9 @@ class SettingsStore(private val context: Context) {
             p[Keys.motionSeconds] = next.motionSeconds.coerceIn(0.5f, 1.5f)
             p[Keys.hideBubbleWhenIdle] = next.hideBubbleWhenIdle
             p[Keys.freeModel] = next.freeModel
-            p[Keys.menuItems] = encodeStringList(next.menuItems.map { it.rawValue })
+            p[Keys.menuItems] = encodeStringList(next.menuItems)
+            p[Keys.toolOrder] = encodeStringList(next.toolOrder)
+            p[Keys.hiddenTools] = encodeStringList(next.hiddenTools.toList())
             p[Keys.menuMigrated] = true
             p[Keys.iconColor] = next.iconColor
         }

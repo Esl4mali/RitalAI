@@ -49,6 +49,7 @@ import {
 } from "../lib/motion";
 import { activeModelLabel, getProviderMeta, providerName, useCatalog } from "../lib/providers";
 import { ALL_LANGUAGES, ALL_SERVICES, getLanguageMeta } from "../lib/languages";
+import { isShown } from "../lib/popup/tools";
 import { createResumeGate, targetLanguages } from "../lib/popup/core";
 import { fieldDir, isArabicText } from "../lib/themes";
 import { toJpegBase64, visionPrompt } from "../lib/vision";
@@ -875,8 +876,7 @@ export const QuickPanel: React.FC<{
   const speak = tr("تحدّث", "Speak");
   const enabledServices = (() => {
     const base = settings.serviceOrder?.length ? settings.serviceOrder : ALL_SERVICES;
-    const disabled = new Set(settings.disabledServices ?? []);
-    const enabled = base.filter((a) => ALL_SERVICES.includes(a) && !disabled.has(a));
+    const enabled = base.filter((a) => ALL_SERVICES.includes(a) && isShown(settings, a));
     return enabled.length > 0 ? enabled : ALL_SERVICES;
   })();
   const builtIns = new Set(settings.enabledBuiltInExtensions ?? []);
@@ -893,7 +893,7 @@ export const QuickPanel: React.FC<{
     ...settings.externalExtensions
       .filter((ext) => ext.isEnabled)
       .map((ext) => ({ id: ext.id, icon: <Puzzle size={15} />, label: ext.name, onClick: () => void runExtension(ext) })),
-    ...settings.customPrompts.map((cp) => ({
+    ...settings.customPrompts.filter((cp) => isShown(settings, cp.id)).map((cp) => ({
       id: cp.id,
       icon: <Sparkles size={15} />,
       label: cp.title,

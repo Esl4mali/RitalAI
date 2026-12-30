@@ -97,6 +97,7 @@ import com.ritalai.app.core.model.TranslationLanguage
 import com.ritalai.app.core.model.WritingAction
 import com.ritalai.app.core.popup.PopupResult
 import com.ritalai.app.data.RitalSettings
+import com.ritalai.app.data.isShown
 import com.ritalai.app.system.SystemHelpers
 import com.ritalai.app.ui.MainViewModel
 import com.ritalai.app.ui.WorkbenchUiState
@@ -375,13 +376,13 @@ fun QuickPanelScreen(
                     ) {
                         MiniChip(Icons.Outlined.MenuBook, l10n.dictionary) { vm.lookupDictionary() }
                         MiniChip(Icons.Outlined.Public, l10n.wikipedia) { vm.lookupWikipedia() }
-                        MiniChip(Icons.Outlined.Search, l10n.webSearch) {
+                        if (settings.isShown("webSearch")) MiniChip(Icons.Outlined.Search, l10n.webSearch) {
                             if (ui.inputText.isNotBlank()) SystemHelpers.webSearch(context, ui.inputText)
                         }
                         extensions.filter { it.isEnabled }.forEach { ext ->
                             MiniChip(Icons.Outlined.Extension, ext.name) { vm.runExtension(ext) }
                         }
-                        settings.customPrompts.forEach { cp ->
+                        settings.customPrompts.filter { settings.isShown(it.id) }.forEach { cp ->
                             MiniChip(Icons.Outlined.AutoAwesome, cp.title) { vm.runCustomPrompt(cp, isFastTask = false) }
                         }
                     }

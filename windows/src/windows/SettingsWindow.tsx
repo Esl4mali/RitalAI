@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowRight, ChevronDown, ChevronUp, Edit3, Plus, Power, Trash2 } from "lucide-react";
+import { ArrowRight, Power, Trash2 } from "lucide-react";
 import { ProvidersTab } from "../components/ProvidersTab";
 import { RitalLogo } from "../components/RitalLogo";
 import { TranslationEngineIcon } from "../components/TranslationEngineIcon";
-import { ExpressiveServiceIcon } from "../components/ExpressiveServiceIcon";
+import { ToolsEditor } from "../components/app/ToolsEditor";
 import { Choice, Group, MicField, Nav, Segmented, Slide, Toggle, Unfold } from "../components/app/ui";
 import { Home } from "../components/app/Home";
 import { HistoryScreen } from "../components/app/History";
@@ -14,7 +14,7 @@ import { useSyncedSettings } from "../hooks/useSyncedSettings";
 import { useStrings } from "../lib/i18n";
 import { MORPH_EXIT, MORPH_SNAP, MORPH_SURFACE, morphTransition } from "../lib/motion";
 import { PROVIDERS, providerName as catalogProviderName, useCatalog } from "../lib/providers";
-import { ALL_LANGUAGES, ALL_SERVICES, getLanguageMeta } from "../lib/languages";
+import { ALL_LANGUAGES, getLanguageMeta } from "../lib/languages";
 import { accessibleAccent, hexToRgb, iconColorOf, resolveIsLight, rgbToHex } from "../lib/themes";
 import {
   checkForUpdates,
@@ -35,20 +35,16 @@ import type {
   BuiltInExtensionID,
   ExternalExtension,
   HistoryItem,
-  MenuItem,
   TranslationEngine,
   TranslationLanguage,
   UpdateCheckResult,
-  WritingAction,
 } from "../types/rital";
 
 const ALL_ENGINES: TranslationEngine[] = ["googleDirect", "myMemory", "libreTranslate", "aiModel"];
+/** The dictionary, Wikipedia and web search are choices of the Search tool. */
 const ALL_BUILTIN_EXTS: { id: BuiltInExtensionID; ar: string; en: string }[] = [
-  { id: "dictionary", ar: "القاموس الذكي", en: "Dictionary" },
-  { id: "wikipedia", ar: "ويكيبيديا الفورية", en: "Wikipedia" },
   { id: "readAloud", ar: "القراءة الصوتية", en: "Read Aloud" },
   { id: "smartConverter", ar: "المحولات الذكية (ألوان/عملات/حساب)", en: "Smart Converters" },
-  { id: "webSearch", ar: "البحث السريع على الويب", en: "Web Search" },
 ];
 
 const CONTROL_DEBOUNCE_MS = 300;
@@ -96,8 +92,6 @@ const TRANSLATION = 1;
 const MENU = 2;
 const LOOK = 3;
 const SYSTEM = 4;
-const MENU_LIMIT = 5;
-const MENU_ITEMS: MenuItem[] = ["translate", "improve", "understand", "reply", "ask", "summarize", "fix"];
 const ICON_COLORS = ["#21d4ed", "#3b82f5", "#0fba82", "#fa7317", "#8c5cf5"];
 const NAMED_FREE_MODELS = [
   ["nvidia/nemotron-3.5-super-vl:free", "Nemotron Super", "nvidia"],
@@ -173,8 +167,6 @@ export const SettingsWindow: React.FC = () => {
   }, []);
 
   // Prompts & Extensions drafts
-  const [newPromptTitle, setNewPromptTitle] = useState("");
-  const [newPromptBody, setNewPromptBody] = useState("");
   const [newExtName, setNewExtName] = useState("");
   const [newExtEndpoint, setNewExtEndpoint] = useState("");
   const [newExtKind, setNewExtKind] = useState<"urlTemplate" | "jsonAPI">("urlTemplate");
@@ -185,9 +177,6 @@ export const SettingsWindow: React.FC = () => {
   } | null>(null);
   const [newTerm, setNewTerm] = useState("");
   const [newDef, setNewDef] = useState("");
-  const [editingService, setEditingService] = useState<WritingAction | null>(null);
-  const [editServiceTitle, setEditServiceTitle] = useState("");
-  const [editServicePrompt, setEditServicePrompt] = useState("");
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installing, setInstalling] = useState(false);
@@ -317,16 +306,6 @@ export const SettingsWindow: React.FC = () => {
     return ar ? meta.ar : meta.en;
   };
   const languages = ALL_LANGUAGES.map((l) => l.id).filter((id) => id !== "auto");
-  const menuLabels: Record<MenuItem, string> = {
-    translate: tr("ترجمة", "Translate"),
-    improve: tr("تحسين", "Improve"),
-    understand: tr("شرح", "Understand"),
-    reply: tr("رد", "Reply"),
-    ask: tr("اسأل", "Ask"),
-    summarize: tr("تلخيص", "Summarize"),
-    fix: tr("تصحيح", "Fix"),
-  };
-
   const renderHomeSettings = () => (
     <>
       <Group>
@@ -592,152 +571,9 @@ export const SettingsWindow: React.FC = () => {
 
   const renderMenu = () => (
     <>
-      <Group caption={tr(`بحد أقصى ${MENU_LIMIT} (مختار ${settings.menuItems.length}). الباقي تحت "المزيد".`, `Up to ${MENU_LIMIT} (${settings.menuItems.length} picked). The rest is under "More".`)}>
-        {MENU_ITEMS.map((item) => (
-          <Toggle
-            key={item}
-            title={menuLabels[item]}
-            checked={settings.menuItems.includes(item)}
-            onChange={(on) => {
-              const next = on ? [...new Set([...settings.menuItems, item])] : settings.menuItems.filter((x) => x !== item);
-              if (next.length <= MENU_LIMIT) void updateSettings({ menuItems: next });
-            }}
-          />
-        ))}
-      </Group>
-            <div className="obsidian-card p-3 rounded-2xl space-y-2">
-              <div className="text-xs font-semibold">
-                {ar ? "تخصيص الخدمات وترتيبها" : "Customize & Reorder Services"}
-              </div>
-              {(settings.serviceOrder?.length ? settings.serviceOrder.filter((a) => ALL_SERVICES.includes(a)) : ALL_SERVICES).map((action, idx, arr) => {
-                const disabled = (settings.disabledServices ?? []).includes(action);
-                const isEditing = editingService === action;
-                const displayName = settings.customServiceTitles?.[action]?.trim() || t.actions[action];
-                return (
-                  <div key={action} className="obsidian-card p-2.5 rounded-xl space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <ExpressiveServiceIcon id={action} size={15} />
-                        <span className={`text-xs font-semibold truncate ${disabled ? "opacity-45" : ""}`}>
-                          {displayName}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          disabled={idx === 0}
-                          aria-label={`${t.common.moveUp}: ${displayName}`}
-                          onClick={() => {
-                            const next = [...arr];
-                            [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-                            void updateSettings({ serviceOrder: next });
-                          }}
-                          className={`w-6 h-6 rounded obsidian-card flex items-center justify-center cursor-pointer disabled:opacity-30 ${focusRing}`}
-                        >
-                          <ChevronUp size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={idx === arr.length - 1}
-                          aria-label={`${t.common.moveDown}: ${displayName}`}
-                          onClick={() => {
-                            const next = [...arr];
-                            [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
-                            void updateSettings({ serviceOrder: next });
-                          }}
-                          className={`w-6 h-6 rounded obsidian-card flex items-center justify-center cursor-pointer disabled:opacity-30 ${focusRing}`}
-                        >
-                          <ChevronDown size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`${t.common.edit}: ${displayName}`}
-                          onClick={() => {
-                            if (isEditing) {
-                              setEditingService(null);
-                            } else {
-                              setEditingService(action);
-                              setEditServiceTitle(settings.customServiceTitles?.[action] ?? "");
-                              setEditServicePrompt(settings.customServicePrompts?.[action] ?? "");
-                            }
-                          }}
-                          className={`w-6 h-6 rounded obsidian-card flex items-center justify-center cursor-pointer ${focusRing}`}
-                        >
-                          <Edit3 size={11} />
-                        </button>
-                        <input
-                          type="checkbox"
-                          aria-label={displayName}
-                          checked={!disabled}
-                          onChange={(e) => {
-                            const cur = settings.disabledServices ?? [];
-                            if (!e.target.checked && arr.length - cur.length <= 1) return;
-                            const next = e.target.checked
-                              ? cur.filter((x) => x !== action)
-                              : [...cur, action];
-                            void updateSettings({ disabledServices: next });
-                          }}
-                          className={`accent-[var(--accent-primary)] w-4 h-4 rounded ${focusRing}`}
-                        />
-                      </div>
-                    </div>
-
-                    <AnimatePresence initial={false}>
-                      {isEditing && (
-                        <motion.div
-                          key={`service-edit-${action}`}
-                          initial={reduced ? { opacity: 0 } : { opacity: 0, y: -6 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={
-                            reduced
-                              ? { opacity: 0, transition: morphTransition(MORPH_EXIT, true) }
-                              : { opacity: 0, y: -6, transition: morphTransition(MORPH_EXIT, false) }
-                          }
-                          transition={morphTransition(MORPH_SNAP, reduced)}
-                          className="space-y-1.5 pt-1 border-t border-[var(--surface-border)]"
-                        >
-                          <MicField value={editServiceTitle} onChange={setEditServiceTitle} hint={ar ? "اسم مخصص للخدمة..." : "Custom title..."} speakLabel={speak} />
-                          <MicField value={editServicePrompt} onChange={setEditServicePrompt} hint={ar ? "تعليمات مخصصة..." : "Custom instruction..."} speakLabel={speak} />
-                          <div className="flex gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const titles = { ...(settings.customServiceTitles ?? {}) };
-                                const prompts = { ...(settings.customServicePrompts ?? {}) };
-                                if (editServiceTitle.trim()) titles[action] = editServiceTitle.trim();
-                                else delete titles[action];
-                                if (editServicePrompt.trim()) prompts[action] = editServicePrompt.trim();
-                                else delete prompts[action];
-                                void updateSettings({ customServiceTitles: titles, customServicePrompts: prompts });
-                                setEditingService(null);
-                              }}
-                              className={`px-3 py-1 rounded-lg bg-emerald-500/20 text-xs font-semibold cursor-pointer border-0 ${focusRing}`}
-                              style={{ color: "var(--status-success)" }}
-                            >
-                              {t.common.save}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const titles = { ...(settings.customServiceTitles ?? {}) };
-                                const prompts = { ...(settings.customServicePrompts ?? {}) };
-                                delete titles[action];
-                                delete prompts[action];
-                                void updateSettings({ customServiceTitles: titles, customServicePrompts: prompts });
-                                setEditingService(null);
-                              }}
-                              className={`px-3 py-1 rounded-lg obsidian-card text-xs cursor-pointer ${focusRing}`}
-                            >
-                              {ar ? "الافتراضي" : "Reset"}
-                            </button>
-                          </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                );
-              })}
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--surface-border)]">
+      <ToolsEditor settings={settings} update={(patch) => void updateSettings(patch)} />
+            <div className="obsidian-card p-3 rounded-2xl">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] text-[var(--text-muted)]">{t.common.useCountsHint}</span>
                 <button
                   type="button"
@@ -753,51 +589,6 @@ export const SettingsWindow: React.FC = () => {
               </div>
             </div>
 
-            <div className="obsidian-card p-3 rounded-2xl space-y-2">
-              <MicField value={newPromptTitle} onChange={setNewPromptTitle} hint={ar ? "عنوان الأمر المخصّص..." : "Prompt title..."} speakLabel={speak} />
-              <MicField value={newPromptBody} onChange={setNewPromptBody} hint={ar ? "التعليمات المرسلة للذكاء الاصطناعي..." : "Instruction..."} speakLabel={speak} multiline />
-              <button
-                type="button"
-                onClick={() => {
-                  if (!newPromptTitle.trim() || !newPromptBody.trim()) return;
-                  void updateSettings({
-                    customPrompts: [
-                      ...settings.customPrompts,
-                      { id: crypto.randomUUID(), title: newPromptTitle.trim(), instruction: newPromptBody.trim() },
-                    ],
-                  });
-                  setNewPromptTitle("");
-                  setNewPromptBody("");
-                }}
-                className={`px-4 py-1.5 rounded-xl text-xs font-semibold border border-[var(--control-border)] cursor-pointer flex items-center gap-1.5 ${focusRing}`}
-                style={{ background: accentGrad, color: "var(--accent-on-primary)" }}
-              >
-                <Plus size={14} />
-                {t.common.add}
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {settings.customPrompts.map((cp) => (
-                <div key={cp.id} className="obsidian-card p-3.5 rounded-xl flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-semibold">{cp.title}</div>
-                    <div className="text-[11px] text-[var(--text-muted)] mt-1">{cp.instruction}</div>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label={`${t.common.delete} ${cp.title}`}
-                    onClick={() =>
-                      void updateSettings({ customPrompts: settings.customPrompts.filter((x) => x.id !== cp.id) })
-                    }
-                    className={`w-7 h-7 rounded-lg obsidian-card flex items-center justify-center cursor-pointer shrink-0 ${focusRing}`}
-                    style={{ color: "var(--status-danger)" }}
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                </div>
-              ))}
-            </div>
             <div className="obsidian-card p-3 rounded-2xl space-y-2">
               <div className="text-xs font-semibold">
                 {ar ? "الأدوات المدمجة" : "Built-in Tools"}
