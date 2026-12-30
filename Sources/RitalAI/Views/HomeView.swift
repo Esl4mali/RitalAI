@@ -106,6 +106,8 @@ struct HomeView: View {
                 TextEditor(text: $state.inputText)
                     .font(.system(size: 15))
                     .scrollContentBackground(.hidden)
+                    // With a mouse the system draws a permanent white scroll bar track here.
+                    .scrollIndicators(.never)
                     .focused($editing)
                     .environment(\.layoutDirection, state.inputWritingDirection == .rtl ? .rightToLeft : .leftToRight)
                     .frame(height: 130)

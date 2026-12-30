@@ -322,7 +322,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     private let speechManager = SpeechManager()
     private let translationCache = TranslationCache()
     private let panel: QuickActionPanel
-    private let fullPanelSize = CGSize(width: 460, height: 580)
+    private let fullPanelSize = CGSize(width: 460, height: 640)
 
     nonisolated(unsafe) private var escMonitor: Any?
     nonisolated(unsafe) private var globalKeyMonitor: Any?
@@ -505,6 +505,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
 
         let hosting = FirstMouseHostingView(rootView: rootView)
         hosting.frame = NSRect(origin: .zero, size: fullPanelSize)
+        // This class sizes the panel. The default options also cap the window at the popup's own size,
+        // which left the first full window as small as the popup.
+        hosting.sizingOptions = [.intrinsicContentSize]
         hosting.autoresizingMask = [.width, .height]
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
@@ -935,6 +938,15 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak self] in
                 guard let self, self.visibilityGeneration == gen else { return }
                 withAnimation(.linear(duration: duration)) { self.state.menuProgress = 1 }
+            }
+        }
+        if isFull {
+            // The content switches to the full layout on the next tick; hold the window to its size through it.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.visibilityGeneration == gen, !self.userManuallyResized,
+                      self.state.presentationStyle == .fullPanel,
+                      self.panel.frame.size != targetFrame.size else { return }
+                self.panel.setFrame(targetFrame, display: true)
             }
         }
         installMonitors()
