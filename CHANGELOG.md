@@ -21,6 +21,8 @@
 - **macOS:** the title is no longer cut off and "Replace" fits on one line.
 
 ### Android
+- **الرئيسية:** خانة كتابة واحدة كبيرة، وتحتها خيارات القائمة المختصرة كلها مع اختيار اللغة ومحرك الترجمة، بدل البطاقات وخانة «اسأل» السفلية.
+- **Home:** one large text field with the short menu's options under it, plus the language and translation engine, instead of the cards and the bottom ask bar.
 - أزرار «ترجمة» و«نسخ» و«القائمة» تحت النص المحدد، مقفولة افتراضيًا (تُشغَّل من الإعدادات، وتحتاج إمكانية الوصول).
 - «تحسين» مقفول افتراضيًا كما على سطح المكتب.
 

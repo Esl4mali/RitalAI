@@ -155,6 +155,8 @@ fun QuickMenu(
     onSignIn: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenFullApp: () -> Unit,
+    /** On the home page: full width, larger, under its own text field. */
+    page: Boolean = false,
 ) {
     val context = LocalContext.current
     val extensions by vm.extensions.collectAsStateWithLifecycle()
@@ -163,6 +165,8 @@ fun QuickMenu(
     var sub by rememberSaveable { mutableStateOf(0) }
     val text = ui.inputText
     val hasText = text.isNotBlank()
+    /** A tool was tapped on the page before there was anything to work on. */
+    var needsText by remember(text) { mutableStateOf(false) }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -203,6 +207,10 @@ fun QuickMenu(
     }
 
     fun open(next: MenuView) {
+        if (page && !hasText && next != MenuView.ASK) {
+            needsText = true
+            return
+        }
         // A new tool starts from a clean card; going back keeps the text.
         if (next != MenuView.MORE) vm.resetResult()
         view = next
@@ -264,7 +272,7 @@ fun QuickMenu(
     BackHandler(enabled = view != MenuView.GRID) { if (pick != null) pick = null else morph() }
 
     val narrow = pick == null && (view == MenuView.GRID || view == MenuView.MORE)
-    val scale = settings.uiScale / 100f
+    val scale = settings.uiScale / 100f * (if (page) 1.2f else 1f)
     val reduceMotion = LocalReduceMotion.current
     val width by animateDpAsState(
         targetValue = if (narrow) 222.dp else 272.dp,
@@ -288,7 +296,7 @@ fun QuickMenu(
     CompositionLocalProvider(LocalDensity provides Density(density.density * scale, density.fontScale)) {
         Column(
             modifier = Modifier
-                .width(width.coerceAtMost(availableWidth / scale - 20.dp))
+                .then(if (page) Modifier.fillMaxWidth() else Modifier.width(width.coerceAtMost(availableWidth / scale - 20.dp)))
                 .then(if (reduceMotion) Modifier else Modifier.animateContentSize(tween(260, easing = ease)))
                 .graphicsLayer {
                     // Unseen until it has settled, so the old frame never flashes.
@@ -311,6 +319,24 @@ fun QuickMenu(
             }
 
             val picking = pick
+            // The page shows what translates, and into what, before anything is asked for.
+            if (page && picking == null && (view == MenuView.GRID || view == MenuView.TRANSLATE)) {
+                Row(
+                    modifier = Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(10.dp)).background(colors.line),
+                    horizontalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    val target = if (hasText) ui.targetLanguage.resolvedTarget(text.take(512)) else settings.defaultTranslateTarget
+                    FootButton(Lucide.Globe, target.title(settings.uiLanguage)) {
+                        if (hasText) pick = Pick.LANGUAGE else needsText = true
+                    }
+                    FootButton(Lucide.Server, l10n.engineTitle(if (hasText) ui.activeEngine else settings.translationEngine)) {
+                        pick = Pick.ENGINE
+                    }
+                }
+            }
+            if (needsText) {
+                Text(l10n.text("اكتب أو الصق نصًا أولًا.", "Type or paste some text first."), color = colors.muted, fontSize = 12.sp, modifier = Modifier.padding(6.dp))
+            }
             when {
                 picking == Pick.LANGUAGE -> {
                     Header(l10n.translateTo, onBack = { pick = null })
@@ -333,9 +359,10 @@ fun QuickMenu(
                 }
                 picking == Pick.ENGINE -> {
                     Header(l10n.translationProvider, onBack = { pick = null })
-                    OptionList(settings.enabledTranslationEngines, ui.activeEngine, l10n::engineTitle) {
+                    OptionList(settings.enabledTranslationEngines, if (hasText) ui.activeEngine else settings.translationEngine, l10n::engineTitle) { engine ->
                         pick = null
-                        vm.pickEngine(it)
+                        // With nothing to translate the choice is only remembered.
+                        if (hasText) vm.pickEngine(engine) else vm.updateSettings { it.copy(translationEngine = engine) }
                     }
                 }
                 view == MenuView.GRID -> Grid(gridTiles(), settings.motionSeconds)
@@ -367,7 +394,8 @@ fun QuickMenu(
                         extensions.filter { it.isEnabled }.forEach { ext ->
                             add(Tile(ext.name, Icons.Outlined.Extension) { view = MenuView.REFERENCE; vm.runExtension(ext) })
                         }
-                        add(Tile(l10n.edit, Icons.Outlined.Edit) { view = MenuView.TEXT })
+                        // The page has its own field, and it is the app already.
+                        if (!page) add(Tile(l10n.edit, Icons.Outlined.Edit) { view = MenuView.TEXT })
                         add(
                             Tile(l10n.paste, Icons.Outlined.ContentPaste) {
                                 val clip = SystemHelpers.readFromClipboard(context)
@@ -375,7 +403,7 @@ fun QuickMenu(
                                 view = MenuView.TEXT
                             },
                         )
-                        add(Tile(l10n.openFullApp, Icons.Outlined.Apps, onOpenFullApp))
+                        if (!page) add(Tile(l10n.openFullApp, Icons.Outlined.Apps, onOpenFullApp))
                     }
                     Box(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) { Grid(tiles, settings.motionSeconds) }
                 }
@@ -420,6 +448,7 @@ fun QuickMenu(
                     onPick = { pick = it },
                     onReplace = onReplace,
                     onSignIn = onSignIn,
+                    showSources = !page,
                 )
             }
         }
@@ -441,6 +470,8 @@ private fun ResultCard(
     onPick: (Pick) -> Unit,
     onReplace: ((String) -> Unit)?,
     onSignIn: () -> Unit,
+    /** The page shows the language and the engine above the card instead. */
+    showSources: Boolean,
 ) {
     val context = LocalContext.current
     val colors = menuColors()
@@ -527,7 +558,7 @@ private fun ResultCard(
                         lineHeight = 23.sp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 110.dp)
+                            .heightIn(max = if (showSources) 110.dp else 320.dp)
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                     )
@@ -578,7 +609,7 @@ private fun ResultCard(
         )
     }
 
-    if (view == MenuView.TRANSLATE) {
+    if (view == MenuView.TRANSLATE && showSources) {
         Spacer(Modifier.height(4.dp))
         Row(
             modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(colors.line),

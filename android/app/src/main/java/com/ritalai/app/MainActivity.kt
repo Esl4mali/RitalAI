@@ -205,15 +205,14 @@ class MainActivity : ComponentActivity() {
                                     when (tab) {
                                         0 -> HomeScreen(
                                             settings = settings,
+                                            ui = ui,
+                                            isSpeaking = isSpeaking,
+                                            vm = vm,
                                             l10n = l10n,
-                                            onTool = {
-                                                vm.clearWorkspace()
-                                                workspaceTool = it.rawValue
-                                                navIndex = 3
-                                            },
-                                            onChat = {
-                                                workspaceTool = ""
-                                                navIndex = 3
+                                            onSignIn = {
+                                                vm.startOpenRouterSignIn()
+                                                settingsTab = 0
+                                                navIndex = 2
                                             },
                                             onHistory = { navIndex = 1 },
                                             onSettings = {
