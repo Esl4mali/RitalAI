@@ -88,6 +88,7 @@ public final class QuickPanelState: ObservableObject {
     @Published public var showHistory: Bool = false
     /// The main window shows the home screen; otherwise the workspace.
     @Published public var showHome: Bool = false
+    @Published public var actionsExpanded = false
     /// The one tool the workspace was opened for; `nil` offers them all.
     @Published public var workspaceTool: WritingAction? = nil
     @Published public var hasSelectionContext: Bool = false

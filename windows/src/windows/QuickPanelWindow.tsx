@@ -159,6 +159,8 @@ export const QuickPanel: React.FC<{
   tool?: Tool | null;
   seed?: HistoryItem;
 }> = ({ embedded = false, tool = null, seed }) => {
+  /** "More" also reveals the dictionary, search and extension chips. */
+  const [showAllTools, setShowAllTools] = useState(false);
   const { settings, settingsRef, updateSettings } = useSyncedSettings({
     onLoaded: (loaded) => {
       setActiveTargetLang(loaded.defaultTranslateTarget || "auto");
@@ -1226,6 +1228,7 @@ export const QuickPanel: React.FC<{
           {tool === null && (
             <>
               <ActionRow
+                onExpandedChange={setShowAllTools}
                 settings={settings}
                 text={inputText}
                 services={enabledServices}
@@ -1242,7 +1245,7 @@ export const QuickPanel: React.FC<{
                 }}
                 onSwap={swapLanguages}
               />
-              {chips.length > 0 && (
+              {showAllTools && chips.length > 0 && (
                 <div className="shrink-0 flex gap-2 overflow-x-auto pb-0.5">
                   {chips.map((c) => chip(c.id, c.icon, c.label, c.onClick))}
                 </div>
@@ -1451,8 +1454,8 @@ export const QuickPanel: React.FC<{
         </div>
       )}
 
-      {/* Follow-up / ask bar */}
-      {!showHistory && (
+      {/* Follow-up / ask bar; a tool page has one field until there is a result */}
+      {!showHistory && (tool === null || tool === "ask" || showResult) && (
         <form
           onSubmit={(e) => {
             e.preventDefault();

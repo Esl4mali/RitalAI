@@ -291,7 +291,7 @@ public struct QuickPanelView: View {
                         }
                     } else {
                         WorkspaceActionRow(state: state, settings: settings, actions: actions)
-                        extensionsQuickStrip
+                        if state.actionsExpanded { extensionsQuickStrip }
                     }
                     if state.showTonePicker {
                         tonePickerStrip
@@ -308,7 +308,9 @@ public struct QuickPanelView: View {
                     outputSection
                 }
 
-                if !state.showHistory {
+                // A tool page has one field until there is a result.
+                if !state.showHistory
+                    && (state.workspaceTool == nil || state.workspaceTool == .askAI || state.hasOutput || state.isStreaming) {
                     bottomInputBar
                 }
             }
@@ -437,6 +439,8 @@ public struct QuickPanelView: View {
                     .font(.system(size: 13.5, weight: .bold))
                     .lineLimit(1)
             }
+            // The title stays whole; the model name is what gives way.
+            .layoutPriority(1)
 
             Button {
                 modelFilterQuery = ""
@@ -447,6 +451,8 @@ public struct QuickPanelView: View {
                     Text(settings.activeModelLabel)
                         .font(.system(size: 11, weight: .medium))
                         .lineLimit(1)
+                        .frame(maxWidth: 110)
+                        .fixedSize(horizontal: false, vertical: true)
                     Image(systemName: showModelPopover ? "chevron.up" : "chevron.down")
                         .font(.system(size: 9, weight: .bold))
                 }
@@ -1068,7 +1074,7 @@ public struct QuickPanelView: View {
                                 HStack(spacing: 4) {
                                     Text(state.lastTranslateTarget.flagEmoji)
                                         .font(.system(size: 11))
-                                    Text(l10n.shortLanguageTitle(for: state.lastTranslateTarget))
+                                    Text(l10n.text("إلى ", "To ") + l10n.shortLanguageTitle(for: state.lastTranslateTarget))
                                         .font(.system(size: 11, weight: .semibold))
                                         .lineLimit(1)
                                     Image(systemName: state.showLanguagePicker ? "chevron.up" : "chevron.down")

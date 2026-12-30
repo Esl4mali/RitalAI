@@ -208,6 +208,7 @@ export const SettingsWindow: React.FC = () => {
       .then((val) => setSystemReduceMotion(Boolean(val)))
       .catch(() => {});
     const subs = [
+      onEvent<void>("rital://open-home", () => setView({ name: "home" })),
       onEvent<void>("rital://open-updates-tab", () => {
         setView({ name: "settings", page: SYSTEM });
       }),

@@ -9,6 +9,17 @@
 - **Double click** on the icon opens the app, and **right click** shows "Open RitalAI" and "Main Menu". The long press is gone (Android keeps it).
 - "Improve" is off by default and can be turned on in Settings; the menu is now five choices and "More".
 
+### واجهة أبسط / A simpler interface
+- الرئيسية: «ترجمة» أولًا وبعرض كامل، ثم خمس أدوات و«المزيد».
+- الشاشة الكاملة: القاموس والبحث والإضافات تظهر بعد «المزيد»، وصفحة الأداة فيها خانة كتابة واحدة إلى أن تظهر النتيجة.
+- «فهم» صار «شرح»، و«صياغة بديلة» دُمجت في «إعادة صياغة»، والنصوص كلها بعربية بيضاء.
+- **macOS:** العنوان لم يعد مقصوصًا، و«استبدال» في سطر واحد.
+
+- Home: Translate first and full width, then five tools and "More".
+- Full panel: dictionary, search and extensions show after "More"; a tool page has one field until there is a result.
+- Clearer names, "Paraphrase" merged into "Rewrite", plain Arabic throughout.
+- **macOS:** the title is no longer cut off and "Replace" fits on one line.
+
 ## [2.0.2] — 2026-12-29
 
 ### تحليل الصورة بالذكاء على Windows / Image analysis on Windows

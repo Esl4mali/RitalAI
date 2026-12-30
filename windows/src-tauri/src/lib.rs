@@ -1407,6 +1407,12 @@ fn open_window(app: AppHandle, label: String) -> Result<(), String> {
     Ok(())
 }
 
+/// The app's window on its home page, as double click and "Open RitalAI" show it.
+fn open_app(app: &AppHandle) {
+    let _ = open_window(app.clone(), "settings".into());
+    let _ = app.emit_to("settings", "rital://open-home", ());
+}
+
 #[tauri::command]
 fn hide_window(app: AppHandle, label: String) -> Result<(), String> {
     if label == "radial" {
@@ -1983,7 +1989,7 @@ fn begin_bubble_drag(app: AppHandle, state: State<'_, AppState>, was_hidden: boo
                         let _ = opening.join();
                     }
                     hide_radial(&app_clone);
-                    let _ = open_window(app_clone.clone(), "settings".into());
+                    open_app(&app_clone);
                     // The second press also reached the page, and its drag request was refused.
                     while win_system::is_left_mouse_down() {
                         std::thread::sleep(std::time::Duration::from_millis(8));
@@ -2400,7 +2406,7 @@ pub fn run() {
                     }
                     "bubble_open_app" => {
                         hide_radial(app);
-                        let _ = open_window(app.clone(), "settings".into());
+                        open_app(app);
                     }
                     "bubble_open_menu" => {
                         let app = app.clone();

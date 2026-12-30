@@ -36,11 +36,13 @@ export const ActionRow: React.FC<{
   onTone: (tone: WritingTone) => void;
   onLanguage: (lang: TranslationLanguage) => void;
   onSwap: () => void;
-}> = ({ settings, text, services, tones, activeAction, activeTone, activeLang, reducedMotion, onRun, onTone, onLanguage, onSwap }) => {
+  onExpandedChange?: (expanded: boolean) => void;
+}> = ({ settings, text, services, tones, activeAction, activeTone, activeLang, reducedMotion, onRun, onTone, onLanguage, onSwap, onExpandedChange }) => {
   const ar = settings.uiLanguage === "ar";
   const t = useStrings(settings.uiLanguage);
   const [panel, setPanel] = useState<"actions" | "languages" | "tones">("actions");
   const [expanded, setExpanded] = useState(false);
+  useEffect(() => onExpandedChange?.(expanded), [expanded]);
   const [query, setQuery] = useState("");
   const [emptyHint, setEmptyHint] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);

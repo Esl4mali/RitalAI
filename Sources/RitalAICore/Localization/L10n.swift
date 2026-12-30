@@ -119,7 +119,7 @@ public struct L10n {
     public var close: String { t("إغلاق", "Close") }
     public var copy: String { t("نسخ", "Copy") }
     public var copied: String { t("تم النسخ", "Copied") }
-    public var replaceInApp: String { t("استبدال النص", "Replace") }
+    public var replaceInApp: String { t("استبدال", "Replace") }
     public var regenerate: String { t("إعادة التوليد", "Regenerate") }
     public var stop: String { t("إيقاف", "Stop") }
     public var send: String { t("إرسال", "Send") }

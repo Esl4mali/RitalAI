@@ -104,7 +104,7 @@ class L10n(val lang: AppLanguage) {
     val navSettings get() = t("الإعدادات", "Settings")
 
     // Quick Panel
-    val inputPlaceholder get() = t("اكتب أو الصق نصاً للترجمة أو التحسين...", "Type or paste text to translate or improve...")
+    val inputPlaceholder get() = t("اكتب أو الصق نصاً للترجمة...", "Type or paste text to translate or improve...")
     val askAIPlaceholder get() = t("اسأل الذكاء الاصطناعي أو اكتب أمراً مخصّصاً...", "Ask AI or write a custom instruction...")
     val followUpPlaceholder get() = t("اطلب تعديلاً أو متابعة على النتيجة...", "Refine or ask a follow-up...")
     val missingAPIKeyBanner get() = t("مفتاح API غير مضبوط لهذا المزوّد", "API key is not configured for this provider")

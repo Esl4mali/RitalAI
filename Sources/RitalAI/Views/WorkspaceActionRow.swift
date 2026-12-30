@@ -67,7 +67,11 @@ struct WorkspaceActionRow: View {
     private static let bestTones: [WritingTone] = [.formal, .friendly, .concise]
 
     @State private var panel: Panel = .actions
-    @State private var expanded = false
+    /// On the state, so the panel can show the rest of its tools along with "More".
+    private var expanded: Bool {
+        get { state.actionsExpanded }
+        nonmutating set { state.actionsExpanded = newValue }
+    }
     @State private var query = ""
     @State private var showsEmptyHint = false
     @State private var tilesHeight: CGFloat = 0
@@ -120,6 +124,7 @@ struct WorkspaceActionRow: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear { expanded = false }
         .onChange(of: isEmpty) { _, empty in
             if empty { open(.actions) } else { showsEmptyHint = false }
         }
@@ -149,7 +154,7 @@ struct WorkspaceActionRow: View {
                         id: "more",
                         label: expanded ? l10n.lessActions : l10n.moreActions,
                         icon: expanded || panel == .actions ? nil : .ellipsis,
-                        run: { expanded.toggle() }
+                        run: { state.actionsExpanded.toggle() }
                     ),
                     style: .quiet,
                     showsLabel: expanded || panel == .actions

@@ -364,23 +364,26 @@ fun QuickPanelScreen(
                     isPopup = false,
                 )
 
-                // Reference, External Extensions & Custom Prompts Row
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
-                ) {
-                    MiniChip(Icons.Outlined.MenuBook, l10n.dictionary) { vm.lookupDictionary() }
-                    MiniChip(Icons.Outlined.Public, l10n.wikipedia) { vm.lookupWikipedia() }
-                    MiniChip(Icons.Outlined.Search, l10n.webSearch) {
-                        if (ui.inputText.isNotBlank()) SystemHelpers.webSearch(context, ui.inputText)
-                    }
-                    extensions.filter { it.isEnabled }.forEach { ext ->
-                        MiniChip(Icons.Outlined.Extension, ext.name) { vm.runExtension(ext) }
-                    }
-                    settings.customPrompts.forEach { cp ->
-                        MiniChip(Icons.Outlined.AutoAwesome, cp.title) { vm.runCustomPrompt(cp, isFastTask = false) }
+                // "More" also reveals the reference tools, extensions and custom prompts.
+                if (popup.isExpanded) {
+                    // Reference, External Extensions & Custom Prompts Row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(RitalTokens.SpaceS),
+                    ) {
+                        MiniChip(Icons.Outlined.MenuBook, l10n.dictionary) { vm.lookupDictionary() }
+                        MiniChip(Icons.Outlined.Public, l10n.wikipedia) { vm.lookupWikipedia() }
+                        MiniChip(Icons.Outlined.Search, l10n.webSearch) {
+                            if (ui.inputText.isNotBlank()) SystemHelpers.webSearch(context, ui.inputText)
+                        }
+                        extensions.filter { it.isEnabled }.forEach { ext ->
+                            MiniChip(Icons.Outlined.Extension, ext.name) { vm.runExtension(ext) }
+                        }
+                        settings.customPrompts.forEach { cp ->
+                            MiniChip(Icons.Outlined.AutoAwesome, cp.title) { vm.runCustomPrompt(cp, isFastTask = false) }
+                        }
                     }
                 }
                 } else if (tool != WritingAction.ASK_AI) {
@@ -434,60 +437,63 @@ fun QuickPanelScreen(
                 }
 
                 // Follow-up / Ask AI bar (deep mode: isFastTask = false)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(colors.surfaceElevated)
-                        .border(0.8.dp, colors.cardBorder, RoundedCornerShape(16.dp))
-                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = followUpText,
-                        onValueChange = { followUpText = it },
-                        placeholder = {
-                            Text(
-                                text = if (ui.outputText.isNotEmpty()) l10n.followUpPlaceholder else l10n.askAIPlaceholder,
-                                color = colors.textSecondary,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { submitFollowUpOrAsk() }),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color.Transparent,
-                            unfocusedBorderColor = Color.Transparent,
-                            focusedTextColor = colors.textPrimary,
-                            unfocusedTextColor = colors.textPrimary,
-                        ),
-                        modifier = Modifier.weight(1f),
-                    )
-                    VoiceButton(l10n, tint = colors.textSecondary) { followUpText = appendSpoken(followUpText, it) }
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            if (ui.isLoading) vm.stopActive() else submitFollowUpOrAsk()
-                        },
-                        enabled = ui.isLoading || followUpText.isNotBlank(),
+                // A tool page has one field until there is a result.
+                if (tool == null || tool == WritingAction.ASK_AI || ui.outputText.isNotEmpty() || ui.isLoading) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(colors.surfaceElevated)
+                            .border(0.8.dp, colors.cardBorder, RoundedCornerShape(16.dp))
+                            .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        AnimatedContent(
-                            targetState = ui.isLoading,
-                            transitionSpec = {
-                                if (reduceMotion) fadeIn() togetherWith fadeOut()
-                                else (fadeIn(RitalTokens.effectsSpec(false)) + scaleIn(initialScale = 0.8f)) togetherWith
-                                    (fadeOut(RitalTokens.exitSpec(false)) + scaleOut(targetScale = 0.8f))
+                        OutlinedTextField(
+                            value = followUpText,
+                            onValueChange = { followUpText = it },
+                            placeholder = {
+                                Text(
+                                    text = if (ui.outputText.isNotEmpty()) l10n.followUpPlaceholder else l10n.askAIPlaceholder,
+                                    color = colors.textSecondary,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             },
-                            label = "sendStopMorph",
-                        ) { loading ->
-                            Icon(
-                                imageVector = if (loading) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.Send,
-                                contentDescription = if (loading) l10n.stop else l10n.send,
-                                tint = if (loading) colors.danger else colors.accent,
-                            )
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { submitFollowUpOrAsk() }),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedTextColor = colors.textPrimary,
+                                unfocusedTextColor = colors.textPrimary,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        VoiceButton(l10n, tint = colors.textSecondary) { followUpText = appendSpoken(followUpText, it) }
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (ui.isLoading) vm.stopActive() else submitFollowUpOrAsk()
+                            },
+                            enabled = ui.isLoading || followUpText.isNotBlank(),
+                        ) {
+                            AnimatedContent(
+                                targetState = ui.isLoading,
+                                transitionSpec = {
+                                    if (reduceMotion) fadeIn() togetherWith fadeOut()
+                                    else (fadeIn(RitalTokens.effectsSpec(false)) + scaleIn(initialScale = 0.8f)) togetherWith
+                                        (fadeOut(RitalTokens.exitSpec(false)) + scaleOut(targetScale = 0.8f))
+                                },
+                                label = "sendStopMorph",
+                            ) { loading ->
+                                Icon(
+                                    imageVector = if (loading) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.Send,
+                                    contentDescription = if (loading) l10n.stop else l10n.send,
+                                    tint = if (loading) colors.danger else colors.accent,
+                                )
+                            }
                         }
                     }
                 }
