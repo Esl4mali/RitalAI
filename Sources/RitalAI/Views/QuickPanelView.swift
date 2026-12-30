@@ -274,6 +274,7 @@ public struct QuickPanelView: View {
                         state.clearCapturedImage()
                         state.workspaceTool = nil
                         state.inputText = item.inputPreview
+                        state.openedHistoryText = item.inputPreview
                         state.outputText = item.outputText
                         state.showHistory = false
                     }
@@ -428,14 +429,8 @@ public struct QuickPanelView: View {
         HStack(spacing: 6) {
             HStack(spacing: 6) {
                 Button {
-                    // Home starts at its tools, with no picture left attached out of sight.
                     actions.resetResult()
-                    state.clearCapturedImage()
-                    state.workspaceTool = nil
-                    state.menuView = .grid
-                    state.menuPick = nil
-                    state.showHistory = false
-                    state.showHome = true
+                    state.returnHome()
                 } label: {
                     // Back points to where the reading starts.
                     LucideIcon(icon: settings.uiLanguage == .arabic ? .arrowRight : .arrowLeft, size: 18, color: AppColors.textPrimary)

@@ -34,11 +34,12 @@ struct UpdateCard: View {
                     .font(.system(size: 14, weight: .bold))
                 switch updater.status {
                 case .downloading:
-                    progress(l10n.text("جارٍ التنزيل...", "Downloading..."))
+                    progress(l10n.text("جارٍ التنزيل... سيُعاد تشغيل البرنامج بعده.", "Downloading... The app restarts after it."))
                 case .installing:
-                    progress(l10n.text("جارٍ التثبيت...", "Installing..."))
-                case .error(let message):
-                    Text(message)
+                    progress(l10n.installingUpdate)
+                case .error:
+                    // The details are in Settings.
+                    Text(l10n.text("تعذّر التحديث. حاول مرة أخرى.", "The update failed. Try again."))
                         .font(.system(size: 12))
                         .foregroundStyle(AppColors.warning)
                         .fixedSize(horizontal: false, vertical: true)

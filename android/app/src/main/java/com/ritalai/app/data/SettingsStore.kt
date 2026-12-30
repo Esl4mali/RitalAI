@@ -249,6 +249,7 @@ class SettingsStore(private val context: Context) {
         val hideBubbleWhenIdle = booleanPreferencesKey("hide_bubble_when_idle")
         val freeModel = stringPreferencesKey("free_model")
         val menuItems = stringPreferencesKey("menu_items")
+        val menuMigrated = booleanPreferencesKey("menu_migrated")
         val iconColor = stringPreferencesKey("icon_color")
     }
 
@@ -319,7 +320,7 @@ class SettingsStore(private val context: Context) {
         hideBubbleWhenIdle = p[Keys.hideBubbleWhenIdle] ?: true,
         freeModel = p[Keys.freeModel].orEmpty(),
         menuItems = p[Keys.menuItems]?.let { raw -> decodeStringList(raw).mapNotNull(MenuItem::fromRaw).distinct().take(MenuItem.LIMIT) }
-            ?.let(MenuItem::migrated)
+            ?.let { if (p[Keys.menuMigrated] == true) it else MenuItem.migrated(it) }
             ?: MenuItem.defaults,
         iconColor = p[Keys.iconColor].orEmpty(),
     )
@@ -376,6 +377,7 @@ class SettingsStore(private val context: Context) {
             p[Keys.hideBubbleWhenIdle] = next.hideBubbleWhenIdle
             p[Keys.freeModel] = next.freeModel
             p[Keys.menuItems] = encodeStringList(next.menuItems.map { it.rawValue })
+            p[Keys.menuMigrated] = true
             p[Keys.iconColor] = next.iconColor
         }
     }

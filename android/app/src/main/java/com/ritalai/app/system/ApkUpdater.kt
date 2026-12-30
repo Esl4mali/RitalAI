@@ -77,6 +77,9 @@ object ApkUpdater {
 
     private fun prefs(context: Context) = context.getSharedPreferences("rital_pending_update", Context.MODE_PRIVATE)
 
+    /** False when the file waiting to be installed is of another version than [tag]. */
+    fun isPending(context: Context, tag: String): Boolean = prefs(context).getString(KEY_TAG, null) == tag
+
     fun canInstallPackages(context: Context): Boolean = context.packageManager.canRequestPackageInstalls()
 
     fun openInstallPermissionSettings(context: Context) {

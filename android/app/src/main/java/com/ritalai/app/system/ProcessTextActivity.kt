@@ -172,7 +172,7 @@ open class ProcessTextActivity : ComponentActivity() {
                 vm.startPopup(
                     text = payload.incomingText,
                     translateTo = start.autoTarget(payload.incomingText)
-                        .takeIf { start.autoTranslate && !payload.isBar },
+                        .takeIf { (payload.startTranslating ?: start.autoTranslate) && !payload.isBar },
                 )
             }
             PredictiveBackHandler(enabled = !isClosingState) { progress ->

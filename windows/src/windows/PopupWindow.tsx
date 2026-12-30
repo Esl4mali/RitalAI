@@ -795,7 +795,9 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
       stepBack();
     } else if (e.key === "Enter" && e.ctrlKey) {
       e.preventDefault();
-      open("translate");
+      // The card already open names its language, so an edited text goes to the same one.
+      if (view === "translate") void runTranslate(targetLang);
+      else open("translate");
     }
   };
 

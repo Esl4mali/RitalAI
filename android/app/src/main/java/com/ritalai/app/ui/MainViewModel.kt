@@ -504,6 +504,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 targetLanguage = settings.value.defaultTranslateTarget,
                 downloadedMlKitCodes = it.downloadedMlKitCodes,
                 downloadingMlKitCodes = it.downloadingMlKitCodes,
+                // The update offer is about the app, not about the text being cleared.
+                isCheckingUpdate = it.isCheckingUpdate,
+                latestRelease = it.latestRelease,
+                updateStatus = it.updateStatus,
+                snoozedUpdate = it.snoozedUpdate,
+                updateSnoozedUntil = it.updateSnoozedUntil,
             )
         }
     }

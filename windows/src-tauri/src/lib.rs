@@ -2398,11 +2398,8 @@ pub fn run() {
                         });
                     }
                     "check_updates" => {
-                        if let Some(w) = app.get_webview_window("settings") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                            let _ = w.emit("rital://open-updates-tab", ());
-                        }
+                        let _ = open_window(app.clone(), "settings".into());
+                        let _ = app.emit_to("settings", "rital://open-updates-tab", ());
                     }
                     "bubble_open_app" => {
                         hide_radial(app);
@@ -2419,10 +2416,7 @@ pub fn run() {
                         });
                     }
                     "open_settings" => {
-                        if let Some(w) = app.get_webview_window("settings") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        }
+                        let _ = open_window(app.clone(), "settings".into());
                     }
                     "quit" => {
                         app.exit(0);
@@ -2454,19 +2448,6 @@ pub fn run() {
                     tokio::time::sleep(std::time::Duration::from_secs(6 * 60 * 60)).await;
                 }
             });
-
-            if initial_settings.auto_check_updates {
-                let app_upd = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                    let ver = app_upd.package_info().version.to_string();
-                    if let Ok(res) = update::check_github_updates(&ver).await {
-                        if res.has_update {
-                            let _ = app_upd.emit("rital://update-available", res);
-                        }
-                    }
-                });
-            }
 
             Ok(())
         })

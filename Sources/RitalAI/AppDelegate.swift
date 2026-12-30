@@ -95,10 +95,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             defaults.removeObject(forKey: "aura.reopenSettingsAfterRestart")
             bubbleController.setVisible(settings.showFloatingBubble)
             settingsController.show(tab: 3)
-        } else if !settings.hasConfiguredActiveKey {
-            settings.showFloatingBubble = true
-            bubbleController.setVisible(true)
-            settingsController.show(tab: 0)
         } else {
             bubbleController.setVisible(settings.showFloatingBubble)
             quickPanelController.showFullPanel(targetApp: nil)
@@ -108,11 +104,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         settings.showFloatingBubble = true
         bubbleController.setVisible(true)
-        if !settings.hasConfiguredActiveKey {
-            settingsController.show(tab: 0)
-        } else {
-            quickPanelController.showFullPanel(targetApp: nil)
-        }
+        quickPanelController.showFullPanel(targetApp: nil)
         return true
     }
 
@@ -282,14 +274,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
-        updater.$status
+        updater.$pendingRelease
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] status in
-                if case .available(let release) = status {
-                    self?.statusBarController.availableUpdateVersion = release.version
-                } else {
-                    self?.statusBarController.availableUpdateVersion = nil
-                }
+            .sink { [weak self] release in
+                self?.statusBarController.availableUpdateVersion = release?.version
                 self?.statusBarController.rebuildMenu()
             }
             .store(in: &cancellables)

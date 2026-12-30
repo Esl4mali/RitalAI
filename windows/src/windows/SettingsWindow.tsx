@@ -210,15 +210,13 @@ export const SettingsWindow: React.FC = () => {
       .then((val) => setSystemReduceMotion(Boolean(val)))
       .catch(() => {});
     const subs = [
-      onEvent<void>("rital://open-home", () => setView({ name: "home" })),
+      // The full panel holds its own text, so opening the app returns to it as it was.
+      onEvent<void>("rital://open-home", () => setView((v) => (v.name === "work" ? v : { name: "home" }))),
       onEvent<void>("rital://open-updates-tab", () => {
         setView({ name: "settings", page: SYSTEM });
       }),
       onEvent<void>("rital://open-providers", () => {
         setView({ name: "settings", page: AI });
-      }),
-      onEvent<UpdateCheckResult>("rital://update-available", (res) => {
-        setUpdateResult(res);
       }),
       onEvent<string[]>("rital://hotkey-errors", (errs) => {
         setHotkeyErrors(Array.isArray(errs) ? errs : []);
@@ -229,19 +227,49 @@ export const SettingsWindow: React.FC = () => {
     };
   }, []);
 
-  // The app stays in the tray for days: look once on open (the startup event can arrive before
-  // this window listens) and then once a day. A failed check stays quiet.
+  // The app stays in the tray for days, so look on start and then once a day. Without a
+  // connection (Windows often starts the app before Wi-Fi) it stays quiet and tries again soon.
   useEffect(() => {
-    if (!settings?.autoCheckUpdates) return;
-    const look = () => void checkForUpdates().then(setUpdateResult).catch(() => {});
-    // A short wait, so the saved choice has loaded before anything is sent.
-    const first = setTimeout(look, 5000);
-    const timer = setInterval(look, 24 * 60 * 60 * 1000);
-    return () => {
-      clearTimeout(first);
-      clearInterval(timer);
+    if (!settings.autoCheckUpdates) return;
+    let timer = 0;
+    let stopped = false;
+    const look = async () => {
+      let next = 24 * 60 * 60 * 1000;
+      try {
+        const res = await checkForUpdates();
+        if (stopped) return;
+        setUpdateResult(res);
+      } catch {
+        next = 15 * 60 * 1000;
+      }
+      if (!stopped) timer = window.setTimeout(look, next);
     };
-  }, [settings?.autoCheckUpdates]);
+    // A short wait, so the saved choice has loaded before anything is sent.
+    timer = window.setTimeout(look, 5000);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [settings.autoCheckUpdates]);
+
+  /** One update at a time, whichever button started it. */
+  const startUpdate = async () => {
+    if (installing || !updateResult) return;
+    setUpdateError(null);
+    if (!updateResult.downloadUrl) return void openExternalUrl(updateResult.htmlUrl);
+    setInstalling(true);
+    try {
+      await installUpdate(updateResult.downloadUrl);
+    } catch (err) {
+      setUpdateError(
+        ar
+          ? `لم يكتمل التحديث. جرّب التنزيل من صفحة الإصدار. (${String(err)})`
+          : `The update did not finish. Try the release page. (${String(err)})`
+      );
+    } finally {
+      setInstalling(false);
+    }
+  };
 
   const triggerDownload = (filename: string, content: string) => {
     const blob = new Blob([content], { type: "application/json" });
@@ -543,8 +571,8 @@ export const SettingsWindow: React.FC = () => {
           />
         </Group>
         {settings.selectedProvider === "auto" && (
-          <Group caption={tr("الموديل المجاني (من غير مفتاح ولا تسجيل)", "Free model (no key, no account)")}>
-            <Choice title={tr("تلقائي", "Automatic")} note={tr("لو موديل وقع بيبدل لوحده", "Switches by itself when one fails")} selected={!settings.freeModel} onClick={() => void updateSettings({ freeModel: "" })} />
+          <Group caption={tr("الموديل المجاني (دون مفتاح أو تسجيل)", "Free model (no key, no account)")}>
+            <Choice title={tr("تلقائي", "Automatic")} note={tr("ينتقل تلقائيًا إلى غيره عند تعطّل أحدها", "Switches by itself when one fails")} selected={!settings.freeModel} onClick={() => void updateSettings({ freeModel: "" })} />
             {NAMED_FREE_MODELS.filter(([id]) => listed.includes(id)).map(([id, name, vendor]) => (
               <Choice key={id} title={name} note={id === listed[0] ? `${vendor} · ${tr("الافتراضي", "default")}` : vendor} selected={settings.freeModel === id} onClick={() => void updateSettings({ freeModel: id })} />
             ))}
@@ -1071,7 +1099,7 @@ export const SettingsWindow: React.FC = () => {
                 type="range"
                 min={0}
                 max={359}
-                aria-label={tr("اختار اللون", "Pick the color")}
+                aria-label={tr("اختيار اللون", "Pick the color")}
                 value={hueOf(currentHex)}
                 onChange={(e) => void updateSettings({ iconColor: hslToHex(Number(e.target.value), 0.8, 0.55) })}
                 className="hue-slider w-full"
@@ -1086,7 +1114,7 @@ export const SettingsWindow: React.FC = () => {
           <Slide title={tr("الشفافية", "Opacity")} min={50} max={100} step={5} value={Math.round(settings.opacity * 100)} label={(v) => `${v}%`} onChange={(v) => void updateSettings({ opacity: v / 100 })} />
         </Group>
         <Group caption={tr("الأيقونة العائمة", "Floating icon")}>
-          <Toggle title={tr("الأيقونة تستخبى وقت الخمول", "Hide half of the icon when idle")} checked={settings.hideBubbleWhenIdle} onChange={(hideBubbleWhenIdle) => void updateSettings({ hideBubbleWhenIdle })} />
+          <Toggle title={tr("إخفاء نصف الأيقونة عند الخمول", "Hide half of the icon when idle")} checked={settings.hideBubbleWhenIdle} onChange={(hideBubbleWhenIdle) => void updateSettings({ hideBubbleWhenIdle })} />
         </Group>
         <Group caption={t.common.uiLanguage}>
           <Segmented<"ar" | "en"> options={["ar", "en"]} selected={settings.uiLanguage} label={(l) => (l === "ar" ? "العربية" : "English")} onPick={(uiLanguage) => void updateSettings({ uiLanguage })} />
@@ -1229,21 +1257,7 @@ export const SettingsWindow: React.FC = () => {
                           <button
                             type="button"
                             disabled={installing}
-                            onClick={async () => {
-                              setInstalling(true);
-                              setUpdateError(null);
-                              try {
-                                await installUpdate(updateResult.downloadUrl!);
-                              } catch (err) {
-                                setUpdateError(
-                                  ar
-                                    ? `لم يكتمل التحديث. جرّب التنزيل من صفحة الإصدار. (${String(err)})`
-                                    : `The update did not finish. Try the release page. (${String(err)})`
-                                );
-                              } finally {
-                                setInstalling(false);
-                              }
-                            }}
+                            onClick={() => void startUpdate()}
                             className={`px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--control-border)] cursor-pointer disabled:opacity-60 ${focusRing}`}
                             style={{ background: accentGrad, color: "var(--accent-on-primary)" }}
                           >
@@ -1283,6 +1297,9 @@ export const SettingsWindow: React.FC = () => {
           <Home
             settings={settings}
             update={updateResult}
+            updating={installing}
+            updateError={updateError}
+            onUpdate={() => void startUpdate()}
             text={homeText}
             onText={setHomeText}
             onHistory={() => setView({ name: "history" })}

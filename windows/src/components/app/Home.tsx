@@ -20,12 +20,15 @@ export const Home: React.FC<{
   onEnableIcon: () => void;
   onFullPanel: (output: string) => void;
   update: UpdateCheckResult | null;
-}> = ({ settings, text, onText, onHistory, onSettings, onEnableIcon, onFullPanel, update }) => {
+  updating: boolean;
+  updateError: string | null;
+  onUpdate: () => void;
+}> = ({ settings, text, onText, onHistory, onSettings, onEnableIcon, onFullPanel, update, updating, updateError, onUpdate }) => {
   const ar = settings.uiLanguage === "ar";
   const t = useStrings(settings.uiLanguage);
   const tr = (arabic: string, english: string) => (ar ? arabic : english);
   const field = useRef<HTMLTextAreaElement>(null);
-  const notice = useUpdateNotice(update, ar);
+  const notice = useUpdateNotice({ update, installing: updating, error: updateError, onUpdate, ar });
 
   // Ready to type when the page opens, and when the window comes back to the front.
   useEffect(() => {

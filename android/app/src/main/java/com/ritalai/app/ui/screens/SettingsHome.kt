@@ -197,9 +197,9 @@ private fun AiPage(settings: RitalSettings, vm: MainViewModel, l10n: L10n) {
         }
     }
     if (provider == AIProvider.AUTO) {
-        Group(l10n.text("الموديل المجاني (من غير مفتاح ولا تسجيل)", "Free model (no key, no account)")) {
+        Group(l10n.text("الموديل المجاني (دون مفتاح أو تسجيل)", "Free model (no key, no account)")) {
             val listed = ModelCatalogs.current.auto.map { it.model }
-            Choice(l10n.text("تلقائي", "Automatic"), l10n.text("لو موديل وقع بيبدل لوحده", "Switches by itself when one fails"), settings.freeModel.isEmpty()) {
+            Choice(l10n.text("تلقائي", "Automatic"), l10n.text("ينتقل تلقائيًا إلى غيره عند تعطّل أحدها", "Switches by itself when one fails"), settings.freeModel.isEmpty()) {
                 vm.updateSettings { it.copy(freeModel = "") }
             }
             NamedFreeModels.filter { it.first in listed }.forEach { (id, name, vendor) ->
@@ -282,7 +282,7 @@ private fun LookPage(settings: RitalSettings, vm: MainViewModel, l10n: L10n) {
                         activeTrackColor = Color.Transparent,
                         inactiveTrackColor = Color.Transparent,
                     ),
-                    modifier = Modifier.semantics { contentDescription = l10n.text("اختار اللون", "Pick the color") },
+                    modifier = Modifier.semantics { contentDescription = l10n.text("اختيار اللون", "Pick the color") },
                 )
             }
         }
@@ -320,7 +320,7 @@ private fun LookPage(settings: RitalSettings, vm: MainViewModel, l10n: L10n) {
         }
     }
     Group(l10n.text("الأيقونة العائمة", "Floating icon")) {
-        Toggle(l10n.text("الأيقونة تستخبى وقت الخمول", "Hide half of the icon when idle"), settings.hideBubbleWhenIdle) { on ->
+        Toggle(l10n.text("إخفاء نصف الأيقونة عند الخمول", "Hide half of the icon when idle"), settings.hideBubbleWhenIdle) { on ->
             vm.updateSettings { it.copy(hideBubbleWhenIdle = on) }
         }
     }

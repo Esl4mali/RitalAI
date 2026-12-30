@@ -1436,7 +1436,13 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
     var hasOverlay by remember { mutableStateOf(SystemHelpers.canDrawOverlays(context)) }
     var a11yEnabled by remember { mutableStateOf(RitalAccessibilityService.isEnabled(context)) }
     var updateNote by remember { mutableStateOf<String?>(null) }
-    val apkState by ApkUpdater.state.collectAsStateWithLifecycle()
+    val savedApkState by ApkUpdater.state.collectAsStateWithLifecycle()
+    // A file of an older version may still be waiting; offer the newest one instead.
+    val apkState = if (savedApkState == ApkUpdateState.Ready && ui.latestRelease?.let { !ApkUpdater.isPending(context, it.tagName) } == true) {
+        ApkUpdateState.Idle
+    } else {
+        savedApkState
+    }
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* optional: the install button below works without it */ }

@@ -158,6 +158,10 @@ fun HomeScreen(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
+            // The picture goes along with a question, so it must not wait unseen.
+            if (!ui.pendingImageBase64.isNullOrEmpty()) {
+                FieldButton(t("صورة مرفقة ×", "Image attached ×"), vm::clearPendingImage)
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 FieldButton(t("لصق", "Paste")) {
                     val clip = SystemHelpers.readFromClipboard(context)
@@ -165,6 +169,8 @@ fun HomeScreen(
                 }
                 if (ui.inputText.isNotEmpty()) {
                     FieldButton(l10n.copy) { SystemHelpers.copyToClipboard(context, ui.inputText) }
+                }
+                if (ui.inputText.isNotEmpty() || !ui.pendingImageBase64.isNullOrEmpty()) {
                     FieldButton(l10n.clear) { vm.clearWorkspace() }
                 }
                 Spacer(Modifier.weight(1f))

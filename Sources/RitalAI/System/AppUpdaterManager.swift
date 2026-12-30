@@ -61,10 +61,13 @@ public final class AppUpdaterManager: ObservableObject {
         return nil
     }
 
+    private var isUpdating: Bool {
+        if case .downloading = status { return true }
+        return status == .installing
+    }
+
     public func checkForUpdates(silent: Bool = false) {
-        if case .checking = status { return }
-        if case .downloading = status { return }
-        if case .installing = status { return }
+        if status == .checking || isUpdating { return }
         if !silent {
             status = .checking
         }
@@ -72,14 +75,21 @@ public final class AppUpdaterManager: ObservableObject {
             do {
                 let latest = try await service.fetchLatestRelease()
                 self.lastCheckedAt = Date()
+                // "Update now" may have been pressed while this check was waiting.
+                if self.isUpdating { return }
                 if SemVerComparator.isNewer(latest.version, than: self.currentVersion) {
                     self.pendingRelease = latest
                     self.status = .available(latest)
-                } else if !silent {
-                    self.status = .upToDate
+                } else {
+                    self.pendingRelease = nil
+                    if !silent {
+                        self.status = .upToDate
+                    } else if case .available = self.status {
+                        self.status = .idle
+                    }
                 }
             } catch {
-                if !silent {
+                if !silent && !self.isUpdating {
                     self.status = .error(error.localizedDescription)
                 }
             }
@@ -97,6 +107,7 @@ public final class AppUpdaterManager: ObservableObject {
     }
 
     public func downloadAndInstall(_ release: GitHubReleaseInfo) {
+        if isUpdating { return }
         guard let dmgURL = release.dmgDownloadURL,
               UpdateService.isAllowedDownloadURL(dmgURL) else {
             openReleasePage(release)

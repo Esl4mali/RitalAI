@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -96,6 +97,8 @@ class MainActivity : ComponentActivity() {
             val l10n = remember(settings.uiLanguage) { L10n(settings.uiLanguage) }
 
             var navIndex by rememberSaveable { mutableIntStateOf(0) }
+            /** Keeps the open card on home through a visit to settings, history or sign-in. */
+            val homeState = rememberSaveableStateHolder()
             var settingsTab by rememberSaveable { mutableIntStateOf(-1) }
             LaunchedEffect(openHomeCounter) {
                 if (openHomeCounter > 0) navIndex = 0
@@ -203,7 +206,8 @@ class MainActivity : ComponentActivity() {
                                     label = "mainNav",
                                 ) { tab ->
                                     when (tab) {
-                                        0 -> HomeScreen(
+                                        0 -> homeState.SaveableStateProvider("home") {
+                                            HomeScreen(
                                             settings = settings,
                                             ui = ui,
                                             isSpeaking = isSpeaking,
@@ -228,6 +232,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             },
                                         )
+                                        }
                                         3 -> Column {
                                             val tool = WritingAction.fromRaw(workspaceTool)
                                             BackRow(tool?.let(l10n::actionTitle) ?: l10n.appName, l10n.back) { navIndex = 0 }

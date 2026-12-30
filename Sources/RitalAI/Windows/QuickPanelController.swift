@@ -87,7 +87,16 @@ public final class QuickPanelState: ObservableObject {
     @Published public var showEngineDropdown: Bool = false
     @Published public var showHistory: Bool = false
     /// The main window shows the home screen; otherwise the workspace.
-    @Published public var showHome: Bool = false
+    @Published public var showHome: Bool = false {
+        didSet {
+            // Leaving home by any way, closing the window included, keeps what was being written there.
+            if oldValue && !showHome && presentationStyle == .fullPanel { homeDraft = inputText }
+        }
+    }
+    /// The text of the home field, kept while the window is closed or shows something else.
+    public private(set) var homeDraft = ""
+    /// The text a history item put in the field, which is not what the user was writing.
+    public var openedHistoryText: String?
     /// Counts openings of the home screen, whose view can outlive a closed panel.
     @Published public var homeVisit: Int = 0
     /// The language picked on the home screen, used by Translate until the next opening.
@@ -225,6 +234,7 @@ public final class QuickPanelState: ObservableObject {
         showEngineDropdown = false
         showHistory = false
         showHome = false
+        openedHistoryText = nil
         pageTarget = nil
         workspaceTool = nil
         popup = PopupState(hasInput: capturedRegion == nil && (selectedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -268,6 +278,18 @@ public final class QuickPanelState: ObservableObject {
             self.inputText = clean
             self.hasSelectionContext = !clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
+    }
+
+    /// Home starts at its tools, with no picture left attached out of sight and the user's own text.
+    public func returnHome() {
+        clearCapturedImage()
+        workspaceTool = nil
+        menuView = .grid
+        menuPick = nil
+        if let openedHistoryText, inputText == openedHistoryText { inputText = homeDraft }
+        openedHistoryText = nil
+        showHistory = false
+        showHome = true
     }
 
     public func clearCapturedImage() {
@@ -833,6 +855,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         speechManager.stop()
         state.resetForNewSession(selectedText: nil, capturedRegion: nil, targetApp: targetApp)
         state.presentationStyle = .fullPanel
+        state.inputText = state.homeDraft
         state.showHome = true
         state.homeVisit += 1
         state.refreshDerivedCache(settings: settings)
@@ -880,6 +903,11 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
 
         state.menuClosing = false
         state.menuProgress = fades ? 1 : 0
+        // Through the animator too, or a fade out still running would finish over it.
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            panel.animator().alphaValue = fades ? 0 : 1
+        }
         panel.alphaValue = fades ? 0 : 1
         panel.setFrame(targetFrame, display: true)
         if takesFocus {
@@ -988,7 +1016,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         removeMonitors()
         escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
-            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
             let isTypingInField = (self.panel.firstResponder is NSTextView)
 
             if event.keyCode == 53 { // Esc
@@ -1002,9 +1030,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                         return nil
                     }
                     if self.state.showHistory {
-                        self.state.showHistory = false
-                        // History is opened from home, so Esc goes back there.
-                        self.state.showHome = true
+                        self.resetResult()
+                        self.state.returnHome()
                         return nil
                     }
                     // The home screen's cards and pickers close first.

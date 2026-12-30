@@ -29,6 +29,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ritalai.app.core.localization.L10n
 import com.ritalai.app.core.service.GitHubReleaseInfo
@@ -70,17 +72,22 @@ fun startApkUpdate(
 fun UpdateCard(release: GitHubReleaseInfo, l10n: L10n, onLater: () -> Unit) {
     val colors = LocalRitalColors.current
     val context = LocalContext.current
-    val apkState by ApkUpdater.state.collectAsStateWithLifecycle()
+    val savedState by ApkUpdater.state.collectAsStateWithLifecycle()
+    // A file of an older version may still be waiting; this card offers the new one.
+    val apkState = if (savedState == ApkUpdateState.Ready && !ApkUpdater.isPending(context, release.tagName)) ApkUpdateState.Idle else savedState
     var note by remember { mutableStateOf<String?>(null) }
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* optional: the update works without it */ }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (ApkUpdater.canInstallPackages(context)) note = null
+    }
     val shape = RoundedCornerShape(16.dp)
 
     Column(Modifier.fillMaxWidth().border(1.dp, colors.accent, shape).padding(horizontal = 14.dp, vertical = 8.dp)) {
         Text("${l10n.updateAvailable}: ${release.tagName}", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        val status = when (apkState) {
-            ApkUpdateState.Idle -> note
+        val status = note ?: when (apkState) {
+            ApkUpdateState.Idle -> null
             ApkUpdateState.Downloading -> l10n.downloading
             ApkUpdateState.Ready -> l10n.updateReady
             ApkUpdateState.Failed -> l10n.updateDownloadFailed

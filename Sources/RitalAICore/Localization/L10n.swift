@@ -287,7 +287,7 @@ public struct L10n {
         case .modelUnavailable: return t("هذا الموديل غير متاح. اختر موديلاً آخر.", "This model is not available. Choose another one.")
         case .timeout: return t("لم يرد الخادم في الوقت المحدد. حاول مرة أخرى.", "The server took too long to answer. Try again.")
         case .offline: return t("تعذّر الوصول إلى الخادم. تحقق من اتصالك.", "Could not reach the server. Check your connection.")
-        case .serverError: return t("الخدمة فيها مشكلة الآن. حاول بعد قليل.", "The service has a problem right now. Try again soon.")
+        case .serverError: return t("توجد مشكلة في الخدمة الآن. حاول بعد قليل.", "The service has a problem right now. Try again soon.")
         case .consentRequired: return freeSourceConsentText
         case .freeLimitReached: return t("انتهى الحد المجاني. انتظر قليلاً أو سجّل الدخول عبر OpenRouter.", "Free limit reached. Wait a little or sign in with OpenRouter.")
         case .freeUnavailable: return t("المصدر المجاني غير متاح الآن. سجّل الدخول عبر OpenRouter أو حاول لاحقاً.", "The free source is unavailable right now. Sign in with OpenRouter or try later.")

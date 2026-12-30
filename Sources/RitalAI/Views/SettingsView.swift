@@ -823,6 +823,11 @@ public struct SettingsView: View {
                     .foregroundStyle(.orange)
                     .lineLimit(2)
                 Spacer()
+                if let release = updater.pendingRelease {
+                    Button(l10n.downloadAndInstall) { updater.downloadAndInstall(release) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
                 Button(l10n.openReleasePage) {
                     updater.openReleasePage()
                 }
@@ -1227,10 +1232,10 @@ public struct SettingsView: View {
             ("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "Nemotron Nano", "nvidia"),
         ].filter { listed.contains($0.0) }
         return VStack(alignment: .leading, spacing: 8) {
-            caption(l10n.text("الموديل المجاني (من غير مفتاح ولا تسجيل)", "Free model (no key, no sign-up)"))
+            caption(l10n.text("الموديل المجاني (دون مفتاح أو تسجيل)", "Free model (no key, no sign-up)"))
             group {
                 choiceRow(l10n.text("تلقائي", "Automatic"),
-                          note: l10n.text("لو موديل وقع بيبدل لوحده", "Switches by itself if a model fails"),
+                          note: l10n.text("ينتقل تلقائيًا إلى غيره عند تعطّل أحدها", "Switches by itself if a model fails"),
                           selected: settings.freeModel.isEmpty) { settings.freeModel = "" }
                 ForEach(Array(named.enumerated()), id: \.offset) { index, model in
                     rowDivider
@@ -1365,7 +1370,7 @@ public struct SettingsView: View {
 
             caption(l10n.text("الأيقونة العائمة", "Floating icon"))
             group {
-                toggleRow(l10n.text("الأيقونة تستخبى وقت الخمول", "Hide the icon when idle"), isOn: $settings.hideBubbleWhenIdle)
+                toggleRow(l10n.text("إخفاء نصف الأيقونة عند الخمول", "Hide the icon when idle"), isOn: $settings.hideBubbleWhenIdle)
             }
 
             caption(l10n.uiLanguageLabel)
