@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -40,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -147,6 +149,10 @@ fun HomeScreen(
                 value = ui.inputText,
                 onValueChange = vm::setInputText,
                 placeholder = { Text(l10n.inputPlaceholder, color = colors.textSecondary, fontSize = 15.sp) },
+                // English starts from the left and Arabic from the right, whatever the app's language.
+                textStyle = LocalTextStyle.current.copy(
+                    textDirection = if (ui.inputText.isEmpty()) TextDirection.Unspecified else TextDirection.Content,
+                ),
                 minLines = 6,
                 maxLines = 12,
                 colors = OutlinedTextFieldDefaults.colors(

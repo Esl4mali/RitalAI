@@ -188,7 +188,8 @@ struct QuickMenuView: View {
                 ScrollView {
                     MenuGrid(tiles: moreTiles, colors: colors, scale: scale, seconds: settings.motionSeconds)
                 }
-                .frame(height: min(CGFloat((moreTiles.count + 2) / 3) * u(55), u(260)))
+                // The page scrolls as a whole; only the popup needs a list of its own.
+                .frame(height: page ? CGFloat((moreTiles.count + 2) / 3) * u(55) : min(CGFloat((moreTiles.count + 2) / 3) * u(55), u(260)))
             case .tones:
                 header(l10n.tones, onBack: { state.menuView = .more }) { EmptyView() }
                 optionList(WritingTone.allCases, selected: state.lastTone, title: { l10n.title(for: $0) }) { tone in

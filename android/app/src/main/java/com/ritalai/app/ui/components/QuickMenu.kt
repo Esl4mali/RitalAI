@@ -434,7 +434,8 @@ fun QuickMenu(
                         )
                         if (!page) add(Tile(l10n.openFullApp, Icons.Outlined.Apps, onOpenFullApp))
                     }
-                    Box(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) { Grid(tiles, settings.motionSeconds) }
+                    // The page scrolls as a whole; only the popup needs a list of its own.
+                    Box(if (page) Modifier else Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) { Grid(tiles, settings.motionSeconds) }
                 }
                 view == MenuView.TONES -> {
                     Header(l10n.tones, onBack = { view = MenuView.MORE })
