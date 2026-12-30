@@ -112,7 +112,7 @@ public enum SmartReplies {
 /// An answer without Markdown marks, which the cards would show as they are.
 public enum PlainText {
     private static let bold = regex(#"(?<![A-Za-z0-9*])\*{2,3}(?=[^\s*])([^\n]*?[^\s*])\*{2,3}(?!\*)"#)
-    private static let italic = regex(#"(?<![\p{L}\p{N}*])\*(?=[^\s*])([^\n*]*?[^\s*])\*(?![\p{L}\p{N}*])"#)
+    private static let italic = regex(#"(?<![A-Za-z\p{N}*])\*(?=[^\s*])([^\n*]*?[^\s*])\*(?![A-Za-z\p{N}*])"#)
     private static let link = regex(#"!?\[([^\]\n]+)\]\(((?:https?://|mailto:)[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:[ \t]+"[^"\n]*")?\)"#)
     private static let heading = regex(#"^[ \t]{0,3}#{1,6}[ \t]+"#, .anchorsMatchLines)
     private static let starBullet = regex(#"^([ \t]*)\*[ \t]+"#, .anchorsMatchLines)

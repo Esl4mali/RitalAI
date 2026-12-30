@@ -56,7 +56,7 @@ class QuickMenuCoreTest {
         assertEquals("Title\n• One: a\n• two * 3", PlainText.of("## Title\n* **One:** a\n* two * 3"))
         assertEquals("```\n# x\n```", PlainText.of("```\n# x\n```"))
         assertEquals("**hi**", PlainText.of("**hi**", "**أهلا**"))
-        assertEquals("an important word, كلمة and both", PlainText.of("an *important* word, *كلمة* and ***both***"))
+        assertEquals("an important word, وكلمة and both", PlainText.of("an *important* word, و*كلمة* and ***both***"))
         assertEquals("5*3*2 and 2 * 3 * 4 and *.txt", PlainText.of("5*3*2 and 2 * 3 * 4 and *.txt"))
         assertEquals("See the site (https://a.com/x_(y)).", PlainText.of("See [the site](https://a.com/x_(y))."))
     }

@@ -631,6 +631,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    /** The name of the user's own tool, while its answer is the one shown. */
+    val ownToolTitle: String? get() = (lastTask as? LastExecutedTask.CustomPromptTask)?.prompt?.title
+
     fun runCustomPrompt(prompt: CustomPrompt, isFastTask: Boolean = true) {
         lastTask = LastExecutedTask.CustomPromptTask(prompt, isFastTask)
         val text = _ui.value.inputText.trim()

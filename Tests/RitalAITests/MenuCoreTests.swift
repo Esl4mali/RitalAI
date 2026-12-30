@@ -106,7 +106,7 @@ struct MenuCoreTests {
         #expect(PlainText.of("## Title\n* **One:** a\n* two * 3") == "Title\n• One: a\n• two * 3")
         #expect(PlainText.of("```\n# x\n```") == "```\n# x\n```")
         #expect(PlainText.of("**hi**", source: "**أهلا**") == "**hi**")
-        #expect(PlainText.of("an *important* word, *كلمة* and ***both***") == "an important word, كلمة and both")
+        #expect(PlainText.of("an *important* word, و*كلمة* and ***both***") == "an important word, وكلمة and both")
         #expect(PlainText.of("5*3*2 and 2 * 3 * 4 and *.txt") == "5*3*2 and 2 * 3 * 4 and *.txt")
         #expect(PlainText.of("See [the site](https://a.com/x_(y)).") == "See the site (https://a.com/x_(y)).")
     }

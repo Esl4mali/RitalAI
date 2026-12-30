@@ -38,7 +38,7 @@ test("Markdown marks are dropped from answers, but not from code or marked text"
   assert.equal(plainText("```\n# x\n```"), "```\n# x\n```");
   assert.equal(plainText("**hi**", "**أهلا**"), "**hi**");
   assert.equal(plainText("2**3**2"), "2**3**2");
-  assert.equal(plainText("an *important* word, *كلمة* and ***both***"), "an important word, كلمة and both");
+  assert.equal(plainText("an *important* word, و*كلمة* and ***both***"), "an important word, وكلمة and both");
   assert.equal(plainText("5*3*2 and 2 * 3 * 4 and *.txt"), "5*3*2 and 2 * 3 * 4 and *.txt");
   assert.equal(plainText("See [the site](https://a.com/x_(y))."), "See the site (https://a.com/x_(y)).");
 });

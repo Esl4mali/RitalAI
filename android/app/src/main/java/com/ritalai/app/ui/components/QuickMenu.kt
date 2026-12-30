@@ -562,7 +562,7 @@ private fun ResultCard(
     }
 
     val title = view.tool?.rawValue?.let { settings.toolTitle(it, l10n.toolName(it)) }
-        ?: ui.activeAction?.let(l10n::actionTitle)
+        ?: ui.activeAction?.let { vm.ownToolTitle ?: l10n.actionTitle(it) }
         ?: l10n.more
     Header(title, onBack = onBack) {
         if (ui.isLoading) {

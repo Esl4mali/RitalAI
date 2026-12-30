@@ -33,7 +33,7 @@ export interface Reply {
 }
 
 const BOLD = /(?<![A-Za-z0-9*])\*{2,3}(?=[^\s*])([^\n]*?[^\s*])\*{2,3}(?!\*)/g;
-const ITALIC = /(?<![\p{L}\p{N}*])\*(?=[^\s*])([^\n*]*?[^\s*])\*(?![\p{L}\p{N}*])/gu;
+const ITALIC = /(?<![A-Za-z\p{N}*])\*(?=[^\s*])([^\n*]*?[^\s*])\*(?![A-Za-z\p{N}*])/gu;
 const LINK = /!?\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:)[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:[ \t]+"[^"\n]*")?\)/g;
 const HEADING = /^[ \t]{0,3}#{1,6}[ \t]+/gm;
 const STAR_BULLET = /^([ \t]*)\*[ \t]+/gm;
