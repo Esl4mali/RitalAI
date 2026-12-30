@@ -143,6 +143,8 @@ data class RitalSettings(
     val translateAfterDrop: Boolean = false,
     /** The menu opens on the translation, Arabic ⇄ the other language. */
     val autoTranslate: Boolean = true,
+    /** "Translate" and "Menu" under selected text; needs the accessibility service. */
+    val showSelectionStrip: Boolean = true,
     val myLanguage: TranslationLanguage = TranslationLanguage.ARABIC,
     val otherLanguage: TranslationLanguage = TranslationLanguage.ENGLISH,
     /** Menu size in percent. */
@@ -239,6 +241,7 @@ class SettingsStore(private val context: Context) {
         val translateAfterDrop = booleanPreferencesKey("translate_after_drop")
         val actionUseCounts = stringPreferencesKey("action_use_counts")
         val autoTranslate = booleanPreferencesKey("auto_translate")
+        val showSelectionStrip = booleanPreferencesKey("show_selection_strip")
         val myLanguage = stringPreferencesKey("my_language")
         val otherLanguage = stringPreferencesKey("other_language")
         val uiScale = intPreferencesKey("ui_scale")
@@ -308,6 +311,7 @@ class SettingsStore(private val context: Context) {
             .mapNotNull { (id, count) -> count.toIntOrNull()?.let { id to it } }
             .toMap(),
         autoTranslate = p[Keys.autoTranslate] ?: true,
+        showSelectionStrip = p[Keys.showSelectionStrip] ?: true,
         myLanguage = p[Keys.myLanguage]?.let { TranslationLanguage.fromRaw(it) } ?: TranslationLanguage.ARABIC,
         otherLanguage = p[Keys.otherLanguage]?.let { TranslationLanguage.fromRaw(it) } ?: TranslationLanguage.ENGLISH,
         uiScale = (p[Keys.uiScale] ?: 100).coerceIn(80, 120),
@@ -364,6 +368,7 @@ class SettingsStore(private val context: Context) {
             p[Keys.translateAfterDrop] = next.translateAfterDrop
             p[Keys.actionUseCounts] = encodeStringMap(next.actionUseCounts.mapValues { it.value.toString() })
             p[Keys.autoTranslate] = next.autoTranslate
+            p[Keys.showSelectionStrip] = next.showSelectionStrip
             p[Keys.myLanguage] = next.myLanguage.rawValue
             p[Keys.otherLanguage] = next.otherLanguage.rawValue
             p[Keys.uiScale] = next.uiScale.coerceIn(80, 120)

@@ -23,4 +23,12 @@ class QuickMenuCoreTest {
         val low = under.copy(targetTop = 1700, targetBottom = 1900)
         assertEquals(250 to 1290, PopupPlacement.place(bounds, low, 500, 400))
     }
+
+    @Test
+    fun theOldDefaultMenuDropsImproveButAChoiceStays() {
+        val old = listOf("translate", "improve", "understand", "reply", "ask").mapNotNull(com.ritalai.app.core.model.MenuItem::fromRaw)
+        assertEquals(com.ritalai.app.core.model.MenuItem.defaults, com.ritalai.app.core.model.MenuItem.migrated(old))
+        val chosen = com.ritalai.app.core.model.MenuItem.defaults + com.ritalai.app.core.model.MenuItem.IMPROVE
+        assertEquals(chosen, com.ritalai.app.core.model.MenuItem.migrated(chosen))
+    }
 }

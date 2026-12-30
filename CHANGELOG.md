@@ -20,6 +20,13 @@
 - Clearer names, "Paraphrase" merged into "Rewrite", plain Arabic throughout.
 - **macOS:** the title is no longer cut off and "Replace" fits on one line.
 
+### Android
+- عند تحديد نص يظهر تحته زرّا «ترجمة» و«القائمة» (يمكن إيقافهما من الإعدادات، ويحتاجان إمكانية الوصول).
+- «تحسين» مقفول افتراضيًا كما على سطح المكتب.
+
+- "Translate" and "Menu" buttons appear under selected text (can be turned off; needs the accessibility service).
+- "Improve" is off by default, as on desktop.
+
 ## [2.0.2] — 2026-12-29
 
 ### تحليل الصورة بالذكاء على Windows / Image analysis on Windows

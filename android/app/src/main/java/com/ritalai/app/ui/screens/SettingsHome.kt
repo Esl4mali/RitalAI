@@ -134,6 +134,9 @@ private fun HomePage(settings: RitalSettings, vm: MainViewModel, l10n: L10n, onO
         Toggle(l10n.text("ترجمة تلقائية", "Auto translate"), settings.autoTranslate) { on ->
             vm.updateSettings { it.copy(autoTranslate = on) }
         }
+        Toggle(l10n.text("أيقونات عند تحديد النص", "Buttons on text selection"), settings.showSelectionStrip) { on ->
+            vm.updateSettings { it.copy(showSelectionStrip = on) }
+        }
         Toggle(l10n.text("الأيقونة العائمة", "Floating icon"), settings.showFloatingBubble) { on ->
             // Without the overlay permission, the system page has the steps to grant it.
             if (on && !SystemHelpers.canDrawOverlays(context)) onOpen(SettingsPage.SYSTEM) else vm.setFloatingBubbleEnabled(on)

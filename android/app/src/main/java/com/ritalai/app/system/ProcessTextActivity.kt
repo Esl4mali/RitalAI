@@ -61,6 +61,8 @@ open class ProcessTextActivity : ComponentActivity() {
         /** A tap on the floating icon, which becomes the ask bar. */
         val isBar: Boolean,
         val iconHidden: Boolean,
+        /** Set by the selection strip's buttons; null leaves it to the auto translate setting. */
+        val startTranslating: Boolean?,
     )
 
     /** Covered or left since it was last in front. Android delivers a new intent before resuming. */
@@ -125,6 +127,11 @@ open class ProcessTextActivity : ComponentActivity() {
             },
             isBar = fromBubble && !dragDropMode && intent?.hasExtra(EXTRA_ANCHOR_Y) == true,
             iconHidden = trustedInternal && intent?.getBooleanExtra(EXTRA_BUBBLE_HIDDEN, false) == true,
+            startTranslating = if (trustedInternal && intent?.hasExtra(EXTRA_START_TRANSLATING) == true) {
+                intent.getBooleanExtra(EXTRA_START_TRANSLATING, false)
+            } else {
+                null
+            },
         )
     }
 
@@ -229,7 +236,7 @@ open class ProcessTextActivity : ComponentActivity() {
                                     isSpeaking = isSpeaking,
                                     availableWidth = availableWidth,
                                     dropProblem = dropProblem,
-                                    startsTranslating = settings.autoTranslate && payload.incomingText.isNotBlank(),
+                                    startsTranslating = (payload.startTranslating ?: settings.autoTranslate) && payload.incomingText.isNotBlank(),
                                     onReplace = if (payload.canReplaceProcessText || payload.canReplaceAccessibility) {
                                         { replaceText(payload, it) }
                                     } else {
@@ -376,6 +383,7 @@ open class ProcessTextActivity : ComponentActivity() {
         private const val KEY_PAYLOAD_TEXT = "payload_text"
         const val ACTION_BUBBLE_QUICK = "com.ritalai.app.action.BUBBLE_QUICK"
         const val EXTRA_FROM_BUBBLE = "extra_from_bubble"
+        const val EXTRA_START_TRANSLATING = "extra_start_translating"
         const val EXTRA_DRAG_DROP_MODE = "extra_drag_drop_mode"
         const val EXTRA_CAPTURED_TEXT = "extra_captured_text"
         const val EXTRA_CAPTURED_EDITABLE = "extra_captured_editable"

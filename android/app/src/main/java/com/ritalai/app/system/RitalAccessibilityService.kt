@@ -18,9 +18,15 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
 import com.ritalai.app.R
+import com.ritalai.app.RitalApplication
+import com.ritalai.app.core.localization.L10n
+import com.ritalai.app.data.RitalSettings
 import com.ritalai.app.core.model.SmartParagraphExtractor
 import com.ritalai.app.core.popup.PopupEntry
 import com.ritalai.app.core.service.TextReplaceMatcher
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,9 +53,21 @@ private data class PendingReplaceRequest(
  * Battery-safe: only listens for selection/focus/window events with lightweight throttling.
  */
 class RitalAccessibilityService : AccessibilityService() {
+    private val scope = MainScope()
+    private var strip: SelectionStrip? = null
+    private var stripSettings: RitalSettings? = null
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        strip = SelectionStrip(this)
+        val app = application as RitalApplication
+        scope.launch {
+            app.settingsStore.settings.collect { s ->
+                stripSettings = s
+                if (!s.showSelectionStrip) strip?.hide()
+            }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -62,12 +80,14 @@ class RitalAccessibilityService : AccessibilityService() {
                 if (event.fromIndex >= 0 && event.fromIndex == event.toIndex) {
                     // The user dropped the selection, so the bubble must not offer the old text.
                     if (evtPkg == lastSelectedPackage) clearSelection()
+                    if (evtPkg == strip?.owner) strip?.hide()
                     return
                 }
                 val source = event.source ?: return
                 try {
                     if (isSensitiveNode(source)) {
                         clearSelection()
+                        strip?.hide()
                         return
                     }
                     val full = source.text ?: return
@@ -80,6 +100,7 @@ class RitalAccessibilityService : AccessibilityService() {
                             _lastSelectedText.value = selected
                             lastSelectedAtMs = SystemClock.uptimeMillis()
                             lastSelectedPackage = evtPkg
+                            offerStrip(source, selected, evtPkg)
                         }
                     }
                 } finally {
@@ -88,13 +109,24 @@ class RitalAccessibilityService : AccessibilityService() {
             }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 tryExecutePendingReplace()
+                // The strip leaves with the app it belongs to.
+                val owner = strip?.owner.orEmpty()
+                if (owner.isNotEmpty() && foregroundPackage(this) != owner) strip?.hide()
             }
         }
     }
 
     override fun onInterrupt() {}
 
+    private fun offerStrip(source: AccessibilityNodeInfo, selected: String, pkg: String) {
+        val settings = stripSettings?.takeIf { it.showSelectionStrip } ?: return
+        val bounds = Rect().also(source::getBoundsInScreen)
+        strip?.offer(selected, bounds, source.isEditable, pkg, L10n(settings.uiLanguage))
+    }
+
     override fun onDestroy() {
+        strip?.hide()
+        scope.cancel()
         if (instance === this) instance = null
         super.onDestroy()
     }
