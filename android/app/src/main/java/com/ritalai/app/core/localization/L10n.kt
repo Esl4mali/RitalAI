@@ -344,6 +344,8 @@ class L10n(val lang: AppLanguage) {
     val checking get() = t("جارٍ الفحص...", "Checking...")
     val upToDate get() = t("لديك أحدث إصدار", "You're up to date")
     val updateAvailable get() = t("يتوفر إصدار جديد", "Update available")
+    val updateNow get() = t("حدّث الآن", "Update now")
+    val notNow get() = t("ليس الآن", "Not now")
     val installNow get() = t("تثبيت التحديث", "Install update")
     val updateReady get() = t("تم تنزيل التحديث والتحقق منه.", "The update is downloaded and verified.")
     val updateDownloadFailed get() = t("فشل تنزيل التحديث. أعد المحاولة.", "The update download failed. Try again.")

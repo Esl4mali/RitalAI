@@ -1,11 +1,12 @@
 import React, { useEffect, useRef } from "react";
 import { History, Settings } from "lucide-react";
 import { VoiceButton } from "../menu/VoiceButton";
+import { useUpdateNotice } from "./UpdateNotice";
 import { PopupWindow } from "../../windows/PopupWindow";
 import { useStrings } from "../../lib/i18n";
 import { copyToClipboard, readFromClipboard } from "../../lib/tauri";
 import { fieldDir } from "../../lib/themes";
-import type { AppSettings, WritingAction } from "../../types/rital";
+import type { AppSettings, UpdateCheckResult, WritingAction } from "../../types/rital";
 
 export type Tool = WritingAction | "ask";
 
@@ -18,11 +19,13 @@ export const Home: React.FC<{
   onSettings: () => void;
   onEnableIcon: () => void;
   onFullPanel: (output: string) => void;
-}> = ({ settings, text, onText, onHistory, onSettings, onEnableIcon, onFullPanel }) => {
+  update: UpdateCheckResult | null;
+}> = ({ settings, text, onText, onHistory, onSettings, onEnableIcon, onFullPanel, update }) => {
   const ar = settings.uiLanguage === "ar";
   const t = useStrings(settings.uiLanguage);
   const tr = (arabic: string, english: string) => (ar ? arabic : english);
   const field = useRef<HTMLTextAreaElement>(null);
+  const notice = useUpdateNotice(update, ar);
 
   // Ready to type when the page opens, and when the window comes back to the front.
   useEffect(() => {
@@ -49,9 +52,12 @@ export const Home: React.FC<{
     <div className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-3">
       <div className="flex items-center gap-2">
         <h1 className="m-0 flex-1 text-[28px] font-bold">RitalAI</h1>
+        {notice.icon}
         {headerButton(t.common.history, <History size={22} />, onHistory)}
         {headerButton(t.common.settings, <Settings size={22} />, onSettings)}
       </div>
+
+      {notice.card}
 
       {/* Only worth the room while the icon is off. */}
       {!settings.showFloatingBubble && (

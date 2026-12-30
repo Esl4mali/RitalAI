@@ -25,7 +25,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         statusBarController = StatusBarController(settings: settings)
         bubbleController = FloatingBubbleController(settings: settings)
-        quickPanelController = QuickPanelController(settings: settings, history: history)
+        quickPanelController = QuickPanelController(settings: settings, history: history, updater: updater)
         settingsController = SettingsWindowController(
             settings: settings,
             permissions: permissions,
@@ -70,6 +70,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
                 self?.updater.checkForUpdates(silent: true)
+            }
+        }
+        // The app stays open for days, so look again once a day.
+        Timer.scheduledTimer(withTimeInterval: 24 * 60 * 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.settings.autoCheckUpdates else { return }
+                self.updater.checkForUpdates(silent: true)
             }
         }
 

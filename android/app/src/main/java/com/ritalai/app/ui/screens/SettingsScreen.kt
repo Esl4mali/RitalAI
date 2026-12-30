@@ -138,6 +138,7 @@ import com.ritalai.app.core.service.KeyServer
 import com.ritalai.app.data.RitalSettings
 import com.ritalai.app.system.ApkUpdateState
 import com.ritalai.app.system.ApkUpdater
+import com.ritalai.app.ui.components.startApkUpdate
 import com.ritalai.app.system.RitalAccessibilityService
 import com.ritalai.app.system.SystemHelpers
 import com.ritalai.app.ui.MainViewModel
@@ -1649,21 +1650,7 @@ private fun SystemTabContent(settings: RitalSettings, ui: WorkbenchUiState, vm: 
                     val apkUrl = rel.apkDownloadUrl
                     if (apkUrl != null && apkState != ApkUpdateState.Ready && apkState != ApkUpdateState.Downloading) {
                         Button(
-                            onClick = {
-                                if (!ApkUpdater.canInstallPackages(context)) {
-                                    updateNote = l10n.installPermissionNote
-                                    ApkUpdater.openInstallPermissionSettings(context)
-                                } else {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-                                        PackageManager.PERMISSION_GRANTED
-                                    ) {
-                                        runCatching { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
-                                    }
-                                    val started = ApkUpdater.downloadAndInstall(context, apkUrl, rel.tagName, rel.apkSha256) >= 0L
-                                    updateNote = if (started) null else l10n.updateDownloadFailed
-                                }
-                            },
+                            onClick = { updateNote = startApkUpdate(context, rel, l10n) { notificationPermission.launch(it) } },
                             colors = ButtonDefaults.buttonColors(containerColor = colors.success, contentColor = colors.onSuccess),
                             modifier = Modifier
                                 .fillMaxWidth()

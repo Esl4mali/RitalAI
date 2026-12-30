@@ -40,6 +40,7 @@ public struct QuickPanelView: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var history: HistoryStore
     let actions: PanelActions
+    private let updater: AppUpdaterManager?
 
     @Namespace private var panelNS
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -61,12 +62,14 @@ public struct QuickPanelView: View {
         state: QuickPanelState,
         settings: SettingsStore,
         history: HistoryStore,
-        actions: PanelActions = PanelActions()
+        actions: PanelActions = PanelActions(),
+        updater: AppUpdaterManager? = nil
     ) {
         self.state = state
         self.settings = settings
         self.history = history
         self.actions = actions
+        self.updater = updater
     }
 
     private func layoutDirection(for text: String) -> LayoutDirection {
@@ -253,7 +256,7 @@ public struct QuickPanelView: View {
             )
 
             if state.showHome {
-                HomeView(state: state, settings: settings, actions: actions)
+                HomeView(state: state, settings: settings, actions: actions, updater: updater)
             } else {
             VStack(spacing: 10) {
                 headerBar

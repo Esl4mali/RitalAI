@@ -341,7 +341,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
     public var onRequestOpenSettingsHome: (() -> Void)?
     public var onRequestAccessibility: (() -> Void)?
 
-    public init(settings: SettingsStore, history: HistoryStore) {
+    public init(settings: SettingsStore, history: HistoryStore, updater: AppUpdaterManager? = nil) {
         self.settings = settings
         self.history = history
 
@@ -468,7 +468,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             state: state,
             settings: settings,
             history: history,
-            actions: menuActions
+            actions: menuActions,
+            updater: updater
         )
 
         state.onUseFreeSource = { [weak self] in

@@ -229,6 +229,20 @@ export const SettingsWindow: React.FC = () => {
     };
   }, []);
 
+  // The app stays in the tray for days: look once on open (the startup event can arrive before
+  // this window listens) and then once a day. A failed check stays quiet.
+  useEffect(() => {
+    if (!settings?.autoCheckUpdates) return;
+    const look = () => void checkForUpdates().then(setUpdateResult).catch(() => {});
+    // A short wait, so the saved choice has loaded before anything is sent.
+    const first = setTimeout(look, 5000);
+    const timer = setInterval(look, 24 * 60 * 60 * 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [settings?.autoCheckUpdates]);
+
   const triggerDownload = (filename: string, content: string) => {
     const blob = new Blob([content], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -1268,6 +1282,7 @@ export const SettingsWindow: React.FC = () => {
         return (
           <Home
             settings={settings}
+            update={updateResult}
             text={homeText}
             onText={setHomeText}
             onHistory={() => setView({ name: "history" })}

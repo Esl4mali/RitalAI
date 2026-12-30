@@ -8,6 +8,7 @@ struct HomeView: View {
     @ObservedObject var state: QuickPanelState
     @ObservedObject var settings: SettingsStore
     let actions: PanelActions
+    var updater: AppUpdaterManager? = nil
 
     @FocusState private var editing: Bool
     @State private var trusted = AXIsProcessTrusted()
@@ -18,6 +19,7 @@ struct HomeView: View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 12) {
                 header
+                if let updater { UpdateCard(updater: updater, l10n: l10n) }
                 if !settings.showFloatingBubble || !trusted { warningRow }
                 field
                 QuickMenuView(state: state, settings: settings, actions: actions, page: true)
@@ -52,6 +54,7 @@ struct HomeView: View {
                 .font(.system(size: 28, weight: .bold))
                 .accessibilityAddTraits(.isHeader)
             Spacer()
+            if let updater { UpdateHeaderButton(updater: updater, l10n: l10n) }
             headerButton(.history, l10n.history, openHistory)
             headerButton(.settings, l10n.settings, actions.openSettingsHome)
         }

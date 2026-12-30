@@ -135,6 +135,9 @@ data class WorkbenchUiState(
     val isCheckingUpdate: Boolean = false,
     val latestRelease: GitHubReleaseInfo? = null,
     val updateStatus: String? = null,
+    /** "Not now" on the update card: that version stays quiet until this time. */
+    val snoozedUpdate: String? = null,
+    val updateSnoozedUntil: Long = 0L,
     val downloadedMlKitCodes: Set<String> = emptySet(),
     val downloadingMlKitCodes: Set<String> = emptySet(),
     val mlKitError: String? = null,
@@ -1605,6 +1608,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isCheckingUpdate = false,
                         latestRelease = if (newer) release else null,
                         updateStatus = if (newer) "v${release.version}" else "latest",
+                        snoozedUpdate = updatePrefs.getString(KEY_SNOOZED_VERSION, null),
+                        updateSnoozedUntil = updatePrefs.getLong(KEY_SNOOZED_UNTIL, 0L),
                     )
                 }
             } catch (e: CancellationException) {
@@ -1614,6 +1619,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    /** Hides the card for a while; the header icon and Settings still offer the update. */
+    fun snoozeUpdate() {
+        val version = _ui.value.latestRelease?.version ?: return
+        val until = System.currentTimeMillis() + UPDATE_SNOOZE_MS
+        updatePrefs.edit().putString(KEY_SNOOZED_VERSION, version).putLong(KEY_SNOOZED_UNTIL, until).apply()
+        _ui.update { it.copy(snoozedUpdate = version, updateSnoozedUntil = until) }
+    }
+
+    fun showUpdate() = _ui.update { it.copy(updateSnoozedUntil = 0L) }
 
     fun deleteHistory(id: String) = viewModelScope.launch { app.historyStore.delete(id) }
     fun clearHistory() = viewModelScope.launch { app.historyStore.clear() }
@@ -1625,6 +1640,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         const val KEY_LAST_UPDATE_CHECK = "last_check"
         const val KEY_KNOWN_VERSION = "known_version"
         const val UPDATE_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
+        const val KEY_SNOOZED_VERSION = "snoozed_version"
+        const val KEY_SNOOZED_UNTIL = "snoozed_until"
+        const val UPDATE_SNOOZE_MS = 3 * UPDATE_CHECK_INTERVAL_MS
         const val STREAM_COALESCE_MS = 32L
         const val MAX_SAF_BYTES = 2 * 1024 * 1024
         val DEEP_QUICK_PANEL_ACTIONS = setOf(

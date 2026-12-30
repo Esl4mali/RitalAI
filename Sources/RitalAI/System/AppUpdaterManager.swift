@@ -17,6 +17,32 @@ public final class AppUpdaterManager: ObservableObject {
 
     @Published public var status: Status = .idle
     @Published public var lastCheckedAt: Date?
+    /// The newer version found, kept while it downloads or after a failed try so home can still offer it.
+    @Published public private(set) var pendingRelease: GitHubReleaseInfo?
+    /// "Not now" on the home card: that version stays quiet until this time.
+    @Published private var snoozedUntil = UserDefaults.standard.double(forKey: "aura.update.snoozedUntil")
+
+    private static let snoozeSeconds: TimeInterval = 3 * 24 * 60 * 60
+
+    public var showsUpdateCard: Bool {
+        guard let pendingRelease else { return false }
+        let snoozed = UserDefaults.standard.string(forKey: "aura.update.snoozedVersion") == pendingRelease.version
+        return !snoozed || Date().timeIntervalSince1970 >= snoozedUntil
+    }
+
+    /// Hides the card for a while; the header icon, the menu and Settings still offer the update.
+    public func snooze() {
+        guard let pendingRelease else { return }
+        UserDefaults.standard.set(pendingRelease.version, forKey: "aura.update.snoozedVersion")
+        setSnooze(Date().timeIntervalSince1970 + Self.snoozeSeconds)
+    }
+
+    public func showUpdateCard() { setSnooze(0) }
+
+    private func setSnooze(_ until: Double) {
+        UserDefaults.standard.set(until, forKey: "aura.update.snoozedUntil")
+        snoozedUntil = until
+    }
 
     private let service: UpdateService
     private var downloadTask: Task<Void, Never>?
@@ -47,6 +73,7 @@ public final class AppUpdaterManager: ObservableObject {
                 let latest = try await service.fetchLatestRelease()
                 self.lastCheckedAt = Date()
                 if SemVerComparator.isNewer(latest.version, than: self.currentVersion) {
+                    self.pendingRelease = latest
                     self.status = .available(latest)
                 } else if !silent {
                     self.status = .upToDate

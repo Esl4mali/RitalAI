@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -53,6 +54,7 @@ import com.ritalai.app.ui.WorkbenchUiState
 import com.ritalai.app.ui.components.DropProblem
 import com.ritalai.app.ui.components.Lucide
 import com.ritalai.app.ui.components.QuickMenu
+import com.ritalai.app.ui.components.UpdateCard
 import com.ritalai.app.ui.components.VoiceButton
 import com.ritalai.app.ui.components.appendSpoken
 import com.ritalai.app.ui.components.menuColors
@@ -101,9 +103,20 @@ fun HomeScreen(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f).semantics { heading() },
             )
+            val release = ui.latestRelease
+            if (release != null) {
+                Box {
+                    HeaderIcon(Icons.Outlined.SystemUpdate, "${l10n.updateAvailable}: ${release.tagName}", vm::showUpdate)
+                    Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(9.dp).clip(CircleShape).background(colors.accent))
+                }
+            }
             HeaderIcon(Icons.Outlined.History, l10n.navHistory, onHistory)
             HeaderIcon(Lucide.Settings, l10n.navSettings, onSettings)
         }
+
+        val release = ui.latestRelease
+        val snoozed = release?.version == ui.snoozedUpdate && System.currentTimeMillis() < ui.updateSnoozedUntil
+        if (release != null && !snoozed) UpdateCard(release, l10n, vm::snoozeUpdate)
 
         // Only worth the room while something is off.
         if (!working) {
