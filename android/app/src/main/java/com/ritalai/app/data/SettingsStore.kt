@@ -315,6 +315,7 @@ class SettingsStore(private val context: Context) {
         hideBubbleWhenIdle = p[Keys.hideBubbleWhenIdle] ?: true,
         freeModel = p[Keys.freeModel].orEmpty(),
         menuItems = p[Keys.menuItems]?.let { raw -> decodeStringList(raw).mapNotNull(MenuItem::fromRaw).distinct().take(MenuItem.LIMIT) }
+            ?.let(MenuItem::migrated)
             ?: MenuItem.defaults,
         iconColor = p[Keys.iconColor].orEmpty(),
     )
