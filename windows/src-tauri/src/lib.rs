@@ -13,6 +13,8 @@ mod ocr;
 mod popup;
 pub mod selection_text;
 pub mod settings;
+#[cfg(target_os = "windows")]
+mod single_instance;
 pub mod translate;
 pub mod update;
 pub mod url_policy;
@@ -2141,6 +2143,13 @@ pub fn run() {
         })
         .setup(|app| {
             app_ids::init(&app.config().identifier);
+            #[cfg(target_os = "windows")]
+            {
+                let running = app.handle().clone();
+                if !single_instance::claim(app_ids::identifier(), move || open_app(&running)) {
+                    std::process::exit(0);
+                }
+            }
             let config_dir = app
                 .path()
                 .app_config_dir()

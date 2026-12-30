@@ -1,36 +1,39 @@
 # Changelog — سجل التحديثات
 
-## [Unreleased]
+## [2.1.0] — 2026-12-30
 
-### الأيقونة العائمة على Windows وmacOS / Floating icon on Windows and macOS
-- A new version is offered on the home page (Update now / Not now), with a small header icon until you update. Updating is never required.
-- Windows and macOS: the home page is one large text field with the short menu under it, plus the translation language and engine, as on Android.
-- Android: choosing a language or engine on the home page now shows the translation.
-- **دبل كليك** على الأيقونة يفتح البرنامج، و**الكليك اليمين** يفتح قائمة فيها «فتح البرنامج» و«القائمة الرئيسية». أُلغي الضغط المطوّل (Android كما هو).
-- «تحسين» مقفول افتراضيًا، ويمكن تشغيله من الإعدادات؛ القائمة صارت خمسة خيارات و«المزيد».
+### الصفحة الرئيسية / Home
+- خانة كتابة واحدة كبيرة، وتحتها اللغة ومحرك الترجمة وخيارات القائمة المختصرة كلها، على Windows وmacOS وAndroid. `Ctrl+Enter` أو `⌘+Return` يترجم.
+- النص الذي تكتبه لا يضيع عند زيارة الإعدادات أو السجل، ولا عند إغلاق النافذة على الكمبيوتر.
 
-- **Double click** on the icon opens the app, and **right click** shows "Open RitalAI" and "Main Menu". The long press is gone (Android keeps it).
-- "Improve" is off by default and can be turned on in Settings; the menu is now five choices and "More".
+- One large text field with the language, the translation engine and every short-menu tool under it, on Windows, macOS and Android. `Ctrl+Enter` or `⌘+Return` translates.
+- What you typed survives a visit to settings or history, and closing the window on a computer.
 
-### واجهة أبسط / A simpler interface
-- الرئيسية: «ترجمة» أولًا وبعرض كامل، ثم خمس أدوات و«المزيد».
-- الشاشة الكاملة: القاموس والبحث والإضافات تظهر بعد «المزيد»، وصفحة الأداة فيها خانة كتابة واحدة إلى أن تظهر النتيجة.
-- «فهم» صار «شرح»، و«صياغة بديلة» دُمجت في «إعادة صياغة»، والنصوص كلها بعربية بيضاء.
-- **macOS:** العنوان لم يعد مقصوصًا، و«استبدال» في سطر واحد.
+### التحديثات / Updates
+- عند صدور إصدار جديد تظهر بطاقة في الرئيسية: «حدّث الآن» أو «ليس الآن». التحديث غير إجباري، وتبقى أيقونة صغيرة أعلى الصفحة وخيار في الإعدادات.
+- A new version is offered on the home page: Update now or Not now. It is never required; a small header icon and Settings keep offering it.
 
-- Home: Translate first and full width, then five tools and "More".
-- Full panel: dictionary, search and extensions show after "More"; a tool page has one field until there is a result.
-- Clearer names, "Paraphrase" merged into "Rewrite", plain Arabic throughout.
-- **macOS:** the title is no longer cut off and "Replace" fits on one line.
+### الأيقونة والقائمة / Icon and menu
+- **Windows وmacOS:** دبل كليك على الأيقونة يفتح البرنامج، والكليك اليمين يفتح قائمة فيها «فتح البرنامج» و«القائمة الرئيسية». أُلغي الضغط المطوّل.
+- «تحسين» مقفول افتراضيًا ومكانه في «المزيد»، ويمكن إظهاره من الإعدادات.
+- «فهم» صار «شرح»، و«صياغة بديلة» دُمجت في «إعادة صياغة»، والنصوص بعربية بيضاء.
+- **Android:** أزرار «ترجمة» و«نسخ» و«القائمة» تحت النص المحدد، مقفولة افتراضيًا (تُشغَّل من الإعدادات، وتحتاج إمكانية الوصول).
 
-### Android
-- **الرئيسية:** خانة كتابة واحدة كبيرة، وتحتها خيارات القائمة المختصرة كلها مع اختيار اللغة ومحرك الترجمة، بدل البطاقات وخانة «اسأل» السفلية.
-- **Home:** one large text field with the short menu's options under it, plus the language and translation engine, instead of the cards and the bottom ask bar.
-- أزرار «ترجمة» و«نسخ» و«القائمة» تحت النص المحدد، مقفولة افتراضيًا (تُشغَّل من الإعدادات، وتحتاج إمكانية الوصول).
-- «تحسين» مقفول افتراضيًا كما على سطح المكتب.
+- **Windows and macOS:** double click on the icon opens the app, and right click shows "Open RitalAI" and "Main Menu". The long press is gone.
+- "Improve" is off by default and lives under "More"; turn it on in Settings.
+- Clearer names, and "Paraphrase" merged into "Rewrite".
+- **Android:** "Translate", "Copy" and "Menu" buttons under selected text, off by default (turn on in Settings; needs the accessibility service).
 
-- "Translate", "Copy" and "Menu" buttons under selected text, off by default (turn on in Settings; needs the accessibility service).
-- "Improve" is off by default, as on desktop.
+### إصلاحات / Fixes
+- **Windows:** الروابط الخارجية (صفحة الإصدار والبحث وصفحات المفاتيح) كانت لا تفتح.
+- **Windows:** فتح البرنامج وهو يعمل يُظهر نافذته، بدل تشغيل نسخة ثانية بأيقونة ثانية.
+- **macOS:** أول نافذة بعد التشغيل كانت تظهر صغيرة جدًا، والبرنامج يفتح على الرئيسية حتى بدون مفتاح.
+- **Android:** صورة قديمة كانت قد تُرسل مع سؤال جديد دون أن تظهر.
+
+- **Windows:** external links (release page, web search, key pages) did not open.
+- **Windows:** opening the app while it runs shows its window instead of starting a second copy with a second icon.
+- **macOS:** the first window after launch could be tiny, and the app now opens on home without a key too.
+- **Android:** an earlier picture could be sent along with a new question without being shown.
 
 ## [2.0.2] — 2026-12-29
 
