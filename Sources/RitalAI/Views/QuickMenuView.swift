@@ -159,9 +159,12 @@ struct QuickMenuView: View {
             optionList(languages, selected: currentLanguage, title: title(of:)) {
                 state.menuPick = nil
                 if page {
-                    // Kept for the visit, so Translate uses it once there is text.
-                    state.pageTarget = $0
-                    guard hasText else { return }
+                    // Over an empty field it waits for the next translation.
+                    guard hasText else {
+                        state.pageTarget = $0
+                        return
+                    }
+                    state.pageTarget = nil
                     state.menuView = .translate
                 }
                 actions.switchLanguage($0)
@@ -222,7 +225,10 @@ struct QuickMenuView: View {
     private func itemTile(_ item: MenuItem) -> Tile {
         Tile(label: l10n.menuItem(item), icon: item.icon) {
             // Asking needs no text; the other tools work on it.
-            if item == .ask { actions.openMenu(.ask) } else { onText { actions.openMenu(MenuView(item)) } }
+            if item == .ask {
+                needsText = false
+                actions.openMenu(.ask)
+            } else { onText { actions.openMenu(MenuView(item)) } }
         }
     }
 
@@ -400,7 +406,7 @@ struct QuickMenuView: View {
                 translationChoices
                     .padding(.top, u(4))
             }
-        } else if state.hasOutput && !state.isStreaming && state.menuView != .reply && state.dictionaryResult == nil && !state.showingSmartCard {
+        } else if !page && state.hasOutput && !state.isStreaming && state.menuView != .reply && state.dictionaryResult == nil && !state.showingSmartCard {
             segment([l10n.title(for: WritingAction.translate)], selected: -1) { _ in actions.translateOutput() }
                 .padding(.top, u(4))
         }

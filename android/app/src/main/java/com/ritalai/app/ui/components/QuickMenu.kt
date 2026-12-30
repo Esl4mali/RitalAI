@@ -365,7 +365,8 @@ fun QuickMenu(
                                 ) + TranslationLanguage.entries
                             ).filter { it != TranslationLanguage.AUTO }.distinct()
                     }
-                    OptionList(languages, ui.targetLanguage, { it.title(settings.uiLanguage) }) {
+                    val current = if (page && view == MenuView.GRID && hasText) settings.autoTarget(text) else ui.targetLanguage
+                    OptionList(languages, current, { it.title(settings.uiLanguage) }) {
                         pick = null
                         // Picked on the page's grid, the translation needs its card to show in.
                         if (page) view = MenuView.TRANSLATE
@@ -378,8 +379,10 @@ fun QuickMenu(
                         pick = null
                         // With nothing to translate the choice is only remembered.
                         if (hasText) {
+                            // From the page's grid, translate into what its button says.
+                            val language = if (page && view == MenuView.GRID) settings.autoTarget(text) else null
                             if (page) view = MenuView.TRANSLATE
-                            vm.pickEngine(engine)
+                            vm.pickEngine(engine, language)
                         } else {
                             vm.updateSettings { it.copy(translationEngine = engine) }
                         }
@@ -388,31 +391,37 @@ fun QuickMenu(
                 view == MenuView.GRID -> Grid(gridTiles(), settings.motionSeconds)
                 view == MenuView.MORE -> {
                     Header(l10n.more, onBack = morph)
+                    // On the page a tool that needs text says so instead of opening an empty card.
+                    fun onText(action: () -> Unit) {
+                        if (page && !hasText) needsText = true else action()
+                    }
                     val tiles = buildList {
                         MenuItem.entries.filterNot { it in settings.menuItems }.forEach { add(itemTile(it)) }
-                        add(Tile(l10n.dictionary, Lucide.BookOpen) { view = MenuView.REFERENCE; vm.lookupDictionary() })
-                        add(Tile(l10n.wikipedia, Lucide.Globe) { view = MenuView.REFERENCE; vm.lookupWikipedia() })
-                        add(Tile(l10n.searchShort, Lucide.Search) { if (hasText) SystemHelpers.webSearch(context, text) })
+                        add(Tile(l10n.dictionary, Lucide.BookOpen) { onText { view = MenuView.REFERENCE; vm.lookupDictionary() } })
+                        add(Tile(l10n.wikipedia, Lucide.Globe) { onText { view = MenuView.REFERENCE; vm.lookupWikipedia() } })
+                        add(Tile(l10n.searchShort, Lucide.Search) { onText { if (hasText) SystemHelpers.webSearch(context, text) } })
                         add(Tile(l10n.visual, Lucide.Scan) { imagePicker.launch("image/*") })
                         add(Tile(l10n.settingsTitle, Lucide.Settings, onOpenSettings))
-                        add(Tile(l10n.tones, Icons.Outlined.Mood) { view = MenuView.TONES })
+                        add(Tile(l10n.tones, Icons.Outlined.Mood) { onText { view = MenuView.TONES } })
                         listOf(WritingAction.REWRITE, WritingAction.EXPAND).forEach { action ->
                             add(
                                 Tile(
                                     settings.customServiceTitles[action.rawValue]?.takeIf { it.isNotBlank() } ?: l10n.actionTitle(action),
                                     if (action == WritingAction.EXPAND) Icons.Outlined.Expand else Lucide.WandSparkles,
                                 ) {
-                                    view = MenuView.REFERENCE
-                                    vm.runAction(action, isFastTask = true)
+                                    onText {
+                                        view = MenuView.REFERENCE
+                                        vm.runAction(action, isFastTask = true)
+                                    }
                                 },
                             )
                         }
                         if (ui.smartContext != null) add(Tile(l10n.convert, Icons.Outlined.Calculate) { view = MenuView.REFERENCE })
                         settings.customPrompts.forEach { prompt ->
-                            add(Tile(prompt.title, Icons.Outlined.AccountCircle) { view = MenuView.REFERENCE; vm.runCustomPrompt(prompt) })
+                            add(Tile(prompt.title, Icons.Outlined.AccountCircle) { onText { view = MenuView.REFERENCE; vm.runCustomPrompt(prompt) } })
                         }
                         extensions.filter { it.isEnabled }.forEach { ext ->
-                            add(Tile(ext.name, Icons.Outlined.Extension) { view = MenuView.REFERENCE; vm.runExtension(ext) })
+                            add(Tile(ext.name, Icons.Outlined.Extension) { onText { view = MenuView.REFERENCE; vm.runExtension(ext) } })
                         }
                         // The page has its own field, and it is the app already.
                         if (!page) add(Tile(l10n.edit, Icons.Outlined.Edit) { view = MenuView.TEXT })

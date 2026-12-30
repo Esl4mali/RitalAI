@@ -433,8 +433,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         recordUse(SmartAction.Write(WritingAction.TONE))
     }
 
-    fun pickEngine(engine: TranslationEngine) {
-        runAction(WritingAction.TRANSLATE, engineOverride = engine, isFastTask = true)
+    fun pickEngine(engine: TranslationEngine, language: TranslationLanguage? = null) {
+        runAction(WritingAction.TRANSLATE, languageOverride = language, engineOverride = engine, isFastTask = true)
         updateSettings { it.copy(translationEngine = engine) }
     }
 

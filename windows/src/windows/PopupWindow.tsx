@@ -104,7 +104,7 @@ const TONES: WritingTone[] = [
 ];
 
 type LastRun =
-  | { kind: "translate"; title: string; lang: TranslationLanguage; engine: TranslationEngine }
+  | { kind: "translate"; title: string; lang: TranslationLanguage; engine: TranslationEngine; text: string }
   | { kind: "stream"; title: string; system: string; user: string; history: string | null }
   | { kind: "dictionary" | "wikipedia" | "convert" }
   | { kind: "extension"; ext: ExternalExtension };
@@ -324,10 +324,10 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
     const title = actionTitle("translate");
     if (engine === "aiModel") {
       await stream(title, s.customServicePrompts?.translate?.trim() || buildSystemPrompt("translate", target), text, text);
-      lastRun.current = { kind: "translate", title, lang: target, engine };
+      lastRun.current = { kind: "translate", title, lang: target, engine, text };
       return;
     }
-    const seq = startRun(title, { kind: "translate", title, lang: target, engine });
+    const seq = startRun(title, { kind: "translate", title, lang: target, engine, text });
     setIsStreaming(true);
     try {
       const translated = await translateFree(text, target, engine, s.libreTranslateUrl);
@@ -642,7 +642,7 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
         if (!out || !last) return;
         setLiveAnnouncement(out.slice(0, 160));
         if (last.kind === "stream" && last.history !== null) void addHistory(last.title, last.history, out);
-        if (last.kind === "translate") void addHistory(last.title, textRef.current, out);
+        if (last.kind === "translate") void addHistory(last.title, last.text, out);
       }),
       onEvent<{ requestId: string; error: AiError }>("rital://ai-error", ({ requestId, error: aiError }) => {
         if (activeReqId.current !== requestId) return;
@@ -771,6 +771,8 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
     if (!page) return;
     setNeedsText(false);
     setSmartCtx(null);
+    // The conversion card belongs to the text it was detected in.
+    if (lastRun.current?.kind === "convert") toGrid();
     const text = page.text;
     if (!text.trim() || !settings.enabledBuiltInExtensions.includes("smartConverter")) return;
     let live = true;

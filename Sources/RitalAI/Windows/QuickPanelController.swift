@@ -786,7 +786,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         guard !state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         switch view {
         case .translate:
+            // A language picked over an empty field is for one translation only.
             let picked = state.presentationStyle == .fullPanel ? state.pageTarget : nil
+            state.pageTarget = nil
             runWritingAction(.translate, tone: nil, language: picked ?? settings.autoTarget(for: state.inputText))
         case .improve, .understand:
             runChip(0)
@@ -1000,6 +1002,8 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                     }
                     if self.state.showHistory {
                         self.state.showHistory = false
+                        // History is opened from home, so Esc goes back there.
+                        self.state.showHome = true
                         return nil
                     }
                     // The home screen's cards and pickers close first.
@@ -1021,7 +1025,10 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
 
             // ⌘↵ translates on the home screen.
             if mods == .command && (event.keyCode == 36 || event.keyCode == 76)
-                && self.state.presentationStyle == .fullPanel && self.state.showHome {
+                && self.state.presentationStyle == .fullPanel && self.state.showHome
+                // The question and sign-in fields keep the key for themselves.
+                && self.state.menuView != .ask && self.state.menuPick == nil
+                && !self.state.isChoosingSource && self.state.pendingAction == nil {
                 if !self.state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     self.openMenu(.translate)
                 }
@@ -1691,6 +1698,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                         self.state.pendingAppleTargetCode = dstCode
                         let reqID = UUID()
                         self.state.appleTranslationRequestID = reqID
+                        self.appleSourceText = text
                         // Longer text takes longer on device: 20s minimum, 120s cap.
                         let timeout = UInt64(min(120, 20 + text.count / 100))
                         self.scheduleAppleSheetGuard(requestID: reqID, timeoutSeconds: timeout)
@@ -1700,6 +1708,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
                         self.state.pendingAppleTargetCode = dstCode
                         let reqID = UUID()
                         self.state.appleTranslationRequestID = reqID
+                        self.appleSourceText = text
                         self.scheduleAppleSheetGuard(requestID: reqID, timeoutSeconds: 90)
                     case .unsupported(let msg):
                         self.state.isStreaming = false
@@ -1760,6 +1769,9 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// What the running Apple translation was asked about; the field may change meanwhile.
+    private var appleSourceText = ""
+
     private func completeAppleTranslation(_ result: Result<String, Error>, requestID: UUID) {
         // A late answer must not replace the result of a newer action.
         guard requestID == state.appleTranslationRequestID else { return }
@@ -1773,7 +1785,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             let clean = out.trimmingCharacters(in: .whitespacesAndNewlines)
             state.outputText = clean
             updatePanelSize(animated: true)
-            let inputClean = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let inputClean = appleSourceText
             if !clean.isEmpty {
                 translationCache.set(
                     clean,
