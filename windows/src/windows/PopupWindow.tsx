@@ -656,7 +656,7 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
         setIsStreaming(false);
         activeReqId.current = null;
         if (!out || !last) return;
-        setLiveAnnouncement(out.slice(0, 160));
+        setLiveAnnouncement((last.kind === "stream" && last.title === "smartReplies" ? parseReplies(out)[0]?.text ?? plainText(out) : out).slice(0, 160));
         if (last.kind === "stream" && last.history !== null) void addHistory(last.title, last.history, out);
         if (last.kind === "translate") void addHistory(last.title, last.text, out);
       }),

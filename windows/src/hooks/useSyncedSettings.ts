@@ -9,6 +9,18 @@ interface UseSyncedSettingsOptions {
   onExternalUpdate?: (settings: AppSettings) => void;
 }
 
+/** The windows open before the app has its settings ready, and an early request is refused. */
+async function loadSettings(wanted: () => boolean): Promise<AppSettings> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await getSettings();
+    } catch (err) {
+      if (attempt === 50 || !wanted()) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
+}
+
 /**
  * Keeps AppSettings in sync across Tauri windows while serializing writes with
  * revision tracking so rapid edits never drop keystrokes from self-echoes.
@@ -30,7 +42,7 @@ export function useSyncedSettings(options: UseSyncedSettingsOptions = {}) {
 
   useEffect(() => {
     let alive = true;
-    getSettings()
+    loadSettings(() => alive)
       .then(async (loaded) => {
         if (!alive) return;
         const extra = await optionsRef.current.onLoaded?.(loaded);

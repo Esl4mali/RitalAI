@@ -18,6 +18,10 @@
 - "Improve" holds Fix, Rewrite, Shorter, Longer and Tone; "Understand" holds Explain, Summary and Bullets; "Search" holds the dictionary, Wikipedia and Google; "Paste" is inside "Edit".
 - A pinned "Summarize" or "Fix" becomes "Understand" or "Improve".
 
+### إصلاحات / Fixes
+- **Windows:** القائمة المختصرة كانت أحيانًا تعرض الإعدادات الافتراضية بعد تشغيل البرنامج، إلى أن يتغير أي إعداد.
+- **Windows:** the short menu sometimes used the default settings after the app started, until a setting changed.
+
 ### تخصيص الأدوات / Tool settings
 - كل الأدوات في قائمة واحدة داخل «القائمة والأدوات»: مكانها (القائمة أو «المزيد» أو مخفية)، وترتيبها، واسمها، وتعليماتها، والخيارات التي بداخلها.
 - أدواتك الخاصة يمكن الآن تعديلها ووضعها في القائمة نفسها. وزر واحد يعيد الأدوات إلى وضعها الأصلي دون حذف أدواتك.
