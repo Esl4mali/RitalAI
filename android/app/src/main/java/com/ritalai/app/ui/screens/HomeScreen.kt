@@ -65,18 +65,21 @@ import com.ritalai.app.ui.theme.LocalRitalColors
 private class Tool(val action: WritingAction?, val icon: ImageVector, val ar: String, val en: String)
 
 private val Tools = listOf(
+    Tool(WritingAction.TRANSLATE, Lucide.Languages, "ترجم النص إلى لغة أخرى", "Translate the text into another language"),
     Tool(WritingAction.FIX_GRAMMAR, Icons.Outlined.Spellcheck, "صحّح الأخطاء الإملائية والنحوية", "Find and correct typos and grammar"),
-    Tool(WritingAction.TRANSLATE, Lucide.Languages, "ترجم النص للغة تانية", "Translate the text into another language"),
     Tool(WritingAction.SMART_REPLY, Lucide.Reply, "اكتب رد على رسالة", "Generate a response to a message"),
     Tool(WritingAction.REWRITE, Lucide.WandSparkles, "أعد صياغة النص بأسلوب أفضل", "Rewrite text in a better way"),
-    Tool(WritingAction.ASK_AI, Lucide.MessageCircleQuestion, "اطلب أي حاجة من الذكاء الاصطناعي", "Make a request to the AI"),
-    Tool(WritingAction.EXPAND, Icons.Outlined.UnfoldMore, "خلّي النص أطول وأكثر تفصيلًا", "Make text longer and more detailed"),
-    Tool(WritingAction.PARAPHRASE, Icons.Outlined.FormatQuote, "غيّر تركيب الجمل بنفس المعنى", "Change the sentence structure"),
     Tool(WritingAction.SUMMARIZE, Icons.Outlined.ShortText, "لخّص نص طويل في سطور", "Condense a longer piece of writing"),
     Tool(WritingAction.EXPLAIN, Lucide.Lightbulb, "اشرح النص ببساطة", "Explain the text simply"),
     Tool(WritingAction.TONE, Icons.Outlined.Mood, "غيّر نبرة الكلام", "Change the tone"),
-    Tool(null, Icons.Outlined.History, "ارجع للي عملته قبل كده", "See what you did before"),
+    Tool(WritingAction.EXPAND, Icons.Outlined.UnfoldMore, "اجعل النص أطول وأكثر تفصيلًا", "Make text longer and more detailed"),
+    Tool(WritingAction.ASK_AI, Lucide.MessageCircleQuestion, "اطلب أي شيء من الذكاء الاصطناعي", "Make a request to the AI"),
+    Tool(null, Icons.Outlined.History, "ارجع إلى ما عملته من قبل", "See what you did before"),
+
 )
+
+/** Translation and the five after it; the rest wait behind "More". */
+private const val MainTools = 6
 
 private val Card = RoundedCornerShape(16.dp)
 
@@ -98,6 +101,7 @@ fun HomeScreen(
     fun t(ar: String, en: String) = if (arabic) ar else en
 
     var help by rememberSaveable { mutableStateOf(false) }
+    var more by rememberSaveable { mutableStateOf(false) }
     // Permissions are granted in system settings, so look again on every return.
     var accessibility by remember { mutableStateOf(RitalAccessibilityService.isEnabled(context)) }
     var overlay by remember { mutableStateOf(SystemHelpers.canDrawOverlays(context)) }
@@ -138,7 +142,7 @@ fun HomeScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.size(9.dp).clip(CircleShape).background(if (working) colors.success else colors.warning))
                     Text(
-                        if (working) t("شغالة", "Enabled") else t("متوقفة", "Disabled"),
+                        if (working) t("تعمل", "Enabled") else t("متوقفة", "Disabled"),
                         color = colors.textPrimary,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
@@ -164,11 +168,11 @@ fun HomeScreen(
             }
 
             Column(Modifier.fillMaxWidth().clip(Card).background(colors.surfaceElevated).animateContentSize()) {
-                Line(t("إزاي بيشتغل", "How it works")) { help = !help }
+                Line(t("كيف يعمل", "How it works")) { help = !help }
                 if (help) {
                     Text(
                         t(
-                            "١. فعّل الأيقونة العائمة وخدمة إمكانية الوصول.\n٢. اسحب الأيقونة فوق أي فقرة عشان تظهر القايمة.\n٣. اضغط الأيقونة عشان تسأل أو تكتب.\n٤. أو حدد نص واختار RitalAI.",
+                            "١. فعّل الأيقونة العائمة وخدمة إمكانية الوصول.\n٢. اسحب الأيقونة فوق أي فقرة لتظهر القائمة.\n٣. اضغط الأيقونة لتسأل أو تكتب.\n٤. أو حدد نصًا واختر RitalAI.",
                             "1. Turn on the floating icon and accessibility.\n2. Drag the icon onto a paragraph for the menu.\n3. Tap the icon to ask or write.\n4. Or select text and pick RitalAI.",
                         ),
                         color = colors.textSecondary,
@@ -180,23 +184,42 @@ fun HomeScreen(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Tools.filterNot { it.action != null && it.action in settings.disabledServices }.chunked(3).forEach { row ->
+                val shown = (if (more) Tools else Tools.take(MainTools))
+                    .filterNot { it.action != null && it.action in settings.disabledServices }
+                val wide = shown.firstOrNull()?.takeIf { it.action == WritingAction.TRANSLATE }
+                @Composable
+                fun card(tool: Tool, modifier: Modifier, big: Boolean = false) {
+                    val action = tool.action
+                    val title = if (action == null) l10n.navHistory else {
+                        settings.customServiceTitles[action.rawValue]?.takeIf { it.isNotBlank() } ?: l10n.actionTitle(action)
+                    }
+                    Column(
+                        modifier.clip(Card).background(colors.surfaceElevated)
+                            .clickable(role = Role.Button) { if (action == null) onHistory() else onTool(action) }
+                            .padding(if (big) 14.dp else 10.dp),
+                    ) {
+                        Icon(tool.icon, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(if (big) 26.dp else 19.dp))
+                        Spacer(Modifier.height(6.dp))
+                        Text(title, color = colors.textPrimary, fontSize = if (big) 16.sp else 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(4.dp))
+                        Text(t(tool.ar, tool.en), color = colors.textSecondary, fontSize = if (big) 12.sp else 10.5.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                wide?.let { card(it, Modifier.fillMaxWidth(), big = true) }
+                // A null entry is the "More" card.
+                (shown.filterNot { it === wide } + null).chunked(3).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                         row.forEach { tool ->
-                            val action = tool.action
-                            val title = if (action == null) l10n.navHistory else {
-                                settings.customServiceTitles[action.rawValue]?.takeIf { it.isNotBlank() } ?: l10n.actionTitle(action)
-                            }
-                            Column(
-                                Modifier.weight(1f).heightIn(min = 104.dp).clip(Card).background(colors.surfaceElevated)
-                                    .clickable(role = Role.Button) { if (action == null) onHistory() else onTool(action) }
-                                    .padding(10.dp),
-                            ) {
-                                Icon(tool.icon, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(19.dp))
-                                Spacer(Modifier.height(6.dp))
-                                Text(title, color = colors.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(4.dp))
-                                Text(t(tool.ar, tool.en), color = colors.textSecondary, fontSize = 10.5.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            val size = Modifier.weight(1f).heightIn(min = 104.dp)
+                            if (tool != null) {
+                                card(tool, size)
+                            } else {
+                                Box(
+                                    size.clip(Card).border(1.dp, colors.cardBorder, Card).clickable(role = Role.Button) { more = !more },
+                                    Alignment.Center,
+                                ) {
+                                    Text(if (more) l10n.less else l10n.more, color = colors.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                         repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }

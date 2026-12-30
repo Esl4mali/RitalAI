@@ -199,7 +199,7 @@ export const SettingsWindow: React.FC = () => {
   const accentGrad = "var(--accent-primary)";
   const focusRing = "outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
   const tr = (arabic: string, english: string) => (ar ? arabic : english);
-  const speak = tr("اتكلم", "Speak");
+  const speak = tr("تحدّث", "Speak");
 
   useEffect(() => {
     getAppVersion().then(setAppVersion).catch(() => {});
@@ -259,7 +259,7 @@ export const SettingsWindow: React.FC = () => {
   const pageTitles = [
     tr("الذكاء الاصطناعي", "AI"),
     tr("الترجمة", "Translation"),
-    tr("القايمة والأدوات", "Menu and tools"),
+    tr("القائمة والأدوات", "Menu and tools"),
     tr("الشكل والواجهة", "Look and interface"),
     tr("الأيقونة والنظام", "Icon and system"),
   ];
@@ -275,7 +275,7 @@ export const SettingsWindow: React.FC = () => {
   const menuLabels: Record<MenuItem, string> = {
     translate: tr("ترجمة", "Translate"),
     improve: tr("تحسين", "Improve"),
-    understand: tr("فهم", "Understand"),
+    understand: tr("شرح", "Understand"),
     reply: tr("رد", "Reply"),
     ask: tr("اسأل", "Ask"),
     summarize: tr("تلخيص", "Summarize"),
@@ -302,7 +302,7 @@ export const SettingsWindow: React.FC = () => {
     <>
       <Group caption={tr("الترجمة التلقائية بتتنقل بينهم", "Auto translate switches between these")}>
         <Unfold title={tr("لغتي", "My language")} selected={settings.myLanguage} options={languages} open={open === "my"} label={languageName} onToggle={() => toggleOpen("my")} onPick={(myLanguage) => { setOpen(""); void updateSettings({ myLanguage }); }} />
-        <Unfold title={tr("اللغة التانية", "Other language")} selected={settings.otherLanguage} options={languages} open={open === "other"} label={languageName} onToggle={() => toggleOpen("other")} onPick={(otherLanguage) => { setOpen(""); void updateSettings({ otherLanguage }); }} />
+        <Unfold title={tr("اللغة الثانية", "Other language")} selected={settings.otherLanguage} options={languages} open={open === "other"} label={languageName} onToggle={() => toggleOpen("other")} onPick={(otherLanguage) => { setOpen(""); void updateSettings({ otherLanguage }); }} />
       </Group>
       <Group>
         <Unfold
@@ -564,7 +564,7 @@ export const SettingsWindow: React.FC = () => {
               <div className="text-xs font-semibold">
                 {ar ? "تخصيص الخدمات وترتيبها" : "Customize & Reorder Services"}
               </div>
-              {(settings.serviceOrder?.length ? settings.serviceOrder : ALL_SERVICES).map((action, idx, arr) => {
+              {(settings.serviceOrder?.length ? settings.serviceOrder.filter((a) => ALL_SERVICES.includes(a)) : ALL_SERVICES).map((action, idx, arr) => {
                 const disabled = (settings.disabledServices ?? []).includes(action);
                 const isEditing = editingService === action;
                 const displayName = settings.customServiceTitles?.[action]?.trim() || t.actions[action];
@@ -1098,7 +1098,7 @@ export const SettingsWindow: React.FC = () => {
                   onChange={(quickPanelHotkey) => void updateSettings({ quickPanelHotkey })}
                 />
                 <ShortcutField
-                  label={tr("اختصار القايمة", "Menu Hotkey")}
+                  label={tr("اختصار القائمة", "Menu Hotkey")}
                   value={settings.radialHotkey}
                   ar={ar}
                   onChange={(radialHotkey) => void updateSettings({ radialHotkey })}

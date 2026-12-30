@@ -29,14 +29,14 @@ fun VoiceButton(l10n: L10n, tint: Color, modifier: Modifier = Modifier, onText: 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let(onText)
     }
-    val label = l10n.text("اتكلم", "Speak")
+    val label = l10n.text("تحدّث", "Speak")
     IconButton(
         onClick = {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (l10n.lang == AppLanguage.ARABIC) "ar" else "en")
             runCatching { launcher.launch(intent) }.onFailure {
-                val message = l10n.text("الإدخال الصوتي مش متاح على الموبايل ده", "Voice input is not available on this phone")
+                val message = l10n.text("الإدخال الصوتي غير متاح على هذا الهاتف", "Voice input is not available on this phone")
                 Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             }
         },

@@ -9,6 +9,7 @@ struct HomeView: View {
     let actions: PanelActions
 
     @State private var showHow = false
+    @State private var showMore = false
 
     private var l10n: L10n { settings.l10n }
 
@@ -20,18 +21,21 @@ struct HomeView: View {
         var id: String { action?.rawValue ?? "history" }
     }
 
+    /// Translation and the five after it; the rest wait behind "More".
+    private static let mainTools = 6
+
     private static let tools: [Tool] = [
+        Tool(action: .translate, icon: .languages, arabic: "ترجم النص إلى لغة أخرى", english: "Translate the text into another language"),
         Tool(action: .fixGrammar, icon: .fix, arabic: "صحّح الأخطاء الإملائية والنحوية", english: "Find and correct typos and grammar"),
-        Tool(action: .translate, icon: .languages, arabic: "ترجم النص للغة تانية", english: "Translate the text into another language"),
         Tool(action: .smartReply, icon: .reply, arabic: "اكتب رد على رسالة", english: "Generate a response to a message"),
         Tool(action: .rewrite, icon: .wandSparkles, arabic: "أعد صياغة النص بأسلوب أفضل", english: "Rewrite text in a better way"),
-        Tool(action: .askAI, icon: .messageCircleQuestion, arabic: "اطلب أي حاجة من الذكاء الاصطناعي", english: "Make a request to the AI"),
-        Tool(action: .expand, icon: .expand, arabic: "خلّي النص أطول وأكثر تفصيلًا", english: "Make text longer and more detailed"),
-        Tool(action: .paraphrase, icon: .quote, arabic: "غيّر تركيب الجمل بنفس المعنى", english: "Change the sentence structure"),
         Tool(action: .summarize, icon: .shortText, arabic: "لخّص نص طويل في سطور", english: "Condense a longer piece of writing"),
         Tool(action: .explain, icon: .lightbulb, arabic: "اشرح النص ببساطة", english: "Explain the text simply"),
         Tool(action: .tone, icon: .mood, arabic: "غيّر نبرة الكلام", english: "Change the tone"),
-        Tool(action: nil, icon: .history, arabic: "ارجع للي عملته قبل كده", english: "See what you did before"),
+        Tool(action: .expand, icon: .expand, arabic: "اجعل النص أطول وأكثر تفصيلًا", english: "Make text longer and more detailed"),
+        Tool(action: .askAI, icon: .messageCircleQuestion, arabic: "اطلب أي شيء من الذكاء الاصطناعي", english: "Make a request to the AI"),
+        Tool(action: nil, icon: .history, arabic: "ارجع إلى ما عملته من قبل", english: "See what you did before"),
+
     ]
 
     var body: some View {
@@ -79,7 +83,7 @@ struct HomeView: View {
                 Circle()
                     .fill(running ? AppColors.success : AppColors.warning)
                     .frame(width: 9, height: 9)
-                Text(running ? l10n.text("شغالة", "Enabled") : l10n.text("متوقفة", "Disabled"))
+                Text(running ? l10n.text("تعمل", "Enabled") : l10n.text("متوقفة", "Disabled"))
                     .font(.system(size: 16, weight: .bold))
             }
             Divider()
@@ -109,7 +113,7 @@ struct HomeView: View {
                 showHow.toggle()
             } label: {
                 HStack {
-                    Text(l10n.text("إزاي بيشتغل", "How it works"))
+                    Text(l10n.text("كيف يعمل", "How it works"))
                         .font(.system(size: 14, weight: .bold))
                     Spacer()
                     LucideIcon(icon: showHow ? .chevronDown : .chevronRight, size: 16, color: AppColors.textSecondary)
@@ -121,7 +125,7 @@ struct HomeView: View {
             .buttonStyle(.plain)
             if showHow {
                 Text(l10n.text(
-                    "١. فعّل الأيقونة العائمة وخدمة إمكانية الوصول.\n٢. اسحب الأيقونة فوق أي فقرة عشان تظهر القايمة.\n٣. اضغط الأيقونة عشان تسأل أو تكتب.\n٤. أو حدد نص واختار RitalAI.",
+                    "١. فعّل الأيقونة العائمة وخدمة إمكانية الوصول.\n٢. اسحب الأيقونة فوق أي فقرة لتظهر القائمة.\n٣. اضغط الأيقونة لتسأل أو تكتب.\n٤. أو حدد نصًا واختر RitalAI.",
                     "1. Turn on the floating icon and accessibility access.\n2. Drag the icon over any paragraph to open the menu.\n3. Click the icon to ask or type.\n4. Or select text and choose RitalAI."
                 ))
                 .font(.system(size: 13))
@@ -136,32 +140,50 @@ struct HomeView: View {
     }
 
     private var toolGrid: some View {
-        let tools = Self.tools.filter { tool in tool.action.map { settings.isServiceEnabled($0) } ?? true }
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 9), count: 3), spacing: 9) {
-            ForEach(tools) { tool in
+        let shown = (showMore ? Self.tools : Array(Self.tools.prefix(Self.mainTools)))
+            .filter { tool in tool.action.map { settings.isServiceEnabled($0) } ?? true }
+        let wide = shown.first.flatMap { $0.action == .translate ? $0 : nil }
+        return VStack(spacing: 9) {
+            if let wide { toolCard(wide, big: true) }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 9), count: 3), spacing: 9) {
+                ForEach(shown.filter { $0.id != wide?.id }) { toolCard($0, big: false) }
                 Button {
-                    open(tool.action, history: tool.action == nil)
+                    showMore.toggle()
                 } label: {
-                    VStack(alignment: .leading, spacing: 5) {
-                        LucideIcon(icon: tool.icon, size: 19, color: AppColors.textPrimary)
-                        Text(tool.action.map { settings.displayTitle(for: $0) } ?? l10n.history)
-                            .font(.system(size: 12.5, weight: .bold))
-                            .lineLimit(1)
-                        Text(l10n.text(tool.arabic, tool.english))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(AppColors.textSecondary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, minHeight: 104, maxHeight: 104, alignment: .topLeading)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(AppColors.elevated))
-                    .contentShape(Rectangle())
+                    Text(showMore ? l10n.lessActions : l10n.moreActions)
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(AppColors.textSecondary)
+                        .frame(maxWidth: .infinity, minHeight: 104, maxHeight: 104)
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(AppColors.border, lineWidth: 1))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(AuraTileButtonStyle())
             }
         }
+    }
+
+    private func toolCard(_ tool: Tool, big: Bool) -> some View {
+        Button {
+            open(tool.action, history: tool.action == nil)
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                LucideIcon(icon: tool.icon, size: big ? 26 : 19, color: AppColors.textPrimary)
+                Text(tool.action.map { settings.displayTitle(for: $0) } ?? l10n.history)
+                    .font(.system(size: big ? 16 : 12.5, weight: .bold))
+                    .lineLimit(1)
+                Text(l10n.text(tool.arabic, tool.english))
+                    .font(.system(size: big ? 12 : 10.5))
+                    .foregroundStyle(AppColors.textSecondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .padding(big ? 14 : 10)
+            .frame(maxWidth: .infinity, minHeight: big ? 92 : 104, maxHeight: big ? 92 : 104, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(AppColors.elevated))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(AuraTileButtonStyle())
     }
 
     private var askBar: some View {

@@ -192,7 +192,7 @@ struct QuickMenuView: View {
         tiles.append(Tile(label: l10n.visual, icon: .scan, action: actions.circleToSearch))
         tiles.append(Tile(label: l10n.settings, icon: .settings, action: actions.openSettingsHome))
         tiles.append(Tile(label: l10n.tones, icon: .mood) { state.menuView = .tones })
-        for action in [WritingAction.rewrite, .paraphrase, .expand] {
+        for action in [WritingAction.rewrite, .expand] {
             tiles.append(Tile(label: settings.displayTitle(for: action), icon: action == .expand ? .expand : .wandSparkles) {
                 state.menuView = .reference
                 actions.run(action, nil, nil)

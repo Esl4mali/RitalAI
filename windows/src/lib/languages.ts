@@ -48,7 +48,6 @@ export const ALL_SERVICES: WritingAction[] = [
   "translate",
   "fixGrammar",
   "rewrite",
-  "paraphrase",
   "summarize",
   "expand",
   "explain",

@@ -21,7 +21,7 @@ class L10n(val lang: AppLanguage) {
     fun menuItem(item: MenuItem): String = when (item) {
         MenuItem.TRANSLATE -> t("ترجمة", "Translate")
         MenuItem.IMPROVE -> t("تحسين", "Improve")
-        MenuItem.UNDERSTAND -> t("فهم", "Understand")
+        MenuItem.UNDERSTAND -> t("شرح", "Understand")
         MenuItem.REPLY -> t("رد", "Reply")
         MenuItem.ASK -> t("اسأل", "Ask")
         MenuItem.SUMMARIZE -> t("تلخيص", "Summarize")
@@ -40,8 +40,8 @@ class L10n(val lang: AppLanguage) {
     val explainShort get() = t("شرح", "Explain")
     val summarizeShort get() = t("تلخيص", "Summary")
     val replyNeedsAi get() = t("الرد الذكي محتاج مزود ذكاء اصطناعي.", "Smart replies need an AI provider.")
-    val switchToAuto get() = t("حوّل لتلقائي", "Switch to automatic")
-    val askBarHint get() = t("اسأل أو اكتب اللي انت عايزه…", "Ask or type anything…")
+    val switchToAuto get() = t("التبديل إلى التلقائي", "Switch to automatic")
+    val askBarHint get() = t("اسأل أو اكتب ما تريد…", "Ask or type anything…")
 
     // Brand & Common
     val appName = "RitalAI"

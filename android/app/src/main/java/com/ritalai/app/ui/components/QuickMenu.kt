@@ -349,7 +349,7 @@ fun QuickMenu(
                         add(Tile(l10n.visual, Lucide.Scan) { imagePicker.launch("image/*") })
                         add(Tile(l10n.settingsTitle, Lucide.Settings, onOpenSettings))
                         add(Tile(l10n.tones, Icons.Outlined.Mood) { view = MenuView.TONES })
-                        listOf(WritingAction.REWRITE, WritingAction.PARAPHRASE, WritingAction.EXPAND).forEach { action ->
+                        listOf(WritingAction.REWRITE, WritingAction.EXPAND).forEach { action ->
                             add(
                                 Tile(
                                     settings.customServiceTitles[action.rawValue]?.takeIf { it.isNotBlank() } ?: l10n.actionTitle(action),

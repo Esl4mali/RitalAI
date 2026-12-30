@@ -94,7 +94,7 @@ public struct L10n {
         switch item {
         case .translate: return t("ترجمة", "Translate")
         case .improve: return t("تحسين", "Improve")
-        case .understand: return t("فهم", "Understand")
+        case .understand: return t("شرح", "Understand")
         case .reply: return t("رد", "Reply")
         case .ask: return t("اسأل", "Ask")
         case .summarize: return t("تلخيص", "Summarize")
@@ -113,8 +113,8 @@ public struct L10n {
     public var explainShort: String { t("شرح", "Explain") }
     public var summarizeShort: String { t("تلخيص", "Summary") }
     public var replyNeedsAi: String { t("الرد الذكي محتاج مزود ذكاء اصطناعي.", "Smart replies need an AI provider.") }
-    public var switchToAuto: String { t("حوّل لتلقائي", "Switch to automatic") }
-    public var askBarHint: String { t("اسأل أو اكتب اللي انت عايزه…", "Ask or type anything…") }
+    public var switchToAuto: String { t("التبديل إلى التلقائي", "Switch to automatic") }
+    public var askBarHint: String { t("اسأل أو اكتب ما تريد…", "Ask or type anything…") }
 
     public var close: String { t("إغلاق", "Close") }
     public var copy: String { t("نسخ", "Copy") }
@@ -162,7 +162,7 @@ public struct L10n {
     public func title(for action: WritingAction) -> String {
         switch action {
         case .fixGrammar: return t("تصحيح", "Grammar")
-        case .rewrite: return t("إعادة", "Rewrite")
+        case .rewrite: return t("إعادة صياغة", "Rewrite")
         case .tone: return t("النبرة", "Tone")
         case .smartReply: return t("رد", "Reply")
         case .summarize: return t("تلخيص", "Summarize")

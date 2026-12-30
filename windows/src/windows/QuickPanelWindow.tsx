@@ -870,11 +870,11 @@ export const QuickPanel: React.FC<{
 
   const tileBtn = `app-tap w-9 h-9 shrink-0 rounded-xl bg-[var(--surface-elevated)] flex items-center justify-center ${focusRing}`;
   const tr = (arabic: string, english: string) => (isRtl ? arabic : english);
-  const speak = tr("اتكلم", "Speak");
+  const speak = tr("تحدّث", "Speak");
   const enabledServices = (() => {
     const base = settings.serviceOrder?.length ? settings.serviceOrder : ALL_SERVICES;
     const disabled = new Set(settings.disabledServices ?? []);
-    const enabled = base.filter((a) => !disabled.has(a));
+    const enabled = base.filter((a) => ALL_SERVICES.includes(a) && !disabled.has(a));
     return enabled.length > 0 ? enabled : ALL_SERVICES;
   })();
   const builtIns = new Set(settings.enabledBuiltInExtensions ?? []);
@@ -919,7 +919,7 @@ export const QuickPanel: React.FC<{
           onClick={() => void updateSettings({ freeModel: "" }).then(() => rerunRef.current())}
           className={`app-tap mt-2 rounded-lg px-3 py-1.5 text-xs font-semibold bg-[var(--surface-elevated)] ${focusRing}`}
         >
-          {tr("حوّل لتلقائي", "Switch to automatic")}
+          {tr("التبديل إلى التلقائي", "Switch to automatic")}
         </button>
       )}
     </>

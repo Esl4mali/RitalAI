@@ -959,7 +959,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <MicField value={profileName} onChange={setProfileName} hint={t.ai.profileName} speakLabel={ar ? "اتكلم" : "Speak"} className="flex-1" />
+                  <MicField value={profileName} onChange={setProfileName} hint={t.ai.profileName} speakLabel={ar ? "تحدّث" : "Speak"} className="flex-1" />
                   <button type="button" onClick={() => void saveProfile()} className={`${secondary} flex items-center gap-1.5`}>
                     <BookmarkCheck size={14} />
                     {t.common.saveModel}
@@ -983,7 +983,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({
                       <ProviderBrandIcon provider={p.provider} size={20} />
                       {draft ? (
                         <div className="flex gap-2 flex-1">
-                          <MicField value={draft.name} onChange={(name) => setEditing({ ...draft, name })} hint={t.ai.profileName} speakLabel={ar ? "اتكلم" : "Speak"} className="flex-1 min-w-0" />
+                          <MicField value={draft.name} onChange={(name) => setEditing({ ...draft, name })} hint={t.ai.profileName} speakLabel={ar ? "تحدّث" : "Speak"} className="flex-1 min-w-0" />
                           <input
                             dir="ltr"
                             value={draft.modelId}

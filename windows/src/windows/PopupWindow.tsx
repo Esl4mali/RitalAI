@@ -206,7 +206,7 @@ export const PopupWindow: React.FC = () => {
     ({
       translate: tr("ترجمة", "Translate"),
       improve: tr("تحسين", "Improve"),
-      understand: tr("فهم", "Understand"),
+      understand: tr("شرح", "Understand"),
       reply: tr("رد", "Reply"),
       ask: tr("اسأل", "Ask"),
       summarize: tr("تلخيص", "Summarize"),
@@ -799,7 +799,7 @@ export const PopupWindow: React.FC = () => {
       />
       {settings.freeModel && settings.selectedProvider === "auto" && error.class !== "consentRequired" && (
         <Segment
-          labels={[tr("حوّل لتلقائي", "Switch to automatic")]}
+          labels={[tr("التبديل إلى التلقائي", "Switch to automatic")]}
           onPick={() => void updateSettings({ freeModel: "" }).then(() => rerunRef.current())}
         />
       )}
@@ -836,8 +836,8 @@ export const PopupWindow: React.FC = () => {
               loading={isStreaming}
               notice={notice}
               labels={{
-                hint: tr("اسأل أو اكتب اللي انت عايزه…", "Ask or type anything…"),
-                speak: tr("اتكلم", "Speak"),
+                hint: tr("اسأل أو اكتب ما تريد…", "Ask or type anything…"),
+                speak: tr("تحدّث", "Speak"),
                 send: t.common.send,
                 stop: t.common.stop,
                 copy: t.common.copy,
@@ -905,7 +905,7 @@ export const PopupWindow: React.FC = () => {
       void openAppWindow("settings");
     });
     if (enabled("toneChange")) add("tones", tr("النبرة", "Tone"), <Smile size={18} />, () => setView("tones"));
-    (["rewrite", "paraphrase", "expand"] as WritingAction[]).filter(enabled).forEach((action) =>
+    (["rewrite", "expand"] as WritingAction[]).filter(enabled).forEach((action) =>
       add(action, actionTitle(action), action === "expand" ? <UnfoldVertical size={18} /> : <WandSparkles size={18} />, () => {
         resetResult();
         setView("reference");
@@ -1072,7 +1072,7 @@ export const PopupWindow: React.FC = () => {
                 setQuestion(value);
               }}
               hint={t.common.askAboutText}
-              speakLabel={tr("اتكلم", "Speak")}
+              speakLabel={tr("تحدّث", "Speak")}
               sendLabel={t.common.send}
               onFocus={() => typing(true)}
               onSend={() => {
@@ -1135,7 +1135,7 @@ export const PopupWindow: React.FC = () => {
             value={langQuery}
             onChange={setLangQuery}
             hint={t.common.searchLanguages}
-            speakLabel={tr("اتكلم", "Speak")}
+            speakLabel={tr("تحدّث", "Speak")}
             leadingIcon={<Search size={13} />}
             onFocus={() => typing(true)}
             onEnter={() => options[0] && choose(options[0])}
@@ -1213,7 +1213,7 @@ export const PopupWindow: React.FC = () => {
               value={sourceText}
               onChange={setText}
               hint={t.common.inputPlaceholder}
-              speakLabel={tr("اتكلم", "Speak")}
+              speakLabel={tr("تحدّث", "Speak")}
               onFocus={() => typing(true)}
             />
           </div>

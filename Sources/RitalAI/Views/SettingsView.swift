@@ -167,7 +167,7 @@ public struct SettingsView: View {
         switch vm.selectedTab {
         case 0: return l10n.text("الذكاء الاصطناعي", "AI")
         case 1: return l10n.text("الترجمة", "Translation")
-        case 2, 5: return l10n.text("القايمة والأدوات", "Menu and tools")
+        case 2, 5: return l10n.text("القائمة والأدوات", "Menu and tools")
         case 3: return l10n.text("الأيقونة والنظام", "Icon and system")
         case 4: return l10n.text("الشكل والواجهة", "Look and interface")
         default: return l10n.settings
@@ -1170,7 +1170,7 @@ public struct SettingsView: View {
                 navRow(0, l10n.text("الذكاء الاصطناعي", "AI"),
                        settings.selectedProvider == .auto ? l10n.text("مجاني تلقائي", "Free, automatic") : providerName(settings.selectedProvider))
                 rowDivider
-                navRow(2, l10n.text("القايمة والأدوات", "Menu and tools"), "")
+                navRow(2, l10n.text("القائمة والأدوات", "Menu and tools"), "")
                 rowDivider
                 navRow(4, l10n.text("الشكل والواجهة", "Look and interface"), l10n.title(for: settings.appearanceMode))
                 rowDivider
@@ -1187,7 +1187,7 @@ public struct SettingsView: View {
                           options: TranslationLanguage.allCases.filter { $0 != .auto },
                           label: { l10n.title(for: $0) }, selected: settings.myLanguage) { settings.myLanguage = $0 }
                 rowDivider
-                unfoldRow("other", l10n.text("اللغة التانية", "Other language"), value: l10n.title(for: settings.otherLanguage),
+                unfoldRow("other", l10n.text("اللغة الثانية", "Other language"), value: l10n.title(for: settings.otherLanguage),
                           options: TranslationLanguage.allCases.filter { $0 != .auto },
                           label: { l10n.title(for: $0) }, selected: settings.otherLanguage) { settings.otherLanguage = $0 }
             }

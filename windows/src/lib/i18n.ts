@@ -23,7 +23,7 @@ export function useStrings(lang: AppLanguage) {
     actions: {
       translate: ar ? "ترجمة" : "Translate",
       fixGrammar: ar ? "تصحيح" : "Grammar",
-      rewrite: ar ? "إعادة" : "Rewrite",
+      rewrite: ar ? "إعادة صياغة" : "Rewrite",
       paraphrase: ar ? "صياغة" : "Paraphrase",
       summarize: ar ? "تلخيص" : "Summarize",
       expand: ar ? "توسيع" : "Expand",

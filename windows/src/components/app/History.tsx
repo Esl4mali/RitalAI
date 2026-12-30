@@ -38,7 +38,7 @@ export const HistoryScreen: React.FC<{ settings: AppSettings; onPick: (item: His
             className="app-tap text-[12px] rounded-lg px-2 py-1"
             style={{ color: "var(--status-danger)" }}
           >
-            {confirming ? (ar ? "اضغط تاني للمسح" : "Click again to clear") : t.common.clearHistory}
+            {confirming ? (ar ? "اضغط مرة أخرى للمسح" : "Click again to clear") : t.common.clearHistory}
           </button>
         )}
       </div>
@@ -48,7 +48,7 @@ export const HistoryScreen: React.FC<{ settings: AppSettings; onPick: (item: His
           value={query}
           onChange={setQuery}
           hint={ar ? "ابحث في السجل..." : "Search history..."}
-          speakLabel={ar ? "اتكلم" : "Speak"}
+          speakLabel={ar ? "تحدّث" : "Speak"}
           className="flex-1 rounded-[14px]"
         />
       </div>

@@ -15,7 +15,7 @@ enum class WritingAction(val rawValue: String) {
 
     companion object {
         val customizableServices: List<WritingAction> = listOf(
-            TRANSLATE, FIX_GRAMMAR, REWRITE, TONE, SUMMARIZE, SMART_REPLY, EXPLAIN, EXPAND, PARAPHRASE
+            TRANSLATE, FIX_GRAMMAR, REWRITE, TONE, SUMMARIZE, SMART_REPLY, EXPLAIN, EXPAND
         )
 
         fun fromRaw(raw: String?): WritingAction? = entries.firstOrNull { it.rawValue == raw }

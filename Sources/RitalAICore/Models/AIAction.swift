@@ -57,8 +57,7 @@ public enum WritingAction: String, CaseIterable, Codable, Identifiable, Sendable
         .summarize,
         .smartReply,
         .explain,
-        .expand,
-        .paraphrase
+        .expand
     ]
 }
 

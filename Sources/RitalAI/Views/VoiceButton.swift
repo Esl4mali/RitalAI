@@ -27,8 +27,8 @@ struct VoiceButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help(l10n.text("اتكلم", "Speak"))
-        .accessibilityLabel(l10n.text("اتكلم", "Speak"))
+        .help(l10n.text("تحدّث", "Speak"))
+        .accessibilityLabel(l10n.text("تحدّث", "Speak"))
     }
 }
 

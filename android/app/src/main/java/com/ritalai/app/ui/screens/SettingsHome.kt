@@ -142,7 +142,7 @@ private fun HomePage(settings: RitalSettings, vm: MainViewModel, l10n: L10n, onO
     Group {
         Nav(l10n.text("الترجمة", "Translation"), l10n.engineTitle(settings.translationEngine)) { onOpen(SettingsPage.TRANSLATION) }
         Nav(l10n.text("الذكاء الاصطناعي", "AI"), l10n.providerName(settings.selectedProvider)) { onOpen(SettingsPage.AI) }
-        Nav(l10n.text("القايمة والأدوات", "Menu and tools")) { onOpen(SettingsPage.MENU) }
+        Nav(l10n.text("القائمة والأدوات", "Menu and tools")) { onOpen(SettingsPage.MENU) }
         Nav(l10n.text("الشكل والواجهة", "Look and interface"), l10n.themeName(settings.appearanceMode)) { onOpen(SettingsPage.LOOK) }
         Nav(l10n.text("الأيقونة والنظام", "Icon and system")) { onOpen(SettingsPage.SYSTEM) }
     }
@@ -166,7 +166,7 @@ private fun TranslationPage(settings: RitalSettings, vm: MainViewModel, l10n: L1
             open = ""
             vm.updateSettings { it.copy(myLanguage = pick) }
         }
-        Unfold(l10n.text("اللغة التانية", "Other language"), settings.otherLanguage, languages, open == "other", { it.name(l10n) }, { toggle("other") }) { pick ->
+        Unfold(l10n.text("اللغة الثانية", "Other language"), settings.otherLanguage, languages, open == "other", { it.name(l10n) }, { toggle("other") }) { pick ->
             open = ""
             vm.updateSettings { it.copy(otherLanguage = pick) }
         }

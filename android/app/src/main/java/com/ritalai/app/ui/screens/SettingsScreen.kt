@@ -169,7 +169,7 @@ fun SettingsScreen(
     val title = when (activeTab) {
         SettingsPage.AI -> if (arabic) "الذكاء الاصطناعي" else "AI"
         SettingsPage.TRANSLATION -> if (arabic) "الترجمة" else "Translation"
-        SettingsPage.MENU -> if (arabic) "القايمة والأدوات" else "Menu and tools"
+        SettingsPage.MENU -> if (arabic) "القائمة والأدوات" else "Menu and tools"
         SettingsPage.LOOK -> if (arabic) "الشكل والواجهة" else "Look and interface"
         SettingsPage.SYSTEM -> if (arabic) "الأيقونة والنظام" else "Icon and system"
         else -> l10n.navSettings

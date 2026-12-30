@@ -166,7 +166,7 @@ export const ActionRow: React.FC<{
           value={query}
           onChange={setQuery}
           hint={t.common.searchLanguages}
-          speakLabel={ar ? "اتكلم" : "Speak"}
+          speakLabel={ar ? "تحدّث" : "Speak"}
         />
       )}
       <div className="flex flex-wrap gap-2">
@@ -182,7 +182,7 @@ export const ActionRow: React.FC<{
           )}
       </div>
       {matches === 0 && <div className="text-[13px] text-[var(--text-muted)]">{t.common.noResults}</div>}
-      {emptyHint && <div role="status" className="text-[12px] text-[var(--text-muted)]">{ar ? "اكتب أو الصق نص الأول." : "Type or paste some text first."}</div>}
+      {emptyHint && <div role="status" className="text-[12px] text-[var(--text-muted)]">{ar ? "اكتب أو الصق نصًا أولًا." : "Type or paste some text first."}</div>}
     </div>
   );
 };
