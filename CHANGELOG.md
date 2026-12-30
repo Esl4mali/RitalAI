@@ -1,6 +1,6 @@
 # Changelog — سجل التحديثات
 
-## [Unreleased]
+## [2.2.0] — 2026-12-30
 
 ### الردود والمخرجات / Replies and output
 - الرد لا تظهر فيه كلمات مثل `**Label**` و`**Reply**`، ولا يبدأ بمنشن، والإجابات بدون علامات Markdown، والرابط يظهر كنص وعنوانه بين قوسين.
@@ -20,6 +20,8 @@
 
 ### إصلاحات / Fixes
 - **Windows:** القائمة المختصرة كانت أحيانًا تعرض الإعدادات الافتراضية بعد تشغيل البرنامج، إلى أن يتغير أي إعداد.
+- **macOS:** الأداة التي تحتاج نصًا تطلبه الآن، بدل أن تفتح بطاقة فارغة عندما لا يصل النص المحدد.
+- **macOS:** a tool that needs text now asks for it instead of opening an empty card when no selection arrived.
 - **Windows:** the short menu sometimes used the default settings after the app started, until a setting changed.
 
 ### تخصيص الأدوات / Tool settings

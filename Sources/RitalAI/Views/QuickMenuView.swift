@@ -105,6 +105,7 @@ struct QuickMenuView: View {
         .shadow(color: .black.opacity(colorScheme == .dark ? 0.36 : 0.17), radius: 12, y: 5)
         .opacity(settings.uiOpacity)
         .animation(morph, value: viewKey)
+        .onChange(of: state.menuClosing) { needsText = false }
         .fixedSize()
         .background(
             GeometryReader { geometry in
@@ -137,7 +138,7 @@ struct QuickMenuView: View {
             translationChoices
                 .padding(.bottom, u(6))
         }
-        if page && needsText && !hasText {
+        if needsText && !hasText {
             note(l10n.text("اكتب أو الصق نصًا أولًا.", "Type or paste some text first."))
         }
 
@@ -240,9 +241,9 @@ struct QuickMenuView: View {
         }
     }
 
-    /// On the page an empty field gets a hint instead of an empty card.
+    /// Without text a tool gets a hint instead of an empty card.
     private func onText(_ action: () -> Void) {
-        if page && !hasText { needsText = true } else { action() }
+        if hasText { action() } else { needsText = true }
     }
 
     private var moreTiles: [Tile] {
