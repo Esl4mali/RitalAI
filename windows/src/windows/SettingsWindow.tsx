@@ -94,8 +94,8 @@ const LOOK = 3;
 const SYSTEM = 4;
 const ICON_COLORS = ["#21d4ed", "#3b82f5", "#0fba82", "#fa7317", "#8c5cf5"];
 const NAMED_FREE_MODELS = [
-  ["nvidia/nemotron-3.5-super-vl:free", "Nemotron Super", "nvidia"],
-  ["upstage/solar-mini-4-5-free", "Solar Mini", "upstage"],
+  ["particle-ai/particle-1:free", "Particle 1", "particle-ai"],
+  ["reflection/beam-contributor", "Beam", "reflection"],
   ["nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "Nemotron Nano", "nvidia"],
 ];
 const PROVIDER_IDS: AIProvider[] = PROVIDERS.map((p) => p.id);

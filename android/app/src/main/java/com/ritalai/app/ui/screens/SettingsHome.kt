@@ -82,8 +82,8 @@ private val IconColors = listOf("#21d4ed", "#3b82f5", "#0fba82", "#fa7317", "#8c
 
 /** The free models offered by name; the rest of the list only serves "automatic". */
 private val NamedFreeModels = listOf(
-    Triple("nvidia/nemotron-3.5-super-vl:free", "Nemotron Super", "nvidia"),
-    Triple("upstage/solar-mini-4-5-free", "Solar Mini", "upstage"),
+    Triple("particle-ai/particle-1:free", "Particle 1", "particle-ai"),
+    Triple("reflection/beam-contributor", "Beam", "reflection"),
     Triple("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "Nemotron Nano", "nvidia"),
 )
 

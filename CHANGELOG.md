@@ -6,6 +6,12 @@
 - الرد لا تظهر فيه كلمات مثل `**Label**` و`**Reply**`، ولا يبدأ بمنشن، والإجابات بدون علامات Markdown، والرابط يظهر كنص وعنوانه بين قوسين.
 - Replies never show `**Label**` or `**Reply**` or start with a mention, and answers come without Markdown marks; a link shows as its text with the address in brackets.
 
+### الموديلات المجانية / Free models
+- الوضع المجاني يبدأ الآن بموديل `Particle 1`، الأفضل عربيةً والأسرع بين ما اختبرناه، ثم `Beam` ثم `Nemotron Nano` ثم `openrouter/free`. الموديل الأول السابق كان يرد بخطأ 404، و`Solar Mini` كانت عربيته ضعيفة.
+- الافتراضي في Gemini أصبح `gemini-3.8-flash`، وفي Groq `gpt-oss-120b`، وكلاهما له حد مجاني. وأضيفت موديلات مجانية إلى اقتراحات OpenRouter.
+- The free mode now starts with `Particle 1`, the best at Arabic and the fastest we tested, then `Beam`, `Nemotron Nano` and `openrouter/free`. The previous first model answered with a 404, and `Solar Mini` was weak in Arabic.
+- The default is now `gemini-3.8-flash` on Gemini and `gpt-oss-120b` on Groq, both with a free tier. Free models were added to the OpenRouter suggestions.
+
 ### القائمة / Menu
 - «تحسين» يجمع: تصحيح، صياغة، أقصر، أطول، النبرة. و«شرح» يجمع: شرح، تلخيص، نقاط. و«بحث» يجمع: القاموس، ويكيبيديا، Google. و«لصق» داخل «تعديل».
 - من ثبّت «تلخيص» أو «تصحيح» في القائمة يجد مكانه «شرح» أو «تحسين».

@@ -1013,8 +1013,8 @@ public struct SettingsView: View {
     private var freeModels: some View {
         let listed = ModelCatalogStore.shared.current.usableAutoEntries.map(\.model)
         let named: [(id: String, name: String, vendor: String)] = [
-            ("nvidia/nemotron-3.5-super-vl:free", "Nemotron Super", "nvidia"),
-            ("upstage/solar-mini-4-5-free", "Solar Mini", "upstage"),
+            ("particle-ai/particle-1:free", "Particle 1", "particle-ai"),
+            ("reflection/beam-contributor", "Beam", "reflection"),
             ("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "Nemotron Nano", "nvidia"),
         ].filter { listed.contains($0.0) }
         return VStack(alignment: .leading, spacing: 8) {
