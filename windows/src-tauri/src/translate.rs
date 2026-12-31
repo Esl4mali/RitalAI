@@ -249,7 +249,9 @@ pub fn detect_source_language(text: &str) -> &'static str {
 
 fn normalize_language_code(code: &str) -> String {
     let lower = code.trim().to_lowercase();
-    if lower.starts_with("zh") {
+    if lower == "zh-tw" || lower.starts_with("zh-hant") {
+        "zh-tw".to_string()
+    } else if lower.starts_with("zh") {
         "zh".to_string()
     } else {
         lower
@@ -379,7 +381,7 @@ pub fn parse_google_clients5_json(json: &serde_json::Value) -> Option<String> {
         }
     } else if arr.len() == 2 {
         if let (Some(first), Some(second)) = (arr[0].as_str(), arr[1].as_str()) {
-            let is_lang_tag = (2..=5).contains(&second.len())
+            let is_lang_tag = (2..=8).contains(&second.len())
                 && second.chars().all(|c| c.is_ascii_alphabetic() || c == '-');
             if is_lang_tag {
                 out.push_str(first);
@@ -728,6 +730,7 @@ mod tests {
         assert!(same_language("zh-CN", "zh"));
         assert!(same_language("ar", "ar"));
         assert!(!same_language("en", "ar"));
+        assert!(!same_language("zh-CN", "zh-TW"));
     }
 
     #[test]

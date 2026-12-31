@@ -11,6 +11,7 @@ pub mod models;
 pub mod oauth;
 mod ocr;
 mod popup;
+mod screen;
 pub mod selection_text;
 pub mod settings;
 #[cfg(target_os = "windows")]
@@ -48,6 +49,7 @@ use win_system::HookSharedState;
 
 pub struct TrayControls {
     open_quick: MenuItem<Wry>,
+    translate_screen: MenuItem<Wry>,
     toggle_bubble: CheckMenuItem<Wry>,
     toggle_auto: CheckMenuItem<Wry>,
     toggle_startup: CheckMenuItem<Wry>,
@@ -75,11 +77,23 @@ pub struct AppState {
     /// The newest screen capture waiting for its picture; an older one stops waiting.
     ocr_capture_gen: AtomicU64,
     last_snip: Mutex<Option<Vec<u8>>>,
+    /// The screen being translated. Memory only, and gone when its window closes.
+    screen: Mutex<ScreenSession>,
     /// Monotonic drag ID so stale hover probes never emit after release.
     bubble_drag_gen: AtomicU64,
     /// Shortcuts that could not be registered, shown in settings.
     hotkey_errors: Mutex<Vec<String>>,
     tray: Mutex<Option<TrayControls>>,
+}
+
+/// The picture that screen translation reads from. `id` goes up on every capture.
+#[derive(Default)]
+struct ScreenSession {
+    id: u64,
+    picture: Option<screen::Picture>,
+    error: Option<String>,
+    /// Gets the keyboard back when the window closes.
+    previous: isize,
 }
 
 /// The popup being shown. `generation` goes up on every open and hide, so late work is dropped.
@@ -102,6 +116,7 @@ struct PopupSession {
 
 struct TrayLabels {
     open_quick: &'static str,
+    translate_screen: &'static str,
     toggle_bubble: &'static str,
     toggle_auto: &'static str,
     toggle_startup: &'static str,
@@ -114,6 +129,7 @@ fn tray_labels(ui_language: &str) -> TrayLabels {
     if ui_language.trim().eq_ignore_ascii_case("ar") {
         TrayLabels {
             open_quick: "فتح اللوحة السريعة",
+            translate_screen: "ترجمة الشاشة",
             toggle_bubble: "إظهار الأيقونة العائمة",
             toggle_auto: "البوب أب عند تحديد نص",
             toggle_startup: "التشغيل مع بدء النظام",
@@ -124,6 +140,7 @@ fn tray_labels(ui_language: &str) -> TrayLabels {
     } else {
         TrayLabels {
             open_quick: "Open Quick Panel",
+            translate_screen: "Translate Screen",
             toggle_bubble: "Show Floating Bubble",
             toggle_auto: "Auto Popup on Selection",
             toggle_startup: "Launch at Login",
@@ -144,6 +161,7 @@ fn sync_tray_menu(app: &AppHandle, settings: &AppSettings) {
     };
     let labels = tray_labels(&settings.ui_language);
     let _ = tray.open_quick.set_text(labels.open_quick);
+    let _ = tray.translate_screen.set_text(labels.translate_screen);
     let _ = tray.toggle_bubble.set_text(labels.toggle_bubble);
     let _ = tray.toggle_auto.set_text(labels.toggle_auto);
     let _ = tray.toggle_startup.set_text(labels.toggle_startup);
@@ -717,6 +735,155 @@ fn capture_screen_text(app: &AppHandle) {
     open_quick_near(app, x, y, None, serde_json::json!({ "text": ocr["text"], "ocr": ocr }));
 }
 
+const SCREEN: &str = "screen";
+
+/// Takes a picture of the screen under the pointer and covers it with the window that lets the user
+/// pick a part and shows the translation over the original. Blocks: never call it on the main thread.
+fn translate_screen(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    // The shortcut pressed again closes it.
+    if app.get_webview_window(SCREEN).is_some_and(|w| w.is_visible().unwrap_or(false)) {
+        close_screen(app);
+        return;
+    }
+    let previous = win_system::get_foreground_hwnd();
+    hide_radial_internal(app, false, false);
+    let bubble = app.get_webview_window("bubble").filter(|b| b.is_visible().unwrap_or(false));
+    // Our own icon is not part of what the user wants translated.
+    if let Some(bubble) = &bubble {
+        let _ = bubble.hide();
+    }
+    std::thread::sleep(std::time::Duration::from_millis(90));
+    let (x, y) = win_system::get_cursor_pos().unwrap_or((0, 0));
+    let captured = win_system::capture_monitor(x, y);
+    let still_wanted = state.settings_mgr.get_settings().show_floating_bubble;
+    if let Some(bubble) = bubble.filter(|_| still_wanted) {
+        let _ = bubble.show();
+    }
+    let (place, size, picture, error) = match captured {
+        Ok((place, picture)) => (place, (picture.width as u32, picture.height as u32), Some(picture), None),
+        Err(err) => {
+            let (l, t, w, h) = work_area_for_point(x, y);
+            ((l, t), (w.max(1) as u32, h.max(1) as u32), None, Some(err))
+        }
+    };
+    let id = {
+        let mut session = state.screen.lock().unwrap_or_else(|e| e.into_inner());
+        *session = ScreenSession { id: session.id + 1, picture, error, previous };
+        session.id
+    };
+    // Built on first use, so whoever never translates the screen never pays for the window.
+    let window = match app.get_webview_window(SCREEN) {
+        Some(window) => window,
+        None => {
+            let built = tauri::WebviewWindowBuilder::new(app, SCREEN, tauri::WebviewUrl::App("index.html".into()))
+                .title("RitalAI Screen")
+                .decorations(false)
+                .transparent(true)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .resizable(false)
+                .shadow(false)
+                .visible(false)
+                .build();
+            match built {
+                Ok(window) => window,
+                Err(err) => {
+                    eprintln!("screen window: {err}");
+                    drop_screen_picture(&state);
+                    return;
+                }
+            }
+        }
+    };
+    // Dragging over our own window must not count as selecting text.
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = window.hwnd() {
+        state.hooks.screen_hwnd.store(hwnd.0 as isize, Ordering::Relaxed);
+    }
+    let place = PhysicalPosition::new(place.0, place.1);
+    // Moving first lets Windows switch to that screen's scale, which may resize the window.
+    let _ = window.set_position(place);
+    let _ = window.set_size(PhysicalSize::new(size.0, size.1));
+    let _ = window.set_position(place);
+    let _ = window.emit("rital://screen-open", id);
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+fn drop_screen_picture(state: &AppState) -> isize {
+    let mut session = state.screen.lock().unwrap_or_else(|e| e.into_inner());
+    session.picture = None;
+    std::mem::take(&mut session.previous)
+}
+
+fn close_screen(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(SCREEN) {
+        let _ = window.hide();
+    }
+    if let Some(state) = app.try_state::<AppState>() {
+        let previous = drop_screen_picture(&state);
+        if previous != 0 {
+            win_system::restore_foreground_hwnd(previous);
+        }
+    }
+    let _ = app.emit_to(SCREEN, "rital://screen-open", 0u64);
+}
+
+/// Opens screen translation from a button or the tray, once the window with the button is out of the way.
+#[tauri::command]
+fn start_screen_translation(app: AppHandle) {
+    std::thread::spawn(move || {
+        for label in ["settings", "quick"] {
+            if let Some(window) = app.get_webview_window(label) {
+                let _ = window.hide();
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(220));
+        translate_screen(&app);
+    });
+}
+
+#[tauri::command]
+fn close_screen_translation(app: AppHandle) {
+    close_screen(&app);
+}
+
+/// The capture the window works on (0: none), and why it failed.
+#[tauri::command]
+fn screen_session(state: State<'_, AppState>) -> (u64, Option<String>) {
+    let session = state.screen.lock().unwrap_or_else(|e| e.into_inner());
+    let open = session.picture.is_some() || session.error.is_some();
+    (if open { session.id } else { 0 }, session.error.clone())
+}
+
+/// The texts inside a part of the captured screen, in the pixels of that screen.
+#[tauri::command]
+async fn read_screen_text(
+    state: State<'_, AppState>,
+    id: u64,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> Result<Vec<screen::Block>, String> {
+    let part = {
+        let session = state.screen.lock().unwrap_or_else(|e| e.into_inner());
+        let picture = session.picture.as_ref().filter(|_| session.id == id).ok_or("The capture is gone")?;
+        screen::crop(picture, x, y, width, height).ok_or("Nothing was selected")?
+    };
+    let mut blocks = tokio::task::spawn_blocking(move || ocr::read_screen(part))
+        .await
+        .map_err(|e| e.to_string())??;
+    for block in &mut blocks {
+        block.x += x.max(0) as f32;
+        block.y += y.max(0) as f32;
+    }
+    Ok(blocks)
+}
+
 fn reading_json(reading: Result<ocr::Reading, String>) -> serde_json::Value {
     match reading {
         Ok(r) => serde_json::json!({ "text": r.text, "arabicMissing": r.arabic_missing }),
@@ -749,10 +916,11 @@ fn register_global_hotkeys(app: &AppHandle, settings: &AppSettings) {
     let _ = app.global_shortcut().unregister_all();
     let mut failed = Vec::new();
     let mut registered: Vec<String> = Vec::new();
-    let shortcuts: [(&str, fn(&AppHandle)); 3] = [
+    let shortcuts: [(&str, fn(&AppHandle)); 4] = [
         (&settings.quick_panel_hotkey, open_quick_from_shortcut),
         (&settings.radial_hotkey, open_menu_from_shortcut),
         (&settings.ocr_hotkey, capture_screen_text),
+        (&settings.screen_hotkey, translate_screen),
     ];
     for (key, run) in shortcuts {
         let key = key.trim().to_string();
@@ -822,6 +990,7 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: AppSettin
     if prev.quick_panel_hotkey != updated.quick_panel_hotkey
         || prev.radial_hotkey != updated.radial_hotkey
         || prev.ocr_hotkey != updated.ocr_hotkey
+        || prev.screen_hotkey != updated.screen_hotkey
     {
         register_global_hotkeys(&app, &updated);
     }
@@ -1836,6 +2005,7 @@ fn show_bubble_menu(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
             &[
                 &item("bubble_open_app", "فتح البرنامج", "Open RitalAI")?,
                 &item("bubble_open_menu", "القائمة الرئيسية", "Main Menu")?,
+                &item("translate_screen", "ترجمة الشاشة", "Translate Screen")?,
                 &item("toggle_bubble", "إخفاء الأيقونة العائمة", "Hide Floating Icon")?,
                 &item("quit", "خروج", "Quit")?,
             ],
@@ -2157,6 +2327,7 @@ pub fn run() {
                 bubble_hwnd: Arc::new(AtomicIsize::new(0)),
                 quick_hwnd: Arc::new(AtomicIsize::new(0)),
                 settings_hwnd: Arc::new(AtomicIsize::new(0)),
+                screen_hwnd: Arc::new(AtomicIsize::new(0)),
                 radial_shown_ms: Arc::new(AtomicU64::new(0)),
                 prev_foreground_hwnd: Arc::new(AtomicIsize::new(0)),
             };
@@ -2175,6 +2346,7 @@ pub fn run() {
                 quick_handoff_seq: AtomicU64::new(0),
                 ocr_capture_gen: AtomicU64::new(0),
                 last_snip: Mutex::new(None),
+                screen: Mutex::new(ScreenSession::default()),
                 bubble_drag_gen: AtomicU64::new(0),
                 hotkey_errors: Mutex::new(Vec::new()),
                 tray: Mutex::new(None),
@@ -2292,6 +2464,7 @@ pub fn run() {
             // Localized System Tray with CheckMenuItems synced with ui_language and settings
             let labels = tray_labels(&initial_settings.ui_language);
             let open_quick = MenuItem::with_id(app, "open_quick", labels.open_quick, true, None::<&str>)?;
+            let translate_screen_item = MenuItem::with_id(app, "translate_screen", labels.translate_screen, true, None::<&str>)?;
             let toggle_bubble = CheckMenuItem::with_id(
                 app,
                 "toggle_bubble",
@@ -2323,6 +2496,7 @@ pub fn run() {
                 app,
                 &[
                     &open_quick,
+                    &translate_screen_item,
                     &toggle_bubble,
                     &toggle_auto,
                     &toggle_startup,
@@ -2333,6 +2507,7 @@ pub fn run() {
             )?;
             *app.state::<AppState>().tray.lock().unwrap_or_else(|e| e.into_inner()) = Some(TrayControls {
                 open_quick,
+                translate_screen: translate_screen_item,
                 toggle_bubble,
                 toggle_auto,
                 toggle_startup,
@@ -2359,6 +2534,7 @@ pub fn run() {
                     "open_quick" => {
                         open_quick_from_trigger(app);
                     }
+                    "translate_screen" => start_screen_translation(app.clone()),
                     "toggle_bubble" => {
                         if let Some(state) = app.try_state::<AppState>() {
                             if let Ok(s) = state.settings_mgr.update_settings(|s| {
@@ -2483,6 +2659,10 @@ pub fn run() {
             quick_painted,
             read_image_text,
             last_snip,
+            start_screen_translation,
+            close_screen_translation,
+            screen_session,
+            read_screen_text,
             collapse_quick_to_popup,
             get_system_reduce_motion,
             expand_popup,

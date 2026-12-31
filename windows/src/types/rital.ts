@@ -17,7 +17,8 @@ export type TranslationEngine =
   | "libreTranslate"
   | "aiModel";
 
-export type TranslationLanguage =
+/** The first languages have names of their own in the settings file. */
+export type NamedLanguage =
   | "auto"
   | "arabic"
   | "english"
@@ -40,6 +41,9 @@ export type TranslationLanguage =
   | "swedish"
   | "greek"
   | "ukrainian";
+
+/** Any other language is its code, such as "bn" or one the user typed. */
+export type TranslationLanguage = NamedLanguage | (string & {});
 
 export type WritingAction =
   | "translate"
@@ -203,6 +207,8 @@ export interface AppSettings {
   radialHotkey: string;
   /** Reads the text in a part of the screen; empty turns it off. */
   ocrHotkey: string;
+  /** Translates a part of the screen in place; empty turns it off. */
+  screenHotkey: string;
   dragBubbleToSelectText: boolean;
   translateOnDrop: boolean;
   autoPopupOnTextSelection: boolean;

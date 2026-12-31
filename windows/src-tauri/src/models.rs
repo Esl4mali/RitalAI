@@ -66,8 +66,9 @@ pub enum TranslationEngine {
     AiModel,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// Where a translation goes. The first languages have names of their own in the settings file; any
+/// other one is its code, which may come from the list in the UI or be typed by the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TranslationLanguage {
     Auto,
     Arabic,
@@ -91,34 +92,90 @@ pub enum TranslationLanguage {
     Swedish,
     Greek,
     Ukrainian,
+    /// A checked code such as "bn" or "zh-TW".
+    Code(&'static str),
+}
+
+/// Longest code accepted, such as "sr-Latn-RS".
+const MAX_LANGUAGE_CODE: usize = 16;
+
+/// Letters, digits and dashes only: the code becomes part of a web address.
+fn is_language_code(code: &str) -> bool {
+    let mut parts = code.split('-');
+    let first = parts.next().unwrap_or("");
+    code.len() <= MAX_LANGUAGE_CODE
+        && (2..=3).contains(&first.len())
+        && first.bytes().all(|b| b.is_ascii_lowercase())
+        && parts.all(|p| (2..=8).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// Keeps one copy of each code used, so a language stays as cheap to pass around as before.
+fn intern(code: &str) -> &'static str {
+    static CODES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut codes = CODES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(known) = codes.iter().find(|c| **c == code) {
+        return known;
+    }
+    let kept: &'static str = Box::leak(code.to_string().into_boxed_str());
+    codes.push(kept);
+    kept
 }
 
 impl TranslationLanguage {
+    /// Name in the settings file and on the wire, and the code the translation services take.
+    const NAMED: [(TranslationLanguage, &'static str, &'static str); 22] = [
+        (TranslationLanguage::Auto, "auto", "auto"),
+        (TranslationLanguage::Arabic, "arabic", "ar"),
+        (TranslationLanguage::English, "english", "en"),
+        (TranslationLanguage::French, "french", "fr"),
+        (TranslationLanguage::Spanish, "spanish", "es"),
+        (TranslationLanguage::German, "german", "de"),
+        (TranslationLanguage::Turkish, "turkish", "tr"),
+        (TranslationLanguage::Italian, "italian", "it"),
+        (TranslationLanguage::Portuguese, "portuguese", "pt"),
+        (TranslationLanguage::Russian, "russian", "ru"),
+        (TranslationLanguage::Chinese, "chinese", "zh-CN"),
+        (TranslationLanguage::Japanese, "japanese", "ja"),
+        (TranslationLanguage::Korean, "korean", "ko"),
+        (TranslationLanguage::Hindi, "hindi", "hi"),
+        (TranslationLanguage::Urdu, "urdu", "ur"),
+        (TranslationLanguage::Persian, "persian", "fa"),
+        (TranslationLanguage::Dutch, "dutch", "nl"),
+        (TranslationLanguage::Indonesian, "indonesian", "id"),
+        (TranslationLanguage::Polish, "polish", "pl"),
+        (TranslationLanguage::Swedish, "swedish", "sv"),
+        (TranslationLanguage::Greek, "greek", "el"),
+        (TranslationLanguage::Ukrainian, "ukrainian", "uk"),
+    ];
+
+    fn named(self) -> Option<&'static (TranslationLanguage, &'static str, &'static str)> {
+        Self::NAMED.iter().find(|(language, _, _)| *language == self)
+    }
+
     pub fn iso_code(self) -> &'static str {
         match self {
-            TranslationLanguage::Auto => "auto",
-            TranslationLanguage::Arabic => "ar",
-            TranslationLanguage::English => "en",
-            TranslationLanguage::French => "fr",
-            TranslationLanguage::Spanish => "es",
-            TranslationLanguage::German => "de",
-            TranslationLanguage::Turkish => "tr",
-            TranslationLanguage::Italian => "it",
-            TranslationLanguage::Portuguese => "pt",
-            TranslationLanguage::Russian => "ru",
-            TranslationLanguage::Chinese => "zh-CN",
-            TranslationLanguage::Japanese => "ja",
-            TranslationLanguage::Korean => "ko",
-            TranslationLanguage::Hindi => "hi",
-            TranslationLanguage::Urdu => "ur",
-            TranslationLanguage::Persian => "fa",
-            TranslationLanguage::Dutch => "nl",
-            TranslationLanguage::Indonesian => "id",
-            TranslationLanguage::Polish => "pl",
-            TranslationLanguage::Swedish => "sv",
-            TranslationLanguage::Greek => "el",
-            TranslationLanguage::Ukrainian => "uk",
+            TranslationLanguage::Code(code) => code,
+            named => named.named().map_or("auto", |(_, _, code)| code),
         }
+    }
+}
+
+impl Serialize for TranslationLanguage {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.named().map_or(self.iso_code(), |(_, name, _)| name))
+    }
+}
+
+impl<'de> Deserialize<'de> for TranslationLanguage {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        if let Some((language, _, _)) = Self::NAMED.iter().find(|(_, name, code)| *name == raw || *code == raw) {
+            return Ok(*language);
+        }
+        if is_language_code(&raw) {
+            return Ok(TranslationLanguage::Code(intern(&raw)));
+        }
+        Err(serde::de::Error::custom(format!("unknown language {raw:?}")))
     }
 }
 
@@ -267,6 +324,9 @@ pub struct AppSettings {
     /// Reads the text in a part of the screen; empty turns it off.
     #[serde(default = "default_ocr_hotkey")]
     pub ocr_hotkey: String,
+    /// Translates a part of the screen in place; empty turns it off.
+    #[serde(default = "default_screen_hotkey")]
+    pub screen_hotkey: String,
     pub drag_bubble_to_select_text: bool,
     /// Off by default: a drop only opens the popup and sends nothing.
     pub translate_on_drop: bool,
@@ -360,6 +420,10 @@ fn default_ocr_hotkey() -> String {
     "Alt+Shift+O".into()
 }
 
+fn default_screen_hotkey() -> String {
+    "Alt+Shift+S".into()
+}
+
 fn default_bubble_ratio() -> f64 {
     0.48
 }
@@ -408,6 +472,7 @@ impl Default for AppSettings {
             quick_panel_hotkey: "Ctrl+Shift+Space".into(),
             radial_hotkey: "Alt+Shift+T".into(),
             ocr_hotkey: default_ocr_hotkey(),
+            screen_hotkey: default_screen_hotkey(),
             drag_bubble_to_select_text: true,
             translate_on_drop: false,
             auto_popup_on_text_selection: true,
@@ -596,5 +661,20 @@ mod tests {
         assert_eq!(order.len(), 9);
         let rewrite_idx = order.iter().position(|s| s == "rewrite").expect("rewrite missing");
         assert_eq!(order.get(rewrite_idx + 1).map(String::as_str), Some("paraphrase"));
+    }
+
+    #[test]
+    fn languages_beyond_the_named_ones_are_their_code() {
+        let read = |raw: &str| serde_json::from_value::<TranslationLanguage>(raw.into());
+        assert_eq!(read("french").unwrap(), TranslationLanguage::French);
+        assert_eq!(read("fr").unwrap(), TranslationLanguage::French);
+        assert_eq!(serde_json::to_value(TranslationLanguage::French).unwrap(), "french");
+        let taiwan = read("zh-TW").unwrap();
+        assert_eq!((taiwan, taiwan.iso_code()), (TranslationLanguage::Code("zh-TW"), "zh-TW"));
+        assert_eq!(serde_json::to_value(taiwan).unwrap(), "zh-TW");
+        assert_eq!(read("bn").unwrap(), read("bn").unwrap());
+        for bad in ["", "klingon", "b", "bn&q=x", "bn-", "../x", "EN", "sr-Latn-RS-x-longer"] {
+            assert!(read(bad).is_err(), "{bad:?}");
+        }
     }
 }

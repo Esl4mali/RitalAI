@@ -14,7 +14,7 @@ import { useSyncedSettings } from "../hooks/useSyncedSettings";
 import { useStrings } from "../lib/i18n";
 import { MORPH_EXIT, MORPH_SNAP, MORPH_SURFACE, morphTransition } from "../lib/motion";
 import { PROVIDERS, providerName as catalogProviderName, useCatalog } from "../lib/providers";
-import { ALL_LANGUAGES, getLanguageMeta } from "../lib/languages";
+import { ALL_LANGUAGES, getLanguageMeta, searchLanguages } from "../lib/languages";
 import { accessibleAccent, hexToRgb, iconColorOf, resolveIsLight, rgbToHex } from "../lib/themes";
 import {
   checkForUpdates,
@@ -306,6 +306,11 @@ export const SettingsWindow: React.FC = () => {
     return ar ? meta.ar : meta.en;
   };
   const languages = ALL_LANGUAGES.map((l) => l.id).filter((id) => id !== "auto");
+  const languageSearch = {
+    hint: tr("ابحث، أو اكتب رمز لغة مثل bn", "Search, or type a language code such as bn"),
+    speakLabel: tr("تحدّث", "Speak"),
+    find: searchLanguages,
+  };
   const renderHomeSettings = () => (
     <>
       <Group>
@@ -324,9 +329,10 @@ export const SettingsWindow: React.FC = () => {
 
   const renderTranslation = () => (
     <>
-      <Group caption={tr("تنتقل الترجمة التلقائية بين هاتين اللغتين", "Auto translate switches between these")}>
-        <Unfold title={tr("لغتي", "My language")} selected={settings.myLanguage} options={languages} open={open === "my"} label={languageName} onToggle={() => toggleOpen("my")} onPick={(myLanguage) => { setOpen(""); void updateSettings({ myLanguage }); }} />
-        <Unfold title={tr("اللغة الثانية", "Other language")} selected={settings.otherLanguage} options={languages} open={open === "other"} label={languageName} onToggle={() => toggleOpen("other")} onPick={(otherLanguage) => { setOpen(""); void updateSettings({ otherLanguage }); }} />
+      <Group caption={`${tr("تنتقل الترجمة التلقائية بين هاتين اللغتين", "Auto translate switches between these")} · ${languages.length} ${tr("لغة", "languages")}`}>
+        <Unfold title={tr("لغتي", "My language")} selected={settings.myLanguage} options={languages} open={open === "my"} label={languageName} onToggle={() => toggleOpen("my")} search={languageSearch} onPick={(myLanguage) => { setOpen(""); void updateSettings({ myLanguage }); }} />
+        <Unfold title={tr("اللغة الثانية", "Other language")} selected={settings.otherLanguage} options={languages} open={open === "other"} label={languageName} onToggle={() => toggleOpen("other")} search={languageSearch} onPick={(otherLanguage) => { setOpen(""); void updateSettings({ otherLanguage }); }} />
+        <Unfold title={t.common.defaultTarget} selected={settings.defaultTranslateTarget} options={["auto", ...languages]} open={open === "target"} label={languageName} onToggle={() => toggleOpen("target")} search={languageSearch} onPick={(defaultTranslateTarget) => { setOpen(""); void updateSettings({ defaultTranslateTarget }); }} />
       </Group>
       <Group>
         <Unfold
@@ -345,21 +351,6 @@ export const SettingsWindow: React.FC = () => {
           }}
         />
       </Group>
-      <div className="app-card rounded-[18px] px-4 py-3 flex items-center justify-between text-[13px]">
-        <span>{t.common.defaultTarget}</span>
-        <select
-          aria-label={t.common.defaultTarget}
-          value={settings.defaultTranslateTarget}
-          onChange={(e) => void updateSettings({ defaultTranslateTarget: e.target.value as TranslationLanguage })}
-          className={`app-field px-3 py-1.5 text-xs bg-[var(--surface-card)] text-[var(--text-primary)] ${focusRing}`}
-        >
-          {ALL_LANGUAGES.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.flag} {ar ? l.ar : l.en}
-            </option>
-          ))}
-        </select>
-      </div>
             <div className="obsidian-card p-3 rounded-2xl space-y-2">
               <div className="text-xs font-semibold">
                 {ar ? "محركات الترجمة السريعة" : "Translation Engines"}
@@ -944,6 +935,12 @@ export const SettingsWindow: React.FC = () => {
                   value={settings.ocrHotkey}
                   ar={ar}
                   onChange={(ocrHotkey) => void updateSettings({ ocrHotkey })}
+                />
+                <ShortcutField
+                  label={tr("اختصار ترجمة الشاشة", "Screen Translation Hotkey")}
+                  value={settings.screenHotkey}
+                  ar={ar}
+                  onChange={(screenHotkey) => void updateSettings({ screenHotkey })}
                 />
               </div>
               <p className="text-[11px] text-[var(--text-muted)]">

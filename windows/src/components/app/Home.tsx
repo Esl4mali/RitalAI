@@ -1,10 +1,10 @@
 import React, { useEffect, useRef } from "react";
-import { History, Settings } from "lucide-react";
+import { History, ScanText, Settings } from "lucide-react";
 import { VoiceButton } from "../menu/VoiceButton";
 import { useUpdateNotice } from "./UpdateNotice";
 import { PopupWindow } from "../../windows/PopupWindow";
 import { useStrings } from "../../lib/i18n";
-import { copyToClipboard, readFromClipboard } from "../../lib/tauri";
+import { copyToClipboard, readFromClipboard, startScreenTranslation } from "../../lib/tauri";
 import { fieldDir } from "../../lib/themes";
 import type { AppSettings, UpdateCheckResult, WritingAction } from "../../types/rital";
 
@@ -98,6 +98,25 @@ export const Home: React.FC<{
           <VoiceButton field={field} label={tr("تحدّث", "Speak")} />
         </div>
       </div>
+
+      <button
+        type="button"
+        onClick={() => void startScreenTranslation().catch(() => {})}
+        className="app-tap shrink-0 rounded-2xl px-4 py-3 flex items-center gap-3 text-start bg-[var(--surface-elevated)]"
+      >
+        <ScanText size={22} className="shrink-0" style={{ color: "var(--accent-text)" }} />
+        <span className="flex-1 min-w-0">
+          <span className="block text-[14px] font-bold">{tr("ترجمة الشاشة", "Translate the screen")}</span>
+          <span className="block text-[12px] text-[var(--text-muted)]">
+            {tr("الترجمة تظهر مكان النص الأصلي، في الألعاب والبرامج والصور", "The translation replaces the text in place, in games, apps and images")}
+          </span>
+        </span>
+        {settings.screenHotkey && (
+          <span dir="ltr" className="shrink-0 text-[11px] font-mono text-[var(--text-muted)]">
+            {settings.screenHotkey}
+          </span>
+        )}
+      </button>
 
       <PopupWindow page={{ text, onText, onSettings, onFullPanel }} />
     </div>

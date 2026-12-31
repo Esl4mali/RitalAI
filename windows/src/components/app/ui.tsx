@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronLeft } from "lucide-react";
 import { fieldDir } from "../../lib/themes";
 import { VoiceButton } from "../menu/VoiceButton";
@@ -69,7 +69,7 @@ export const Choice: React.FC<{ title: string; note: string; selected: boolean; 
   </button>
 );
 
-/** A row that unfolds its choices in place. */
+/** A row that unfolds its choices in place. With `search`, a field above them narrows a long list. */
 export function Unfold<T extends string>({
   title,
   selected,
@@ -78,6 +78,7 @@ export function Unfold<T extends string>({
   label,
   onToggle,
   onPick,
+  search,
 }: {
   title: string;
   selected: T;
@@ -86,7 +87,11 @@ export function Unfold<T extends string>({
   label: (option: T) => string;
   onToggle: () => void;
   onPick: (option: T) => void;
+  search?: { hint: string; speakLabel: string; find: (options: T[], query: string) => T[] };
 }) {
+  const [query, setQuery] = useState("");
+  useEffect(() => setQuery(""), [open]);
+  const shown = open && search ? search.find(options, query) : options;
   return (
     <div>
       <button type="button" aria-expanded={open} onClick={onToggle} className={rowClass}>
@@ -94,9 +99,12 @@ export function Unfold<T extends string>({
         <span className="max-w-[160px] truncate text-[12px] text-[var(--text-muted)]">{label(selected)}</span>
         <ChevronDown size={16} className={`shrink-0 text-[var(--text-muted)] ${open ? "rotate-180" : ""}`} />
       </button>
+      {open && search && (
+        <MicField className="mx-4 mb-1.5" value={query} onChange={setQuery} hint={search.hint} speakLabel={search.speakLabel} />
+      )}
       {open && (
         <div className="max-h-[240px] overflow-y-auto ps-3.5">
-          {options.map((option) => (
+          {shown.map((option) => (
             <button
               key={option}
               type="button"

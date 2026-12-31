@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "screen",
+  "description": "Screen translation reads settings, copies the result and closes through its own command",
+  "windows": [
+    "screen"
+  ],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "clipboard-manager:allow-write-text"
+  ]
+}

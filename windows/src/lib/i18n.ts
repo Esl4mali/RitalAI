@@ -2,7 +2,7 @@ import type {
   AppLanguage,
   ErrorClass,
   TranslationEngine,
-  TranslationLanguage,
+  NamedLanguage,
   WritingAction,
   WritingTone,
 } from "../types/rital";
@@ -77,7 +77,7 @@ export function useStrings(lang: AppLanguage) {
       swedish: ar ? "السويدية" : "Swedish",
       greek: ar ? "اليونانية" : "Greek",
       ukrainian: ar ? "الأوكرانية" : "Ukrainian",
-    } as Record<TranslationLanguage, string>,
+    } as Record<NamedLanguage, string>,
     common: {
       copy: ar ? "نسخ" : "Copy",
       send: ar ? "إرسال" : "Send",

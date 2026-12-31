@@ -3,7 +3,7 @@ import { VoiceButton } from "./menu/VoiceButton";
 import { motion, useReducedMotion } from "framer-motion";
 import { Check, Pin, Search, X } from "lucide-react";
 import { useStrings } from "../lib/i18n";
-import { ALL_LANGUAGES, DEFAULT_PINNED_LANGUAGES } from "../lib/languages";
+import { ALL_LANGUAGES, DEFAULT_PINNED_LANGUAGES, getLanguageMeta, searchLanguages } from "../lib/languages";
 import { MORPH_SNAP, morphTransition } from "../lib/motion";
 import type { AppLanguage, TranslationLanguage } from "../types/rital";
 
@@ -35,17 +35,10 @@ export const SmartLanguagePicker: React.FC<SmartLanguagePickerProps> = ({
   const effectivePinned = pinnedLanguages.length > 0 ? pinnedLanguages : DEFAULT_PINNED_LANGUAGES;
   const focusRing = "outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return ALL_LANGUAGES;
-    return ALL_LANGUAGES.filter(
-      (l) =>
-        l.ar.toLowerCase().includes(q) ||
-        l.en.toLowerCase().includes(q) ||
-        l.native.toLowerCase().includes(q) ||
-        l.iso.toLowerCase().includes(q)
-    );
-  }, [query]);
+  const filtered = useMemo(
+    () => searchLanguages([...new Set([...ALL_LANGUAGES.map((l) => l.id), ...pinnedLanguages])], query).map(getLanguageMeta),
+    [query, pinnedLanguages]
+  );
 
   return (
     <div className="obsidian-surface rounded-xl p-2 space-y-2 border border-[var(--control-border)] shadow-2xl">
@@ -83,8 +76,7 @@ export const SmartLanguagePicker: React.FC<SmartLanguagePickerProps> = ({
           </div>
           <div className="flex flex-wrap gap-1.5">
             {effectivePinned.map((id) => {
-              const meta = ALL_LANGUAGES.find((l) => l.id === id);
-              if (!meta) return null;
+              const meta = getLanguageMeta(id);
               const active = id === selectedLanguage;
               return (
                 <button

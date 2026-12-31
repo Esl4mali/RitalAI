@@ -33,7 +33,7 @@ import { FootButton, Grid, Header, HeaderButton, OptionList, Segment, Working, t
 import { useSpeech } from "../hooks/useSpeech";
 import { useSyncedSettings } from "../hooks/useSyncedSettings";
 import { useStrings } from "../lib/i18n";
-import { ALL_LANGUAGES, DEFAULT_PINNED_LANGUAGES, getLanguageMeta } from "../lib/languages";
+import { ALL_LANGUAGES, DEFAULT_PINNED_LANGUAGES, getLanguageMeta, searchLanguages } from "../lib/languages";
 import { targetLanguages, createResumeGate } from "../lib/popup/core";
 import { withCopyTile } from "../lib/popup/copyTile";
 import { autoTarget, bulletsInstruction, firstLookup, parseReplies, plainText, replyInstruction } from "../lib/popup/menu";
@@ -1203,13 +1203,7 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
       }),
       ...ALL_LANGUAGES.map((l) => l.id),
     ];
-    const q = langQuery.trim().toLowerCase();
-    const options = [...new Set(ordered)]
-      .filter((id) => id !== "auto")
-      .filter((id) => {
-        const m = getLanguageMeta(id);
-        return !q || [m.ar, m.en, m.native, m.iso].some((name) => name.toLowerCase().includes(q));
-      });
+    const options = searchLanguages([...new Set(ordered)].filter((id) => id !== "auto"), langQuery);
     const choose = (id: TranslationLanguage) => {
       setPick(null);
       rememberLanguage(id);

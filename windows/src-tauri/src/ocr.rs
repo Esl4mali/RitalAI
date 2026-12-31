@@ -1,5 +1,7 @@
 //! Text recognition with the engine built into Windows. Images never leave the computer.
 
+use crate::screen::{self, is_unspaced};
+
 /// What was read, and whether Windows has no Arabic recogniser installed.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Reading {
@@ -21,7 +23,7 @@ fn other_letters(text: &str) -> usize {
 
 /// Words of one line, given with their left edge, in reading order. An Arabic line reads from the
 /// right, but the foreign words inside it keep their own order.
-fn order_line(mut words: Vec<(f32, String)>) -> String {
+pub fn order_line(mut words: Vec<(f32, String)>) -> String {
     words.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut words: Vec<String> = words.into_iter().map(|(_, w)| w).collect();
     let all = words.concat();
@@ -34,7 +36,16 @@ fn order_line(mut words: Vec<(f32, String)>) -> String {
             i += run.max(1);
         }
     }
-    words.join(" ")
+    let mut line = String::new();
+    for word in words {
+        // Chinese and Japanese come sign by sign and are written without spaces.
+        let unspaced = line.chars().last().is_some_and(is_unspaced) && word.chars().next().is_some_and(is_unspaced);
+        if !line.is_empty() && !unspaced {
+            line.push(' ');
+        }
+        line.push_str(&word);
+    }
+    line
 }
 
 /// Each engine only reads its own script and turns the other one into a few wrong letters.
@@ -99,18 +110,55 @@ pub fn read_image(_bytes: &[u8]) -> Result<Reading, String> {
     Err("Text recognition needs Windows".into())
 }
 
+/// The texts in a part of the screen, with their place and colours. Blocks, like `read_image`.
+#[cfg(target_os = "windows")]
+pub fn read_screen(picture: screen::Picture) -> Result<Vec<screen::Block>, String> {
+    std::thread::spawn(move || {
+        let readings = engine::read_all(&picture).map_err(|e| e.to_string())?;
+        if readings.is_empty() {
+            return Err("No OCR language is installed in Windows".into());
+        }
+        Ok(screen::blocks(&picture, readings))
+    })
+    .join()
+    .map_err(|_| "Text recognition failed".to_string())?
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn read_screen(picture: screen::Picture) -> Result<Vec<screen::Block>, String> {
+    let _ = screen::blocks(&picture, Vec::new());
+    Err("Text recognition needs Windows".into())
+}
+
+/// `bgra` rows from the top down as a BMP file.
+#[cfg(any(target_os = "windows", test))]
+fn picture_to_bmp(picture: &screen::Picture) -> Option<Vec<u8>> {
+    let mut dib = vec![0u8; 40];
+    dib[0..4].copy_from_slice(&40u32.to_le_bytes());
+    dib[4..8].copy_from_slice(&i32::try_from(picture.width).ok()?.to_le_bytes());
+    dib[8..12].copy_from_slice(&i32::try_from(picture.height).ok()?.to_le_bytes());
+    dib[12..14].copy_from_slice(&1u16.to_le_bytes());
+    dib[14..16].copy_from_slice(&32u16.to_le_bytes());
+    // BMP rows go from the bottom up.
+    picture.bgra.chunks_exact(picture.width.max(1) * 4).rev().for_each(|row| dib.extend_from_slice(row));
+    dib_to_bmp(&dib)
+}
+
 #[cfg(target_os = "windows")]
 mod engine {
-    use super::{better, order_line, Reading};
-    use windows::core::Result;
+    use super::{better, order_line, picture_to_bmp, Reading};
+    use crate::screen::{Area, Picture, Script, Word};
+    use windows::core::{Error, Result};
+    use windows::Win32::Foundation::E_INVALIDARG;
     use windows::Graphics::Imaging::{
-        BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, BitmapTransform, ColorManagementMode, ExifOrientationMode,
+        BitmapAlphaMode, BitmapDecoder, BitmapInterpolationMode, BitmapPixelFormat, BitmapTransform, ColorManagementMode, ExifOrientationMode,
         SoftwareBitmap,
     };
     use windows::Media::Ocr::OcrEngine;
     use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
 
-    fn decode(bytes: &[u8]) -> Result<SoftwareBitmap> {
+    /// The bitmap to read and how much larger than the picture it is; `grow` is the size wanted.
+    fn decode(bytes: &[u8], grow: f64) -> Result<(SoftwareBitmap, f64)> {
         let writer = DataWriter::new()?;
         writer.WriteBytes(bytes)?;
         let stream = InMemoryRandomAccessStream::new()?;
@@ -120,13 +168,14 @@ mod engine {
         let transform = BitmapTransform::new()?;
         let (w, h) = (decoder.PixelWidth()?, decoder.PixelHeight()?);
         let limit = OcrEngine::MaxImageDimension()?;
-        let longest = w.max(h);
-        if longest > limit {
-            let fit = |side: u32| ((u64::from(side) * u64::from(limit) / u64::from(longest)) as u32).max(1);
+        let scale = grow.min(f64::from(limit) / f64::from(w.max(h).max(1)));
+        if scale != 1.0 {
+            let fit = |side: u32| ((f64::from(side) * scale) as u32).max(1);
             transform.SetScaledWidth(fit(w))?;
             transform.SetScaledHeight(fit(h))?;
+            transform.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
         }
-        decoder
+        let bitmap = decoder
             .GetSoftwareBitmapTransformedAsync(
                 BitmapPixelFormat::Bgra8,
                 BitmapAlphaMode::Premultiplied,
@@ -134,7 +183,45 @@ mod engine {
                 ExifOrientationMode::RespectExifOrientation,
                 ColorManagementMode::DoNotColorManage,
             )?
-            .get()
+            .get()?;
+        Ok((bitmap, scale))
+    }
+
+    /// Screens show small text, which is read far better enlarged; a large picture has large text.
+    const ENLARGE_UP_TO_PIXELS: usize = 2_400_000;
+
+    /// The lines each installed recogniser finds, one recogniser for every script.
+    pub fn read_all(picture: &Picture) -> Result<Vec<(Script, Vec<Vec<Word>>)>> {
+        let bmp = picture_to_bmp(picture).ok_or_else(|| Error::from(E_INVALIDARG))?;
+        let grow = if picture.width * picture.height <= ENLARGE_UP_TO_PIXELS { 2.0 } else { 1.0 };
+        let (bitmap, scale) = decode(&bmp, grow)?;
+        let mut languages = Vec::new();
+        for language in OcrEngine::AvailableRecognizerLanguages()? {
+            let tag = language.LanguageTag()?.to_string();
+            let script = Script::of_language(&tag);
+            match languages.iter_mut().find(|(known, _)| *known == script) {
+                Some(slot) if tag.to_ascii_lowercase().starts_with("en") => slot.1 = language,
+                Some(_) => {}
+                None => languages.push((script, language)),
+            }
+        }
+        let shrink = |v: f32| (f64::from(v) / scale) as f32;
+        let mut readings = Vec::new();
+        for (script, language) in languages {
+            let engine = OcrEngine::TryCreateFromLanguage(&language)?;
+            let mut lines = Vec::new();
+            for line in engine.RecognizeAsync(&bitmap)?.get()?.Lines()? {
+                let mut words = Vec::new();
+                for word in line.Words()? {
+                    let r = word.BoundingRect()?;
+                    let area = Area { x: shrink(r.X), y: shrink(r.Y), w: shrink(r.Width), h: shrink(r.Height) };
+                    words.push(Word { area, text: word.Text()?.to_string() });
+                }
+                lines.push(words);
+            }
+            readings.push((script, lines));
+        }
+        Ok(readings)
     }
 
     fn recognise(engine: &OcrEngine, bitmap: &SoftwareBitmap) -> Result<String> {
@@ -150,7 +237,7 @@ mod engine {
     }
 
     pub fn read(bytes: &[u8]) -> Result<Reading> {
-        let bitmap = decode(bytes)?;
+        let (bitmap, _) = decode(bytes, 1.0)?;
         let (mut arabic, mut english, mut any) = (None, None, None);
         for language in OcrEngine::AvailableRecognizerLanguages()? {
             let tag = language.LanguageTag()?.to_string().to_ascii_lowercase();
@@ -211,6 +298,18 @@ mod tests {
         assert_eq!(better("اه".into(), "Hello world".into()), "Hello world");
         assert_eq!(better(String::new(), "Hello".into()), "Hello");
         assert_eq!(better("١٢٣".into(), String::new()), "١٢٣");
+    }
+
+    #[test]
+    fn a_screen_picture_becomes_a_bmp_from_the_bottom_up() {
+        let bgra = [[1u8, 0, 0, 0], [2, 0, 0, 0]].concat();
+        let bmp = picture_to_bmp(&screen::Picture { width: 1, height: 2, bgra }).unwrap();
+        assert_eq!((bmp.len(), bmp[54], bmp[58]), (62, 2, 1));
+    }
+
+    #[test]
+    fn chinese_and_japanese_signs_are_not_spaced() {
+        assert_eq!(line(&[(0.0, "友"), (10.0, "よ"), (30.0, "RPG"), (60.0, "だ")]), "友よ RPG だ");
     }
 
     fn dib(bits: u16, compression: u32, extra: usize) -> Vec<u8> {

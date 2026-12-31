@@ -23,6 +23,7 @@ pub struct HookSharedState {
     pub bubble_hwnd: Arc<AtomicIsize>,
     pub quick_hwnd: Arc<AtomicIsize>,
     pub settings_hwnd: Arc<AtomicIsize>,
+    pub screen_hwnd: Arc<AtomicIsize>,
     pub radial_shown_ms: Arc<AtomicU64>,
     pub prev_foreground_hwnd: Arc<AtomicIsize>,
 }
@@ -112,7 +113,9 @@ mod platform {
         LPARAM, LRESULT, POINT, RECT, WPARAM,
     };
     use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDC, GetMonitorInfoW,
+        MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, DIB_RGB_COLORS,
+        MONITORINFO, MONITOR_DEFAULTTONEAREST, SRCCOPY,
     };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
@@ -643,6 +646,54 @@ mod platform {
         let bytes = std::slice::from_raw_parts(ptr, size).to_vec();
         let _ = GlobalUnlock(mem);
         Ok(bytes)
+    }
+
+    /// The whole screen that holds the point: its place, and its pixels.
+    pub fn capture_monitor(x: i32, y: i32) -> Result<((i32, i32), crate::screen::Picture), String> {
+        unsafe {
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !GetMonitorInfoW(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+                return Err("The screen was not found".into());
+            }
+            let r = info.rcMonitor;
+            let (w, h) = ((r.right - r.left).max(1), (r.bottom - r.top).max(1));
+            let wanted = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    // Negative: rows from the top down.
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let screen = GetDC(HWND::default());
+            let memory = CreateCompatibleDC(screen);
+            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+            let result = CreateDIBSection(screen, &wanted, DIB_RGB_COLORS, &mut bits, HANDLE::default(), 0)
+                .map_err(|e| e.to_string())
+                .and_then(|bitmap| {
+                    let before = SelectObject(memory, bitmap);
+                    let copied = BitBlt(memory, 0, 0, w, h, screen, r.left, r.top, SRCCOPY | CAPTUREBLT);
+                    let _ = GdiFlush();
+                    let picture = copied.map_err(|e| e.to_string()).map(|()| crate::screen::Picture {
+                        width: w as usize,
+                        height: h as usize,
+                        bgra: std::slice::from_raw_parts(bits as *const u8, w as usize * h as usize * 4).to_vec(),
+                    });
+                    SelectObject(memory, before);
+                    let _ = DeleteObject(bitmap);
+                    picture
+                });
+            let _ = DeleteDC(memory);
+            ReleaseDC(HWND::default(), screen);
+            result.map(|picture| ((r.left, r.top), picture))
+        }
     }
 
     /// Opens the Windows screen snip and waits for its picture, as the bytes of a `CF_DIB`.
@@ -1375,6 +1426,7 @@ mod platform {
             &state.bubble_hwnd,
             &state.quick_hwnd,
             &state.settings_hwnd,
+            &state.screen_hwnd,
         ]
         .iter()
         .any(|hwnd| {
@@ -1646,7 +1698,7 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 pub use platform::{
-    apply_overlay_styles, apply_window_backdrop, capture_paragraph_at_point,
+    apply_overlay_styles, apply_window_backdrop, capture_monitor, capture_paragraph_at_point,
     copy_selection_preserving_clipboard, double_click_ms, focused_element_is_text_control, focused_is_editable,
     foreground_is_creative_app, get_cursor_pos, get_dpi_scale_for_point, get_foreground_hwnd,
     get_launch_at_login, get_monitor_work_area_for_point, get_system_reduce_motion,
@@ -1660,6 +1712,10 @@ pub use platform::{
     window_is_creative_app,
 };
 
+#[cfg(not(target_os = "windows"))]
+pub fn capture_monitor(_x: i32, _y: i32) -> Result<((i32, i32), crate::screen::Picture), String> {
+    Err("Screen capture needs Windows".into())
+}
 #[cfg(not(target_os = "windows"))]
 pub fn snip_screen(_waiting: impl Fn() -> bool) -> Result<Option<Vec<u8>>, String> {
     Err("Screen capture needs Windows".into())

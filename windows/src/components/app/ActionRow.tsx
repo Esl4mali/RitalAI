@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowLeftRight } from "lucide-react";
 import { MicField } from "./ui";
 import { ExpressiveServiceIcon } from "../ExpressiveServiceIcon";
 import { useStrings } from "../../lib/i18n";
-import { ALL_LANGUAGES, getLanguageMeta } from "../../lib/languages";
+import { ALL_LANGUAGES, getLanguageMeta, searchLanguages } from "../../lib/languages";
 import { rankActions, shortList, targetLanguages, VISIBLE_COUNT } from "../../lib/popup/core";
 import { loadRecentLanguages, loadUseCounts } from "../../lib/popup/storage";
 import type { AppSettings, TranslationLanguage, WritingAction, WritingTone } from "../../types/rital";
@@ -110,11 +110,7 @@ export const ActionRow: React.FC<{
       const meta = getLanguageMeta(id);
       return { id, label: ar ? meta.ar : meta.en, emoji: meta.flag, selected: id === selected, onClick: () => onLanguage(id) };
     };
-    const q = query.trim().toLowerCase();
-    const found = languages.filter((id) => {
-      const meta = getLanguageMeta(id);
-      return !q || [meta.ar, meta.en, meta.native, meta.iso].some((s) => s.toLowerCase().includes(q));
-    });
+    const found = searchLanguages(languages, query);
     matches = found.length;
     const swap: Option = {
       id: "swap",
@@ -122,7 +118,8 @@ export const ActionRow: React.FC<{
       icon: <ArrowLeftRight size={18} />,
       onClick: () => (empty ? setEmptyHint(true) : onSwap()),
     };
-    all = [swap, ...found.map(option)];
+    // Hundreds of tiles are slow and hard to scan; the search reaches the rest.
+    all = [swap, ...found.slice(0, 40).map(option)];
     best = [swap, ...shortList(languages, selected).map(option)];
   }
 

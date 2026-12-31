@@ -25,7 +25,8 @@ import type {
   ImageText,
 } from "../types/rital";
 export type { OpenQuickPayload };
-import { ALL_SERVICES, DEFAULT_PINNED_LANGUAGES } from "./languages";
+import { ALL_SERVICES, DEFAULT_PINNED_LANGUAGES, getLanguageMeta } from "./languages";
+import type { Rect, ScreenBlock } from "./screen";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -47,6 +48,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   quickPanelHotkey: "Ctrl+Shift+Space",
   radialHotkey: "Alt+Shift+T",
   ocrHotkey: "Alt+Shift+O",
+  screenHotkey: "Alt+Shift+S",
   dragBubbleToSelectText: true,
   translateOnDrop: false,
   autoPopupOnTextSelection: true,
@@ -274,6 +276,27 @@ export async function getLastSnip(): Promise<Blob> {
   return new Blob([await invoke<ArrayBuffer>("last_snip")], { type: "image/bmp" });
 }
 
+/** Hides the app's windows and lets the user pick a part of the screen to translate in place. */
+export async function startScreenTranslation(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("start_screen_translation");
+}
+
+export async function closeScreenTranslation(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("close_screen_translation");
+}
+
+/** The captured screen (0: none), and why capturing it failed. */
+export async function getScreenSession(): Promise<[number, string | null]> {
+  if (!isTauriRuntime()) return [0, null];
+  return invoke<[number, string | null]>("screen_session");
+}
+
+export async function readScreenText(id: number, { x, y, w, h }: Rect): Promise<ScreenBlock[]> {
+  return invoke<ScreenBlock[]>("read_screen_text", { id, x, y, width: w, height: h });
+}
+
 export async function lookupDictionary(word: string): Promise<DictionaryResult> {
   return invoke<DictionaryResult>("lookup_dictionary_cmd", { word });
 }
@@ -493,11 +516,17 @@ export async function onEvent<T>(event: string, handler: (payload: T) => void): 
   return listen<T>(event, (e) => handler(e.payload));
 }
 
+/** A language as a model understands it. */
+function promptLanguage(id: TranslationLanguage): string {
+  const { en, iso } = getLanguageMeta(id);
+  return en === `Code ${iso}` ? `the language with the code "${iso}"` : en;
+}
+
 export function buildSystemPrompt(action: string, targetLang: TranslationLanguage, tone = "professional"): string {
   const langLabel =
     targetLang === "auto"
       ? "if the input is Arabic translate to clear natural English; otherwise translate to clear, natural Arabic"
-      : `translate strictly into ${targetLang}`;
+      : `translate strictly into ${promptLanguage(targetLang)}`;
   switch (action) {
     case "translate":
       return `You are RitalAI, an elite translator. Task: ${langLabel}. Output ONLY the translation with no preamble or notes.`;

@@ -72,6 +72,7 @@ RitalAI is an open-source, client-side desktop and mobile translation and AI wri
   - I9 Internal bubble-capture extras on Android are accepted only via non-exported `BubbleQuickActivity` / process-local handoff tokens; exported `ProcessTextActivity` and `MainActivity` reject external control extras. Enforced: `android/app/src/main/AndroidManifest.xml` (`exported="false"`); `android/.../ProcessTextActivity.kt` `isInternalBubbleActivity`; `android/.../MainActivity.kt`.
   - I10 Windows WebViews run under a strict CSP disallowing `unsafe-eval` and inline scripts, with zero `dangerouslySetInnerHTML`. Enforced: `windows/src-tauri/tauri.conf.json` `security.csp`.
   - I11 Sensitive Android key/history/glossary files are excluded from cloud backup and device transfer. Enforced: `android/app/src/main/res/xml/backup_rules.xml`; `android/app/src/main/res/xml/data_extraction_rules.xml`.
+  - I14 Windows screen translation captures one monitor only after the user's shortcut or click, keeps the picture in memory, recognises text on the device and drops the picture when its window closes; only the text the user picked goes to the chosen translation engine. Typed language codes are limited to letters, digits and dashes before they reach a URL. Enforced: `windows/src-tauri/src/lib.rs` `translate_screen`, `close_screen`; `windows/src-tauri/src/models.rs` `is_language_code`.
 - sinks: Synthetic `Cmd+C`/`Cmd+V`/`Ctrl+C`, clipboard mutation, UIA/AX text replacement, WebView DOM, Tauri IPC commands.
 
 ### S5 Extensions (`.auraext`), glossaries, external URLs & Shortcuts

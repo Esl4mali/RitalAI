@@ -74,45 +74,35 @@ The Windows and Android pictures are captures of the running app. The macOS ones
 
 ## ✨ Features
 
+| | |
+| :---: | :--- |
+| 🌍 **222 languages** | Free Google translation with **no key and no account** on Windows, plus any other language by its code. 21 languages on macOS and Android. |
+| 🖥️ **Screen translation** | The translation appears **in place of the original text**, in its own colors: games, apps and images, one shortcut away (Windows). |
+| 🫧 **On top of any app** | Select text or drag the bubble onto a paragraph and get the result right there. |
+| 🤖 **Free AI** | An automatic mode with no key, or your favorite of 11 providers. |
+| 🔒 **Privacy first** | Text on the screen is read on your own device, and selecting never captures a password field. |
+
 ### 🌍 Translation
-- **5 engines**, switched instantly: Google, Apple (macOS) or ML Kit (Android), MyMemory, LibreTranslate and an AI model.
-- **Offline translation** with Apple On-Device (macOS 15+) and ML Kit packs on Android.
-- Smart language strip, 22 languages with search and pinning.
-- Your own glossaries in `CSV`, `TSV` or `JSON`.
+- **5 engines**, switched instantly: Google, MyMemory, LibreTranslate and an AI model, with Apple (macOS) or ML Kit (Android).
+- **Offline** with Apple On-Device (macOS 15+) and ML Kit packs on Android.
+- Search and pin languages, and bring your own glossary in `CSV`, `TSV` or `JSON`.
 
-### 🫧 Floating bubble and capture
-- **Drag and drop:** drag the bubble over a paragraph; the whole paragraph is highlighted and captured on release.
-- **Compact popup** on selection, with smart action ranking.
-- **Image text recognition (OCR)** on macOS, Windows and Android.
-- **AI image analysis** on macOS, Windows and Android, with a provider that accepts images.
-- **Replace text** directly in the app you are typing in.
-- Sleep mode shrinks the bubble when idle.
+### 🖥️ Screen and images
+- **Screen translation** (Windows): pick a part or take the whole screen, switch between original and translation, and copy the text. Some games in exclusive fullscreen need borderless window mode.
+- **Image text recognition (OCR)** and **AI image analysis** on all three systems.
 
-### ✍️ Writing tools
-- Grammar fix, rewrite, summarize, expand, explain, simplify and key points.
-- **11 tones** and smart replies.
-- Custom prompts, read aloud, and follow-up on any result.
+### ✍️ Writing
+- Fix, rewrite, summarize, expand, explain and key points, **11 tones**, and ready smart replies.
+- **Replace text** right in the app you are typing in, your own prompts, and read aloud.
 
 ### 🤖 AI
-- **11 providers:** Gemini · OpenAI · Anthropic · OpenRouter · DeepSeek · xAI · Groq · Mistral · Ollama, a custom endpoint and a free mode.
-- **Free automatic mode** with no key, through Kilo (after you consent), with fallback when a model stalls.
+- Gemini · OpenAI · Anthropic · OpenRouter · DeepSeek · xAI · Groq · Mistral · Ollama · a custom endpoint · and a free mode through Kilo (after you consent).
 - One-click OpenRouter sign-in, and local models through Ollama.
 
-### 🧰 Extras
-- **Smart converter** for currencies, units, `HEX` colors, math and `JSON`.
-- System Dictionary, Wikipedia and `.auraext` extensions.
-- Themes and custom colors, light and dark, liquid glass on macOS.
-
-### 🔒 Privacy and security
-- Skips password fields and never sends `Ctrl+C` to Windows terminals.
-- macOS and Windows updates are `Ed25519`-signed and `SHA-256`-verified.
-- See the [threat model](THREAT-MODEL.md).
-
-### ♿ Accessibility
-- `VoiceOver`, `TalkBack` and keyboard navigation, readable contrast, and Reduce Motion support.
-
-### 📱 Android extras
-- Text selection menu, Quick Settings tile, text and image sharing. About 8.5 MB.
+### 🧰 And more
+- **Smart converter** for currencies, units, colors and math, a dictionary and Wikipedia, and `.auraext` extensions.
+- Themes and colors, light and dark, liquid glass on macOS, and a menu you arrange yourself.
+- `VoiceOver`, `TalkBack` and keyboard support, and `Ed25519`-signed updates on macOS and Windows. See the [threat model](THREAT-MODEL.md).
 
 ## 📦 Installation
 
@@ -128,6 +118,7 @@ The Windows and Android pictures are captures of the running app. The macOS ones
 | :--- | :---: | :---: | :---: |
 | Quick Panel | `⌥ Space` | `Ctrl + Shift + Space` | App icon or Quick Tile |
 | Capture and translate | Drag bubble or select | `Alt + Shift + T` | Drag bubble or selection menu |
+| Translate the screen | — | `Alt + Shift + S` | — |
 | Image `OCR` | `⌥ ⇧ S` | `Alt+Shift+O` | Share image |
 
 ## 🛠️ Build from source

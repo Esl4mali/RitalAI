@@ -7,6 +7,7 @@ import { FloatingBubbleWindow } from "./windows/FloatingBubbleWindow";
 import { OverlayWindow } from "./windows/OverlayWindow";
 import { PopupWindow } from "./windows/PopupWindow";
 import { QuickPanelWindow } from "./windows/QuickPanelWindow";
+import { ScreenWindow } from "./windows/ScreenWindow";
 import { SettingsWindow } from "./windows/SettingsWindow";
 import { isTauriRuntime } from "./lib/tauri";
 
@@ -39,6 +40,9 @@ function renderRoot() {
       break;
     case "quick":
       element = <QuickPanelWindow />;
+      break;
+    case "screen":
+      element = <ScreenWindow />;
       break;
     default:
       element = <SettingsWindow />;
