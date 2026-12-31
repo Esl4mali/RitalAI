@@ -21,12 +21,12 @@ export interface Rect {
   h: number;
 }
 
-/** A model would need one slow request for every text, so another enabled engine takes over. */
+/** A model would need one slow request for every text, so another enabled engine takes over. Null when there is none. */
 export function screenEngine(
   settings: Pick<AppSettings, "translationEngine" | "enabledTranslationEngines">
-): TranslationEngine {
+): TranslationEngine | null {
   if (settings.translationEngine !== "aiModel") return settings.translationEngine;
-  return settings.enabledTranslationEngines.find((engine) => engine !== "aiModel") ?? "googleDirect";
+  return settings.enabledTranslationEngines.find((engine) => engine !== "aiModel") ?? null;
 }
 
 /** The rectangle between two corners, in whole screen pixels. */
@@ -44,18 +44,21 @@ const scriptOf = (text: string) => {
   return LATIN.has(iso) ? "latin" : iso;
 };
 
+/** Written in letters no other language shares, so a text in them is surely in that language. */
+const ONE_LANGUAGE = new Set(["ko", "el", "th"]);
+
 const MAX_CHARS = 1200;
 const MAX_TEXTS = 25;
 
 /**
  * Packs of texts that go to the service together, as positions in `texts`. A pack holds one script,
- * because the service detects a single language for all of it. Texts already in the target are left out.
+ * because the service detects a single language for all of it. Texts surely in the target already are left out.
  */
 export function packTexts(texts: string[], targetIso: string): number[][] {
   const packs = new Map<string, number[][]>();
   texts.forEach((text, i) => {
     const script = scriptOf(text);
-    if (script === targetIso) return;
+    if (script === targetIso && ONE_LANGUAGE.has(script)) return;
     const list = packs.get(script) ?? packs.set(script, []).get(script)!;
     const last = list[list.length - 1];
     const size = last?.reduce((sum, j) => sum + texts[j].length, 0) ?? 0;

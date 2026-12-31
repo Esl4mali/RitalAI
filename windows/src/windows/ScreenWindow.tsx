@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, Eye, EyeOff, X } from "lucide-react";
 import { useSyncedSettings } from "../hooks/useSyncedSettings";
+import { useStrings } from "../lib/i18n";
 import { ALL_LANGUAGES, DEFAULT_PINNED_LANGUAGES, getLanguageMeta } from "../lib/languages";
 import { autoTarget } from "../lib/popup/menu";
 import { rectBetween, screenEngine, translateTexts, type Rect, type ScreenBlock } from "../lib/screen";
@@ -82,10 +83,14 @@ export const ScreenWindow: React.FC = () => {
   const [note, setNote] = useState("");
   const [copied, setCopied] = useState(false);
   const [ratio, setRatio] = useState(window.devicePixelRatio || 1);
+  /** The language chosen last, also while the text is still being read. */
+  const targetNow = useRef<TranslationLanguage>("auto");
+  targetNow.current = target;
   /** Goes up when earlier work no longer counts. */
   const run = useRef(0);
 
   const ar = settings.uiLanguage === "ar";
+  const t = useStrings(settings.uiLanguage);
   const tr = (arabic: string, english: string) => (ar ? arabic : english);
 
   const open = useCallback((id: number, error: string | null = null) => {
@@ -124,6 +129,12 @@ export const ScreenWindow: React.FC = () => {
   const translate = async (found: ScreenBlock[], to: TranslationLanguage) => {
     const mine = ++run.current;
     const wanted = () => run.current === mine;
+    const engine = screenEngine(settings);
+    if (!engine) {
+      setPhase("done");
+      setNote(tr("ترجمة الشاشة تحتاج محركًا سريعًا مثل Google. فعّله من إعدادات الترجمة.", "Screen translation needs a fast engine such as Google. Turn one on in the translation settings."));
+      return;
+    }
     setPhase("translating");
     setTranslations({});
     setShowOriginal(false);
@@ -134,7 +145,7 @@ export const ScreenWindow: React.FC = () => {
       await translateTexts(
         texts,
         getLanguageMeta(language).iso,
-        (text) => translateFree(text, language, screenEngine(settings), settings.libreTranslateUrl),
+        (text) => translateFree(text, language, engine, settings.libreTranslateUrl),
         (i, translation) => setTranslations((all) => ({ ...all, [i]: translation })),
         wanted
       );
@@ -146,6 +157,7 @@ export const ScreenWindow: React.FC = () => {
 
   const read = async (rect: Rect) => {
     const mine = ++run.current;
+    setRatio(window.devicePixelRatio || 1);
     setArea(rect);
     setBlocks([]);
     setTranslations({});
@@ -155,7 +167,7 @@ export const ScreenWindow: React.FC = () => {
       const found = await readScreenText(session, rect);
       if (run.current !== mine) return;
       setBlocks(found);
-      if (found.length) return void translate(found, target);
+      if (found.length) return void translate(found, targetNow.current);
       setNote(
         tr(
           "لم أجد نصًا. إن كانت لغته غير مثبتة في Windows فأضفها من إعدادات اللغة.",
@@ -169,7 +181,7 @@ export const ScreenWindow: React.FC = () => {
     setPhase("done");
   };
 
-  const readAll = () => void read(rectBetween(0, 0, window.innerWidth, window.innerHeight, ratio));
+  const readAll = () => void read(rectBetween(0, 0, window.innerWidth, window.innerHeight, window.devicePixelRatio || 1));
 
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
@@ -186,7 +198,7 @@ export const ScreenWindow: React.FC = () => {
     if (!drag) return;
     setDrag(null);
     const moved = Math.max(Math.abs(e.clientX - drag.ax), Math.abs(e.clientY - drag.ay)) >= DRAG_FROM;
-    if (moved) return void read(rectBetween(drag.ax, drag.ay, e.clientX, e.clientY, ratio));
+    if (moved) return void read(rectBetween(drag.ax, drag.ay, e.clientX, e.clientY, window.devicePixelRatio || 1));
     // A plain click takes the whole screen first, and leaves once there is something to leave.
     if (phase === "pick") readAll();
     else close();
@@ -221,6 +233,7 @@ export const ScreenWindow: React.FC = () => {
       : phase === "translating"
       ? tr("أترجم…", "Translating…")
       : note || (translated.length ? "" : tr("النص بهذه اللغة بالفعل", "The text is already in this language"));
+  const engine = screenEngine(settings);
   const button = "app-tap h-9 min-w-9 px-2 rounded-lg flex items-center justify-center gap-1.5 text-[12px]";
 
   return (
@@ -293,6 +306,7 @@ export const ScreenWindow: React.FC = () => {
         )}
         {translated.length > 0 && (
           <>
+            {engine && <span className="px-1.5 text-[11px] whitespace-nowrap text-[var(--text-muted)]">{t.engines[engine]}</span>}
             <button type="button" aria-pressed={showOriginal} onClick={() => setShowOriginal((v) => !v)} className={button}>
               {showOriginal ? <Eye size={16} /> : <EyeOff size={16} />}
               {showOriginal ? tr("الترجمة", "Translation") : tr("الأصل", "Original")}

@@ -53,3 +53,14 @@ test("a word opens the dictionary and a longer text Wikipedia, when they are on"
   assert.equal(firstLookup(all, "two words"), 1);
   assert.equal(firstLookup(["dictionary", "webSearch"], "two words"), 0);
 });
+
+test("auto translation knows my language even when the detector does not", () => {
+  const to = (myLanguage: string, otherLanguage: string, text: string) => autoTarget({ myLanguage, otherLanguage }, text);
+  assert.equal(to("bn", "english", "শুভ সকাল"), "english");
+  assert.equal(to("bn", "english", "Good morning"), "bn");
+  assert.equal(to("vi", "english", "Chào buổi sáng, bạn của tôi"), "english");
+  assert.equal(to("vi", "english", "Where is the water?"), "vi");
+  assert.equal(to("vi", "arabic", "صباح الخير"), "vi");
+  assert.equal(to("zh-TW", "english", "早上好"), "english");
+  assert.equal(to("pt-BR", "english", "Você não está em casa"), "english");
+});

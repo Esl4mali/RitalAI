@@ -1,6 +1,34 @@
 import type { AppLanguage, AppSettings, TranslationLanguage } from "../../types/rital";
-import { containsMostlyArabic, detectSourceISO } from "./detect.ts";
+import { containsMostlyArabic, DETECTED, detectSourceISO } from "./detect.ts";
 import { getLanguageMeta } from "../languages.ts";
+
+const WRITING = [
+  "Latin", "Arabic", "Cyrillic", "Greek", "Hebrew", "Armenian", "Georgian", "Ethiopic", "Devanagari", "Bengali", "Gurmukhi",
+  "Gujarati", "Oriya", "Tamil", "Telugu", "Kannada", "Malayalam", "Sinhala", "Thaana", "Thai", "Lao", "Khmer", "Myanmar",
+  "Tibetan", "Meetei_Mayek", "Ol_Chiki", "Hangul", "Han",
+].map((name): [string, RegExp] => [name, new RegExp(`\\p{Script=${name}}`, "gu")]);
+
+/** The writing most of the letters belong to. */
+function writingOf(text: string): string {
+  let [best, most] = ["", 0];
+  for (const [name, letters] of WRITING) {
+    const count = text.match(letters)?.length ?? 0;
+    if (count > most) [best, most] = [name, count];
+  }
+  return best;
+}
+
+/** Whether a text is in my language, which may be one the detector does not know. */
+function isMyLanguage(sample: string, mine: TranslationLanguage, other: TranslationLanguage): boolean {
+  if (mine === "arabic") return containsMostlyArabic(sample);
+  const base = (id: TranslationLanguage) => getLanguageMeta(id).iso.split("-")[0];
+  if (DETECTED.has(base(mine))) return detectSourceISO(sample) === base(mine);
+  const writing = writingOf(getLanguageMeta(mine).native);
+  if (writingOf(sample) !== writing) return false;
+  if (writingOf(getLanguageMeta(other).native) !== writing) return true;
+  // Both are written alike: it is mine unless it looks like the other one.
+  return DETECTED.has(base(other)) && detectSourceISO(sample, "") !== base(other);
+}
 
 /** Where a translation goes when the menu picks it by itself: my language ⇄ the other one. */
 export function autoTarget(
@@ -8,10 +36,7 @@ export function autoTarget(
   text: string
 ): TranslationLanguage {
   const sample = text.slice(0, 512);
-  const isMine =
-    settings.myLanguage === "arabic"
-      ? containsMostlyArabic(sample)
-      : detectSourceISO(sample) === getLanguageMeta(settings.myLanguage).iso;
+  const isMine = isMyLanguage(sample, settings.myLanguage, settings.otherLanguage);
   return isMine ? settings.otherLanguage : settings.myLanguage;
 }
 

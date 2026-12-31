@@ -36,7 +36,7 @@ test("search finds by name, native name and code, and offers an unknown code", (
 test("screen text never waits for an AI model", () => {
   assert.equal(screenEngine({ translationEngine: "myMemory", enabledTranslationEngines: ["myMemory"] }), "myMemory");
   assert.equal(screenEngine({ translationEngine: "aiModel", enabledTranslationEngines: ["aiModel", "libreTranslate"] }), "libreTranslate");
-  assert.equal(screenEngine({ translationEngine: "aiModel", enabledTranslationEngines: ["aiModel"] }), "googleDirect");
+  assert.equal(screenEngine({ translationEngine: "aiModel", enabledTranslationEngines: ["aiModel"] }), null);
 });
 
 test("a drag in any direction gives the same rectangle, in screen pixels", () => {
@@ -45,7 +45,9 @@ test("a drag in any direction gives the same rectangle, in screen pixels", () =>
 });
 
 test("a pack holds one script, stays small and skips what is already translated", () => {
-  assert.deepEqual(packTexts(["New game", "ニューゲーム", "Load game", "خروج"], "ar"), [[0, 2], [1]]);
+  assert.deepEqual(packTexts(["New game", "ニューゲーム", "Load game", "종료"], "ko"), [[0, 2], [1]]);
+  // Persian can look Arabic, so it is still sent.
+  assert.deepEqual(packTexts(["سلام دنیا"], "ar"), [[0]]);
   assert.equal(packTexts(Array.from({ length: 60 }, () => "Menu"), "ar").length, 3);
   assert.equal(packTexts(["a".repeat(900), "b".repeat(900)], "ar").length, 2);
 });

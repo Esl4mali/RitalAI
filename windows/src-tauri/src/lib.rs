@@ -743,6 +743,18 @@ fn translate_screen(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
+    // Held or pressed twice quickly, a second capture would photograph our own window.
+    static OPENING: AtomicBool = AtomicBool::new(false);
+    struct Opening;
+    impl Drop for Opening {
+        fn drop(&mut self) {
+            OPENING.store(false, Ordering::Release);
+        }
+    }
+    if OPENING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let _opening = Opening;
     // The shortcut pressed again closes it.
     if app.get_webview_window(SCREEN).is_some_and(|w| w.is_visible().unwrap_or(false)) {
         close_screen(app);
@@ -808,6 +820,7 @@ fn translate_screen(app: &AppHandle) {
     let _ = window.set_position(place);
     let _ = window.set_size(PhysicalSize::new(size.0, size.1));
     let _ = window.set_position(place);
+    let _ = window.set_size(PhysicalSize::new(size.0, size.1));
     let _ = window.emit("rital://screen-open", id);
     let _ = window.show();
     let _ = window.set_focus();
@@ -816,6 +829,7 @@ fn translate_screen(app: &AppHandle) {
 fn drop_screen_picture(state: &AppState) -> isize {
     let mut session = state.screen.lock().unwrap_or_else(|e| e.into_inner());
     session.picture = None;
+    session.error = None;
     std::mem::take(&mut session.previous)
 }
 
@@ -2288,6 +2302,8 @@ pub fn run() {
                     hide_radial(window.app_handle());
                 } else if label == "quick" {
                     hide_quick(window.app_handle());
+                } else if label == SCREEN {
+                    close_screen(window.app_handle());
                 } else {
                     let _ = window.hide();
                 }

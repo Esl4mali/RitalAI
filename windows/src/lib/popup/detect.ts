@@ -35,10 +35,10 @@ const MARKS: [string, RegExp, number][] = [
   ["nl", /[ĳ]/, 4],
 ];
 
-function detectLatin(text: string): string {
+function detectLatin(text: string, unsure: string): string {
   const lower = text.toLowerCase();
   const words = lower.split(/[^\p{L}]+/u).filter(Boolean);
-  let best = "en";
+  let best = unsure;
   let bestScore = 0;
   for (const [lang, list] of Object.entries(STOPWORDS)) {
     const stops = new Set(list.split(" "));
@@ -60,7 +60,11 @@ const SCRIPTS: [RegExp, string][] = [
   [/[\u0370-\u03FF]/, "el"],
 ];
 
-export function detectSourceISO(text: string): string {
+/** The languages `detectSourceISO` can tell apart. */
+export const DETECTED = new Set([...Object.keys(STOPWORDS), ...SCRIPTS.map(([, iso]) => iso), "uk", "ru", "ur", "fa", "ar"]);
+
+/** `unsure` is the answer for Latin text that shows no sign of its language. */
+export function detectSourceISO(text: string, unsure = "en"): string {
   const trimmed = text.trim();
   if (!trimmed) return "en";
   for (const [pattern, iso] of SCRIPTS) if (pattern.test(trimmed)) return iso;
@@ -69,5 +73,5 @@ export function detectSourceISO(text: string): string {
     if (/[ٹڈڑںھہےۓ]/.test(trimmed)) return "ur";
     return /[پچژگ]/.test(trimmed) ? "fa" : "ar";
   }
-  return detectLatin(trimmed);
+  return detectLatin(trimmed, unsure);
 }
