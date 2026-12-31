@@ -1,5 +1,17 @@
 # Changelog — سجل التحديثات
 
+## [2.4.0] — 2026-12-31
+
+### لقطة الشاشة / Screenshot (macOS, Windows)
+- `⌥⇧S` على الماك و`Alt+Shift+O` على ويندوز: تلتقط بأداة النظام، وتفتح الصورة داخل RitalAI لتحديد نصها ونسخه وترجمته، ونسخ الصورة أو حفظها أو سؤال الذكاء عنها.
+- على الماك حلّت محل «التحديد بالدائرة»، وعلى ويندوز تفتح الصورة بدل صفحة المحادثة مباشرة. تحديد النص من فوق الصورة على الماك يحتاج جهازًا يدعم Live Text، وزر «نسخ النص» يعمل بدونه.
+- `⌥⇧S` on Mac and `Alt+Shift+O` on Windows: the system's own tool takes the picture, and it opens inside RitalAI to select, copy and translate its text, copy or save the picture, or ask AI about it.
+- It replaces Circle to Search on Mac, and on Windows the picture opens instead of the chat page. Selecting text on the picture needs a Mac with Live Text; the Copy Text button works without it.
+
+### الحركة / Motion (macOS, Windows)
+- القوائم والصفحات تتحوّل من واحدة إلى الأخرى بسلاسة، والبطاقة تتمدد إلى مقاس الجديدة. ومع «تقليل الحركة» في النظام تبقى الحركة بسيطة.
+- Menus and pages melt from one into the next while the card grows to its new size. With Reduce Motion on, it stays simple.
+
 ## [2.3.0] — 2026-12-31
 
 ### ترجمة الشاشة / Screen translation (Windows)
