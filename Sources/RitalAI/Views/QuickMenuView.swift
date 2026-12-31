@@ -481,7 +481,6 @@ struct QuickMenuView: View {
         }
         .background(colors.line)
         .clipShape(RoundedRectangle(cornerRadius: u(10)))
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selected)
     }
 
     private var currentLanguage: TranslationLanguage {
