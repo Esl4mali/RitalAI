@@ -154,7 +154,8 @@ fn area_of(words: &[Word]) -> Area {
 }
 
 /// Each recogniser read the whole picture; every place keeps the reading that fits its script best.
-fn best_readings(readings: Vec<(Script, Vec<Vec<Word>>)>) -> Vec<(Area, String, usize)> {
+/// Texts that score less than `least` are left out.
+fn best_readings(readings: Vec<(Script, Vec<Vec<Word>>)>, least: usize) -> Vec<(Area, String, usize)> {
     let mut all = Vec::new();
     for (script, lines) in readings {
         for words in lines.into_iter().flat_map(split_at_holes) {
@@ -162,9 +163,9 @@ fn best_readings(readings: Vec<(Script, Vec<Vec<Word>>)>) -> Vec<(Area, String, 
             let count = words.len();
             let text = order_line(words.into_iter().map(|w| (w.area.x, w.text)).collect());
             let score = script.score(&text);
-            // A lone letter is nearly always an icon, and numbers need no translation.
-            if score >= 2 {
-                all.push((score, script != Script::Latin, area, text, count));
+            if score >= least {
+                // Numbers score nothing anywhere, and the Latin recogniser reads them best.
+                all.push((score, (script != Script::Latin) == (score > 0), area, text, count));
             }
         }
     }
@@ -267,10 +268,29 @@ fn join_lines(text: &mut String, next: &str) {
     text.push_str(next);
 }
 
+/// A line of the picture as it is written, numbers and signs too, to be selected and copied.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct TextLine {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub text: String,
+}
+
+pub fn lines(readings: Vec<(Script, Vec<Vec<Word>>)>) -> Vec<TextLine> {
+    best_readings(readings, 0)
+        .into_iter()
+        .filter(|(_, text, _)| !text.trim().is_empty())
+        .map(|(a, text, _)| TextLine { x: a.x, y: a.y, w: a.w, h: a.h, text })
+        .collect()
+}
+
 /// The texts in the picture, top to bottom, with the lines of a paragraph joined.
 pub fn blocks(picture: &Picture, readings: Vec<(Script, Vec<Vec<Word>>)>) -> Vec<Block> {
     let mut open: Vec<(Area, Vec<Line>)> = Vec::new();
-    for (area, text, words) in best_readings(readings) {
+    // A lone letter is nearly always an icon, and numbers need no translation.
+    for (area, text, words) in best_readings(readings, 2) {
         let (ink, paper) = colours(picture, area);
         let line = Line { area, text, words, ink, paper };
         let home = open
@@ -374,6 +394,16 @@ mod tests {
     #[test]
     fn numbers_and_lone_letters_are_left_alone() {
         assert!(texts(vec![line(10.0, 10.0, "12:45"), line(10.0, 60.0, "X"), line(10.0, 110.0, "100 %")]).is_empty());
+    }
+
+    #[test]
+    fn lines_to_copy_keep_numbers() {
+        let read = lines(vec![
+            (Script::Arabic, vec![line(10.0, 10.0, "l2:4S"), line(10.0, 60.0, "مرحبا")]),
+            (Script::Latin, vec![line(10.0, 10.0, "12:45"), line(10.0, 60.0, "Lo")]),
+            (Script::Greek, vec![line(10.0, 110.0, "100 %")]),
+        ]);
+        assert_eq!(read.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["12:45", "مرحبا", "100 %"]);
     }
 
     #[test]

@@ -24,6 +24,7 @@ pub struct HookSharedState {
     pub quick_hwnd: Arc<AtomicIsize>,
     pub settings_hwnd: Arc<AtomicIsize>,
     pub screen_hwnd: Arc<AtomicIsize>,
+    pub shot_hwnd: Arc<AtomicIsize>,
     pub radial_shown_ms: Arc<AtomicU64>,
     pub prev_foreground_hwnd: Arc<AtomicIsize>,
 }
@@ -749,6 +750,15 @@ mod platform {
         true
     }
 
+    /// Copies a picture, given as the bytes of a `CF_DIB`, as any other app would.
+    pub fn copy_picture(dib: &[u8]) -> bool {
+        const CF_DIB_FORMAT: u32 = 8;
+        let Some(_open) = ClipboardGuard::open() else {
+            return false;
+        };
+        unsafe { EmptyClipboard().is_ok() && write_global(CF_DIB_FORMAT, dib) }
+    }
+
     /// None = the content cannot be put back faithfully, so it must not be touched.
     fn snapshot_clipboard() -> Option<ClipboardSnapshot> {
         let _open = ClipboardGuard::open()?;
@@ -1427,6 +1437,7 @@ mod platform {
             &state.quick_hwnd,
             &state.settings_hwnd,
             &state.screen_hwnd,
+            &state.shot_hwnd,
         ]
         .iter()
         .any(|hwnd| {
@@ -1699,7 +1710,7 @@ mod platform {
 #[cfg(target_os = "windows")]
 pub use platform::{
     apply_overlay_styles, apply_window_backdrop, capture_monitor, capture_paragraph_at_point,
-    copy_selection_preserving_clipboard, double_click_ms, focused_element_is_text_control, focused_is_editable,
+    copy_picture, copy_selection_preserving_clipboard, double_click_ms, focused_element_is_text_control, focused_is_editable,
     foreground_is_creative_app, get_cursor_pos, get_dpi_scale_for_point, get_foreground_hwnd,
     get_launch_at_login, get_monitor_work_area_for_point, get_system_reduce_motion,
     get_window_rect, is_focus_in_embedded_terminal, is_focused_password_field,
@@ -1719,6 +1730,10 @@ pub fn capture_monitor(_x: i32, _y: i32) -> Result<((i32, i32), crate::screen::P
 #[cfg(not(target_os = "windows"))]
 pub fn snip_screen(_waiting: impl Fn() -> bool) -> Result<Option<Vec<u8>>, String> {
     Err("Screen capture needs Windows".into())
+}
+#[cfg(not(target_os = "windows"))]
+pub fn copy_picture(_dib: &[u8]) -> bool {
+    false
 }
 #[cfg(not(target_os = "windows"))]
 pub fn apply_overlay_styles(_hwnd_raw: isize) {}

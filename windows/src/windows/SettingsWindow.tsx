@@ -12,7 +12,7 @@ import { ShortcutField } from "../components/ShortcutField";
 import { QuickPanel } from "./QuickPanelWindow";
 import { useSyncedSettings } from "../hooks/useSyncedSettings";
 import { useStrings } from "../lib/i18n";
-import { MORPH_EXIT, MORPH_SNAP, MORPH_SURFACE, morphTransition } from "../lib/motion";
+import { MORPH_MS, MORPH_EXIT, MORPH_SNAP, morphTransition } from "../lib/motion";
 import { PROVIDERS, providerName as catalogProviderName, useCatalog } from "../lib/providers";
 import { ALL_LANGUAGES, getLanguageMeta, searchLanguages } from "../lib/languages";
 import { accessibleAccent, hexToRgb, iconColorOf, resolveIsLight, rgbToHex } from "../lib/themes";
@@ -931,7 +931,7 @@ export const SettingsWindow: React.FC = () => {
                   onChange={(radialHotkey) => void updateSettings({ radialHotkey })}
                 />
                 <ShortcutField
-                  label={tr("اختصار قراءة نص من الشاشة (OCR)", "Screen Text (OCR) Hotkey")}
+                  label={tr("اختصار لقطة الشاشة", "Screenshot Hotkey")}
                   value={settings.ocrHotkey}
                   ar={ar}
                   onChange={(ocrHotkey) => void updateSettings({ ocrHotkey })}
@@ -1130,16 +1130,20 @@ export const SettingsWindow: React.FC = () => {
   const screenKey = view.name === "settings" ? `settings${view.page}` : view.name === "work" ? `work${view.key}` : view.name;
 
   return (
-    <div className="w-screen h-screen overflow-hidden bg-[var(--surface-bg)]">
-      <motion.div
-        key={screenKey}
-        initial={reduced ? false : { opacity: 0, x: ar ? -16 : 16 }}
-        animate={{ opacity: 1, x: 0 }}
-        transition={morphTransition(MORPH_SURFACE, reduced)}
-        className="h-full mx-auto max-w-[520px] flex flex-col"
-      >
-        {screen()}
-      </motion.div>
+    <div className="relative w-screen h-screen overflow-hidden bg-[var(--surface-bg)]">
+      {/* Both pages share the place, so one melts into the other. */}
+      <AnimatePresence initial={false}>
+        <motion.div
+          key={screenKey}
+          initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.985, filter: "blur(6px)" }}
+          animate={reduced ? { opacity: 1 } : { opacity: 1, scale: 1, filter: "blur(0px)" }}
+          exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 1.015, filter: "blur(6px)", pointerEvents: "none" }}
+          transition={morphTransition({ duration: MORPH_MS / 1000, ease: [0.3, 0.7, 0.1, 1] as const }, reduced)}
+          className="absolute inset-0 mx-auto max-w-[520px] flex flex-col"
+        >
+          {screen()}
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 };

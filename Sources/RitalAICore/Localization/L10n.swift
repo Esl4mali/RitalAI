@@ -160,9 +160,11 @@ public struct L10n {
     public var accessibilityNeededForReplace: String {
         t("فعّل صلاحية إمكانية الوصول لاستبدال النص تلقائياً (تم نسخ النتيجة للحافظة)", "Enable Accessibility permission for auto-replace (result copied to clipboard)")
     }
-    public var screenOverlayInstruction: String {
-        t("ارسم دائرة أو مربعاً حول أي جزء من الشاشة لتحليله  •  Esc للإلغاء", "Draw a circle or box around any screen area to analyze  •  Esc to cancel")
-    }
+    public var screenshot: String { t("لقطة شاشة", "Screenshot") }
+    public var copyText: String { t("نسخ النص", "Copy Text") }
+    public var copyImage: String { t("نسخ الصورة", "Copy Image") }
+    public var saved: String { t("تم الحفظ", "Saved") }
+    public var noTextInScreenshot: String { t("لا يوجد نص في الصورة", "No text in the picture") }
 
     // MARK: - Actions
     public func title(for action: WritingAction) -> String {
@@ -215,7 +217,7 @@ public struct L10n {
     public var openQuickPanel: String { t("فتح اللوحة السريعة", "Open Quick Panel") }
     public var openApp: String { t("فتح البرنامج", "Open RitalAI") }
     public var mainMenu: String { t("القائمة الرئيسية", "Main Menu") }
-    public var circleToSearch: String { t("تحديد من الشاشة (Circle to Search)", "Circle to Search") }
+    public var circleToSearch: String { screenshot }
     public var showFloatingBubble: String { t("إظهار الأيقونة العائمة", "Show Floating Bubble") }
     public var hideFloatingBubble: String { t("إخفاء الأيقونة العائمة", "Hide Floating Bubble") }
 
@@ -302,7 +304,7 @@ public struct L10n {
 
     // MARK: - Shortcuts & Bubble Settings
     public var quickPanelShortcutLabel: String { t("اختصار فتح اللوحة عند الماوس", "Quick Panel at Mouse Shortcut") }
-    public var captureShortcutLabel: String { t("اختصار تحديد الشاشة", "Circle to Search Shortcut") }
+    public var captureShortcutLabel: String { t("اختصار لقطة الشاشة", "Screenshot Shortcut") }
     public var pressNewShortcut: String { t("اضغط الاختصار الجديد...", "Press new shortcut...") }
     public var clickToRecord: String { t("اضغط للتغيير", "Click to record") }
     public var resetDefaults: String { t("استعادة الافتراضي", "Reset Defaults") }
@@ -334,7 +336,7 @@ public struct L10n {
     public var accessibilityTitle: String { t("إمكانية الوصول (Accessibility)", "Accessibility") }
     public var accessibilityDesc: String { t("مطلوبة لقراءة النص المحدّد واستبداله مباشرةً في التطبيقات الأخرى.", "Required to read selected text and replace it directly in other apps.") }
     public var screenRecordingTitle: String { t("تسجيل الشاشة (Screen Recording)", "Screen Recording") }
-    public var screenRecordingDesc: String { t("مطلوبة لميزة التحديد من الشاشة (Circle to Search).", "Required for Circle to Search screen region capture.") }
+    public var screenRecordingDesc: String { t("مطلوبة للقطة الشاشة وقراءة نصها.", "Required for screenshots and reading their text.") }
     public var granted: String { t("مفعّلة", "Granted") }
     public var notGranted: String { t("غير مفعّلة", "Not Granted") }
     public var grantPermission: String { t("منح الصلاحية", "Grant Permission") }

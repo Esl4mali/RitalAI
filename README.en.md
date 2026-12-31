@@ -122,7 +122,7 @@ The Windows and Android pictures are captures of the running app. The macOS ones
 | Quick Panel | `⌥ Space` | `Ctrl + Shift + Space` | App icon or Quick Tile |
 | Capture and translate | Drag bubble or select | `Alt + Shift + T` | Drag bubble or selection menu |
 | Translate the screen | — | `Alt + Shift + S` | — |
-| Image `OCR` | `⌥ ⇧ S` | `Alt+Shift+O` | Share image |
+| Screenshot (copy text, save, translate) | `⌥ ⇧ S` | `Alt+Shift+O` | Share image |
 
 ## 🛠️ Build from source
 

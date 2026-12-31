@@ -26,7 +26,7 @@ import type {
 } from "../types/rital";
 export type { OpenQuickPayload };
 import { ALL_SERVICES, DEFAULT_PINNED_LANGUAGES, getLanguageMeta } from "./languages";
-import type { Rect, ScreenBlock } from "./screen";
+import type { Rect, ScreenBlock, TextLine } from "./screen";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -274,6 +274,24 @@ export async function readImageText(image: Blob): Promise<ImageText> {
 
 export async function getLastSnip(): Promise<Blob> {
   return new Blob([await invoke<ArrayBuffer>("last_snip")], { type: "image/bmp" });
+}
+
+/** Hides the app's windows and opens the Windows screen snip; its picture opens in the viewer. */
+export async function startScreenshot(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("start_screenshot");
+}
+
+export async function readSnip(): Promise<{ lines: TextLine[]; blocks: ScreenBlock[] }> {
+  return invoke("read_snip");
+}
+
+export async function copySnip(): Promise<void> {
+  await invoke("copy_snip");
+}
+
+export async function askAboutSnip(text: string): Promise<void> {
+  await invoke("ask_about_snip", { text });
 }
 
 /** Hides the app's windows and lets the user pick a part of the screen to translate in place. */

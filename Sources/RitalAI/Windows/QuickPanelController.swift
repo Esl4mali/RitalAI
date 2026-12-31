@@ -63,6 +63,8 @@ public final class QuickPanelState: ObservableObject {
     @Published public var menuClosing: Bool = false
     @Published public var menuOrigin: UnitPoint = .top
     @Published public var menuSlide: CGSize = .zero
+    /// The popup sits above its anchor, so its lower edge stays put.
+    @Published public var menuGrowsUp = false
     @Published public var barOnRight: Bool = true
     /// How far below the bar's top the icon sits when the bar folds back.
     @Published public var barDrop: CGFloat = 0
@@ -603,10 +605,27 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             return
         }
 
-        // Size the transparent panel envelope immediately without AppKit frame animations fighting SwiftUI's spring.
         shrinkPanelTask?.cancel()
         shrinkPanelTask = nil
-        panel.setFrame(targetPanel, display: true)
+        // Room to grow is there at once. Room no longer needed goes after the card has finished shrinking,
+        // or the window would cut it off on the way.
+        let roomy = CGSize(width: max(size.width, currentVisual.width), height: max(size.height, currentVisual.height))
+        guard state.presentationStyle == .popup, roomy != size,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            panel.setFrame(targetPanel, display: true)
+            return
+        }
+        if roomy != currentVisual.size {
+            let frame = PopupPlacement.resized(currentVisual, to: roomy, pin: popupPin, visibleFrame: visible)
+            panel.setFrame(frame.insetBy(dx: -pad, dy: -pad), display: true)
+        }
+        shrinkPanelTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 380_000_000)
+            guard !Task.isCancelled, let self, self.state.presentationStyle == .popup, !self.isDismissing else { return }
+            let visual = self.panel.frame.insetBy(dx: pad, dy: pad)
+            let target = PopupPlacement.resized(visual, to: self.lastMeasuredPopupSize, pin: self.popupPin, visibleFrame: visible)
+            self.panel.setFrame(target.insetBy(dx: -pad, dy: -pad), display: true)
+        }
     }
 
     private func measuredInitialPopupSize() -> CGSize {
@@ -774,6 +793,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
             ?? PopupPlacement.nearPoint(point, size: size, visibleFrame: visible)
         popupPin = placed.pin
         // Out of the paragraph it is about.
+        state.menuGrowsUp = placed.pin.growsUp
         state.menuOrigin = placed.pin.growsUp ? .bottom : .top
         state.menuSlide = CGSize(width: 0, height: placed.pin.growsUp ? 20 : -20)
         show(at: placed.frame.origin, size: placed.frame.size, takesFocus: takesFocus, suppressesBubble: isDrop)
@@ -1280,7 +1300,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         )
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         panel.setFrame(targetFrame, display: true)
-        withAnimation(AuraMotion.morph(AuraMotion.expand, reduceMotion: reduceMotion)) {
+        withAnimation(AuraMotion.morph(AuraMotion.melt, reduceMotion: reduceMotion)) {
             state.presentationStyle = .fullPanel
         }
     }
@@ -1302,7 +1322,7 @@ public final class QuickPanelController: NSObject, NSWindowDelegate {
         state.menuProgress = 1
         panel.minSize = CGSize(width: 76, height: 76)
         panel.hasShadow = false
-        withAnimation(AuraMotion.morph(AuraMotion.surface, reduceMotion: reduceMotion)) {
+        withAnimation(AuraMotion.morph(AuraMotion.melt, reduceMotion: reduceMotion)) {
             state.presentationStyle = .popup
         }
 

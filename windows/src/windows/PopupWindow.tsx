@@ -1,4 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Morph } from "../components/Morph";
+import { MORPH_EASE, MORPH_MS } from "../lib/motion";
 import { useReducedMotion } from "framer-motion";
 import {
   Calculator,
@@ -109,7 +111,6 @@ const cleanAnswer = (answer: string, run: LastRun | null) =>
 
 /** Transparent room around the card for its shadow. */
 const PAD = 14;
-const EASE = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 
 /** The same menu laid out on the home page, under the page's own text field. */
 export interface MenuPage {
@@ -718,6 +719,7 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
   const barRoom = PAD + 1 + Math.ceil(BAR_WIDTH * scale * BAR_OVERSHOOT);
   const barWidth = Math.min(BAR_WIDTH * scale, maxBounds.width - barRoom);
 
+  const shrinking = useRef(0);
   const measure = () => {
     const session = sessionRef.current;
     const box = boxRef.current;
@@ -730,8 +732,15 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
     const h = Math.ceil(inner ? inner * scale : box.offsetHeight) + PAD * 2;
     if (w < 60 || h < 40) return;
     if (Math.abs(w - lastSize.current.w) < 1 && Math.abs(h - lastSize.current.h) < 1) return;
+    const smaller = h < lastSize.current.h && w <= lastSize.current.w;
     lastSize.current = { w, h };
-    void popupLayout(session, Math.ceil(w), h);
+    window.clearTimeout(shrinking.current);
+    const resize = () => {
+      if (sessionRef.current === session && !closingRef.current) void popupLayout(session, Math.ceil(w), h);
+    };
+    // The window waits for the card to finish shrinking, or it would cut it off on the way.
+    if (smaller && revealed && !reducedMotion && !barRef.current) shrinking.current = window.setTimeout(resize, MORPH_MS + 20);
+    else resize();
   };
 
   useEffect(() => {
@@ -747,9 +756,9 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [visible, openKey, bar, scale, maxBounds.width, maxBounds.height]);
+  }, [visible, revealed, openKey, bar, scale, maxBounds.width, maxBounds.height]);
 
-  // A new view fades and settles in while the card changes height around it.
+  // The card takes the shape of the new view while `Morph` melts the old one into it.
   useLayoutEffect(() => {
     const card = cardRef.current;
     const content = contentRef.current;
@@ -758,10 +767,9 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
     const previous = cardHeight.current;
     cardHeight.current = next;
     if (!previous || reducedMotion) return;
-    card.animate([{ height: `${previous}px` }, { height: `${next}px` }], { duration: 260, easing: EASE });
-    content.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], {
-      duration: 260,
-      easing: EASE,
+    card.animate([{ height: `${previous}px`, overflow: "hidden" }, { height: `${next}px`, overflow: "hidden" }], {
+      duration: MORPH_MS,
+      easing: MORPH_EASE,
     });
   }, [view, pick]);
 
@@ -1345,8 +1353,10 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
           {liveAnnouncement}
         </div>
         {!pick && (view === "grid" || view === "translate") && <div className="mb-1.5">{sourceButtons()}</div>}
-        {textNotice}
-        {renderBody()}
+        <Morph viewKey={`${view}-${pick}`} reducedMotion={reducedMotion} resize>
+          {textNotice}
+          {renderBody()}
+        </Morph>
       </div>
     );
   }
@@ -1383,13 +1393,13 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
             width: cardWidth,
             maxHeight: maxBounds.height / scale - PAD * 2,
             overflowY: "auto",
-            transition: reducedMotion ? "none" : `width 260ms ${EASE}`,
+            transition: reducedMotion ? "none" : `width ${MORPH_MS}ms ${MORPH_EASE}`,
           }}
         >
-          <div ref={contentRef} style={{ width: cardWidth - 22 }}>
+          <Morph viewKey={`${view}-${pick}`} reducedMotion={reducedMotion} contentRef={contentRef} style={{ width: cardWidth - 22 }}>
             {textNotice}
             {renderBody()}
-          </div>
+          </Morph>
         </div>
       </div>
     </div>

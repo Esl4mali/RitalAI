@@ -90,22 +90,25 @@ public struct QuickPanelView: View {
 
     public var body: some View {
         appleTranslationHost(
-            Group {
+            ZStack {
                 if state.presentationStyle == .popup {
                     QuickMenuView(state: state, settings: settings, actions: actions)
+                        .transition(.melt(reduceMotion: reduceMotion))
                 } else if state.presentationStyle == .askBar {
                     AskBarView(state: state, settings: settings, actions: actions)
                 } else {
                     fullPanelBody
+                        .transition(.melt(reduceMotion: reduceMotion))
                 }
             }
             .environment(\.layoutDirection, settings.uiLanguage == .arabic ? .rightToLeft : .leftToRight)
             .preferredColorScheme(settings.appearanceMode.colorScheme)
-            .animation(AuraMotion.morph(AuraMotion.expand, reduceMotion: reduceMotion), value: state.presentationStyle)
+            .animation(AuraMotion.morph(AuraMotion.melt, reduceMotion: reduceMotion), value: state.presentationStyle)
             .animation(AuraMotion.morph(AuraMotion.surface, reduceMotion: reduceMotion), value: state.showTonePicker)
             .animation(AuraMotion.morph(AuraMotion.surface, reduceMotion: reduceMotion), value: state.showLanguagePicker)
             .animation(AuraMotion.morph(AuraMotion.surface, reduceMotion: reduceMotion), value: state.showEngineDropdown)
-            .animation(AuraMotion.morph(AuraMotion.surface, reduceMotion: reduceMotion), value: state.showHistory)
+            .animation(AuraMotion.morph(AuraMotion.melt, reduceMotion: reduceMotion), value: state.showHistory)
+            .animation(AuraMotion.morph(AuraMotion.melt, reduceMotion: reduceMotion), value: state.showHome)
             .animation(AuraMotion.morph(AuraMotion.surface, reduceMotion: reduceMotion), value: state.isStreaming)
             .animation(AuraMotion.morph(AuraMotion.surface, reduceMotion: reduceMotion), value: state.hasOutput)
             .onChange(of: state.isStreaming) { _, streaming in
@@ -257,6 +260,7 @@ public struct QuickPanelView: View {
 
             if state.showHome {
                 HomeView(state: state, settings: settings, actions: actions, updater: updater)
+                    .transition(.melt(reduceMotion: reduceMotion))
             } else {
             VStack(spacing: 10) {
                 headerBar
@@ -268,6 +272,7 @@ public struct QuickPanelView: View {
                     accessibilityBanner
                 }
 
+                ZStack(alignment: .top) {
                 if state.showHistory {
                     HistoryListView(history: history, settings: settings) { item in
                         actions.resetResult()
@@ -278,15 +283,9 @@ public struct QuickPanelView: View {
                         state.outputText = item.outputText
                         state.showHistory = false
                     }
-                        .transition(
-                            reduceMotion
-                                ? .opacity
-                                : .asymmetric(
-                                    insertion: .move(edge: .trailing).combined(with: .opacity),
-                                    removal: .move(edge: .leading).combined(with: .opacity)
-                                )
-                        )
+                        .transition(.melt(reduceMotion: reduceMotion))
                 } else {
+                    VStack(spacing: 10) {
                     contextSection
                     if let tool = state.workspaceTool {
                         // ASK_AI needs no button: the bar below asks.
@@ -310,6 +309,9 @@ public struct QuickPanelView: View {
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                     }
                     outputSection
+                    }
+                    .transition(.melt(reduceMotion: reduceMotion))
+                }
                 }
 
                 // A tool page has one field until there is a result.
@@ -319,6 +321,7 @@ public struct QuickPanelView: View {
                 }
             }
             .padding(14)
+            .transition(.melt(reduceMotion: reduceMotion))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

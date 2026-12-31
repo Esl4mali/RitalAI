@@ -84,6 +84,7 @@ public struct SettingsView: View {
     public var body: some View {
         VStack(spacing: 0) {
             pageHeader
+            ZStack {
             ScrollView {
                 Group {
                     switch vm.selectedTab {
@@ -98,8 +99,11 @@ public struct SettingsView: View {
                 .padding(20)
                 .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity)
-                .id(vm.selectedTab)
             }
+            .id(vm.selectedTab)
+            .transition(.melt(reduceMotion: reduceMotion))
+            }
+            .animation(AuraMotion.morph(AuraMotion.melt, reduceMotion: reduceMotion), value: vm.selectedTab)
         }
         .frame(minWidth: 460, idealWidth: 560, maxWidth: .infinity, minHeight: 540, idealHeight: 620, maxHeight: .infinity)
         .background(AppColors.background)

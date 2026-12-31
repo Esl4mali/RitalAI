@@ -95,6 +95,12 @@ pub fn dib_to_bmp(dib: &[u8]) -> Option<Vec<u8>> {
     Some(bmp)
 }
 
+/// Width and height of a BMP file.
+pub fn bmp_size(bmp: &[u8]) -> Option<(u32, u32)> {
+    let side = |i: usize| bmp.get(i..i + 4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]).unsigned_abs());
+    Some((side(18)?, side(22)?))
+}
+
 /// Reads an image file (PNG, JPEG, BMP, ...). Blocks, so call it away from the main thread.
 #[cfg(target_os = "windows")]
 pub fn read_image(bytes: &[u8]) -> Result<Reading, String> {
@@ -130,6 +136,34 @@ pub fn read_screen(picture: screen::Picture) -> Result<Vec<screen::Block>, Strin
     Err("Text recognition needs Windows".into())
 }
 
+/// Everything written in an image file: its lines to copy, and its texts to translate.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct ImageReading {
+    pub lines: Vec<screen::TextLine>,
+    pub blocks: Vec<screen::Block>,
+}
+
+/// Blocks, like `read_image`.
+#[cfg(target_os = "windows")]
+pub fn read_places(bytes: Vec<u8>) -> Result<ImageReading, String> {
+    std::thread::spawn(move || {
+        let picture = engine::pixels(&bytes).map_err(|e| e.to_string())?;
+        let readings = engine::read_all(&picture).map_err(|e| e.to_string())?;
+        if readings.is_empty() {
+            return Err("No OCR language is installed in Windows".into());
+        }
+        Ok(ImageReading { lines: screen::lines(readings.clone()), blocks: screen::blocks(&picture, readings) })
+    })
+    .join()
+    .map_err(|_| "Text recognition failed".to_string())?
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn read_places(_bytes: Vec<u8>) -> Result<ImageReading, String> {
+    let _ = screen::lines(Vec::new());
+    Err("Text recognition needs Windows".into())
+}
+
 /// `bgra` rows from the top down as a BMP file.
 #[cfg(any(target_os = "windows", test))]
 fn picture_to_bmp(picture: &screen::Picture) -> Option<Vec<u8>> {
@@ -157,14 +191,33 @@ mod engine {
     use windows::Media::Ocr::OcrEngine;
     use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
 
-    /// The bitmap to read and how much larger than the picture it is; `grow` is the size wanted.
-    fn decode(bytes: &[u8], grow: f64) -> Result<(SoftwareBitmap, f64)> {
+    fn open(bytes: &[u8]) -> Result<BitmapDecoder> {
         let writer = DataWriter::new()?;
         writer.WriteBytes(bytes)?;
         let stream = InMemoryRandomAccessStream::new()?;
         stream.WriteAsync(&writer.DetachBuffer()?)?.get()?;
         stream.Seek(0)?;
-        let decoder = BitmapDecoder::CreateAsync(&stream)?.get()?;
+        BitmapDecoder::CreateAsync(&stream)?.get()
+    }
+
+    pub fn pixels(bytes: &[u8]) -> Result<Picture> {
+        let decoder = open(bytes)?;
+        let data = decoder
+            .GetPixelDataTransformedAsync(
+                BitmapPixelFormat::Bgra8,
+                BitmapAlphaMode::Ignore,
+                &BitmapTransform::new()?,
+                ExifOrientationMode::IgnoreExifOrientation,
+                ColorManagementMode::DoNotColorManage,
+            )?
+            .get()?
+            .DetachPixelData()?;
+        Ok(Picture { width: decoder.PixelWidth()? as usize, height: decoder.PixelHeight()? as usize, bgra: data.to_vec() })
+    }
+
+    /// The bitmap to read and how much larger than the picture it is; `grow` is the size wanted.
+    fn decode(bytes: &[u8], grow: f64) -> Result<(SoftwareBitmap, f64)> {
+        let decoder = open(bytes)?;
         let transform = BitmapTransform::new()?;
         let (w, h) = (decoder.PixelWidth()?, decoder.PixelHeight()?);
         let limit = OcrEngine::MaxImageDimension()?;

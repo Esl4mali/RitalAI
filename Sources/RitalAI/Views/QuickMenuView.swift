@@ -60,7 +60,7 @@ struct QuickMenuView: View {
     private var viewKey: String { "\(state.menuView)-\(String(describing: state.menuPick))" }
 
     private var morph: Animation? {
-        reduceMotion ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.26)
+        reduceMotion ? nil : AuraMotion.melt
     }
 
     var body: some View {
@@ -70,17 +70,23 @@ struct QuickMenuView: View {
         .environment(\.layoutDirection, settings.uiLanguage == .arabic ? .rightToLeft : .leftToRight)
     }
 
-    private var views: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            content
+    /// `width` belongs to each view, so the one that leaves keeps its own.
+    private func views(width: CGFloat? = nil) -> some View {
+        SwapLayout(current: viewKey) {
+            ForEach([viewKey], id: \.self) { key in
+                VStack(alignment: .leading, spacing: 0) {
+                    content
+                }
+                .frame(width: width, alignment: .leading)
+                .transition(.melt(reduceMotion: reduceMotion))
+                .layoutValue(key: SwapKey.self, value: key)
+            }
         }
-        .id(viewKey)
-        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .identity))
     }
 
     private var pageCard: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        return views
+        return views()
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(u(8))
             .background(shape.fill(colors.bg))
@@ -96,8 +102,7 @@ struct QuickMenuView: View {
 
     private var floatingCard: some View {
         let shape = RoundedRectangle(cornerRadius: u(20), style: .continuous)
-        return views
-        .frame(width: u(narrow ? 222 : 272), alignment: .leading)
+        return views(width: u(narrow ? 222 : 272))
         .padding(u(10))
         .background(shape.fill(colors.bg))
         .clipShape(shape)
@@ -116,6 +121,8 @@ struct QuickMenuView: View {
         )
         .modifier(MenuEntrance(progress: state.menuProgress, closing: state.menuClosing, origin: state.menuOrigin, slide: state.menuSlide))
         .padding(QuickPanelController.popupShadowPad)
+        // The window may be larger while the card changes size; the card stays at the edge it grows from.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: state.menuGrowsUp ? .bottom : .top)
     }
 
     @ViewBuilder
@@ -381,7 +388,7 @@ struct QuickMenuView: View {
                     .frame(width: u(32), height: u(32))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MenuPressStyle())
             .help(l10n.text("مشاركة", "Share"))
             headerButton(.refresh, l10n.regenerate, actions.regenerate)
             headerButton(state.didCopySmartChip ? .check : .copy, l10n.copy) { actions.copySmartValue(text) }
@@ -453,7 +460,7 @@ struct QuickMenuView: View {
                         .frame(width: u(30), height: u(30))
                         .background(Circle().fill(colors.strong))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MenuPressStyle())
                 .accessibilityLabel(l10n.send)
             }
         }
@@ -474,6 +481,7 @@ struct QuickMenuView: View {
         }
         .background(colors.line)
         .clipShape(RoundedRectangle(cornerRadius: u(10)))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selected)
     }
 
     private var currentLanguage: TranslationLanguage {
@@ -536,7 +544,7 @@ struct QuickMenuView: View {
                     .frame(height: u(32))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MenuPressStyle())
                 actions()
             }
             .frame(height: u(37))
@@ -550,7 +558,7 @@ struct QuickMenuView: View {
                 .frame(width: u(32), height: u(32))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MenuPressStyle())
         .help(label)
         .accessibilityLabel(label)
     }
@@ -568,11 +576,12 @@ struct QuickMenuView: View {
                         .background(index == selected ? colors.chip : colors.bg)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MenuPressStyle())
             }
         }
         .background(colors.line)
         .clipShape(RoundedRectangle(cornerRadius: u(10)))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selected)
     }
 
     private func footButton(_ icon: Lucide, _ label: String, _ action: @escaping () -> Void) -> some View {
@@ -590,7 +599,7 @@ struct QuickMenuView: View {
             .background(colors.bg)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MenuPressStyle())
     }
 
     /// Choices unfold inside the card: rows and a check mark, never a system menu.
@@ -608,7 +617,7 @@ struct QuickMenuView: View {
                         .frame(height: u(40))
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MenuPressStyle())
                     Rectangle().fill(colors.line).frame(height: 1)
                 }
             }
@@ -668,7 +677,7 @@ private struct MenuGrid: View {
             .background(colors.bg)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MenuPressStyle())
     }
 }
 

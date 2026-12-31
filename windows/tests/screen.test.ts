@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ALL_LANGUAGES, getLanguageMeta, languageCode, searchLanguages } from "../src/lib/languages.ts";
-import { packTexts, rectBetween, screenEngine, translateTexts } from "../src/lib/screen.ts";
+import { packTexts, rectBetween, screenEngine, textOf, translateTexts } from "../src/lib/screen.ts";
 
 const ids = ALL_LANGUAGES.map((l) => l.id);
 
@@ -80,4 +80,9 @@ test("nothing is reported once the window moved on", async () => {
   const got: string[] = [];
   await translateTexts(["Hello"], "ar", async (t) => ((wanted = false), `<${t}>`), (_, t) => got.push(t), () => wanted);
   assert.deepEqual(got, []);
+});
+
+test("screenshot text is copied row by row, Arabic rows from the right", () => {
+  const line = (x: number, y: number, text: string) => ({ x, y, w: 50, h: 16, text });
+  assert.equal(textOf([line(200, 11, "42"), line(0, 10, "Total"), line(0, 40, "العالم"), line(200, 41, "مرحبا")]), "Total  42\nمرحبا  العالم");
 });

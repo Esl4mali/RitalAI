@@ -15,7 +15,7 @@ const DRAG_FROM = 6;
 const rgb = (c: [number, number, number]) => `rgb(${c.join(",")})`;
 
 /** The translation, painted over the original in its own colours and as large as its place allows. */
-const Patch: React.FC<{ block: ScreenBlock; text: string; ratio: number; onCopy: () => void }> = ({ block, text, ratio, onCopy }) => {
+export const Patch: React.FC<{ block: ScreenBlock; text: string; ratio: number; onCopy: () => void }> = ({ block, text, ratio, onCopy }) => {
   const label = useRef<HTMLSpanElement>(null);
   const line = block.lineHeight / ratio;
   const pad = Math.max(2, line * 0.18);

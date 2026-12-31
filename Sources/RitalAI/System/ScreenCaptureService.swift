@@ -26,14 +26,17 @@ public enum ScreenCaptureService {
         let quartzRect = GeometryMath.cocoaGlobalRectToQuartz(cocoaRect, primaryScreenHeight: primaryScreenHeight)
         let cgImage = try await captureCGImage(quartzRect: quartzRect)
         let scaled = resizeIfNeeded(cgImage: cgImage, maxDimension: 1600)
-        let nsImage = NSImage(cgImage: scaled, size: NSSize(width: scaled.width, height: scaled.height))
-        let base64 = encodeJPEG(scaled, quality: 0.85) ?? ""
         let ocr = await extractText(from: scaled)
+        return region(from: scaled, ocrText: ocr, cocoaRect: cocoaRect)
+    }
 
+    /// A picture ready to be sent to a model.
+    static func region(from image: CGImage, ocrText: String, cocoaRect: CGRect) -> CapturedRegion {
+        let scaled = resizeIfNeeded(cgImage: image, maxDimension: 1600)
         return CapturedRegion(
-            nsImage: nsImage,
-            jpegBase64: base64,
-            ocrText: ocr,
+            nsImage: NSImage(cgImage: scaled, size: NSSize(width: scaled.width, height: scaled.height)),
+            jpegBase64: encodeJPEG(scaled, quality: 0.85) ?? "",
+            ocrText: ocrText,
             cocoaRect: cocoaRect
         )
     }

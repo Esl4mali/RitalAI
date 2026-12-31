@@ -8,6 +8,7 @@ import { OverlayWindow } from "./windows/OverlayWindow";
 import { PopupWindow } from "./windows/PopupWindow";
 import { QuickPanelWindow } from "./windows/QuickPanelWindow";
 import { ScreenWindow } from "./windows/ScreenWindow";
+import { ScreenshotWindow } from "./windows/ScreenshotWindow";
 import { SettingsWindow } from "./windows/SettingsWindow";
 import { isTauriRuntime } from "./lib/tauri";
 
@@ -43,6 +44,9 @@ function renderRoot() {
       break;
     case "screen":
       element = <ScreenWindow />;
+      break;
+    case "shot":
+      element = <ScreenshotWindow />;
       break;
     default:
       element = <SettingsWindow />;

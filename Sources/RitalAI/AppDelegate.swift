@@ -9,13 +9,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let permissions = PermissionsManager()
     private let updater = AppUpdaterManager()
     private let hotKeyManager = HotKeyManager()
-    private let captureOverlay = ScreenCaptureOverlayController()
     private let selectionMonitor = TextSelectionMonitor()
 
     private var statusBarController: StatusBarController!
     private var bubbleController: FloatingBubbleController!
     private var quickPanelController: QuickPanelController!
     private var settingsController: SettingsWindowController!
+    private lazy var screenshotController = ScreenshotWindowController(settings: settings)
     private var cancellables: Set<AnyCancellable> = []
     nonisolated(unsafe) private var screenObserver: NSObjectProtocol?
 
@@ -157,7 +157,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.openQuickPanelAtCursor()
         }
         statusBarController.onCircleToSearch = { [weak self] in
-            self?.startCircleToSearch()
+            self?.startScreenshot()
         }
         statusBarController.onToggleBubble = { [weak self] in
             guard let self else { return }
@@ -197,7 +197,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self.openQuickPanelBesideBubble(bubbleFrame: bubbleFrame)
         }
         bubbleController.onCircleToSearch = { [weak self] in
-            self?.startCircleToSearch()
+            self?.startScreenshot()
         }
         bubbleController.onOpenSettings = { [weak self] in
             self?.settingsController.show()
@@ -222,7 +222,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.bubbleController.setSuppressedByPopup(suppressed, isBar: isBar)
         }
         quickPanelController.onRequestCircleToSearch = { [weak self] in
-            self?.startCircleToSearch()
+            self?.startScreenshot()
         }
         quickPanelController.onRequestOpenSettings = { [weak self] in
             self?.settingsController.show(tab: 0)
@@ -235,11 +235,30 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.permissions.openAccessibilitySettings()
         }
 
+        screenshotController.onNewScreenshot = { [weak self] in
+            self?.startScreenshot()
+        }
+        screenshotController.onTranslate = { [weak self] text, point in
+            guard let self else { return }
+            self.quickPanelController.showPopupNearPoint(
+                at: point,
+                selectedText: text,
+                targetApp: nil,
+                isReplaceable: false,
+                takesFocus: false,
+                autoStart: false
+            )
+            self.quickPanelController.runImmediateTranslation()
+        }
+        screenshotController.onAsk = { [weak self] region in
+            self?.quickPanelController.showWithCapturedRegion(region, targetApp: nil)
+        }
+
         hotKeyManager.onQuickPanelTriggered = { [weak self] in
             self?.openQuickPanelAtCursor()
         }
         hotKeyManager.onScreenCaptureTriggered = { [weak self] in
-            self?.startCircleToSearch()
+            self?.startScreenshot()
         }
     }
 
@@ -445,7 +464,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    private func startCircleToSearch() {
+    private func startScreenshot() {
         let frontApp = NSWorkspace.shared.frontmostApplication
         let targetApp = (frontApp?.bundleIdentifier == Bundle.main.bundleIdentifier) ? nil : frontApp
         let showError: (String) -> Void = { [weak self] message in
@@ -465,12 +484,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             showError(settings.l10n.screenPermissionNeeded)
             return
         }
-        captureOverlay.beginCapture(
-            instructionText: settings.l10n.screenOverlayInstruction,
-            onCaptured: { [weak self] region in
-                self?.quickPanelController.showWithCapturedRegion(region, targetApp: targetApp)
-            },
-            onError: showError
-        )
+        if quickPanelController.isVisible { quickPanelController.dismiss() }
+        screenshotController.hide()
+        Task { @MainActor [weak self] in
+            // Our own windows leave the screen first.
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            do {
+                guard let image = try await ScreenshotService.pick() else {
+                    self?.screenshotController.restore()
+                    return
+                }
+                self?.screenshotController.show(image)
+            } catch {
+                showError(error.localizedDescription)
+            }
+        }
     }
 }

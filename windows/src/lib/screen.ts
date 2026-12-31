@@ -14,6 +14,34 @@ export interface ScreenBlock {
   paper: [number, number, number];
 }
 
+/** A line as it is written, to be selected and copied. */
+export interface TextLine {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  text: string;
+}
+
+const isArabic = (text: string) => (text.match(/[\u0600-\u06ff]/g)?.length ?? 0) > (text.match(/[a-z]/gi)?.length ?? 0);
+
+/** Lines in reading order: parts at the same height are one row, read from the right when it is Arabic. */
+export function textRows(lines: TextLine[]): TextLine[][] {
+  const rows: TextLine[][] = [];
+  for (const line of [...lines].sort((a, b) => a.y + a.h / 2 - (b.y + b.h / 2))) {
+    const row = rows[rows.length - 1];
+    const first = row?.[0];
+    if (first && Math.abs(first.y + first.h / 2 - (line.y + line.h / 2)) < Math.min(first.h, line.h) / 2) row.push(line);
+    else rows.push([line]);
+  }
+  return rows.map((row) => {
+    const rtl = isArabic(row.map((l) => l.text).join(""));
+    return row.sort((a, b) => (rtl ? b.x - a.x : a.x - b.x));
+  });
+}
+
+export const textOf = (lines: TextLine[]) => textRows(lines).map((row) => row.map((l) => l.text).join("  ")).join("\n");
+
 export interface Rect {
   x: number;
   y: number;

@@ -7,6 +7,10 @@ export const MORPH_EXPAND = { type: "spring" as const, stiffness: 320, damping: 
 export const MORPH_EXIT = { duration: 0.14, ease: [0.4, 0, 1, 1] as const };
 export const MORPH_REDUCED = { duration: 0.11, ease: "easeOut" as const };
 
+/** One view turning into another: the card and both contents move on the same clock. */
+export const MORPH_MS = 340;
+export const MORPH_EASE = "cubic-bezier(0.3, 0.7, 0.1, 1)";
+
 export function morphTransition<T>(transition: T, reducedMotion: boolean | null | undefined) {
   return reducedMotion ? MORPH_REDUCED : transition;
 }

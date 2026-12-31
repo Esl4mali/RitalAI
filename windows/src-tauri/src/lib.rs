@@ -49,6 +49,7 @@ use win_system::HookSharedState;
 
 pub struct TrayControls {
     open_quick: MenuItem<Wry>,
+    screenshot: MenuItem<Wry>,
     translate_screen: MenuItem<Wry>,
     toggle_bubble: CheckMenuItem<Wry>,
     toggle_auto: CheckMenuItem<Wry>,
@@ -116,6 +117,7 @@ struct PopupSession {
 
 struct TrayLabels {
     open_quick: &'static str,
+    screenshot: &'static str,
     translate_screen: &'static str,
     toggle_bubble: &'static str,
     toggle_auto: &'static str,
@@ -129,6 +131,7 @@ fn tray_labels(ui_language: &str) -> TrayLabels {
     if ui_language.trim().eq_ignore_ascii_case("ar") {
         TrayLabels {
             open_quick: "فتح اللوحة السريعة",
+            screenshot: "لقطة شاشة",
             translate_screen: "ترجمة الشاشة",
             toggle_bubble: "إظهار الأيقونة العائمة",
             toggle_auto: "البوب أب عند تحديد نص",
@@ -140,6 +143,7 @@ fn tray_labels(ui_language: &str) -> TrayLabels {
     } else {
         TrayLabels {
             open_quick: "Open Quick Panel",
+            screenshot: "Screenshot",
             translate_screen: "Translate Screen",
             toggle_bubble: "Show Floating Bubble",
             toggle_auto: "Auto Popup on Selection",
@@ -161,6 +165,7 @@ fn sync_tray_menu(app: &AppHandle, settings: &AppSettings) {
     };
     let labels = tray_labels(&settings.ui_language);
     let _ = tray.open_quick.set_text(labels.open_quick);
+    let _ = tray.screenshot.set_text(labels.screenshot);
     let _ = tray.translate_screen.set_text(labels.translate_screen);
     let _ = tray.toggle_bubble.set_text(labels.toggle_bubble);
     let _ = tray.toggle_auto.set_text(labels.toggle_auto);
@@ -708,31 +713,122 @@ fn open_menu_from_shortcut(app: &AppHandle) {
     show_popup(app, text, Origin::Cursor(x, y), editable);
 }
 
-/// Starts the Windows screen snip and opens the chat page with the text of the picked area.
-fn capture_screen_text(app: &AppHandle) {
+const SHOT: &str = "shot";
+
+/// Starts the Windows screen snip and shows its picture in the viewer. Blocks: never on the main thread.
+fn take_screenshot(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
     let capture = state.ocr_capture_gen.fetch_add(1, Ordering::Relaxed) + 1;
+    let waiting = || state.ocr_capture_gen.load(Ordering::Relaxed) == capture;
     hide_radial(app);
-    *state.last_snip.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    let image = win_system::snip_screen(|| state.ocr_capture_gen.load(Ordering::Relaxed) == capture);
-    let reading = match image {
-        Ok(Some(dib)) => ocr::dib_to_bmp(&dib)
-            .ok_or_else(|| "Unsupported clipboard image".to_string())
-            .and_then(|bmp| {
-                let reading = ocr::read_image(&bmp);
-                *state.last_snip.lock().unwrap_or_else(|e| e.into_inner()) = Some(bmp);
-                reading
-            }),
-        // Cancelled.
-        Ok(None) => return,
-        Err(err) => Err(err),
+    let viewer = app.get_webview_window(SHOT);
+    let was_open = viewer.as_ref().is_some_and(|w| w.is_visible().unwrap_or(false));
+    if let Some(viewer) = viewer.as_ref().filter(|_| was_open) {
+        let _ = viewer.hide();
+        std::thread::sleep(std::time::Duration::from_millis(180));
+    }
+    let picture = match win_system::snip_screen(waiting) {
+        Ok(Some(dib)) => ocr::dib_to_bmp(&dib),
+        Ok(None) => {
+            // Cancelled, so the last picture comes back.
+            if let Some(viewer) = viewer.filter(|_| was_open && waiting()) {
+                let _ = viewer.show();
+            }
+            return;
+        }
+        Err(err) => {
+            eprintln!("screen snip: {err}");
+            None
+        }
     };
-    let mut ocr = reading_json(reading);
-    ocr["captured"] = state.last_snip.lock().unwrap_or_else(|e| e.into_inner()).is_some().into();
+    // Without a picture the viewer says that it failed.
+    *state.last_snip.lock().unwrap_or_else(|e| e.into_inner()) = picture;
+    show_screenshot(app, &state);
+}
+
+fn show_screenshot(app: &AppHandle, state: &AppState) {
+    let window = match app.get_webview_window(SHOT) {
+        Some(window) => window,
+        None => {
+            let built = tauri::WebviewWindowBuilder::new(app, SHOT, tauri::WebviewUrl::App("index.html".into()))
+                .title("RitalAI")
+                .min_inner_size(560.0, 320.0)
+                .visible(false)
+                .build();
+            match built {
+                Ok(window) => window,
+                Err(err) => {
+                    eprintln!("screenshot window: {err}");
+                    return;
+                }
+            }
+        }
+    };
+    // Selecting text in the picture must not open the menu for it.
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = window.hwnd() {
+        state.hooks.shot_hwnd.store(hwnd.0 as isize, Ordering::Relaxed);
+    }
+    let picture = {
+        let snip = state.last_snip.lock().unwrap_or_else(|e| e.into_inner());
+        snip.as_deref().and_then(ocr::bmp_size).unwrap_or((0, 0))
+    };
     let (x, y) = win_system::get_cursor_pos().unwrap_or((600, 380));
-    open_quick_near(app, x, y, None, serde_json::json!({ "text": ocr["text"], "ocr": ocr }));
+    let (left, top, width, height) = work_area_for_point(x, y);
+    let scale = scale_at(app, x, y);
+    // The picture at its own size with the bar above it, as far as the screen allows.
+    let side = |picture: u32, extra: f64, least: f64, room: i32| {
+        (f64::from(picture) + extra * scale).max(least * scale).min(f64::from(room) * 0.88) as i32
+    };
+    let (w, h) = (side(picture.0, 28.0, 640.0, width), side(picture.1, 84.0, 360.0, height));
+    let place = PhysicalPosition::new(left + (width - w) / 2, top + (height - h) / 2);
+    let size = PhysicalSize::new(w.max(1) as u32, h.max(1) as u32);
+    let _ = window.unminimize();
+    // Moving first lets Windows switch to that screen's scale, which may resize the window.
+    let _ = window.set_position(place);
+    let _ = window.set_size(size);
+    let _ = window.emit("rital://shot-open", ());
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+/// Takes a screenshot from a button or a menu, once our own windows are out of the way.
+#[tauri::command]
+fn start_screenshot(app: AppHandle) {
+    std::thread::spawn(move || {
+        for label in ["settings", "quick"] {
+            if let Some(window) = app.get_webview_window(label) {
+                let _ = window.hide();
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(220));
+        take_screenshot(&app);
+    });
+}
+
+/// What is written in the last screenshot, and where.
+#[tauri::command]
+async fn read_snip(state: State<'_, AppState>) -> Result<ocr::ImageReading, String> {
+    let bmp = state.last_snip.lock().unwrap_or_else(|e| e.into_inner()).clone().ok_or("No screenshot")?;
+    tokio::task::spawn_blocking(move || ocr::read_places(bmp)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn copy_snip(state: State<'_, AppState>) -> Result<(), String> {
+    let snip = state.last_snip.lock().unwrap_or_else(|e| e.into_inner());
+    // A BMP file is the clipboard format after a 14 byte header.
+    let dib = snip.as_deref().and_then(|bmp| bmp.get(14..)).ok_or("No screenshot")?;
+    if win_system::copy_picture(dib) { Ok(()) } else { Err("The clipboard is busy".into()) }
+}
+
+/// Opens the chat page with the last screenshot attached.
+#[tauri::command]
+fn ask_about_snip(app: AppHandle, text: String) {
+    let (x, y) = win_system::get_cursor_pos().unwrap_or((600, 380));
+    let ocr = serde_json::json!({ "text": text, "arabicMissing": false, "captured": true });
+    open_quick_near(&app, x, y, None, serde_json::json!({ "text": text, "ocr": ocr }));
 }
 
 const SCREEN: &str = "screen";
@@ -933,7 +1029,7 @@ fn register_global_hotkeys(app: &AppHandle, settings: &AppSettings) {
     let shortcuts: [(&str, fn(&AppHandle)); 4] = [
         (&settings.quick_panel_hotkey, open_quick_from_shortcut),
         (&settings.radial_hotkey, open_menu_from_shortcut),
-        (&settings.ocr_hotkey, capture_screen_text),
+        (&settings.ocr_hotkey, take_screenshot),
         (&settings.screen_hotkey, translate_screen),
     ];
     for (key, run) in shortcuts {
@@ -2019,6 +2115,7 @@ fn show_bubble_menu(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
             &[
                 &item("bubble_open_app", "فتح البرنامج", "Open RitalAI")?,
                 &item("bubble_open_menu", "القائمة الرئيسية", "Main Menu")?,
+                &item("screenshot", "لقطة شاشة", "Screenshot")?,
                 &item("translate_screen", "ترجمة الشاشة", "Translate Screen")?,
                 &item("toggle_bubble", "إخفاء الأيقونة العائمة", "Hide Floating Icon")?,
                 &item("quit", "خروج", "Quit")?,
@@ -2344,6 +2441,7 @@ pub fn run() {
                 quick_hwnd: Arc::new(AtomicIsize::new(0)),
                 settings_hwnd: Arc::new(AtomicIsize::new(0)),
                 screen_hwnd: Arc::new(AtomicIsize::new(0)),
+                shot_hwnd: Arc::new(AtomicIsize::new(0)),
                 radial_shown_ms: Arc::new(AtomicU64::new(0)),
                 prev_foreground_hwnd: Arc::new(AtomicIsize::new(0)),
             };
@@ -2480,6 +2578,7 @@ pub fn run() {
             // Localized System Tray with CheckMenuItems synced with ui_language and settings
             let labels = tray_labels(&initial_settings.ui_language);
             let open_quick = MenuItem::with_id(app, "open_quick", labels.open_quick, true, None::<&str>)?;
+            let screenshot = MenuItem::with_id(app, "screenshot", labels.screenshot, true, None::<&str>)?;
             let translate_screen_item = MenuItem::with_id(app, "translate_screen", labels.translate_screen, true, None::<&str>)?;
             let toggle_bubble = CheckMenuItem::with_id(
                 app,
@@ -2512,6 +2611,7 @@ pub fn run() {
                 app,
                 &[
                     &open_quick,
+                    &screenshot,
                     &translate_screen_item,
                     &toggle_bubble,
                     &toggle_auto,
@@ -2523,6 +2623,7 @@ pub fn run() {
             )?;
             *app.state::<AppState>().tray.lock().unwrap_or_else(|e| e.into_inner()) = Some(TrayControls {
                 open_quick,
+                screenshot,
                 translate_screen: translate_screen_item,
                 toggle_bubble,
                 toggle_auto,
@@ -2550,6 +2651,7 @@ pub fn run() {
                     "open_quick" => {
                         open_quick_from_trigger(app);
                     }
+                    "screenshot" => start_screenshot(app.clone()),
                     "translate_screen" => start_screen_translation(app.clone()),
                     "toggle_bubble" => {
                         if let Some(state) = app.try_state::<AppState>() {
@@ -2675,6 +2777,10 @@ pub fn run() {
             quick_painted,
             read_image_text,
             last_snip,
+            start_screenshot,
+            read_snip,
+            copy_snip,
+            ask_about_snip,
             start_screen_translation,
             close_screen_translation,
             screen_session,
