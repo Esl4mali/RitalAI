@@ -46,6 +46,9 @@ The Windows and Android pictures are captures of the running app. The macOS ones
 
 <table>
   <tr>
+    <td colspan="2" align="center" valign="top"><img src="docs/screenshots/windows-screen.png" alt="Screen translation: in place of the original text" /><br/><sub><b>Screen translation: in place of the original text</b></sub></td>
+  </tr>
+  <tr>
     <td width="50%" align="center" valign="top"><img src="docs/screenshots/windows-menu.png" alt="The menu on selected text" /><br/><sub><b>The menu on selected text</b></sub></td>
     <td width="50%" align="center" valign="top"><img src="docs/screenshots/windows-translate.png" alt="Translation in place" /><br/><sub><b>Translation in place</b></sub></td>
   </tr>

@@ -54,6 +54,9 @@
 
 <table>
   <tr>
+    <td colspan="2" align="center" valign="top"><img src="docs/screenshots/windows-screen.png" alt="ترجمة الشاشة: الترجمة مكان النص الأصلي" /><br/><sub><b>ترجمة الشاشة: الترجمة مكان النص الأصلي</b></sub></td>
+  </tr>
+  <tr>
     <td width="50%" align="center" valign="top"><img src="docs/screenshots/windows-menu.png" alt="القائمة عند تحديد نص" /><br/><sub><b>القائمة عند تحديد نص</b></sub></td>
     <td width="50%" align="center" valign="top"><img src="docs/screenshots/windows-translate.png" alt="الترجمة في مكانك" /><br/><sub><b>الترجمة في مكانك</b></sub></td>
   </tr>
