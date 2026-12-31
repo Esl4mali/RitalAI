@@ -16,12 +16,12 @@
 </p>
 
 <p>
-  <a href="https://github.com/Esl4mali/RitalAI/releases/download/v2.3.0/RitalAI-2.3.0.dmg"><img src="https://img.shields.io/badge/Download_for_macOS-111827?style=for-the-badge&logo=apple&logoColor=white" height="44" alt="Download for macOS" /></a>
-  <a href="https://github.com/Esl4mali/RitalAI/releases/download/v2.3.0/RitalAI_2.3.0_x64-setup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-0078D4?style=for-the-badge&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZiI%2BPHBhdGggZD0iTTIgMmg5LjV2OS41SDJ6TTEyLjUgMkgyMnY5LjVoLTkuNXpNMiAxMi41aDkuNVYyMkgyek0xMi41IDEyLjVIMjJWMjJoLTkuNXoiLz48L3N2Zz4%3D&logoColor=white" height="44" alt="Download for Windows" /></a>
-  <a href="https://github.com/Esl4mali/RitalAI/releases/download/v2.3.0/RitalAI-2.3.0-arm64-v8a.apk"><img src="https://img.shields.io/badge/Download_for_Android-2E7D32?style=for-the-badge&logo=android&logoColor=white" height="44" alt="Download for Android" /></a>
+  <a href="https://github.com/Esl4mali/RitalAI/releases/download/v2.4.0/RitalAI-2.4.0.dmg"><img src="https://img.shields.io/badge/Download_for_macOS-111827?style=for-the-badge&logo=apple&logoColor=white" height="44" alt="Download for macOS" /></a>
+  <a href="https://github.com/Esl4mali/RitalAI/releases/download/v2.4.0/RitalAI_2.4.0_x64-setup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-0078D4?style=for-the-badge&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZiI%2BPHBhdGggZD0iTTIgMmg5LjV2OS41SDJ6TTEyLjUgMkgyMnY5LjVoLTkuNXpNMiAxMi41aDkuNVYyMkgyek0xMi41IDEyLjVIMjJWMjJoLTkuNXoiLz48L3N2Zz4%3D&logoColor=white" height="44" alt="Download for Windows" /></a>
+  <a href="https://github.com/Esl4mali/RitalAI/releases/download/v2.4.0/RitalAI-2.4.0-arm64-v8a.apk"><img src="https://img.shields.io/badge/Download_for_Android-2E7D32?style=for-the-badge&logo=android&logoColor=white" height="44" alt="Download for Android" /></a>
 </p>
 
-<sub>[MSI](https://github.com/Esl4mali/RitalAI/releases/download/v2.3.0/RitalAI_2.3.0_x64_en-US.msi) · [Android 32-bit](https://github.com/Esl4mali/RitalAI/releases/download/v2.3.0/RitalAI-2.3.0-armeabi-v7a.apk) · [كل الإصدارات](https://github.com/Esl4mali/RitalAI/releases)</sub>
+<sub>[MSI](https://github.com/Esl4mali/RitalAI/releases/download/v2.4.0/RitalAI_2.4.0_x64_en-US.msi) · [Android 32-bit](https://github.com/Esl4mali/RitalAI/releases/download/v2.4.0/RitalAI-2.4.0-armeabi-v7a.apk) · [كل الإصدارات](https://github.com/Esl4mali/RitalAI/releases)</sub>
 
 </div>
 
