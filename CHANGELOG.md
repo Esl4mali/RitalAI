@@ -1,10 +1,10 @@
 # Changelog — سجل التحديثات
 
-## [Unreleased]
+## [2.3.0] — 2026-12-31
 
 ### ترجمة الشاشة / Screen translation (Windows)
-- `Alt+Shift+S` (أو من الرئيسية أو أيقونة شريط المهام): حدّد جزءًا أو انقر لترجمة الشاشة كلها، فتظهر الترجمة مكان النص الأصلي وبألوانه. الصورة لا تغادر الجهاز؛ النص فقط يُرسل إلى محرك الترجمة. ومع محرك «نموذج الذكاء الاصطناعي» يُستخدم محرك آخر مفعّل، أو Google.
-- `Alt+Shift+S` (or from Home or the tray icon): pick a part or click for the whole screen, and the translation appears over the original in its own colors. The picture never leaves the computer; only the text goes to the translation engine. With the "AI model" engine, another enabled engine is used, or Google.
+- `Alt+Shift+S` (أو من الرئيسية أو أيقونة شريط المهام): حدّد جزءًا أو انقر لترجمة الشاشة كلها، فتظهر الترجمة مكان النص الأصلي وبألوانه. الصورة لا تغادر الجهاز؛ النص فقط يُرسل إلى محرك الترجمة. ومع محرك «نموذج الذكاء الاصطناعي» يُستخدم محرك آخر مفعّل، واسمه ظاهر في الشريط.
+- `Alt+Shift+S` (or from Home or the tray icon): pick a part or click for the whole screen, and the translation appears over the original in its own colors. The picture never leaves the computer; only the text goes to the translation engine. With the "AI model" engine, another enabled engine is used, and the bar names it.
 
 ### اللغات / Languages (Windows)
 - 222 لغة بدل 21، وأي لغة أخرى بكتابة رمزها في البحث. LibreTranslate وMyMemory لا يدعمان كل اللغات.
