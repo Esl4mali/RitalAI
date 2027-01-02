@@ -290,9 +290,9 @@ fn is_date_ratio_or_phone(text: &str) -> bool {
     if matches!(dash[..], [a, b, c] if run(a, 2, 4) && run(b, 1, 2) && run(c, 2, 4)) {
         return true;
     }
-    // Phone: an optional +, 2-4 digits, then at least two groups of 2-5.
+    // Phone: `+` and 1-4 digits, or 2-4 digits, then at least two groups of 2-5.
     dash.len() >= 3
-        && run(dash[0].strip_prefix('+').unwrap_or(dash[0]), 2, 4)
+        && (dash[0].strip_prefix('+').is_some_and(|code| run(code, 1, 4)) || run(dash[0], 2, 4))
         && dash[1..].iter().all(|group| run(group, 2, 5))
 }
 
@@ -311,6 +311,10 @@ fn math(text: &str, ar: bool) -> Option<SmartContextDetection> {
         .and_then(split_number)
         .is_some_and(|(_, rest)| rest.is_empty());
     if lone_negative || is_date_ratio_or_phone(text) {
+        return None;
+    }
+    // A lone negative number is not a sum.
+    if normalized.strip_prefix('-').is_some_and(|n| n.parse::<f64>().is_ok()) {
         return None;
     }
     let result = format_number(eval_math_expression(normalized)?);
@@ -420,6 +424,8 @@ pub fn eval_math_expression(expression: &str) -> Option<f64> {
 
 /// Whole numbers without decimals, otherwise up to two; thousands separated.
 fn format_number(value: f64) -> String {
+    // No "-0".
+    let value = if value.abs() < 0.0001 { 0.0 } else { value };
     let whole = value.round_ties_even();
     if (whole - value).abs() < 0.005 {
         return grouped(whole, 0);
@@ -525,5 +531,12 @@ mod tests {
         assert_eq!(grouped(1e21, 0), "1,000,000,000,000,000,000,000");
         assert_eq!(grouped(999.995, 2), "1,000.00");
         assert_eq!(grouped(-1234567.5, 2), "-1,234,567.50");
+    }
+
+    #[test]
+    fn no_negative_zero_lone_negatives_or_international_phones() {
+        assert_eq!(result("-0 * 5").as_deref(), Some("0"));
+        assert_eq!(result("-5"), None);
+        assert_eq!(result("+1-555-123-4567"), None);
     }
 }
