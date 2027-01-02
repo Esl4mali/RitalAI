@@ -1,7 +1,7 @@
 //! Network side of the AI providers. Free of Tauri so it can be tested on any host:
 //! callers pass a callback and forward the events to the UI themselves.
 
-use crate::ai_error::{classify_http, AiError, ErrorClass};
+use crate::ai_error::{classify_http, classify_http_for, AiError, ErrorClass};
 use crate::ai_request::{is_chat_model_id, is_local_server, AiRequest, Omit};
 use crate::auto_engine::{exhausted_error, reword, should_try_next, AutoHealth};
 use crate::catalog::{auto_source_base_url, Catalog, MAX_CATALOG_BYTES, REMOTE_URL};
@@ -179,7 +179,7 @@ async fn open_stream(req: &AiRequest) -> Result<reqwest::Response, AiError> {
         }
         return Err(AiError {
             retry_after_secs,
-            ..classify_http(status, &body)
+            ..classify_http_for(status, &body, &req.model)
         });
     }
 }

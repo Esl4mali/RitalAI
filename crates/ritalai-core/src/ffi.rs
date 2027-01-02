@@ -1,6 +1,8 @@
 //! The functions exported to Android (and later macOS). Plain data in, plain data out.
 
-use crate::ai_error::ErrorClass;
+use crate::ai_error::{self, ErrorClass};
+use crate::provider::AIProvider;
+use crate::sse::{self, SseParsed, StreamEvent};
 use crate::auto_failover::AutoHealth;
 use std::sync::{Mutex, MutexGuard};
 
@@ -63,4 +65,62 @@ fn should_try_next(status: i32) -> bool {
 #[uniffi::export]
 fn summarize_failures(classes: Vec<ErrorClass>) -> ErrorClass {
     crate::auto_failover::summarize(&classes)
+}
+
+#[derive(uniffi::Enum)]
+pub enum SseStyle {
+    OpenAi,
+    Gemini,
+    Anthropic,
+}
+
+#[derive(uniffi::Enum)]
+pub enum SseLine {
+    Delta { text: String },
+    Reasoning,
+    Done,
+    Ignore,
+    /// `code` is 0 when the provider sent none.
+    Error { message: String, code: i32, class: ErrorClass },
+}
+
+#[uniffi::export]
+fn parse_sse_line(line: String, style: SseStyle) -> SseLine {
+    let provider = match style {
+        SseStyle::OpenAi => AIProvider::Openai,
+        SseStyle::Gemini => AIProvider::Gemini,
+        SseStyle::Anthropic => AIProvider::Anthropic,
+    };
+    match sse::parse_sse_line(provider, &line) {
+        SseParsed::Event(StreamEvent::Text(text)) => SseLine::Delta { text },
+        SseParsed::Event(StreamEvent::Reasoning) => SseLine::Reasoning,
+        SseParsed::Done => SseLine::Done,
+        SseParsed::Ignore => SseLine::Ignore,
+        SseParsed::Error(e) => {
+            // The app shows the status itself, so the message stays the provider's own words.
+            let prefix = format!("HTTP {}: ", e.status.unwrap_or(0));
+            SseLine::Error {
+                message: e.detail.strip_prefix(&prefix).unwrap_or(&e.detail).to_string(),
+                code: e.status.map_or(0, i32::from),
+                class: e.class,
+            }
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct HttpFailure {
+    pub class: ErrorClass,
+    pub detail: String,
+}
+
+#[uniffi::export]
+fn classify_http(status: i32, body: String, model: String) -> HttpFailure {
+    let err = ai_error::classify_http_for(http_status(status).unwrap_or(0), &body, &model);
+    HttpFailure { class: err.class, detail: err.detail }
+}
+
+#[uniffi::export]
+fn names_tuning_parameter(body: String) -> bool {
+    ai_error::names_tuning_parameter(&body)
 }

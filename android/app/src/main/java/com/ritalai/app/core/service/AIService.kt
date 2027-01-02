@@ -333,12 +333,7 @@ class AIService(
                         SSEParseResult.Done -> false
                         SSEParseResult.Ignore -> true
                         is SSEParseResult.Error -> {
-                            val errKind = if (parsed.code != 0) {
-                                AIErrorClassifier.classifyHttp(parsed.code, parsed.message, spec.model)
-                            } else {
-                                AIErrorKind.UNKNOWN
-                            }
-                            throw AIServiceException(parsed.message, kind = errKind, statusCode = parsed.code)
+                            throw AIServiceException(parsed.message, kind = parsed.kind, statusCode = parsed.code)
                         }
                     }
                     if (!keepGoing) break

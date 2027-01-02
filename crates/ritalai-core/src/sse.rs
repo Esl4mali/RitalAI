@@ -31,10 +31,12 @@ pub fn parse_sse_payload(provider: AIProvider, payload: &str) -> SseParsed {
         Ok(v) => v,
         Err(_) => return SseParsed::Ignore,
     };
-    if let Some(err) = val.get("error").filter(|e| !e.is_null()) {
+    let failed = |e: &&serde_json::Value| !(e.is_null() || e.as_bool() == Some(false) || e.as_str() == Some(""));
+    if let Some(err) = val.get("error").filter(failed) {
+        // Some hosts send the code as text.
         let status = err
             .get("code")
-            .and_then(|c| c.as_u64())
+            .and_then(|c| c.as_u64().or_else(|| c.as_str()?.trim().parse().ok()))
             .filter(|c| (400..600).contains(c));
         return SseParsed::Error(match status {
             Some(code) => classify_http(code as u16, payload),
@@ -45,7 +47,8 @@ pub fn parse_sse_payload(provider: AIProvider, payload: &str) -> SseParsed {
         AIProvider::Gemini => {
             if let Some(reason) = val["promptFeedback"]["blockReason"].as_str() {
                 if !reason.is_empty() && reason != "BLOCK_REASON_UNSPECIFIED" {
-                    return SseParsed::Error(AiError::new(ErrorClass::Blocked, reason));
+                    let detail = format!("Gemini blocked the request: {reason}");
+                    return SseParsed::Error(AiError::new(ErrorClass::Blocked, detail));
                 }
             }
             let candidate = &val["candidates"][0];
@@ -59,7 +62,8 @@ pub fn parse_sse_payload(provider: AIProvider, payload: &str) -> SseParsed {
                 "IMAGE_SAFETY",
             ];
             if BLOCKED_REASONS.contains(&finish_reason) {
-                return SseParsed::Error(AiError::new(ErrorClass::Blocked, finish_reason));
+                let detail = format!("Gemini stopped generating: {finish_reason}");
+                return SseParsed::Error(AiError::new(ErrorClass::Blocked, detail));
             }
             let mut combined = String::new();
             let mut thought = false;
@@ -77,23 +81,24 @@ pub fn parse_sse_payload(provider: AIProvider, payload: &str) -> SseParsed {
             if !combined.is_empty() {
                 return text_event(&combined);
             }
-            if thought {
-                return SseParsed::Event(StreamEvent::Reasoning);
+            match finish_reason {
+                "MAX_TOKENS" => SseParsed::Done,
+                "" | "STOP" if thought => SseParsed::Event(StreamEvent::Reasoning),
+                // The stream closes by itself after STOP.
+                "" | "STOP" => SseParsed::Ignore,
+                reason => {
+                    let detail = format!("Gemini stopped generating: {reason}");
+                    SseParsed::Error(AiError::new(ErrorClass::Server, detail))
+                }
             }
-            if finish_reason == "STOP" || finish_reason == "MAX_TOKENS" {
-                return SseParsed::Done;
-            }
-            if !finish_reason.is_empty() {
-                let detail = format!("Gemini stopped generating: {finish_reason}");
-                return SseParsed::Error(AiError::new(ErrorClass::Server, detail));
-            }
-            SseParsed::Ignore
         }
         AIProvider::Anthropic => match val["type"].as_str().unwrap_or("") {
             "message_stop" => SseParsed::Done,
             "content_block_delta" => match val["delta"]["text"].as_str() {
                 Some(t) => text_event(t),
-                None if val["delta"]["type"] == "thinking_delta" => {
+                None if val["delta"]["type"] == "thinking_delta"
+                    || val["delta"]["thinking"].as_str().is_some_and(|s| !s.is_empty()) =>
+                {
                     SseParsed::Event(StreamEvent::Reasoning)
                 }
                 None => SseParsed::Ignore,
@@ -114,5 +119,43 @@ pub fn parse_sse_payload(provider: AIProvider, payload: &str) -> SseParsed {
                 SseParsed::Ignore
             }
         }
+    }
+}
+
+/// One raw line of the stream: only `data:` lines carry anything.
+pub fn parse_sse_line(provider: AIProvider, line: &str) -> SseParsed {
+    match line.trim().strip_prefix("data:").map(str::trim) {
+        None | Some("") => SseParsed::Ignore,
+        Some("[DONE]") => SseParsed::Done,
+        Some(payload) => parse_sse_payload(provider, payload),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn class(payload: &str) -> Option<ErrorClass> {
+        match parse_sse_payload(AIProvider::Openrouter, payload) {
+            SseParsed::Error(e) => Some(e.class),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn error_codes_may_be_text_and_plain_errors_are_reported() {
+        assert_eq!(class(r#"{"error":{"code":"429","message":"x"}}"#), Some(ErrorClass::RateLimited));
+        assert_eq!(class(r#"{"error":{"code":"overloaded","message":"x"}}"#), Some(ErrorClass::Server));
+        assert_eq!(class(r#"{"error":"broken"}"#), Some(ErrorClass::Server));
+        assert_eq!(class(r#"{"error":null,"choices":[]}"#), None);
+    }
+
+    #[test]
+    fn only_data_lines_count() {
+        let parse = |line| parse_sse_line(AIProvider::Openai, line);
+        assert_eq!(parse("event: ping"), SseParsed::Ignore);
+        assert_eq!(parse(": keep-alive"), SseParsed::Ignore);
+        assert_eq!(parse("data: [DONE]"), SseParsed::Done);
+        assert_eq!(parse(r#"data: {"choices":[{"delta":{"content":"a"}}]}"#), text_event("a"));
     }
 }

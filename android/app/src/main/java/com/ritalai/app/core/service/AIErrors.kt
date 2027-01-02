@@ -1,6 +1,8 @@
 package com.ritalai.app.core.service
 
 import com.ritalai.app.core.rustcore.ErrorClass
+import com.ritalai.app.core.rustcore.classifyHttp as coreClassifyHttp
+import com.ritalai.app.core.rustcore.namesTuningParameter as coreNamesTuningParameter
 import java.io.IOException
 import java.io.InterruptedIOException
 
@@ -63,42 +65,14 @@ class AIServiceException(
     val retryAfterSeconds: Long? = null,
 ) : Exception(message)
 
+/** HTTP errors are classified by the shared core; network errors are Java exception types. */
 object AIErrorClassifier {
-    private val TUNING_PARAMETERS = listOf(
-        "reasoning_effort", "reasoning effort", "reasoningeffort", "temperature", "thinking",
-    )
-    private val MODEL_PROBLEMS = listOf(
-        "model_not_found", "model_decommissioned", "not a valid model", "invalid model", "unknown model",
-        "model not found", "no such model",
-    )
-
-    fun classifyHttp(status: Int, body: String, model: String = ""): AIErrorKind {
-        val lower = body.lowercase()
-        return when {
-            status == 401 || status == 403 -> AIErrorKind.BAD_KEY
-            status == 400 && ("api key not valid" in lower || "api_key_invalid" in lower) -> AIErrorKind.BAD_KEY
-            status == 402 -> AIErrorKind.NO_CREDIT
-            status == 429 && "insufficient_quota" in lower -> AIErrorKind.NO_CREDIT
-            status == 429 -> AIErrorKind.RATE_LIMIT
-            status == 404 -> AIErrorKind.MODEL_UNAVAILABLE
-            status == 400 && !namesTuningParameter(body) && namesModel(lower, model) -> AIErrorKind.MODEL_UNAVAILABLE
-            status == 408 || status == 504 -> AIErrorKind.TIMEOUT
-            status >= 500 -> AIErrorKind.SERVER
-            else -> AIErrorKind.UNKNOWN
-        }
-    }
+    fun classifyHttp(status: Int, body: String, model: String = ""): AIErrorKind =
+        coreClassifyHttp(status, body, model).`class`.toKind()
 
     fun classifyNetwork(error: IOException): AIErrorKind =
         if (error is InterruptedIOException) AIErrorKind.TIMEOUT else AIErrorKind.OFFLINE
 
     /** True when a 400 complains about an optional speed parameter, so the request can be repeated without it. */
-    fun namesTuningParameter(body: String): Boolean {
-        val lower = body.lowercase()
-        return TUNING_PARAMETERS.any { it in lower }
-    }
-
-    private fun namesModel(lowerBody: String, model: String): Boolean {
-        val id = model.trim().lowercase()
-        return MODEL_PROBLEMS.any { it in lowerBody } || (id.length > 3 && id in lowerBody)
-    }
+    fun namesTuningParameter(body: String): Boolean = coreNamesTuningParameter(body)
 }
