@@ -1,5 +1,6 @@
 package com.ritalai.app.core.service
 
+import com.ritalai.app.core.rustcore.ErrorClass
 import java.io.IOException
 import java.io.InterruptedIOException
 
@@ -18,6 +19,39 @@ enum class AIErrorKind {
     CONSENT_REQUIRED,
     IMAGE_UNSUPPORTED,
     UNKNOWN,
+}
+
+internal fun AIErrorKind.toCore(): ErrorClass = when (this) {
+    AIErrorKind.MISSING_KEY -> ErrorClass.MISSING_KEY
+    AIErrorKind.BAD_KEY -> ErrorClass.BAD_KEY
+    AIErrorKind.RATE_LIMIT -> ErrorClass.RATE_LIMITED
+    AIErrorKind.NO_CREDIT -> ErrorClass.NO_CREDIT
+    AIErrorKind.MODEL_UNAVAILABLE -> ErrorClass.MODEL_UNAVAILABLE
+    AIErrorKind.TIMEOUT -> ErrorClass.TIMEOUT
+    AIErrorKind.OFFLINE -> ErrorClass.OFFLINE
+    AIErrorKind.SERVER -> ErrorClass.SERVER
+    AIErrorKind.FREE_EXHAUSTED -> ErrorClass.FREE_EXHAUSTED
+    AIErrorKind.FREE_UNAVAILABLE -> ErrorClass.FREE_UNAVAILABLE
+    AIErrorKind.CONSENT_REQUIRED -> ErrorClass.CONSENT_REQUIRED
+    AIErrorKind.IMAGE_UNSUPPORTED -> ErrorClass.IMAGE_UNSUPPORTED
+    AIErrorKind.UNKNOWN -> ErrorClass.BAD_REQUEST
+}
+
+internal fun ErrorClass.toKind(): AIErrorKind = when (this) {
+    ErrorClass.MISSING_KEY -> AIErrorKind.MISSING_KEY
+    ErrorClass.BAD_KEY -> AIErrorKind.BAD_KEY
+    ErrorClass.RATE_LIMITED -> AIErrorKind.RATE_LIMIT
+    ErrorClass.NO_CREDIT -> AIErrorKind.NO_CREDIT
+    ErrorClass.MODEL_UNAVAILABLE -> AIErrorKind.MODEL_UNAVAILABLE
+    ErrorClass.TIMEOUT -> AIErrorKind.TIMEOUT
+    ErrorClass.OFFLINE -> AIErrorKind.OFFLINE
+    ErrorClass.SERVER -> AIErrorKind.SERVER
+    ErrorClass.FREE_EXHAUSTED -> AIErrorKind.FREE_EXHAUSTED
+    ErrorClass.FREE_UNAVAILABLE -> AIErrorKind.FREE_UNAVAILABLE
+    ErrorClass.CONSENT_REQUIRED -> AIErrorKind.CONSENT_REQUIRED
+    ErrorClass.IMAGE_UNSUPPORTED -> AIErrorKind.IMAGE_UNSUPPORTED
+    ErrorClass.BAD_REQUEST, ErrorClass.BLOCKED, ErrorClass.CANCELLED, ErrorClass.SIGN_IN_FAILED ->
+        AIErrorKind.UNKNOWN
 }
 
 /** [message] is the raw technical text, meant for the "details" section only. */

@@ -3,7 +3,7 @@
 
 use crate::ai_error::{classify_http, AiError, ErrorClass};
 use crate::ai_request::{is_chat_model_id, is_local_server, AiRequest, Omit};
-use crate::auto_engine::{exhausted_error, reword, AutoHealth};
+use crate::auto_engine::{exhausted_error, reword, should_try_next, AutoHealth};
 use crate::catalog::{auto_source_base_url, Catalog, MAX_CATALOG_BYTES, REMOTE_URL};
 use crate::models::{AIProvider, ModelInfo, TestConnectionResult};
 use crate::url_policy;
@@ -244,7 +244,7 @@ where
                 }
                 SseParsed::Error(e) => return Err(e),
                 SseParsed::Done if got_text => return Ok(()),
-                SseParsed::Done => return Err(AiError::new(ErrorClass::Server, "Empty response")),
+                SseParsed::Done => return Err(AiError::new(ErrorClass::Server, EMPTY_REPLY)),
                 SseParsed::Ignore => {}
             }
         }
@@ -255,11 +255,13 @@ where
             return if got_text {
                 Ok(())
             } else {
-                Err(AiError::new(ErrorClass::Server, "Empty response"))
+                Err(AiError::new(ErrorClass::Server, EMPTY_REPLY))
             };
         }
     }
 }
+
+const EMPTY_REPLY: &str = "Empty response";
 
 fn auto_health() -> &'static Mutex<AutoHealth> {
     static HEALTH: OnceLock<Mutex<AutoHealth>> = OnceLock::new();
@@ -382,18 +384,22 @@ where
                 health().record_success(&attempts);
                 return Err(reword(e).with_model(&entry.model));
             }
-            Err(e) => {
-                let offline = e.class == ErrorClass::Offline;
+            Err(mut e) => {
+                // An empty answer says nothing about limits; the summary treats it like a rejected request.
+                if e.status.is_none() && e.detail == EMPTY_REPLY {
+                    e.class = ErrorClass::BadRequest;
+                }
+                let next = should_try_next(e.status);
                 health().record_failure(&entry, &e, now_ms());
                 attempts.push((entry, e));
-                if offline {
-                    return Err(exhausted_error(&attempts, false));
+                if !next {
+                    break;
                 }
             }
         }
     }
-    let cooling = health().is_cooling(catalog, now_ms());
-    Err(exhausted_error(&attempts, cooling))
+    let all_skipped = health().all_entries_skipped(catalog);
+    Err(exhausted_error(&attempts, all_skipped))
 }
 
 pub struct TestTarget<'a> {
@@ -879,7 +885,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stream_auto_short_circuits_immediately_on_offline() {
+    async fn stream_auto_tries_the_next_entry_when_one_cannot_be_reached() {
         let cat = Catalog {
             auto: vec![
                 crate::catalog::AutoEntry { source: "kilo".into(), model: "m1".into(), reasoning_effort: None },
@@ -890,7 +896,7 @@ mod tests {
         let prompt = AutoPrompt { system: "", user: "hi", fast: true };
         let err = stream_auto_on_base(&cat, true, prompt, "http://127.0.0.1:1/v1", true, &mut |_| ControlFlow::Continue(())).await.unwrap_err();
         assert_eq!(err.class, ErrorClass::Offline);
-        assert!(!err.detail.contains("m2"), "stream_auto must short-circuit on Offline instead of trying m2: {}", err.detail);
+        assert!(err.detail.contains("m2"), "a network failure moves on to the next entry: {}", err.detail);
     }
 
     #[test]
