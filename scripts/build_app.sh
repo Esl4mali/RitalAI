@@ -33,6 +33,8 @@ MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 ICONSET_DIR="$BUILD_DIR/${APP_NAME}.iconset"
 
+"$ROOT_DIR/scripts/build_macos_core.sh"
+
 echo "1. Building release binary (attempting Universal arm64 + x86_64)..."
 BIN_PATH=""
 if swift build -c release --arch arm64 --arch x86_64; then

@@ -236,13 +236,9 @@ public final class AIService: Sendable {
                 if let serviceError = error as? AIServiceError {
                     switch serviceError {
                     case .http(let status, _, let retryAfter):
-                        switch status {
-                        case 429: await router.markRateLimited(entry, retryAfter: retryAfter)
-                        case 401, 403, 404: await router.markUnavailable([entry])
-                        case 400: rejected.append(entry)
-                        case 408, 500...599: await router.markTransientFailure(entry)
-                        default: break
-                        }
+                        // A 400 may be the text's fault, so it counts only if another entry accepts it.
+                        if status == 400 { rejected.append(entry) }
+                        await router.record(entry, status: status, retryAfter: retryAfter)
                     case .timedOut, .emptyResponse, .invalidResponse, .apiError:
                         await router.markTransientFailure(entry)
                     default:
@@ -324,11 +320,15 @@ public final class AIService: Sendable {
             for try await line in bytes.lines {
                 try Task.checkCancellation()
                 let token: Token
-                switch SSEParser.parseLine(line, style: style) {
+                let parsed = SSEParser.parse(line, style: style)
+                switch parsed.result {
                 case .delta(let text): token = .content(text)
                 case .reasoning: token = .reasoning
                 case .done: return
-                case .error(let message): throw AIServiceError.apiError(message)
+                case .error(let message):
+                    // A numbered error is handled like the same HTTP status.
+                    guard parsed.code > 0 else { throw AIServiceError.apiError(message) }
+                    throw AIServiceError.http(status: parsed.code, message: "HTTP \(parsed.code): \(message)", retryAfter: nil)
                 case .ignore: continue
                 }
                 progress.record(token)

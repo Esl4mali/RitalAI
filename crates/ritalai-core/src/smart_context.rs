@@ -58,6 +58,15 @@ const UNITS: [&str; 15] =
     ["miles", "mile", "mi", "km", "feet", "ft", "inch", "inches", "in", "cm", "lbs", "lb", "kg", "oz", "g"];
 
 pub fn detect_smart_context(text: &str, ui_language: &str) -> Option<SmartContextDetection> {
+    detect_with_rates(text, ui_language, &|code| RATES.iter().find(|(c, _)| *c == code).map(|(_, r)| *r))
+}
+
+/// Like [`detect_smart_context`], with the caller's rates per US dollar.
+pub fn detect_with_rates(
+    text: &str,
+    ui_language: &str,
+    rate: &dyn Fn(&str) -> Option<f64>,
+) -> Option<SmartContextDetection> {
     let text = text.trim();
     // UTF-16 units, as Android and the desktop web view count them.
     if text.is_empty() || text.encode_utf16().count() > 2500 {
@@ -68,7 +77,7 @@ pub fn detect_smart_context(text: &str, ui_language: &str) -> Option<SmartContex
         .or_else(|| json(text, ar))
         .or_else(|| temperature(text, ar))
         .or_else(|| unit(text, ar))
-        .or_else(|| currency(text, ar))
+        .or_else(|| currency(text, ar, rate))
         .or_else(|| math(text, ar))
 }
 
@@ -235,7 +244,7 @@ fn currency_code(word: &str) -> Option<&'static str> {
         .or_else(|| ARABIC_CURRENCIES.iter().find(|(name, _)| word == *name).map(|(_, code)| *code))
 }
 
-fn currency(text: &str, ar: bool) -> Option<SmartContextDetection> {
+fn currency(text: &str, ar: bool, rate: &dyn Fn(&str) -> Option<f64>) -> Option<SmartContextDetection> {
     let symbol = [('$', "USD"), ('€', "EUR"), ('£', "GBP")]
         .into_iter()
         .find_map(|(sign, code)| Some((grouped_amount(text.strip_prefix(sign)?.trim_start())?, code)));
@@ -245,8 +254,7 @@ fn currency(text: &str, ar: bool) -> Option<SmartContextDetection> {
         Some((grouped_amount(amount)?, currency_code(word.trim_start())?))
     })?;
 
-    let rate = |wanted: &str| RATES.iter().find(|(c, _)| *c == wanted).map(|(_, r)| *r);
-    let usd = value / rate(code)?;
+    let usd = value / rate(code).filter(|r| *r > 0.0)?;
     let conversions: Vec<CurrencyConversionItem> = ["USD", "SAR", "AED", "EGP", "EUR"]
         .into_iter()
         .filter(|target| *target != code)

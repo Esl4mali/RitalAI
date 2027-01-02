@@ -1,4 +1,5 @@
 import Foundation
+import RitalAIRustCore
 
 public enum AIServiceError: Error, LocalizedError, Equatable {
     case invalidResponse
@@ -81,37 +82,28 @@ public enum AIErrorClassifier {
     }
 
     public static func kind(status: Int, message: String, model: String? = nil) -> AIErrorKind {
-        switch status {
-        case 401, 403: return .badKey
-        case 402: return .noCredit
-        case 404: return .modelUnavailable
-        case 408: return .timeout
-        case 429: return .limitReached
-        case 400:
-            // Gemini reports a wrong key as 400 "API key not valid".
-            if message.localizedCaseInsensitiveContains("api key") { return .badKey }
-            return namesModelProblem(message, model: model) ? .modelUnavailable : .other
-        case 500...599: return .serverError
+        guard (400...599).contains(status) else { return .other }
+        let failure = RitalAIRustCore.classifyHttp(status: Int32(status), body: message, model: model ?? "")
+        switch failure.class {
+        case .badKey: return .badKey
+        case .noCredit: return .noCredit
+        case .rateLimited: return .limitReached
+        case .modelUnavailable: return .modelUnavailable
+        case .timeout: return .timeout
+        case .server: return .serverError
         default: return .other
         }
     }
 
+    /// An error inside a stream carries no status, so it is read like a rejected request.
     private static func namesModelProblem(_ message: String, model: String?) -> Bool {
-        let lower = message.lowercased()
-        if lower.contains("model_not_found") || lower.contains("model not found") || lower.contains("not a valid model") {
-            return true
-        }
-        let namesModel = lower.contains("model") || (model.map { !$0.isEmpty && lower.contains($0.lowercased()) } ?? false)
-        let unavailable = ["not found", "does not exist", "not exist", "decommissioned", "deprecated", "no longer",
-                           "unknown model", "invalid model", "not available", "unavailable", "retired"]
-            .contains { lower.contains($0) }
-        return namesModel && unavailable
+        kind(status: 400, message: message, model: model) == .modelUnavailable
     }
 
     /// True for a 400 that rejects one of the optional tuning parameters we send.
     static func namesTuningParameter(_ error: Error) -> Bool {
         guard case .http(400, let message, _)? = error as? AIServiceError else { return false }
-        return ["thinking", "reasoning", "temperature"].contains { message.localizedCaseInsensitiveContains($0) }
+        return RitalAIRustCore.namesTuningParameter(body: message)
     }
 
     /// Parses `Retry-After` (seconds or an HTTP date), clamped to 24 h.

@@ -19,7 +19,8 @@ pub struct PromptRequest {
     pub has_image: bool,
     /// The user's own instruction for this action; replaces the built-in one.
     pub custom: Option<String>,
-    /// How the assistant names where it runs, e.g. `Android`.
+    /// How the assistant names where it runs, e.g. `Android`. `macOS desktop` also words the
+    /// picture prompts for screen captures.
     pub platform: String,
 }
 
@@ -117,7 +118,12 @@ pub fn build_prompt(request: &PromptRequest) -> BuiltPrompt {
             trimmed,
         ),
         "visionSearch" => {
-            let default_question = if arabic_ui {
+            let mac = request.platform == "macOS desktop";
+            let default_question = if mac && arabic_ui {
+                "حلّل ما يظهر في هذه اللقطة من الشاشة: اقرأ النص إن وُجد، واشرح المحتوى أو أجب عمّا فيها بوضوح."
+            } else if mac {
+                "Analyze what is shown in this screen region: extract any key text and clearly explain, identify, or answer what is shown."
+            } else if arabic_ui {
                 "حلّل ما يظهر في هذه الصورة: اقرأ النص إن وُجد، واشرح المحتوى أو أجب عمّا فيها بوضوح."
             } else {
                 "Analyze what is shown in this image: extract any key text and clearly explain, identify, or answer what is shown."
@@ -129,7 +135,7 @@ pub fn build_prompt(request: &PromptRequest) -> BuiltPrompt {
                 _ => default_question.to_string(),
             };
             built(
-                format!("You are RitalAI Visual Assistant. You inspect captured screen regions accurately—reading Arabic and English text, identifying UI elements, translating, solving problems, or explaining code/diagrams. {response_language}"),
+                format!("You are RitalAI Visual Assistant{}. You inspect captured screen regions accurately—reading Arabic and English text, identifying UI elements, translating, solving problems, or explaining code/diagrams. {response_language}", if mac { " (Circle to Search on macOS)" } else { "" }),
                 user,
             )
         }
@@ -196,5 +202,15 @@ mod tests {
         let prompt = build_prompt(&vision);
         assert!(prompt.user.starts_with("حلّل"));
         assert!(prompt.system.ends_with("natural Arabic unless the user's question or text clearly asks for another language."));
+    }
+
+    #[test]
+    fn macos_keeps_its_own_screen_wording() {
+        let mut vision = request("visionSearch", "");
+        vision.has_image = true;
+        vision.platform = "macOS desktop".into();
+        let prompt = build_prompt(&vision);
+        assert!(prompt.system.starts_with("You are RitalAI Visual Assistant (Circle to Search on macOS). "));
+        assert!(prompt.user.contains("screen region"));
     }
 }

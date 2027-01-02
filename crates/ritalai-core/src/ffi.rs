@@ -19,6 +19,20 @@ fn detect_smart_context(text: String, ui_language: String) -> Option<crate::smar
     crate::smart_context::detect_smart_context(&text, &ui_language)
 }
 
+#[uniffi::export]
+fn detect_smart_context_with_rates(
+    text: String,
+    ui_language: String,
+    rates: HashMap<String, f64>,
+) -> Option<crate::smart_context::SmartContextDetection> {
+    crate::smart_context::detect_with_rates(&text, &ui_language, &|code| rates.get(code).copied())
+}
+
+#[uniffi::export]
+fn is_meaningful_selection(raw: String) -> bool {
+    crate::selection_text::is_meaningful_selection(&raw)
+}
+
 /// The free source's memory of which entries are worth trying. Keys name the entries.
 #[derive(uniffi::Object, Default)]
 pub struct FreeHealth(Mutex<AutoHealth>);

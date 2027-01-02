@@ -17,9 +17,18 @@ let package = Package(
         )
     ],
     targets: [
+        // Both are generated from crates/ritalai-core: run scripts/build_macos_core.sh first.
+        .binaryTarget(
+            name: "ritalai_coreFFI",
+            path: "Frameworks/ritalai_coreFFI.xcframework"
+        ),
+        .target(
+            name: "RitalAIRustCore",
+            dependencies: ["ritalai_coreFFI"]
+        ),
         .target(
             name: "RitalAICore",
-            dependencies: [],
+            dependencies: ["RitalAIRustCore"],
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("NaturalLanguage"),

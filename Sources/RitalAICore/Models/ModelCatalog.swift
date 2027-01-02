@@ -1,4 +1,5 @@
 import Foundation
+import RitalAIRustCore
 
 /// Hosts that may serve the keyless `auto` provider. They are hard-coded on purpose: a remote
 /// catalogue can change model ids, but it can never redirect user text to another server.
@@ -38,8 +39,6 @@ public struct ModelCatalog: Codable, Equatable, Sendable {
     public static let requiredProviders: [String] = [
         "gemini", "openai", "anthropic", "openrouter", "deepseek", "xai", "groq", "mistral"
     ]
-    private static let allowedReasoningEfforts: Set<String> = ["none", "minimal", "low", "medium", "high"]
-    private static let modelIDRegex = try! NSRegularExpression(pattern: "^[A-Za-z0-9~][A-Za-z0-9._:/~@-]{0,159}$")
 
     public let schema: Int
     public let updated: String
@@ -47,39 +46,27 @@ public struct ModelCatalog: Codable, Equatable, Sendable {
     public let providers: [String: ProviderModels]
 
     public static func isValidModelID(_ id: String) -> Bool {
-        guard !id.isEmpty, !id.contains("..") else { return false }
-        let range = NSRange(id.startIndex..<id.endIndex, in: id)
-        return modelIDRegex.firstMatch(in: id, options: [], range: range) != nil
+        RitalAIRustCore.isValidModelId(id: id)
     }
 
-    /// Decodes and validates a catalogue. Returns nil for unknown schemas, partial provider maps, or invalid model IDs.
+    /// Parses a catalogue, skipping bad entries. Returns nil for unknown schemas or when a required provider is missing.
     public static func decode(_ data: Data) -> ModelCatalog? {
-        guard let catalog = try? JSONDecoder().decode(ModelCatalog.self, from: data),
-              catalog.schema == 1,
-              !catalog.updated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard let raw = String(data: data, encoding: .utf8),
+              let parsed = RitalAIRustCore.parseCatalog(raw: raw),
+              // `accept` compares dates, so a catalogue without one is unusable.
+              !parsed.updated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
-
-        for key in requiredProviders {
-            guard catalog.providers[key] != nil else { return nil }
-        }
-
-        for providerModels in catalog.providers.values {
-            guard isValidModelID(providerModels.default) else { return nil }
-            guard providerModels.suggested.allSatisfy(isValidModelID),
-                  providerModels.retired.allSatisfy(isValidModelID) else {
-                return nil
+        return ModelCatalog(
+            schema: 1,
+            updated: parsed.updated,
+            auto: parsed.auto.map {
+                AutoEntry(source: $0.source, model: $0.model, reasoningEffort: $0.reasoningEffort)
+            },
+            providers: parsed.providers.mapValues {
+                ProviderModels(default: $0.`default`, suggested: $0.suggested, retired: $0.retired)
             }
-        }
-
-        for entry in catalog.auto {
-            guard isValidModelID(entry.model) else { return nil }
-            if let effort = entry.reasoningEffort, !allowedReasoningEfforts.contains(effort) {
-                return nil
-            }
-        }
-
-        return catalog
+        )
     }
 
     public static let embedded: ModelCatalog = {

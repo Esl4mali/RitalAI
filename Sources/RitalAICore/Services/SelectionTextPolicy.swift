@@ -1,4 +1,5 @@
 import Foundation
+import RitalAIRustCore
 
 /// Decides whether selected text is worth opening the popup for.
 ///
@@ -10,21 +11,9 @@ public enum SelectionTextPolicy {
     public static let minimumLetters = 2
 
     public static func isMeaningful(_ raw: String) -> Bool {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let count = trimmed.count
-        guard count >= minimumCharacters, count <= maximumCharacters else { return false }
-
-        var letters = 0
-        for scalar in trimmed.unicodeScalars {
-            switch scalar.properties.generalCategory {
-            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter:
-                letters += 1
-                if letters >= minimumLetters { return true }
-            default:
-                continue
-            }
-        }
-        return false
+        // The core counts code points; a lone letter with a vowel mark is still one character here.
+        raw.trimmingCharacters(in: .whitespacesAndNewlines).count >= minimumCharacters
+            && RitalAIRustCore.isMeaningfulSelection(raw: raw)
     }
 
     /// Returns true for normal meaningful text, or for Smart Converter patterns when enabled.

@@ -1,55 +1,92 @@
 import Foundation
+import RitalAIRustCore
 
 /// Remembers which keyless entries are rate limited or gone, so `auto` skips them.
 public actor AutoFreeRouter {
     public static let shared = AutoFreeRouter()
 
-    static let defaultCooldown: TimeInterval = 60
-    static let transientDemoteDuration: TimeInterval = 90
-
-    private var cooldownUntil: [String: Date] = [:]
-    private var demotedUntil: [String: Date] = [:]
-    private var unavailable: Set<String> = []
+    private let health = RitalAIRustCore.FreeHealth()
 
     public init() {}
 
     func candidates(from entries: [ModelCatalog.AutoEntry], now: Date = Date()) -> [ModelCatalog.AutoEntry] {
-        let eligible = entries.filter { entry in
-            guard !unavailable.contains(entry.id) else { return false }
-            guard let until = cooldownUntil[entry.id] else { return true }
-            return until <= now
-        }
-        let healthy = eligible.filter { (demotedUntil[$0.id] ?? .distantPast) <= now }
-        let demoted = eligible.filter { (demotedUntil[$0.id] ?? .distantPast) > now }
-        return healthy + demoted
+        health.order(keys: entries.map(\.id), nowMs: Self.milliseconds(now)).map { entries[Int($0)] }
+    }
+
+    /// `status` 0 stands for a network error, a timeout or an error without a code.
+    func record(_ entry: ModelCatalog.AutoEntry, status: Int, retryAfter: TimeInterval?, now: Date = Date()) {
+        health.record(
+            key: entry.id,
+            status: Int32(clamping: status),
+            retryAfterSecs: retryAfter.map { Int64($0.rounded(.up)) },
+            nowMs: Self.milliseconds(now)
+        )
     }
 
     func markRateLimited(_ entry: ModelCatalog.AutoEntry, retryAfter: TimeInterval?, now: Date = Date()) {
-        cooldownUntil[entry.id] = now.addingTimeInterval(retryAfter ?? Self.defaultCooldown)
+        record(entry, status: 429, retryAfter: retryAfter, now: now)
     }
 
     func markTransientFailure(_ entry: ModelCatalog.AutoEntry, now: Date = Date()) {
-        demotedUntil[entry.id] = now.addingTimeInterval(Self.transientDemoteDuration)
+        record(entry, status: 0, retryAfter: nil, now: now)
     }
 
     func markUnavailable(_ entries: [ModelCatalog.AutoEntry]) {
-        unavailable.formUnion(entries.map(\.id))
+        health.skip(keys: entries.map(\.id))
     }
 
+    /// An entry is still usable this session but is waiting out a limit.
     func hasCoolingEntry(in entries: [ModelCatalog.AutoEntry], now: Date = Date()) -> Bool {
-        entries.contains { !unavailable.contains($0.id) && (cooldownUntil[$0.id] ?? .distantPast) > now }
+        let nowMs = Self.milliseconds(now)
+        return entries.contains {
+            health.order(keys: [$0.id], nowMs: nowMs).isEmpty && !health.allSkipped(keys: [$0.id])
+        }
+    }
+
+    private static func milliseconds(_ date: Date) -> UInt64 {
+        UInt64(max(date.timeIntervalSince1970, 0) * 1000)
     }
 
     /// The error to show once every entry failed.
     /// - Parameter limitActive: an entry was not tried because it is still waiting out a limit.
     static func exhaustedError(failures: [Error], limitActive: Bool) -> Error {
-        let kinds = failures.map { AIErrorClassifier.kind(of: $0) }
         let details = failures.last?.localizedDescription
-        if let last = failures.last, kinds.allSatisfy({ $0 == .offline }) { return last }
-        if limitActive || kinds.contains(.limitReached) { return AIServiceError.freeLimitReached(details: details) }
-        if !kinds.isEmpty && kinds.allSatisfy({ $0 == .timeout }) { return AIServiceError.timedOut }
-        // 400, 401, 402, 403, 5xx, or nothing left to try this session is never reported as a free limit.
-        return AIServiceError.freeSourceUnavailable(details: details)
+        guard let last = failures.last else {
+            // Nothing was tried: every entry is either cooling down or dropped for this session.
+            return limitActive
+                ? AIServiceError.freeLimitReached(details: nil)
+                : AIServiceError.freeSourceUnavailable(details: nil)
+        }
+        let summary = RitalAIRustCore.summarizeFailures(classes: failures.map { coreClass(of: $0) })
+        if summary == .offline { return last }
+        if limitActive { return AIServiceError.freeLimitReached(details: details) }
+        switch summary {
+        case .timeout: return AIServiceError.timedOut
+        case .badRequest: return last
+        case .freeUnavailable: return AIServiceError.freeSourceUnavailable(details: details)
+        default: return AIServiceError.freeLimitReached(details: details)
+        }
+    }
+
+    private static func coreClass(of error: Error) -> RitalAIRustCore.ErrorClass {
+        switch AIErrorClassifier.kind(of: error) {
+        case .missingKey: return .missingKey
+        case .badKey: return .badKey
+        case .limitReached: return .rateLimited
+        case .noCredit: return .noCredit
+        case .modelUnavailable: return .modelUnavailable
+        case .timeout: return .timeout
+        case .offline: return .offline
+        case .serverError: return .server
+        case .consentRequired: return .consentRequired
+        case .freeLimitReached: return .freeExhausted
+        case .freeUnavailable: return .freeUnavailable
+        case .freeTextOnly: return .imageUnsupported
+        case .other:
+            // An error inside a stream without a code is the server's, not the request's.
+            if case .apiError? = error as? AIServiceError { return .server }
+            return .badRequest
+        }
     }
 
     /// Whether `auto` may move on to the next entry after `error` (only before any visible text).
@@ -60,7 +97,7 @@ public actor AutoFreeRouter {
         guard let serviceError = error as? AIServiceError else { return false }
         switch serviceError {
         case .timedOut, .emptyResponse, .invalidResponse, .apiError: return true
-        case .http(let status, _, _): return [400, 401, 402, 403, 404, 408, 429].contains(status) || (500...599).contains(status)
+        case .http(let status, _, _): return RitalAIRustCore.shouldTryNext(status: Int32(clamping: status))
         case .freeSourceConsentRequired, .freeLimitReached, .freeSourceUnavailable, .freeSourceTextOnly: return false
         }
     }
