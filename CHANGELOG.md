@@ -1,5 +1,17 @@
 # Changelog — سجل التحديثات
 
+## [2.5.0] — 2027-01-02
+
+### استقرار: منطق واحد للمنصات الثلاث / Stability: one logic for all three platforms
+- صار المحوّل الذكي وقراءة الردود والأخطاء وقائمة النماذج والتبديل بين النماذج المجانية ونصوص التعليمات في نواة واحدة مشتركة، فتتصرف المنصات بالطريقة نفسها.
+- ويندوز: يفهم المحوّل `8÷2` و`10-5-2` و`1,000+5` و`100usd` و`100° F`، ولا يقرأ `$1,00` على أنها 100، وتظهر نتيجة الحساب وحدها، ونصوص التعليمات صارت مثل أندرويد.
+- النماذج المجانية: تغيّرت قواعد الانتقال للنموذج التالي ورسائل الفشل، ونموذج تالف في القائمة يُتخطّى ولا يُلغي القائمة كلها.
+- الأمان: ترفض المنصات الثلاث عناوين الميتاداتا وعناوين `*.internal` للخوادم.
+- The converter, reply and error parsing, model catalogue, free-model fallback and prompts now live in one shared core, so the three apps behave the same.
+- Windows: the converter reads `8÷2`, `10-5-2`, `1,000+5`, `100usd` and `100° F`, no longer reads `$1,00` as 100, shows a sum's result alone, and uses Android's prompt wording.
+- Free models: the rules for moving to the next one and the failure messages changed; a broken catalogue entry is skipped instead of rejecting the list.
+- Security: all three platforms refuse cloud metadata and `*.internal` server addresses.
+
 ## [2.4.0] — 2026-12-31
 
 ### لقطة الشاشة / Screenshot (macOS, Windows)
