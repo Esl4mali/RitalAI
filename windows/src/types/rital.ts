@@ -176,7 +176,6 @@ export interface SmartContextDetection {
   title: string;
   subtitle: string;
   formattedResult: string;
-  inlinePreview?: string;
   kind:
     | { type: "hexColor"; hex: string; r: number; g: number; b: number; hslText: string }
     | { type: "currency"; sourceFormatted: string; conversions: CurrencyConversionItem[] }

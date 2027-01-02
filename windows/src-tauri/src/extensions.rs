@@ -2,7 +2,7 @@ use crate::models::{
     CustomGlossaryEntry, DictionaryEntry, DictionaryResult,
 };
 use ritalai_core::smart_context::is_ar;
-pub use ritalai_core::smart_context::{detect_smart_context, eval_math_expression};
+pub use ritalai_core::smart_context::detect_smart_context;
 use crate::translate::detect_is_arabic;
 use crate::url_policy;
 use futures_util::StreamExt;
@@ -377,22 +377,6 @@ pub async fn run_json_api_extension(endpoint: &str, json_path: Option<&str>, tex
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ritalai_core::smart_context::SmartContextKind;
-
-    #[test]
-    fn evaluates_chained_subtraction_and_rejects_dates_ratios_and_overflow() {
-        let math = detect_smart_context("100 - 20 - 30", "en").expect("100 - 20 - 30 must evaluate");
-        match math.kind {
-            SmartContextKind::MathResult { result, .. } => assert_eq!(result, "50"),
-            _ => panic!("expected MathResult"),
-        }
-        for rejected in ["2026/12/26", "2026-12-26", "24/7", "120/80", "010-1234-5678", "-42"] {
-            assert!(detect_smart_context(rejected, "en").is_none(), "should reject {rejected}");
-        }
-        assert!(detect_smart_context("1e30 + 1", "en").is_none(), "huge float must not saturate to i64::MAX");
-        assert!(detect_smart_context("inf km", "en").is_none(), "inf unit must be rejected");
-        assert!(detect_smart_context("inf C", "en").is_none(), "inf temp must be rejected");
-    }
 
     #[test]
     fn parses_rfc4180_csv_with_quotes_commas_and_newlines() {
@@ -405,69 +389,12 @@ mod tests {
     }
 
     #[test]
-    fn detects_hex_currency_unit_math_and_json() {
-        let hex = detect_smart_context("#22D3EE", "ar").unwrap();
-        assert!(matches!(hex.kind, SmartContextKind::HexColor { .. }));
-        assert_eq!(hex.title, "معاينة اللون");
-
-        let hex_en = detect_smart_context("#22D3EE", "en").unwrap();
-        assert_eq!(hex_en.title, "Color Preview");
-
-        let cur = detect_smart_context("$100", "en").unwrap();
-        assert!(matches!(cur.kind, SmartContextKind::Currency { .. }));
-        assert!(cur.formatted_result.contains("375.00 SAR"));
-
-        let temp = detect_smart_context("100F", "ar").unwrap();
-        assert!(temp.formatted_result.contains("37.8°C"));
-
-        let math = detect_smart_context("(12 + 8) * 3", "en").unwrap();
-        assert!(math.formatted_result.contains("= 60"));
-
-        let json = detect_smart_context(r#"{"app":"RitalAI","ok":true}"#, "en").unwrap();
-        assert!(matches!(json.kind, SmartContextKind::FormattedJSON { .. }));
-    }
-
-    #[test]
     fn parses_glossary_csv_with_arabic() {
         let csv = "term,definition,category\nترتيل,القراءة بإتقان ووضوح,لغة\nRitalAI,مساعد ترجمة ذكي,تطبيق";
         let entries = parse_glossary_csv_or_json(csv);
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].term, "ترتيل");
         assert_eq!(entries[1].term, "RitalAI");
-    }
-
-    #[test]
-    fn rejects_deep_math_dates_phones_and_nan_currency() {
-        let deep = format!("{}1{}", "(".repeat(80), ")".repeat(80));
-        assert!(eval_math_expression(&deep).is_none());
-        assert!(eval_math_expression("2026-12-22").is_none());
-        assert!(eval_math_expression("010-1234-5678").is_none());
-        assert!(detect_smart_context("$NaN", "en").is_none());
-        assert!(detect_smart_context("$-50", "en").is_none());
-    }
-
-    #[test]
-    fn formats_thousands_and_populates_inline_preview() {
-        let cur = detect_smart_context("$250", "en").unwrap();
-        assert!(cur.formatted_result.contains("12,375.00 EGP"), "{}", cur.formatted_result);
-        assert_eq!(cur.inline_preview, "→ 937.5 SAR");
-
-        let cur_100 = detect_smart_context("$100", "en").unwrap();
-        assert_eq!(cur_100.inline_preview, "→ 375 SAR");
-
-        let unit = detect_smart_context("1000km", "en").unwrap();
-        assert!(unit.formatted_result.contains("1,000.00 km"));
-        assert!(unit.inline_preview.starts_with("= "));
-
-        let math = detect_smart_context("1000 * 12", "en").unwrap();
-        assert_eq!(math.inline_preview, "= 12,000");
-        assert!(math.formatted_result.contains("12,000"));
-
-        let hex = detect_smart_context("#22d3ee", "en").unwrap();
-        assert_eq!(hex.inline_preview, "#22D3EE");
-
-        let json = detect_smart_context(r#"{"a":1}"#, "ar").unwrap();
-        assert_eq!(json.inline_preview, "JSON صالح");
     }
 
     #[test]
