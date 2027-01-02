@@ -3,6 +3,7 @@
 
 use crate::provider::AIProvider;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -13,6 +14,7 @@ pub const REMOTE_URL: &str =
 pub const MAX_CATALOG_BYTES: usize = 256 * 1024;
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutoEntry {
@@ -22,6 +24,7 @@ pub struct AutoEntry {
     pub reasoning_effort: Option<String>,
 }
 
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProviderCatalog {
     pub default: String,
@@ -61,46 +64,80 @@ pub fn is_sane_model_id(id: &str) -> bool {
         })
 }
 
+/// Providers every catalogue must describe, or it is rejected.
+const REQUIRED_PROVIDERS: [&str; 8] =
+    ["gemini", "openai", "anthropic", "openrouter", "deepseek", "xai", "groq", "mistral"];
+
+/// The valid ids of a JSON list, without repeats.
+fn model_ids(list: &Value) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for id in list.as_array().into_iter().flatten().filter_map(Value::as_str) {
+        if is_sane_model_id(id) && !out.iter().any(|m| m == id) {
+            out.push(id.to_string());
+        }
+    }
+    out
+}
+
+/// A bad entry is skipped, not the whole catalogue.
 fn parse_raw(raw: &str) -> Option<Catalog> {
     if raw.len() > MAX_CATALOG_BYTES {
         return None;
     }
-    let mut cat: Catalog = serde_json::from_str(raw).ok()?;
-    if cat.schema != 1 {
+    let root: Value = serde_json::from_str(raw).ok()?;
+    if root["schema"].as_u64() != Some(1) {
         return None;
     }
-    cat.auto.retain(|e| {
-        auto_source_base_url(&e.source).is_some()
-            && is_sane_model_id(&e.model)
-            && e.reasoning_effort.as_deref().map_or(true, |r| {
-                matches!(r, "none" | "minimal" | "low" | "medium" | "high")
+    let auto = root["auto"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let source = item["source"].as_str().filter(|s| auto_source_base_url(s).is_some())?;
+            let model = item["model"].as_str().filter(|m| is_sane_model_id(m))?;
+            let effort = item["reasoningEffort"]
+                .as_str()
+                .filter(|r| matches!(*r, "none" | "minimal" | "low" | "medium" | "high"));
+            Some(AutoEntry {
+                source: source.to_string(),
+                model: model.to_string(),
+                reasoning_effort: effort.map(str::to_string),
             })
-    });
-    if cat
-        .providers
-        .values()
-        .any(|p| !is_sane_model_id(&p.default))
-    {
-        return None;
-    }
-    for p in cat.providers.values_mut() {
-        p.suggested.retain(|m| is_sane_model_id(m));
-    }
-    Some(cat)
+        })
+        .collect();
+    let providers = root["providers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, item)| {
+            let default = item["default"].as_str().filter(|m| is_sane_model_id(m))?;
+            let retired = model_ids(&item["retired"]);
+            if retired.iter().any(|r| r.eq_ignore_ascii_case(default)) {
+                return None;
+            }
+            let entry = ProviderCatalog {
+                default: default.to_string(),
+                suggested: model_ids(&item["suggested"]),
+                retired,
+            };
+            Some((id.clone(), entry))
+        })
+        .collect();
+    Some(Catalog {
+        schema: 1,
+        updated: root["updated"].as_str().unwrap_or("").to_string(),
+        auto,
+        providers,
+    })
 }
 
 pub fn bundled() -> Catalog {
     parse_raw(BUNDLED).expect("bundled catalog/models.json must be valid")
 }
 
-/// Parses an untrusted catalogue; it must still describe every provider the bundled one does.
+/// Parses an untrusted catalogue; it must still describe every required provider.
 pub fn parse(raw: &str) -> Option<Catalog> {
-    let cat = parse_raw(raw)?;
-    bundled()
-        .providers
-        .keys()
-        .all(|k| cat.providers.contains_key(k))
-        .then_some(cat)
+    parse_raw(raw).filter(|c| REQUIRED_PROVIDERS.iter().all(|k| c.providers.contains_key(*k)))
 }
 
 impl Catalog {
@@ -208,5 +245,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_bad_entry_is_skipped_not_the_whole_catalogue() {
+        let mut json: Value = serde_json::from_str(BUNDLED).unwrap();
+        json["auto"] = serde_json::json!([
+            { "source": "kilo", "model": "a/free", "reasoningEffort": "huge" },
+            { "source": "kilo" },
+            7,
+        ]);
+        json["providers"]["extra"] = serde_json::json!({ "default": "bad id" });
+        json["providers"]["openai"]["suggested"] = serde_json::json!(["m1", 2, "m1"]);
+        let cat = parse(&json.to_string()).unwrap();
+        assert_eq!(cat.auto.len(), 1);
+        assert_eq!(cat.auto[0].reasoning_effort, None);
+        assert!(!cat.providers.contains_key("extra"));
+        assert_eq!(cat.providers["openai"].suggested, ["m1"]);
+
+        json["providers"]["openai"]["retired"] =
+            serde_json::json!([json["providers"]["openai"]["default"].as_str().unwrap().to_uppercase()]);
+        assert!(parse(&json.to_string()).is_none(), "a retired default drops a required provider");
     }
 }

@@ -1,9 +1,7 @@
 package com.ritalai.app.core.model
 
 import com.ritalai.app.core.rustcore.isValidModelId as coreIsValidModelId
-import com.ritalai.app.core.service.optStringOrEmpty
-import org.json.JSONArray
-import org.json.JSONObject
+import com.ritalai.app.core.rustcore.parseCatalog
 
 /** Key-less sources used by [AIProvider.AUTO]. Hosts are fixed here; the catalogue can't add new ones. */
 enum class AutoSource(val rawValue: String, val baseURL: String) {
@@ -58,52 +56,21 @@ data class ModelCatalog(
     )
 
     companion object {
-        private const val SUPPORTED_SCHEMA = 1
-        private val EFFORTS = setOf("none", "minimal", "low", "medium", "high")
-        val REQUIRED_PROVIDERS = setOf(
-            "gemini", "openai", "anthropic", "openrouter",
-            "deepseek", "xai", "groq", "mistral",
-        )
-
-        /** The rule lives in the shared core (`crates/ritalai-core`). */
+        /** The rules for both live in the shared core (`crates/ritalai-core`). */
         fun isValidModelId(id: String): Boolean = coreIsValidModelId(id)
 
         /** Returns null for anything that isn't a usable schema 1 catalogue. */
         fun parse(raw: String): ModelCatalog? {
-            val root = try {
-                JSONObject(raw)
-            } catch (_: Exception) {
-                return null
-            }
-            if (root.optInt("schema", -1) != SUPPORTED_SCHEMA) return null
-
-            val auto = mutableListOf<AutoEntry>()
-            val autoArray = root.optJSONArray("auto") ?: JSONArray()
-            for (i in 0 until autoArray.length()) {
-                val item = autoArray.optJSONObject(i) ?: continue
-                val source = AutoSource.fromRaw(item.optStringOrEmpty("source")) ?: continue
-                val model = item.optStringOrEmpty("model")
-                if (!isValidModelId(model)) continue
-                auto.add(AutoEntry(source, model, item.optStringOrEmpty("reasoningEffort").takeIf { it in EFFORTS }))
-            }
-
-            val providers = mutableMapOf<String, ProviderModels>()
-            val providersObject = root.optJSONObject("providers") ?: JSONObject()
-            for (key in providersObject.keys()) {
-                val item = providersObject.optJSONObject(key) ?: continue
-                val default = item.optStringOrEmpty("default")
-                val retired = modelIds(item.optJSONArray("retired")).toSet()
-                if (!isValidModelId(default) || retired.any { it.equals(default, ignoreCase = true) }) continue
-                providers[key] = ProviderModels(default, modelIds(item.optJSONArray("suggested")), retired)
-            }
-            if (!REQUIRED_PROVIDERS.all { it in providers }) return null
-            if (auto.isEmpty() && providers.isEmpty()) return null
-            return ModelCatalog(root.optStringOrEmpty("updated"), auto, providers)
-        }
-
-        private fun modelIds(arr: JSONArray?): List<String> {
-            if (arr == null) return emptyList()
-            return List(arr.length()) { arr.optStringOrEmpty(it) }.filter { isValidModelId(it) }.distinct()
+            val data = parseCatalog(raw) ?: return null
+            return ModelCatalog(
+                updated = data.updated,
+                auto = data.auto.mapNotNull { entry ->
+                    AutoSource.fromRaw(entry.source)?.let { AutoEntry(it, entry.model, entry.reasoningEffort) }
+                },
+                providers = data.providers.mapValues { (_, p) ->
+                    ProviderModels(p.default, p.suggested, p.retired.toSet())
+                },
+            )
         }
     }
 }

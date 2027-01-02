@@ -4,6 +4,8 @@ use crate::ai_error::{self, ErrorClass};
 use crate::provider::AIProvider;
 use crate::sse::{self, SseParsed, StreamEvent};
 use crate::auto_failover::AutoHealth;
+use crate::catalog::{AutoEntry, ProviderCatalog};
+use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
 #[uniffi::export]
@@ -123,4 +125,21 @@ fn classify_http(status: i32, body: String, model: String) -> HttpFailure {
 #[uniffi::export]
 fn names_tuning_parameter(body: String) -> bool {
     ai_error::names_tuning_parameter(&body)
+}
+
+#[derive(uniffi::Record)]
+pub struct CatalogData {
+    pub updated: String,
+    pub auto: Vec<AutoEntry>,
+    pub providers: HashMap<String, ProviderCatalog>,
+}
+
+/// `None` for anything that is not a usable catalogue.
+#[uniffi::export]
+fn parse_catalog(raw: String) -> Option<CatalogData> {
+    crate::catalog::parse(&raw).map(|c| CatalogData {
+        updated: c.updated,
+        auto: c.auto,
+        providers: c.providers.into_iter().collect(),
+    })
 }
