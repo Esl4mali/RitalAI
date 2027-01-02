@@ -28,3 +28,4 @@ android/keystore.properties
 .DS_Store
 .env
 *.local
+crates/ritalai-core/target/

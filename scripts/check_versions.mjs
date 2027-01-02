@@ -13,6 +13,9 @@ const found = {
   "windows/src-tauri/tauri.conf.json": json("windows/src-tauri/tauri.conf.json").version,
   "windows/src-tauri/Cargo.toml": read("windows/src-tauri/Cargo.toml").match(/^version = "([^"]+)"/m)?.[1],
   "windows/src-tauri/Cargo.lock": read("windows/src-tauri/Cargo.lock").match(/name = "ritalai"\r?\nversion = "([^"]+)"/)?.[1],
+  "crates/ritalai-core/Cargo.toml": read("crates/ritalai-core/Cargo.toml").match(/^version = "([^"]+)"/m)?.[1],
+  "crates/ritalai-core/Cargo.lock": read("crates/ritalai-core/Cargo.lock").match(/name = "ritalai-core"\r?\nversion = "([^"]+)"/)?.[1],
+  "windows/src-tauri/Cargo.lock (ritalai-core)": read("windows/src-tauri/Cargo.lock").match(/name = "ritalai-core"\r?\nversion = "([^"]+)"/)?.[1],
 };
 if (process.env.GITHUB_REF_TYPE === "tag") {
   found["git tag"] = process.env.GITHUB_REF_NAME?.replace(/^v/, "");

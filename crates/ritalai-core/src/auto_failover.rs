@@ -4,9 +4,9 @@ use crate::ai_error::{AiError, ErrorClass};
 use crate::catalog::{AutoEntry, Catalog};
 use std::collections::{HashMap, HashSet};
 
-const DEFAULT_COOLDOWN_SECS: u64 = 60;
-const TRANSIENT_DEMOTE_SECS: u64 = 90;
-const MAX_COOLDOWN_SECS: u64 = 24 * 60 * 60;
+pub const DEFAULT_COOLDOWN_SECS: u64 = 60;
+pub const TRANSIENT_DEMOTE_SECS: u64 = 90;
+pub const MAX_COOLDOWN_SECS: u64 = 24 * 60 * 60;
 
 #[derive(Default)]
 pub struct AutoHealth {

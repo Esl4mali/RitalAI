@@ -53,20 +53,17 @@ if tauri_conf.exists():
     data["version"] = ver
     tauri_conf.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-cargo_toml = root / "windows" / "src-tauri" / "Cargo.toml"
-if cargo_toml.exists():
+for cargo_toml in (root / "windows" / "src-tauri" / "Cargo.toml", root / "crates" / "ritalai-core" / "Cargo.toml"):
     text = cargo_toml.read_text(encoding="utf-8")
     text = re.sub(r'(?m)^version = "[^"]+"', f'version = "{ver}"', text, count=1)
     cargo_toml.write_text(text, encoding="utf-8")
 
-cargo_lock = root / "windows" / "src-tauri" / "Cargo.lock"
-if cargo_lock.exists():
+for cargo_lock in (root / "windows" / "src-tauri" / "Cargo.lock", root / "crates" / "ritalai-core" / "Cargo.lock"):
     lock_text = cargo_lock.read_text(encoding="utf-8")
     lock_text = re.sub(
-        r'(?m)(^\[\[package\]\]\nname = "ritalai"\nversion = )"[^"]+"',
+        r'(?m)(^\[\[package\]\]\nname = "ritalai(?:-core)?"\nversion = )"[^"]+"',
         rf'\g<1>"{ver}"',
         lock_text,
-        count=1,
     )
     cargo_lock.write_text(lock_text, encoding="utf-8")
 
@@ -89,6 +86,8 @@ STAGE_FILES=(
   "windows/package-lock.json"
   "windows/src-tauri/tauri.conf.json"
   "windows/src-tauri/Cargo.toml"
+  "crates/ritalai-core/Cargo.toml"
+  "crates/ritalai-core/Cargo.lock"
   "README.md"
   "README.en.md"
 )

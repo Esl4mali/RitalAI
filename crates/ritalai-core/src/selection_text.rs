@@ -29,7 +29,7 @@ pub fn should_trigger_auto_popup(raw: &str, smart_converter_enabled: bool) -> bo
     if is_meaningful_selection(raw) {
         return true;
     }
-    smart_converter_enabled && crate::extensions::detect_smart_context(raw, "en").is_some()
+    smart_converter_enabled && crate::smart_context::detect_smart_context(raw, "en").is_some()
 }
 
 #[cfg(test)]

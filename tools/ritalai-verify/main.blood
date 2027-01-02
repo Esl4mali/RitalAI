@@ -76,6 +76,8 @@ pub fn verify_catalog(mut problems: Vec<str>, catalog: std.json.Value, fixtures:
             if std.text.ascii_lower_str(id.clone()) == input || input.ends_with(std.text.ascii_lower_str(id.clone())) { found = true }
         }
         check(mut problems, found, "not listed as retired: $input")
+        let expected = text_of(field(item, "expected"))
+        check(mut problems, expected == text_of(field(entry, "default")), "retired $input should resolve to the default, not $expected")
     }
 }
 

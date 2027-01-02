@@ -1,8 +1,8 @@
 pub mod ai;
 pub mod app_ids;
-pub mod ai_error;
+pub use ritalai_core::ai_error;
 pub mod ai_request;
-pub mod auto_engine;
+pub use ritalai_core::auto_failover as auto_engine;
 mod bubble;
 pub mod catalog;
 pub mod clipboard_watch;
@@ -12,7 +12,7 @@ pub mod oauth;
 mod ocr;
 mod popup;
 mod screen;
-pub mod selection_text;
+pub use ritalai_core::selection_text;
 pub mod settings;
 #[cfg(target_os = "windows")]
 mod single_instance;

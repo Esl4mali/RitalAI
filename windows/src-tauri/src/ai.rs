@@ -1,7 +1,7 @@
 //! Network side of the AI providers. Free of Tauri so it can be tested on any host:
 //! callers pass a callback and forward the events to the UI themselves.
 
-use crate::ai_error::{classify_http, extract_message, AiError, ErrorClass};
+use crate::ai_error::{classify_http, AiError, ErrorClass};
 use crate::ai_request::{is_chat_model_id, is_local_server, AiRequest, Omit};
 use crate::auto_engine::{exhausted_error, reword, AutoHealth};
 use crate::catalog::{auto_source_base_url, Catalog, MAX_CATALOG_BYTES, REMOTE_URL};
@@ -20,7 +20,8 @@ const TEST_LIMIT: Duration = Duration::from_secs(8);
 const AUTO_FIRST_TOKEN: Duration = Duration::from_secs(7);
 const LIST_LIMIT: Duration = Duration::from_secs(12);
 const MAX_SSE_LINE_BYTES: usize = 1024 * 1024;
-const MAX_RETRY_AFTER_SECS: u64 = 86_400;
+pub use ritalai_core::retry_after::{parse_retry_after_at, MAX_RETRY_AFTER_SECS};
+pub use ritalai_core::sse::{parse_sse_payload, SseParsed, StreamEvent};
 
 fn ai_client() -> Result<&'static reqwest::Client, AiError> {
     static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
@@ -49,98 +50,6 @@ fn network_error(e: reqwest::Error) -> AiError {
 
 fn timed_out() -> AiError {
     AiError::new(ErrorClass::Timeout, "")
-}
-
-/// Parses `Retry-After` as either integer seconds or an RFC-7231 HTTP-date relative to `now_epoch_secs`.
-pub fn parse_retry_after_at(raw: &str, now_epoch_secs: u64) -> Option<u64> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Ok(secs) = trimmed.parse::<u64>() {
-        return Some(secs.min(MAX_RETRY_AFTER_SECS));
-    }
-    parse_http_date_epoch(trimmed)
-        .map(|target| target.saturating_sub(now_epoch_secs).min(MAX_RETRY_AFTER_SECS))
-}
-
-fn parse_month(m: &str) -> Option<u32> {
-    match m {
-        "Jan" => Some(1),
-        "Feb" => Some(2),
-        "Mar" => Some(3),
-        "Apr" => Some(4),
-        "May" => Some(5),
-        "Jun" => Some(6),
-        "Jul" => Some(7),
-        "Aug" => Some(8),
-        "Sep" => Some(9),
-        "Oct" => Some(10),
-        "Nov" => Some(11),
-        "Dec" => Some(12),
-        _ => None,
-    }
-}
-
-/// Converts civil UTC date to Unix epoch seconds using Howard Hinnant's algorithm.
-fn civil_to_epoch(year: i64, month: u32, day: u32, hour: u32, min: u32, sec: u32) -> Option<u64> {
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour >= 24 || min >= 60 || sec >= 60 {
-        return None;
-    }
-    let y = year - if month <= 2 { 1 } else { 0 };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = (y - era * 400) as u64;
-    let m = month as u64;
-    let d = day as u64;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + (doe as i64) - 719_468;
-    if days < 0 {
-        return None;
-    }
-    Some((days as u64) * 86_400 + (hour as u64) * 3_600 + (min as u64) * 60 + (sec as u64))
-}
-
-fn parse_hms(hms: &str) -> Option<(u32, u32, u32)> {
-    let mut parts = hms.split(':');
-    let h = parts.next()?.parse::<u32>().ok()?;
-    let m = parts.next()?.parse::<u32>().ok()?;
-    let s = parts.next()?.parse::<u32>().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some((h, m, s))
-}
-
-fn parse_http_date_epoch(s: &str) -> Option<u64> {
-    // IMF-fixdate: "Wed, 21 Oct 2015 07:28:00 GMT"
-    let parts: Vec<&str> = s.split_whitespace().collect();
-    if parts.len() == 6 && parts[5] == "GMT" && parts[0].ends_with(',') {
-        let day = parts[1].parse::<u32>().ok()?;
-        let month = parse_month(parts[2])?;
-        let year = parts[3].parse::<i64>().ok()?;
-        let (h, m, sec) = parse_hms(parts[4])?;
-        return civil_to_epoch(year, month, day, h, m, sec);
-    }
-    // RFC 850: "Sunday, 06-Nov-94 08:49:37 GMT"
-    if parts.len() == 4 && parts[3] == "GMT" && parts[0].ends_with(',') {
-        let mut dmy = parts[1].split('-');
-        let day = dmy.next()?.parse::<u32>().ok()?;
-        let month = parse_month(dmy.next()?)?;
-        let yr2 = dmy.next()?.parse::<i64>().ok()?;
-        let year = if yr2 >= 70 { 1900 + yr2 } else { 2000 + yr2 };
-        let (h, m, sec) = parse_hms(parts[2])?;
-        return civil_to_epoch(year, month, day, h, m, sec);
-    }
-    // asctime: "Sun Nov  6 08:49:37 1994"
-    if parts.len() == 5 {
-        let month = parse_month(parts[1])?;
-        let day = parts[2].parse::<u32>().ok()?;
-        let (h, m, sec) = parse_hms(parts[3])?;
-        let year = parts[4].parse::<i64>().ok()?;
-        return civil_to_epoch(year, month, day, h, m, sec);
-    }
-    None
 }
 
 struct StreamState {
@@ -224,120 +133,6 @@ impl Limits {
             first_token: Duration::from_secs(first),
             between_chunks: Duration::from_secs(30),
             require_text_before_first_token: false,
-        }
-    }
-}
-
-#[derive(Debug, PartialEq)]
-pub enum StreamEvent {
-    Text(String),
-    /// The model is thinking: proves the connection works, never shown.
-    Reasoning,
-}
-
-#[derive(Debug, PartialEq)]
-pub enum SseParsed {
-    Event(StreamEvent),
-    Done,
-    Error(AiError),
-    Ignore,
-}
-
-fn text_event(text: &str) -> SseParsed {
-    if text.is_empty() {
-        SseParsed::Ignore
-    } else {
-        SseParsed::Event(StreamEvent::Text(text.to_string()))
-    }
-}
-
-pub fn parse_sse_payload(provider: AIProvider, payload: &str) -> SseParsed {
-    let val: serde_json::Value = match serde_json::from_str(payload) {
-        Ok(v) => v,
-        Err(_) => return SseParsed::Ignore,
-    };
-    if let Some(err) = val.get("error").filter(|e| !e.is_null()) {
-        let status = err
-            .get("code")
-            .and_then(|c| c.as_u64())
-            .filter(|c| (400..600).contains(c));
-        return SseParsed::Error(match status {
-            Some(code) => classify_http(code as u16, payload),
-            None => AiError::new(ErrorClass::Server, extract_message(payload)),
-        });
-    }
-    match provider {
-        AIProvider::Gemini => {
-            if let Some(reason) = val["promptFeedback"]["blockReason"].as_str() {
-                if !reason.is_empty() && reason != "BLOCK_REASON_UNSPECIFIED" {
-                    return SseParsed::Error(AiError::new(ErrorClass::Blocked, reason));
-                }
-            }
-            let candidate = &val["candidates"][0];
-            let finish_reason = candidate["finishReason"].as_str().unwrap_or("");
-            const BLOCKED_REASONS: &[&str] = &[
-                "SAFETY",
-                "RECITATION",
-                "BLOCKLIST",
-                "PROHIBITED_CONTENT",
-                "SPII",
-                "IMAGE_SAFETY",
-            ];
-            if BLOCKED_REASONS.contains(&finish_reason) {
-                return SseParsed::Error(AiError::new(ErrorClass::Blocked, finish_reason));
-            }
-            let mut combined = String::new();
-            let mut thought = false;
-            for part in candidate["content"]["parts"]
-                .as_array()
-                .into_iter()
-                .flatten()
-            {
-                if part["thought"].as_bool() == Some(true) {
-                    thought = true;
-                } else if let Some(t) = part["text"].as_str() {
-                    combined.push_str(t);
-                }
-            }
-            if !combined.is_empty() {
-                return text_event(&combined);
-            }
-            if thought {
-                return SseParsed::Event(StreamEvent::Reasoning);
-            }
-            if finish_reason == "STOP" || finish_reason == "MAX_TOKENS" {
-                return SseParsed::Done;
-            }
-            if !finish_reason.is_empty() {
-                let detail = format!("Gemini stopped generating: {finish_reason}");
-                return SseParsed::Error(AiError::new(ErrorClass::Server, detail));
-            }
-            SseParsed::Ignore
-        }
-        AIProvider::Anthropic => match val["type"].as_str().unwrap_or("") {
-            "message_stop" => SseParsed::Done,
-            "content_block_delta" => match val["delta"]["text"].as_str() {
-                Some(t) => text_event(t),
-                None if val["delta"]["type"] == "thinking_delta" => {
-                    SseParsed::Event(StreamEvent::Reasoning)
-                }
-                None => SseParsed::Ignore,
-            },
-            _ => SseParsed::Ignore,
-        },
-        _ => {
-            let delta = &val["choices"][0]["delta"];
-            if let Some(t) = delta["content"].as_str().filter(|t| !t.is_empty()) {
-                return text_event(t);
-            }
-            let thinking = ["reasoning", "reasoning_content"]
-                .iter()
-                .any(|k| delta[*k].as_str().map_or(false, |s| !s.is_empty()));
-            if thinking {
-                SseParsed::Event(StreamEvent::Reasoning)
-            } else {
-                SseParsed::Ignore
-            }
         }
     }
 }

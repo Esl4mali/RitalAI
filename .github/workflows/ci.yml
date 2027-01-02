@@ -74,6 +74,7 @@ jobs:
         # bash stops at the first failure; PowerShell only reported the last command's.
         shell: bash
         run: |
+          cargo test --locked --manifest-path ../../crates/ritalai-core/Cargo.toml
           cargo test --locked
           cargo check --locked
       # Own name, identifier and binary, so it installs next to the released app for hands-on testing.

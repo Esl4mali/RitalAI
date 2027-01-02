@@ -4,7 +4,7 @@
     "requiredProviders": ["gemini", "openai", "anthropic", "openrouter", "deepseek", "xai", "groq", "mistral"],
     "validModelIds": ["nvidia/nemotron-3.5-super-vl:free", "models/gemini-3.6-flash", "gpt-6-luna"],
     "invalidModelIds": ["", " ", "../v1/files?x=1", "model?foo=bar", "model#frag", "bad model", "a..b", "/etc/passwd", "-lead"],
-    "retiredCaseInsensitive": [{ "provider": "gemini", "input": "models/GEMINI-2.5-FLASH", "expected": "gemini-3.6-flash" }]
+    "retiredCaseInsensitive": [{ "provider": "gemini", "input": "models/GEMINI-2.5-FLASH", "expected": "gemini-3.8-flash" }]
   },
   "autoFailover": {
     "tryNextStatuses": [400, 401, 402, 403, 404, 408, 429, 500, 502, 503],
