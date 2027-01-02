@@ -1,6 +1,6 @@
 [package]
 name = "ritalai-core"
-version = "2.4.0"
+version = "2.5.0"
 description = "Pure logic shared by the RitalAI apps"
 edition = "2021"
 
