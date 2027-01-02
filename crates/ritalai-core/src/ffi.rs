@@ -1,6 +1,7 @@
 //! The functions exported to Android (and later macOS). Plain data in, plain data out.
 
 use crate::ai_error::{self, ErrorClass};
+use crate::prompt::{BuiltPrompt, PromptRequest};
 use crate::provider::AIProvider;
 use crate::sse::{self, SseParsed, StreamEvent};
 use crate::auto_failover::AutoHealth;
@@ -142,4 +143,9 @@ fn parse_catalog(raw: String) -> Option<CatalogData> {
         auto: c.auto,
         providers: c.providers.into_iter().collect(),
     })
+}
+
+#[uniffi::export]
+fn build_prompt(request: PromptRequest) -> BuiltPrompt {
+    crate::prompt::build_prompt(&request)
 }

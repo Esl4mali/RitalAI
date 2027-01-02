@@ -22,6 +22,7 @@ import type {
   TranslationEngine,
   TranslationLanguage,
   UpdateCheckResult,
+  WritingTone,
   ImageText,
 } from "../types/rital";
 export type { OpenQuickPayload };
@@ -540,31 +541,32 @@ function promptLanguage(id: TranslationLanguage): string {
   return en === `Code ${iso}` ? `the language with the code "${iso}"` : en;
 }
 
-export function buildSystemPrompt(action: string, targetLang: TranslationLanguage, tone = "professional"): string {
-  const langLabel =
-    targetLang === "auto"
-      ? "if the input is Arabic translate to clear natural English; otherwise translate to clear, natural Arabic"
-      : `translate strictly into ${promptLanguage(targetLang)}`;
-  switch (action) {
-    case "translate":
-      return `You are RitalAI, an elite translator. Task: ${langLabel}. Output ONLY the translation with no preamble or notes.`;
-    case "fixGrammar":
-      return "You are RitalAI, an expert Arabic & English editor. Fix spelling, grammar, punctuation, and clarity while preserving the original language and meaning. Output ONLY the corrected text.";
-    case "rewrite":
-      return "You are RitalAI. Rewrite the text so it reads naturally, fluently, and elegantly in the same language. Output ONLY the rewritten text.";
-    case "paraphrase":
-      return "You are a skilled editor. Paraphrase the user's text using fresh wording and sentence structures while keeping the exact same meaning and language. Output ONLY the paraphrased text. Do not add quotes or explanations.";
-    case "summarize":
-      return "You are RitalAI. Summarize the text concisely into key bullet points or a sharp short paragraph in the same language.";
-    case "expand":
-      return "You are RitalAI. Expand the text thoughtfully with clear supporting details while matching its language and tone.";
-    case "explain":
-      return "You are RitalAI. Explain the meaning clearly and simply in the user's language (Arabic if Arabic text or unclear).";
-    case "smartReply":
-      return "You are RitalAI. Draft a polite, concise, ready-to-send reply matching the language and context.";
-    case "toneChange":
-      return `You are RitalAI. Rewrite the text in a ${tone} tone while preserving its original language and core meaning. Output ONLY the rewritten text.`;
-    default:
-      return "You are RitalAI, a concise, accurate bilingual Arabic/English writing and translation assistant.";
-  }
+export interface BuiltPrompt {
+  system: string;
+  user: string;
+}
+
+export interface PromptOptions {
+  uiLanguage: AppLanguage;
+  text?: string;
+  tone?: WritingTone;
+  targetLang?: TranslationLanguage;
+  /** The user's own instruction for this action. */
+  custom?: string;
+}
+
+/** The wording lives in the shared core; `ask` and `visionSearch` are actions too. */
+export async function buildPrompt(action: string, options: PromptOptions): Promise<BuiltPrompt> {
+  const { uiLanguage, text = "", tone, targetLang, custom } = options;
+  if (!isTauriRuntime()) return { system: "", user: text };
+  return invoke<BuiltPrompt>("build_prompt", {
+    request: {
+      action: action === "ask" ? "askAI" : action,
+      text,
+      tone,
+      targetLanguage: targetLang && targetLang !== "auto" ? promptLanguage(targetLang) : null,
+      uiLanguage,
+      custom,
+    },
+  });
 }

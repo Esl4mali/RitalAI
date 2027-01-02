@@ -3,6 +3,7 @@
 pub mod ai_error;
 pub mod auto_failover;
 pub mod catalog;
+pub mod prompt;
 pub mod provider;
 pub mod retry_after;
 pub mod selection_text;

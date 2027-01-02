@@ -45,7 +45,7 @@ import { BOUNCE_EASING } from "../lib/springs";
 import { iconColorOf, accessibleAccent, resolveIsLight } from "../lib/themes";
 import {
   addHistory,
-  buildSystemPrompt,
+  buildPrompt,
   cancelAiStream,
   copyToClipboard,
   detectSmartContext,
@@ -68,6 +68,7 @@ import {
   setRadialTyping,
   toAiError,
   translateFree,
+  type PromptOptions,
 } from "../lib/tauri";
 import type {
   AiError,
@@ -306,17 +307,30 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
     }
   };
 
+  /** Asks the core for the instructions, then streams; a newer run wins. */
+  const streamAction = async (
+    title: string,
+    action: string,
+    options: Omit<PromptOptions, "uiLanguage">,
+    user: string,
+    history: string | null,
+  ) => {
+    const seq = beginRun();
+    try {
+      const { uiLanguage, customServicePrompts } = settingsRef.current;
+      const custom = action === "ask" ? undefined : customServicePrompts?.[action];
+      const { system } = await buildPrompt(action, { ...options, uiLanguage, custom });
+      if (runSeq.current === seq) await stream(title, system, user, history);
+    } catch (err) {
+      if (runSeq.current === seq) bindError(err);
+    }
+  };
+
   const runAction = (action: WritingAction, tone?: WritingTone) => {
     const text = textRef.current.trim();
     if (!text) return;
-    const s = settingsRef.current;
-    void stream(
-      actionTitle(action),
-      s.customServicePrompts?.[action]?.trim() ||
-        buildSystemPrompt(action, s.defaultTranslateTarget, tone ?? "professional"),
-      text,
-      text
-    );
+    const targetLang = settingsRef.current.defaultTranslateTarget;
+    void streamAction(actionTitle(action), action, { text, tone, targetLang }, text, text);
   };
 
   const runCustom = (title: string, instruction: string, history = true) => {
@@ -335,7 +349,7 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
     setActiveEngine(engine);
     const title = actionTitle("translate");
     if (engine === "aiModel") {
-      await stream(title, s.customServicePrompts?.translate?.trim() || buildSystemPrompt("translate", target), text, text);
+      await streamAction(title, "translate", { text, targetLang: target }, text, text);
       lastRun.current = { kind: "translate", title, lang: target, engine, text };
       return;
     }
@@ -362,7 +376,7 @@ export const PopupWindow: React.FC<{ page?: MenuPage }> = ({ page }) => {
       : text
       ? `Text:\n${text}\n\nQuestion:\n${q}`
       : q;
-    void stream(t.actions.ask, buildSystemPrompt("ask", settingsRef.current.defaultTranslateTarget), user, text || q);
+    void streamAction(t.actions.ask, "ask", {}, user, text || q);
   };
 
   const runLookup = async (kind: "dictionary" | "wikipedia") => {

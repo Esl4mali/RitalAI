@@ -52,10 +52,10 @@ import { ALL_LANGUAGES, ALL_SERVICES, getLanguageMeta } from "../lib/languages";
 import { isShown } from "../lib/popup/tools";
 import { createResumeGate, targetLanguages } from "../lib/popup/core";
 import { fieldDir, isArabicText } from "../lib/themes";
-import { toJpegBase64, visionPrompt } from "../lib/vision";
+import { toJpegBase64 } from "../lib/vision";
 import {
   addHistory,
-  buildSystemPrompt,
+  buildPrompt,
   cancelAiStream,
   collapseQuickToPopup,
   copyToClipboard,
@@ -524,16 +524,23 @@ export const QuickPanel: React.FC<{
       return;
     }
 
-    const serviceOverride = s.customServicePrompts?.[action]?.trim();
     const reqId = crypto.randomUUID();
     activeReqId.current = reqId;
     streamOutputRef.current = "";
     setIsStreaming(true);
 
     try {
+      const prompt = await buildPrompt(action, {
+        uiLanguage: s.uiLanguage,
+        text: cleanInput,
+        tone,
+        targetLang,
+        custom: s.customServicePrompts?.[action],
+      });
+      if (activeReqId.current !== reqId) return;
       await runAiStream({
         requestId: reqId,
-        systemPrompt: serviceOverride ?? buildSystemPrompt(action, targetLang, tone),
+        systemPrompt: prompt.system,
         userPrompt: cleanInput,
         // Deep QuickPanel actions (Explain, Expand, Tone) pass fast: false
         fast: !DEEP_ACTIONS.has(action),
@@ -614,9 +621,11 @@ export const QuickPanel: React.FC<{
     setIsStreaming(true);
 
     try {
+      const prompt = await buildPrompt("ask", { uiLanguage: s.uiLanguage });
+      if (activeReqId.current !== reqId) return;
       await runAiStream({
         requestId: reqId,
-        systemPrompt: buildSystemPrompt("ask", s.defaultTranslateTarget),
+        systemPrompt: prompt.system,
         userPrompt,
         // Ask AI & Follow-up in QuickPanel pass fast: false
         fast: false,
@@ -645,10 +654,10 @@ export const QuickPanel: React.FC<{
     try {
       const picture = source === "snip" ? await getLastSnip() : source;
       const jpeg = await toJpegBase64(picture);
+      const prompt = await buildPrompt("visionSearch", { uiLanguage: settingsRef.current.uiLanguage });
       if (runSeq.current !== seq) return;
       lastRunRef.current = { kind: "image", image: picture };
       activeReqId.current = reqId;
-      const prompt = visionPrompt(settingsRef.current.uiLanguage);
       await runAiStream({ requestId: reqId, systemPrompt: prompt.system, userPrompt: prompt.user, image: jpeg, fast: false });
     } catch (err) {
       if (runSeq.current !== seq) return;

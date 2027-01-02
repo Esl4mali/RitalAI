@@ -25,6 +25,7 @@ use ai::{StreamEvent, StreamRegistry};
 use ai_error::{AiError, ErrorClass};
 use ai_request::AiRequest;
 use catalog::{Catalog, CatalogStore};
+use ritalai_core::prompt::{BuiltPrompt, PromptRequest};
 use models::{
     AIProvider, AppSettings, CustomGlossaryEntry, DictionaryResult, HistoryItem, ModelInfo,
     MorphRect, OpenQuickPayload, OpenRadialPayload, RadialClosingPayload, SmartContextDetection,
@@ -1154,6 +1155,13 @@ fn copy_key_to_profile(state: State<'_, AppState>, provider: AIProvider, profile
         state.settings_mgr.save_api_key(&format!("profile:{profile_id}"), &key)?;
     }
     Ok(())
+}
+
+/// The wording of every action lives in the shared core.
+#[tauri::command]
+fn build_prompt(mut request: PromptRequest) -> BuiltPrompt {
+    request.platform = "Windows desktop".into();
+    ritalai_core::prompt::build_prompt(&request)
 }
 
 #[tauri::command]
@@ -2744,6 +2752,7 @@ pub fn run() {
             copy_key_to_profile,
             identify_key,
             test_pasted_key,
+            build_prompt,
             get_catalog,
             fetch_models,
             test_connection,
