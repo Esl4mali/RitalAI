@@ -292,11 +292,11 @@ struct SecurityAndContractTests {
         #expect(urlString.contains("%3Fbad%3D1"))
     }
 
-    @Test func autoFreeRouterAll400Or5xxIsNotFreeLimitReached() {
+    @Test func autoFreeRouterSummarizes400And5xxLikeTheSharedCore() {
         let all400 = [AIServiceError.http(status: 400, message: "bad", retryAfter: nil)]
         let all500 = [AIServiceError.http(status: 502, message: "bad gw", retryAfter: nil)]
-        #expect(AIErrorClassifier.kind(of: AutoFreeRouter.exhaustedError(failures: all400, limitActive: false)) == .freeUnavailable)
-        #expect(AIErrorClassifier.kind(of: AutoFreeRouter.exhaustedError(failures: all500, limitActive: false)) == .freeUnavailable)
+        #expect(AIErrorClassifier.kind(of: AutoFreeRouter.exhaustedError(failures: all400, limitActive: false)) == .other)
+        #expect(AIErrorClassifier.kind(of: AutoFreeRouter.exhaustedError(failures: all500, limitActive: false)) == .freeLimitReached)
     }
 
     @Test func sseParserGeminiMaxTokensReturnsDone() {

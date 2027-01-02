@@ -159,7 +159,8 @@ struct AIServiceTests {
         #expect(kind([AIServiceError.timedOut, AIServiceError.timedOut]) == .timeout)
         #expect(kind([URLError(.cannotFindHost), URLError(.networkConnectionLost)]) == .offline)
         #expect(kind([refused, AIServiceError.timedOut]) == .freeUnavailable)
-        #expect(kind([refused, limited]) == .freeLimitReached)
+        // Shared core rule: a refusal from the source outranks a limit.
+        #expect(kind([refused, limited]) == .freeUnavailable)
         #expect(kind([AIServiceError.timedOut], limitActive: true) == .freeLimitReached)
         #expect(kind([], limitActive: true) == .freeLimitReached)
         #expect(kind([]) == .freeUnavailable)
