@@ -1,5 +1,6 @@
 package com.ritalai.app.core.service
 
+import com.ritalai.app.core.rustcore.isAllowedServerUrl as coreAllowsServerUrl
 import com.ritalai.app.core.model.AIProvider
 import com.ritalai.app.core.model.ChatMessage
 import okhttp3.MediaType.Companion.toMediaType
@@ -55,7 +56,7 @@ object AIRequestBuilder {
     fun isAllowedServerUrl(raw: String): Boolean {
         val url = raw.toHttpUrlOrNull() ?: return false
         if (url.scheme != "https" && !isLocalDevelopmentHost(url.host)) return false
-        return (url.scheme == "http" && url.host == "10.0.2.2") || uniffi.ritalai_core.isAllowedServerUrl(raw)
+        return (url.scheme == "http" && url.host == "10.0.2.2") || coreAllowsServerUrl(raw)
     }
 
     fun makeStreamingRequest(
