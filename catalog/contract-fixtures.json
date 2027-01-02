@@ -29,6 +29,6 @@
   },
   "urlPolicy": {
     "allowedServerUrls": ["https://api.example.com/v1", "http://localhost:11434/v1", "http://127.0.0.1:5000", "http://[::1]:11434/v1"],
-    "rejectedServerUrls": ["http://evil.example?@localhost", "http://evil.example\\@localhost", "http://evil.example/v1", "file:///etc/hosts", "smb://127.0.0.1/share", "http://169.254.169.254/latest/meta-data/", "https://169.254.169.254/latest/meta-data/", "http://user:pass@localhost:11434/v1", "https://user@api.example.com/v1", "ftp://localhost/v1", "http://localhost.evil.example/v1", "http://127.0.0.1.evil.example/v1"]
+    "rejectedServerUrls": ["http://evil.example?@localhost", "http://evil.example\\@localhost", "http://evil.example/v1", "file:///etc/hosts", "smb://127.0.0.1/share", "http://169.254.169.254/latest/meta-data/", "https://169.254.169.254/latest/meta-data/", "http://user:pass@localhost:11434/v1", "https://user@api.example.com/v1", "ftp://localhost/v1", "http://localhost.evil.example/v1", "http://127.0.0.1.evil.example/v1", "https://[::ffff:169.254.169.254]/", "https://metadata.google.internal/"]
   }
 }

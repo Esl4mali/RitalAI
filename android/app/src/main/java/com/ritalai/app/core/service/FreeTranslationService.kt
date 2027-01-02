@@ -158,7 +158,7 @@ class FreeTranslationService(
         val normalized = baseURL.trim().trimEnd('/')
         if (normalized.isEmpty()) throw FreeTranslationException.InvalidURL
         val url = "$normalized/translate".toHttpUrlOrNull() ?: throw FreeTranslationException.InvalidURL
-        if (url.scheme != "https" && !AIRequestBuilder.isLocalDevelopmentHost(url.host)) {
+        if (!AIRequestBuilder.isAllowedServerUrl("$normalized/translate")) {
             throw FreeTranslationException.InvalidURL
         }
 

@@ -334,6 +334,9 @@ class CoreServicesTest {
         )
         assertTrue(local.url.toString().startsWith("http://localhost:11434"))
         assertTrue(AIRequestBuilder.isLocalDevelopmentHost("10.0.2.2"))
+        assertTrue(AIRequestBuilder.isAllowedServerUrl("http://10.0.2.2:11434/v1"))
+        assertFalse(AIRequestBuilder.isAllowedServerUrl("https://[::ffff:169.254.169.254]/"))
+        assertFalse(AIRequestBuilder.isAllowedServerUrl("https://metadata.google.internal/"))
     }
 
     @Test

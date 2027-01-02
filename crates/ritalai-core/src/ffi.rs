@@ -10,6 +10,11 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
 #[uniffi::export]
+fn is_allowed_server_url(url: String) -> bool {
+    crate::url_policy::is_allowed_server_url(&url)
+}
+
+#[uniffi::export]
 fn is_valid_model_id(id: String) -> bool {
     crate::catalog::is_sane_model_id(&id)
 }

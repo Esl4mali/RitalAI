@@ -48,6 +48,16 @@ object AIRequestBuilder {
         return h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "10.0.2.2"
     }
 
+    /**
+     * HTTPS, or plain HTTP to a local development host, and accepted by the rules shared with the
+     * other platforms. The emulator alias is Android-only, so the shared rules do not know it.
+     */
+    fun isAllowedServerUrl(raw: String): Boolean {
+        val url = raw.toHttpUrlOrNull() ?: return false
+        if (url.scheme != "https" && !isLocalDevelopmentHost(url.host)) return false
+        return (url.scheme == "http" && url.host == "10.0.2.2") || uniffi.ritalai_core.isAllowedServerUrl(raw)
+    }
+
     fun makeStreamingRequest(
         provider: AIProvider,
         model: String,
@@ -69,7 +79,7 @@ object AIRequestBuilder {
         val normalizedBase = baseURL.trim().trimEnd('/')
         val parsedBase = normalizedBase.toHttpUrlOrNull()
             ?: throw AIRequestException.InvalidURL(normalizedBase)
-        if (parsedBase.scheme != "https" && !isLocalDevelopmentHost(parsedBase.host)) {
+        if (!isAllowedServerUrl(normalizedBase)) {
             throw AIRequestException.InvalidURL("$normalizedBase (HTTPS is required for remote hosts)")
         }
 

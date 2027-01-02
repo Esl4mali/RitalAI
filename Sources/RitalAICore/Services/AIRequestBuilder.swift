@@ -1,4 +1,5 @@
 import Foundation
+import RitalAIRustCore
 
 public enum AIRequestBuilder {
     public enum BuilderError: Error, LocalizedError, Equatable {
@@ -17,6 +18,8 @@ public enum AIRequestBuilder {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               !trimmed.contains("\\"),
+              // The shared rules see the text as typed, before Foundation rewrites it.
+              RitalAIRustCore.isAllowedServerUrl(url: trimmed),
               let components = URLComponents(string: trimmed),
               let url = components.url else {
             return false
@@ -29,7 +32,9 @@ public enum AIRequestBuilder {
               url.password == nil,
               let scheme = url.scheme?.lowercased(),
               let rawHost = url.host?.lowercased(),
-              !rawHost.isEmpty else {
+              !rawHost.isEmpty,
+              // Shared with Windows and Android; the checks below only add to it.
+              RitalAIRustCore.isAllowedServerUrl(url: url.absoluteString) else {
             return false
         }
         let bareHost = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
