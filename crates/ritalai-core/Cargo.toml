@@ -8,3 +8,24 @@ edition = "2021"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
+# Android and macOS call the core through UniFFI; Windows links the Rust library directly.
+uniffi = { version = "0.33", optional = true }
+
+[features]
+ffi = ["dep:uniffi"]
+bindgen = ["ffi", "uniffi/cli"]
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+# Applies when this crate is the build root (the Android and macOS scripts).
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

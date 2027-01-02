@@ -1,5 +1,6 @@
 package com.ritalai.app.core.model
 
+import com.ritalai.app.core.rustcore.isValidModelId as coreIsValidModelId
 import com.ritalai.app.core.service.optStringOrEmpty
 import org.json.JSONArray
 import org.json.JSONObject
@@ -58,15 +59,14 @@ data class ModelCatalog(
 
     companion object {
         private const val SUPPORTED_SCHEMA = 1
-        private val MODEL_ID = Regex("^[A-Za-z0-9~][A-Za-z0-9._:/~@-]{0,159}$")
         private val EFFORTS = setOf("none", "minimal", "low", "medium", "high")
         val REQUIRED_PROVIDERS = setOf(
             "gemini", "openai", "anthropic", "openrouter",
             "deepseek", "xai", "groq", "mistral",
         )
 
-        fun isValidModelId(id: String): Boolean =
-            MODEL_ID.matches(id) && !id.contains("..")
+        /** The rule lives in the shared core (`crates/ritalai-core`). */
+        fun isValidModelId(id: String): Boolean = coreIsValidModelId(id)
 
         /** Returns null for anything that isn't a usable schema 1 catalogue. */
         fun parse(raw: String): ModelCatalog? {

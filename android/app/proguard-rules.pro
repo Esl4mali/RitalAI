@@ -29,3 +29,9 @@
     public static int v(...);
     public static int d(...);
 }
+
+# JNA and the UniFFI bindings of the shared core are reached by reflection.
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.** { *; }
+-keep class com.ritalai.app.core.rustcore.** { *; }
+-dontwarn java.awt.**

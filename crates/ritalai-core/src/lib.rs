@@ -9,3 +9,8 @@ pub mod selection_text;
 pub mod smart_context;
 pub mod sse;
 pub mod url_policy;
+
+#[cfg(feature = "ffi")]
+mod ffi;
+#[cfg(feature = "ffi")]
+uniffi::setup_scaffolding!();

@@ -119,9 +119,17 @@ android {
         buildConfig = true
     }
 
+    // The shared Rust core: run `scripts/build_android_core.sh` before Gradle.
+    sourceSets.getByName("main") {
+        java.srcDir("build/rustcore/kotlin")
+        jniLibs.srcDir("build/rustcore/jniLibs")
+    }
+
     testOptions {
         unitTests {
             isReturnDefaultValues = true
+            // JVM tests load the host build of the core.
+            all { it.systemProperty("jna.library.path", file("build/rustcore/host").absolutePath) }
         }
     }
 
@@ -161,11 +169,14 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.security.crypto)
     implementation(libs.okhttp)
+    // Used by the generated UniFFI bindings of the shared core.
+    implementation(variantOf(libs.jna) { artifactType("aar") })
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.mlkit.translate)
     implementation(libs.play.services.mlkit.text.recognition)
 
     testImplementation(libs.junit)
+    testImplementation(libs.jna)
     testImplementation(libs.org.json)
     testImplementation(libs.kotlinx.coroutines.test)
     debugImplementation(libs.androidx.compose.ui.tooling)
