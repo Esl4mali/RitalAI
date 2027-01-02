@@ -1,0 +1,105 @@
+namespace ritalai_verify
+
+fn word(mut random: std.Tape) -> str {
+    let letters = "abcdefghijklmnopqrstuvwxyz0123456789"
+    let out = ""
+    for i in 0..random.uint_span(1, 12) {
+        let at = random.pick(36)
+        out.push(letters[at..at + 1])
+    }
+    out
+}
+
+fn digits(mut random: std.Tape, lo: u64, hi: u64) -> str {
+    let out = ""
+    for i in 0..random.uint_span(lo, hi) {
+        let d = random.pick(10)
+        out.push("$d")
+    }
+    out
+}
+
+test "urlPolicy: https DNS hosts and loopback http are allowed" (seed: u64, mut random: std.Tape) {
+    let host = word(mut random)
+    let port = random.uint_span(1, 65535)
+    assert url_allowed("https://$host.example.com/v1")
+    assert url_allowed("  HTTPS://$host.example.com:$port/v1?q=1  ")
+    assert url_allowed("http://localhost:$port/v1")
+    assert url_allowed("http://127.0.0.1:$port")
+    assert url_allowed("http://[::1]:$port/v1")
+}
+
+test "urlPolicy: credentials, backslashes, metadata and other schemes are refused" (seed: u64, mut random: std.Tape) {
+    let host = word(mut random)
+    let a = random.uint_span(0, 255)
+    let b = random.uint_span(0, 255)
+    assert !url_allowed("http://$host.example?@localhost")
+    assert !url_allowed("http://$host.example\\@localhost")
+    assert !url_allowed("https://$host@localhost/v1")
+    assert !url_allowed("https://169.254.$a.$b/latest")
+    assert !url_allowed("http://169.254.$a.$b/latest")
+    assert !url_allowed("http://$host.example.com/v1")
+    assert !url_allowed("http://localhost.$host.com")
+    assert !url_allowed("http://127.0.0.1.$host.com")
+    assert !url_allowed("file:///$host")
+    assert !url_allowed("smb://127.0.0.1/$host")
+    assert !url_allowed("ftp://localhost/$host")
+}
+
+test "retryAfter: seconds are capped at a day, junk is refused" (seed: u64, mut random: std.Tape) {
+    let n = random.uint_span(0, 1000000000)
+    let capped = if n > 86400 { 86400 } else { n }
+    assert retry_after(" $n ", 0) == Option.Some(capped)
+    assert retry_after("-$n", 0).is_none()
+    let junk = word(mut random)
+    assert retry_after("x$junk", 0).is_none()
+    assert retry_after("", 0).is_none()
+}
+
+test "retryAfter: an HTTP date counts down to zero" (seed: u64, mut random: std.Tape) {
+    let header = "Wed, 21 Oct 2015 07:28:00 GMT"
+    let at: u64 = 1445412480
+    let before = random.uint_span(0, 200000)
+    let capped = if before > 86400 { 86400 } else { before }
+    assert retry_after(header, at - before) == Option.Some(capped)
+    assert retry_after(header, at + before) == Option.Some(0)
+}
+
+test "modelId: path traversal, query, fragment and spaces are refused" (seed: u64, mut random: std.Tape) {
+    let a = word(mut random)
+    let b = word(mut random)
+    assert model_id_valid("$a/$b:free")
+    for bad in "..|?|#| |\\|%".split("|") {
+        assert !model_id_valid("$a$bad$b")
+    }
+    assert !model_id_valid("")
+    assert !model_id_valid("/$a")
+}
+
+test "smartContext: dates, phones, ratios and negatives are not sums" (seed: u64, mut random: std.Tape) {
+    let y = digits(mut random, 4, 4)
+    let m = digits(mut random, 1, 2)
+    let d = digits(mut random, 1, 2)
+    let phone = digits(mut random, 3, 3)
+    let line = digits(mut random, 4, 4)
+    assert detect("$y/$m/$d") == Smart.Nothing
+    assert detect("$y-$m-$y") == Smart.Nothing
+    assert detect("$m$m/$d") == Smart.Nothing
+    assert detect("$phone-$line-$line") == Smart.Nothing
+    assert detect("+$m-$line-$line") == Smart.Nothing
+    assert detect("-$y") == Smart.Nothing
+}
+
+test "smartContext: colours, sums and JSON are recognised" (seed: u64, mut random: std.Tape) {
+    let a = random.uint_span(0, 100000)
+    let b = random.uint_span(0, 100000)
+    let sum = (a + b).to_f64()
+    assert detect("$a + $b") == Smart.Math { result: sum }
+    assert detect("($a + $b) × 1") == Smart.Math { result: sum }
+    assert detect("$a / 0") == Smart.Nothing
+    assert detect("#22d3ee") == Smart.HexColor
+    assert detect("#abc") == Smart.HexColor
+    assert detect("#abcd") == Smart.Nothing
+    assert detect("{\"a\":$a}") == Smart.FormattedJson
+    assert detect("{not json}") == Smart.Nothing
+}

@@ -1,0 +1,162 @@
+namespace ritalai_verify
+
+// Reference model of the SmartContextDetector paths the contract fixtures cover:
+// hex colour, formatted JSON and arithmetic (with its date/phone/ratio rejects).
+
+@derive(Eq, Show)
+pub enum Smart {
+    Nothing,
+    HexColor,
+    FormattedJson,
+    Math { result: f64 },
+}
+
+fn is_hex_color(text: str) -> bool {
+    if !(text.len() == 4 || text.len() == 7) || !text.starts_with("#") { return false }
+    for i in 1..text.len() {
+        let b = text.byte(i).to_u64()
+        if !(is_digit(b) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)) { return false }
+    }
+    true
+}
+
+fn is_json(text: str) -> bool {
+    let braced = text.starts_with("{") && text.ends_with("}")
+    let listed = text.starts_with("[") && text.ends_with("]")
+    if !braced && !listed { return false }
+    let parsed = std.json.Value.parse(text) ?? std.json.Value.Null
+    !parsed.is_null()
+}
+
+fn digits_between(s: str, lo: u64, hi: u64) -> bool {
+    s.len() >= lo && s.len() <= hi && all_digits(s)
+}
+
+// yyyy-m-d, y/m/d, a/b and phone numbers are not sums.
+fn looks_like_date_phone_or_ratio(text: str) -> bool {
+    let dash = text.split("-")
+    if dash.len() == 3 && digits_between(dash[0], 2, 4) && digits_between(dash[1], 1, 2) && digits_between(dash[2], 2, 4) {
+        return true
+    }
+    let slash = text.split("/")
+    if slash.len() == 3 && digits_between(slash[0], 1, 4) && digits_between(slash[1], 1, 2) && digits_between(slash[2], 1, 4) {
+        return true
+    }
+    if slash.len() == 2 && digits_between(slash[0], 1, 4) && digits_between(slash[1], 1, 4) {
+        return true
+    }
+    if dash.len() < 3 { return false }
+    let head = dash[0].clone()
+    let head_ok = if head.starts_with("+") {
+        digits_between(head[1..head.len()].clone(), 1, 4)
+    } else {
+        digits_between(head, 2, 4)
+    }
+    if !head_ok { return false }
+    for i in 1..dash.len() {
+        if !digits_between(dash[i], 2, 5) { return false }
+    }
+    true
+}
+
+fn is_single_negative(text: str) -> bool {
+    if !text.starts_with("-") { return false }
+    let parts = text[1..text.len()].clone().split(".")
+    if parts.len() > 2 { return false }
+    for part in parts {
+        if part.is_empty() || !all_digits(part) { return false }
+    }
+    true
+}
+
+struct Sum { text: str, at: u64, depth: u64 }
+
+fn Sum.peek(mut p: Sum) -> u64 {
+    while p.at < p.text.len() && p.text.byte(p.at) == 32 { p.at += 1 }
+    if p.at < p.text.len() { p.text.byte(p.at).to_u64() } else { 0 }
+}
+
+fn Sum.expression(mut p: Sum) -> Option<f64> {
+    p.depth += 1
+    if p.depth > 40 { return .None }
+    let .Some(first) = p.term() else { return .None }
+    let total = first
+    while true {
+        let op = p.peek()
+        if op != 43 && op != 45 { break }
+        p.at += 1
+        let .Some(next) = p.term() else { return .None }
+        total = if op == 43 { total + next } else { total - next }
+    }
+    p.depth -= 1
+    .Some(total)
+}
+
+fn Sum.term(mut p: Sum) -> Option<f64> {
+    let .Some(first) = p.factor() else { return .None }
+    let total = first
+    while true {
+        let op = p.peek()
+        if op != 42 && op != 47 { break }
+        p.at += 1
+        let .Some(next) = p.factor() else { return .None }
+        if op == 47 && next > -0.000000000001 && next < 0.000000000001 { return .None }
+        total = if op == 42 { total * next } else { total / next }
+    }
+    .Some(total)
+}
+
+fn Sum.factor(mut p: Sum) -> Option<f64> {
+    let b = p.peek()
+    if b == 43 || b == 45 {
+        p.at += 1
+        p.depth += 1
+        if p.depth > 40 { return .None }
+        let .Some(inner) = p.factor() else { return .None }
+        p.depth -= 1
+        return .Some(if b == 45 { 0.0 - inner } else { inner })
+    }
+    if b == 40 {
+        p.at += 1
+        let .Some(inner) = p.expression() else { return .None }
+        if p.peek() != 41 { return .None }
+        p.at += 1
+        return .Some(inner)
+    }
+    let start = p.at
+    while p.at < p.text.len() && (is_digit(p.text.byte(p.at).to_u64()) || p.text.byte(p.at) == 46) { p.at += 1 }
+    if p.at == start { return .None }
+    let value = std.num.parse_f64(p.text[start..p.at].clone()) catch { _ => return .None }
+    .Some(value)
+}
+
+fn arithmetic(text: str) -> Option<f64> {
+    let normalized = text.replace("×", "*").replace("÷", "/").replace(",", "").trim().clone()
+    let digit = false
+    let op = false
+    for i in 0..normalized.len() {
+        let b = normalized.byte(i).to_u64()
+        if is_digit(b) {
+            digit = true
+        } else if b == 43 || b == 45 || b == 42 || b == 47 {
+            op = true
+        } else if !(b == 40 || b == 41 || b == 46 || b == 32) {
+            return .None
+        }
+    }
+    if !digit || !op { return .None }
+    if looks_like_date_phone_or_ratio(text) || is_single_negative(normalized) { return .None }
+    let sum = Sum { text: normalized, at: 0, depth: 0 }
+    let .Some(result) = sum.expression() else { return .None }
+    if sum.peek() != 0 { return .None }
+    .Some(result)
+}
+
+pub fn detect(input: str) -> Smart {
+    let text = input.trim().clone()
+    if text.is_empty() || text.len() > 2500 { return .Nothing }
+    if is_hex_color(text) { return .HexColor }
+    if is_json(text) { return .FormattedJson }
+    let .Some(result) = arithmetic(text) else { return .Nothing }
+    .Math { result: result }
+}

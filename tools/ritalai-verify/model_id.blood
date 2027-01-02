@@ -1,0 +1,15 @@
+namespace ritalai_verify
+
+// ^[A-Za-z0-9~][A-Za-z0-9._:/~@-]{0,159}$ without "..", as on all three platforms.
+pub fn model_id_valid(id: str) -> bool {
+    if id.is_empty() || id.len() > 160 || id.contains("..") { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i).to_u64()
+        // ~
+        if is_alnum(b) || b == 126 { continue }
+        // . _ : / @ -
+        if i > 0 && (b == 46 || b == 95 || b == 58 || b == 47 || b == 64 || b == 45) { continue }
+        return false
+    }
+    true
+}

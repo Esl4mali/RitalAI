@@ -1,0 +1,143 @@
+namespace ritalai_verify
+
+// Checks catalog/models.json against its embedded Swift copy and the contract fixtures.
+// Usage: ritalai-verify [repo-root]   (default ../..)
+
+pub enum VerifyError { Mismatch { count: u64 } }
+
+fn field(v: std.json.Value, key: str) -> std.json.Value {
+    v.get(key) ?? std.json.Value.Null
+}
+
+fn items(v: std.json.Value) -> Vec<std.json.Value> {
+    let out = Vec.new<std.json.Value>()
+    for i in 0..v.len() {
+        out.push(v.at(i) ?? std.json.Value.Null)
+    }
+    out
+}
+
+fn text_of(v: std.json.Value) -> str { v.as_str() ?? "" }
+
+fn strings(v: std.json.Value) -> Vec<str> {
+    let out = Vec.new<str>()
+    for item in items(v) { out.push(text_of(item)) }
+    out
+}
+
+fn check(mut problems: Vec<str>, ok: bool, label: str) {
+    if !ok { problems.push(label.clone()) }
+}
+
+// The text between Swift's #""" and """# must equal models.json byte for byte.
+pub fn embedded_json(swift: str) -> str {
+    let open = "#\"\"\"\n"
+    let start = swift.find(open) ?? swift.len()
+    if start == swift.len() { return "" }
+    let from = start + open.len()
+    let end = swift.find_from("\"\"\"#", from) ?? from
+    swift[from..end].trim().clone()
+}
+
+fn provider_ids(entry: std.json.Value) -> Vec<str> {
+    let ids = strings(field(entry, "suggested"))
+    for id in strings(field(entry, "retired")) { ids.push(id.clone()) }
+    ids.push(text_of(field(entry, "default")))
+    ids
+}
+
+pub fn verify_catalog(mut problems: Vec<str>, catalog: std.json.Value, fixtures: std.json.Value) {
+    let providers = field(catalog, "providers")
+    for entry in items(field(catalog, "auto")) {
+        let id = text_of(field(entry, "model"))
+        check(mut problems, model_id_valid(id), "invalid auto model id: $id")
+    }
+    let rules = field(fixtures, "modelCatalog")
+    let required = strings(field(rules, "requiredProviders"))
+    check(mut problems, !required.is_empty(), "fixtures list no requiredProviders")
+    for name in required {
+        let entry = field(providers, name)
+        check(mut problems, !entry.is_null(), "catalog is missing provider $name")
+        for id in provider_ids(entry) {
+            check(mut problems, model_id_valid(id), "invalid model id for $name: $id")
+        }
+    }
+    for id in strings(field(rules, "validModelIds")) {
+        check(mut problems, model_id_valid(id), "should accept model id: $id")
+    }
+    for id in strings(field(rules, "invalidModelIds")) {
+        check(mut problems, !model_id_valid(id), "should reject model id: $id")
+    }
+    for item in items(field(rules, "retiredCaseInsensitive")) {
+        let input = std.text.ascii_lower_str(text_of(field(item, "input")).replace("models/", ""))
+        let entry = field(providers, text_of(field(item, "provider")))
+        let found = false
+        for id in strings(field(entry, "retired")) {
+            if std.text.ascii_lower_str(id.clone()) == input || input.ends_with(std.text.ascii_lower_str(id.clone())) { found = true }
+        }
+        check(mut problems, found, "not listed as retired: $input")
+    }
+}
+
+pub fn verify_rules(mut problems: Vec<str>, fixtures: std.json.Value) {
+    let retry = field(fixtures, "retryAfter")
+    for item in items(field(retry, "numeric")) {
+        let header = text_of(field(item, "header"))
+        let want = field(item, "expectedSeconds").as_u64() ?? 0
+        check(mut problems, retry_after(header, 0) == Option.Some(want), "retryAfter numeric: $header")
+    }
+    for item in items(field(retry, "httpDate")) {
+        let header = text_of(field(item, "header"))
+        let now = field(item, "nowEpoch").as_u64() ?? 0
+        let want = field(item, "expectedSeconds").as_u64() ?? 0
+        check(mut problems, retry_after(header, now) == Option.Some(want), "retryAfter date: $header")
+    }
+    for header in strings(field(retry, "invalid")) {
+        check(mut problems, retry_after(header, 0).is_none(), "retryAfter should reject: $header")
+    }
+
+    let urls = field(fixtures, "urlPolicy")
+    for url in strings(field(urls, "allowedServerUrls")) {
+        check(mut problems, url_allowed(url), "should allow URL: $url")
+    }
+    for url in strings(field(urls, "rejectedServerUrls")) {
+        check(mut problems, !url_allowed(url), "should reject URL: $url")
+    }
+
+    let smart = field(fixtures, "smartContextDetector")
+    for input in strings(field(smart, "shouldReject")) {
+        check(mut problems, detect(input) == Smart.Nothing, "should detect nothing: $input")
+    }
+    for item in items(field(smart, "shouldAccept")) {
+        let input = text_of(field(item, "input"))
+        let kind = text_of(field(item, "kind"))
+        let ok = match detect(input) {
+            .HexColor => kind == "hexColor",
+            .FormattedJson => kind == "formattedJSON",
+            .Math { result } => kind == "mathResult" && result == (std.num.parse_f64(text_of(field(item, "expected"))) ?? result + 1.0),
+            .Nothing => false,
+        }
+        check(mut problems, ok, "should detect $kind: $input")
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad, VerifyError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let root = if args.len() > 0 { args[0].clone() } else { "../.." }
+        let models = std.sys.Fs.read_text(std.path.join(root, "catalog/models.json"))?
+        let swift = std.sys.Fs.read_text(std.path.join(root, "Sources/RitalAICore/Models/ModelCatalogEmbedded.swift"))?
+        let fixtures_text = std.sys.Fs.read_text(std.path.join(root, "catalog/contract-fixtures.json"))?
+        let catalog = std.json.Value.parse(models)?
+        let fixtures = std.json.Value.parse(fixtures_text)?
+
+        let problems = Vec.new<str>()
+        check(mut problems, embedded_json(swift) == models.trim().clone(), "ModelCatalogEmbedded.swift differs from catalog/models.json")
+        verify_catalog(mut problems, catalog, fixtures)
+        verify_rules(mut problems, fixtures)
+
+        for problem in problems { std.sys.Stdio.eprintln("FAIL $problem") }
+        if !problems.is_empty() { fail .Mismatch { count: problems.len() } }
+        std.sys.Stdio.write_out("ritalai-verify: catalog and fixtures OK\n")?
+    }
+}

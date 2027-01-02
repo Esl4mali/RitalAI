@@ -1,0 +1,58 @@
+namespace ritalai_verify
+
+// Reference model of AIServiceError.parseRetryAfter: seconds or an IMF-fixdate, 0..86400.
+
+// Days from 1970-01-01 (Howard Hinnant's civil-from-days, years >= 1970 only).
+fn days_from_civil(year: u64, month: u64, day: u64) -> u64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = y / 400
+    let yoe = y - era * 400
+    let mp = if month > 2 { month - 3 } else { month + 9 }
+    let doy = (153 * mp + 2) / 5 + day - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+fn number_in(text: str, lo: u64, hi: u64) -> Option<u64> {
+    if text.is_empty() || text.len() > 4 || !all_digits(text) { return .None }
+    let n = std.num.parse_u64(text) ?? hi + 1
+    if n < lo || n > hi { return .None }
+    .Some(n)
+}
+
+pub fn month_names() -> Vec<str> {
+    "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")
+}
+
+// "Wed, 21 Oct 2015 07:28:00 GMT" -> epoch seconds.
+pub fn http_date_epoch(text: str) -> Option<u64> {
+    let p = text.split(" ")
+    if p.len() != 6 || p[5] != "GMT" || !p[0].ends_with(",") { return .None }
+    let months = month_names()
+    let month: u64 = 0
+    for i in 0..months.len() {
+        if months[i] == p[2] { month = i + 1 }
+    }
+    let clock = p[4].split(":")
+    if month == 0 || clock.len() != 3 { return .None }
+    let .Some(day) = number_in(p[1], 1, 31) else { return .None }
+    let .Some(year) = number_in(p[3], 1970, 9999) else { return .None }
+    let .Some(h) = number_in(clock[0], 0, 23) else { return .None }
+    let .Some(m) = number_in(clock[1], 0, 59) else { return .None }
+    let .Some(s) = number_in(clock[2], 0, 59) else { return .None }
+    .Some(days_from_civil(year, month, day) * 86400 + h * 3600 + m * 60 + s)
+}
+
+pub fn retry_after(header: str, now_epoch: u64) -> Option<u64> {
+    let raw = header.trim().clone()
+    if raw.is_empty() { return .None }
+    if all_digits(raw) {
+        // Anything too long for u64 is far past the ceiling.
+        let n = std.num.parse_u64(raw) ?? 86400
+        return .Some(if n > 86400 { 86400 } else { n })
+    }
+    let .Some(epoch) = http_date_epoch(raw) else { return .None }
+    if epoch <= now_epoch { return .Some(0) }
+    let delta = epoch - now_epoch
+    .Some(if delta > 86400 { 86400 } else { delta })
+}

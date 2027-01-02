@@ -1,0 +1,79 @@
+namespace ritalai_verify
+
+// Reference model of AIRequestBuilder.isAllowedServerURLString (macOS).
+// Stricter than Foundation about host characters: percent-encoded hosts are refused.
+
+fn is_digit(b: u64) -> bool { b >= 48 && b <= 57 }
+
+fn is_alnum(b: u64) -> bool { is_digit(b) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
+
+fn all_digits(s: str) -> bool {
+    for i in 0..s.len() {
+        if !is_digit(s.byte(i).to_u64()) { return false }
+    }
+    true
+}
+
+// [A-Za-z0-9._-], plus ':' inside an IPv6 literal.
+fn host_chars_ok(host: str, ipv6: bool) -> bool {
+    for i in 0..host.len() {
+        let b = host.byte(i).to_u64()
+        if !(is_alnum(b) || b == 46 || b == 45 || b == 95 || (ipv6 && b == 58)) { return false }
+    }
+    true
+}
+
+fn is_loopback_v4(host: str) -> bool {
+    let parts = host.split(".")
+    if parts.len() != 4 || parts[0] != "127" { return false }
+    for part in parts {
+        if part.is_empty() || part.len() > 3 || !all_digits(part) { return false }
+        let n = std.num.parse_u64(part) ?? 999
+        if n > 255 { return false }
+    }
+    true
+}
+
+// ':1234' or nothing.
+fn port_ok(after: str) -> bool {
+    if after.is_empty() { return true }
+    after.starts_with(":") && all_digits(after[1..after.len()].clone())
+}
+
+pub fn url_allowed(raw: str) -> bool {
+    let text = raw.trim().clone()
+    if text.is_empty() || text.contains("\\") { return false }
+    let colon = text.find("://") ?? 0
+    if colon == 0 { return false }
+    let scheme = std.text.ascii_lower_str(text[0..colon].clone())
+    let rest = text[colon + 3..text.len()].clone()
+    let end: u64 = 0
+    while end < rest.len() {
+        let b = rest.byte(end).to_u64()
+        if b == 47 || b == 63 || b == 35 { break }
+        end += 1
+    }
+    let authority = rest[0..end].clone()
+    if authority.contains("@") { return false }
+
+    let ipv6 = authority.starts_with("[")
+    let host = ""
+    let after = ""
+    if ipv6 {
+        let close = authority.find("]") ?? 0
+        if close == 0 { return false }
+        host = authority[1..close].clone()
+        after = authority[close + 1..authority.len()].clone()
+    } else {
+        let sep = authority.find(":") ?? authority.len()
+        host = authority[0..sep].clone()
+        after = authority[sep..authority.len()].clone()
+    }
+    if host.is_empty() || !port_ok(after) || !host_chars_ok(host, ipv6) { return false }
+
+    let bare = std.text.ascii_lower_str(host)
+    if bare.starts_with("169.254.") { return false }
+    if scheme == "https" { return true }
+    if scheme != "http" { return false }
+    bare == "localhost" || bare == "::1" || is_loopback_v4(bare)
+}

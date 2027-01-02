@@ -3,7 +3,7 @@
   "modelCatalog": {
     "requiredProviders": ["gemini", "openai", "anthropic", "openrouter", "deepseek", "xai", "groq", "mistral"],
     "validModelIds": ["nvidia/nemotron-3.5-super-vl:free", "models/gemini-3.6-flash", "gpt-6-luna"],
-    "invalidModelIds": ["", " ", "../v1/files?x=1", "model?foo=bar", "model#frag", "bad model"],
+    "invalidModelIds": ["", " ", "../v1/files?x=1", "model?foo=bar", "model#frag", "bad model", "a..b", "/etc/passwd", "-lead"],
     "retiredCaseInsensitive": [{ "provider": "gemini", "input": "models/GEMINI-2.5-FLASH", "expected": "gemini-3.6-flash" }]
   },
   "autoFailover": {
@@ -15,9 +15,9 @@
     "maxCooldownSeconds": 86400
   },
   "retryAfter": {
-    "numeric": [{ "header": "120", "expectedSeconds": 120 }, { "header": "999999", "expectedSeconds": 86400 }],
-    "httpDate": [{ "header": "Wed, 21 Oct 2015 07:28:00 GMT", "nowEpoch": 1445412420, "expectedSeconds": 60 }],
-    "invalid": ["", "-5", "not-a-date"]
+    "numeric": [{ "header": "120", "expectedSeconds": 120 }, { "header": "999999", "expectedSeconds": 86400 }, { "header": " 30 ", "expectedSeconds": 30 }, { "header": "0", "expectedSeconds": 0 }],
+    "httpDate": [{ "header": "Wed, 21 Oct 2015 07:28:00 GMT", "nowEpoch": 1445412420, "expectedSeconds": 60 }, { "header": "Wed, 21 Oct 2015 07:28:00 GMT", "nowEpoch": 1445412540, "expectedSeconds": 0 }],
+    "invalid": ["", "-5", "not-a-date", "nan", "inf", "Wed, 21 Oct 2015"]
   },
   "smartContextDetector": {
     "shouldReject": ["2026/12/26", "2026-12-26", "24/7", "120/80", "010-1234-5678", "-42"],
@@ -29,6 +29,6 @@
   },
   "urlPolicy": {
     "allowedServerUrls": ["https://api.example.com/v1", "http://localhost:11434/v1", "http://127.0.0.1:5000", "http://[::1]:11434/v1"],
-    "rejectedServerUrls": ["http://evil.example?@localhost", "http://evil.example\\@localhost", "http://evil.example/v1", "file:///etc/hosts", "smb://127.0.0.1/share", "http://169.254.169.254/latest/meta-data/"]
+    "rejectedServerUrls": ["http://evil.example?@localhost", "http://evil.example\\@localhost", "http://evil.example/v1", "file:///etc/hosts", "smb://127.0.0.1/share", "http://169.254.169.254/latest/meta-data/", "https://169.254.169.254/latest/meta-data/", "http://user:pass@localhost:11434/v1", "https://user@api.example.com/v1", "ftp://localhost/v1", "http://localhost.evil.example/v1", "http://127.0.0.1.evil.example/v1"]
   }
 }
